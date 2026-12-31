@@ -1,6 +1,6 @@
 # Parallelism
 
-A fan-out runs as many units at once as there are units and usable cores, whichever is fewer. The artifact cycle splits the cores between its two lanes (`split_cores` in `engine/tools/cores.py`), and `make artifact-cycle ARGS=--dry-run` prints every width a pass would use with its reason. The table build's width is the threads its re-settle runs on, the usable cores unless a width is stated (`width_of` in `engine/build-blood/build_command.blood`, and `kernel_threads_default` in `engine/pipeline/kernel_exec.py` for a cycle's plan), and never more than those; the rest of the table build runs on one thread. The string replay and the set-table check run side by side, each at the replay's width. The kernel's `witness-rules` takes no width.
+A fan-out runs as many units at once as there are units and usable cores, whichever is fewer. The artifact cycle splits the cores between its two lanes (`split_cores` in `engine/tools/cores.py`), and `make artifact-cycle ARGS=--dry-run` prints the width of each gate's pool with its reason. The table build's width is the threads its re-settle runs on, the usable cores unless a width is stated (`width_of` in `engine/build-blood/build_command.blood`), and never more than those; the rest of the table build runs on one thread. The string replay and the set-table check run side by side, each at the replay's width. The kernel's `witness-rules` takes no width.
 
 ## Overriding a width
 
@@ -8,12 +8,12 @@ For a one-off run, set an environment variable or pass the command's flag. Never
 
 | Fan-out                                                    | Variable                        | Flag                              |
 | ---------------------------------------------------------- | ------------------------------- | --------------------------------- |
-| The table build's re-settle                                | `AMS_KERNEL_THREADS`            | `run_build --kernel-threads`      |
-| The string replay and the set-table check beside it        | `AMS_REPLAY_THREADS`            | `run_build --replay-threads`      |
+| The table build's re-settle                                | `AMS_KERNEL_THREADS`            | `ams build --kernel-threads`      |
+| The string replay and the set-table check beside it        | `AMS_REPLAY_THREADS`            | `ams build --replay-threads`      |
 | The set-table check by hand (`ams check-sets`)             |                                 | `--threads`                       |
 | The ligature outgoing check                                | `AMS_LIGATURE_OUTGOING_THREADS` |                                   |
 | The candidate scan of the review corpus and of the accept  | `AMS_REVIEW_SCAN_THREADS`       | `review.build --scan-threads`     |
-| The conformance sweep by hand (`run_build --conform-only`) |                                 | `--jobs`                          |
+| `make conform`                                             |                                 | `--jobs`                          |
 | `make conform-deep`                                        | `AMS_DEEP_SWEEP_JOBS`           | `--jobs`                          |
 | `make replay-deep`                                         | `AMS_DEEP_REPLAY_THREADS`       | `--threads`                       |
 | A pytest `-n auto` pool, the cycle's among them            | `PYTEST_XDIST_AUTO_NUM_WORKERS` | `-n`                              |

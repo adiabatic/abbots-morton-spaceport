@@ -1,0 +1,207 @@
+// `ams replay` over the small checkout ([`BuildBench`]) and a build of it, with real kernels: its flags, which texts it walks, in which units, what it records, and what it does where a kernel finds a disagreement, fails or answers for other texts.
+namespace ams_build
+
+priv fn refused_replay(arguments: [str]) -> str {
+    let read = try plan_replay(arguments)
+    match move read {
+        .Ok(_) => "taken",
+        .Err(mistake) => mistake.line ?? "",
+    }
+}
+
+test "a replay's command line names the checkout and what to walk" {
+    let read = plan_replay(["--root=/c", "--families", "qsPea, qsTea,", "--max-length=6", "--threads", "3"])?
+    assert read.named == .Some("/c") && read.families == .Some(["qsPea", "qsTea"]) && read.max_length == 6 && read.threads == .Some(3) && !read.all && !read.status
+    assert plan_replay(["--root=/c", "--all"])?.max_length == DEEP_REPLAY_LENGTH
+    assert refused_replay(["--root=/c", "--max-length=4"]) == "--max-length 4 is no deeper than the build's own replay at 4; every build already walks that depth"
+    assert refused_replay(["--root=/c", "--max-length=4", "--status"]) == "taken" && refused_replay(["--root=/c", "--jobs=4"]) == "unknown flag --jobs"
+}
+
+/// The lines a walk printed.
+priv fn CommandEnd.told_lines(end: CommandEnd) -> Vec<str> { end.answer.lines() }
+
+/// How a walk ended: `-` for a green one, or its status with what it wrote to standard error but its progress.
+priv fn CommandEnd.walk_red(end: CommandEnd) -> str {
+    let told: Vec<str> = []
+    for line in end.errors.lines() { if !line.starts_with("[progress] ") { told.push(line.clone()) } }
+    if end.status == 0 && told.is_empty() { "-" } else { "${end.status} ${std.text.join(told, " / ")}" }
+}
+
+test "a walk takes every text once in its units and records every rune, and the next takes what moved with its readers" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-replay-walks")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        bench.gate_records()?
+        let _ = bench.pass([])?
+        bench.hook("replay-strings", "echo \"$$*\" >>\"$$here/words\"\n")?
+        let whole = bench.run_set(["AMS_DEEP_REPLAY_THREADS=3", "AMS_DEEP_REPLAY_MEMO_WINDOWS=5000"], "replay", [])?
+        // Nine symbols: `default` in a unit for each, ss03 and ss04, which 66429 less 37448 texts name a letter of, in nine each, and both together too.
+        let lines = whole.told_lines()
+        assert whole.walk_red() == "-" && lines[0] == "deep replay: there is no record to cut a delta against, so this walk covers every text"
+        assert lines[1] == "deep replay: maximum length 5 over every text, in 36 units of one combination and one last symbol, 3 at a time, at most 5000 windows memoized per walk"
+        assert lines[2].starts_with("deep replay[default]: 66429 texts, ") && lines[2].ends_with(" window settles, 0 skipped") && lines[3].starts_with("deep replay[ss03]: 28981 texts, ") && lines[3].ends_with(", 37448 skipped")
+        assert lines[4].starts_with("deep replay[ss04]: 28981 texts, ") && lines[5].starts_with("deep replay[ss03+ss04]: ") && lines[6] == "deep replay: green at maximum length 5 — recorded in $DEEP_REPLAY_GREEN" && lines.len() == 7
+        assert whole.errors.contains("[progress] 36/36 units\n") && std.bytes.count_byte(bench.read("program/started"), '\n') == 36
+        // Each kernel has the ceiling and one thread, and no two the same combination and last symbol.
+        let asked = bench.read("program/words").lines()
+        for words in asked { assert words.contains(" --memo-windows=5000") && words.contains(" --threads=1") && words.contains(" --last=U+") }
+        asked.sort()
+        asked.dedup()
+        assert asked.len() == 36
+        bench.hook("replay-strings", "")?
+        assert bench.run("replay", ["--status"])?.answer == "deep replay: current — maximum length 5\n"
+        assert bench.run("replay", [])?.answer == "deep replay: nothing moved since the last walk at maximum length 5\n"
+        // An edit that changes what the rune says, and a build of it.
+        bench.edit("glyph_data/runes/qsNo.yaml", "\"###\"", "\" ##\"")?
+        assert bench.run("replay", [])?.walk_red().starts_with("1 ams: the table under ${bench.out} is missing, unreadable, or was built from other sources than the ones on disk — run `make build` first")
+        let _ = bench.pass([])?
+        assert bench.run("replay", ["--status"])?.answer == "deep replay: due — qsNo moved since the last walk, at maximum length 5; run `make replay-deep`\n"
+        let moved = bench.run("replay", [])?.told_lines()
+        assert moved[0].starts_with("deep replay: maximum length 5 over 1 families (qsNo), in 36 units of ") && moved[1].starts_with("deep replay[default]: 28981 texts, ") && moved[1].ends_with(", 37448 skipped")
+        assert moved[5] == "deep replay: green at maximum length 5 — recorded in $DEEP_REPLAY_GREEN"
+        // ·Tea·Oy's records read ·Oy's, its last letter, and a text names the ligature through either of its letters.
+        let named = bench.run("replay", ["--families=qsOy", "--max-length=6"])?.told_lines()
+        assert named[0].contains(" over 2 families (qsOy, qsTea_qsOy), in ") && named[named.len() - 1] == "deep replay: green at maximum length 6 — $DEEP_REPLAY_GREEN stays at maximum length 5, the depth the runes this walk did not cover were walked to"
+        assert bench.run("replay", ["--families=qsOy,qsZoo,qsAh"])?.walk_red() == "1 ams: --families names runes this spec does not model: qsAh, qsZoo"
+        let deeper = bench.run("replay", ["--max-length=6"])?.told_lines()
+        assert deeper[0] == "deep replay: the record holds maximum length 5, so raising it to 6 walks every text" && deeper[deeper.len() - 1] == "deep replay: green at maximum length 6 — recorded in $DEEP_REPLAY_GREEN"
+        let shallower = bench.run("replay", ["--all"])?.told_lines()
+        assert shallower[shallower.len() - 1] == "deep replay: green at maximum length 5 — $DEEP_REPLAY_GREEN keeps maximum length 6 from an earlier walk over the same runes"
+        assert bench.journal() == ["replay-deep green 0", "replay-deep REFUSED 1", "replay-deep green 0", "replay-deep green 0", "replay-deep FAILED 1", "replay-deep green 0", "replay-deep green 0"]
+        for (setting, message) in [("AMS_DEEP_REPLAY_THREADS=many", "AMS_DEEP_REPLAY_THREADS='many' is no count of processes to run at once"), ("AMS_DEEP_REPLAY_MEMO_WINDOWS=0", "AMS_DEEP_REPLAY_MEMO_WINDOWS='0' is no count of windows, one at least")] { assert bench.run_set([setting.clone()], "replay", ["--all"])?.walk_red() == "1 ams: $message" }
+    }
+}
+
+test "a unit's limit grows with its texts and never falls below a kernel's own" {
+    assert replay_seconds(12, 5, 1, 1) == KERNEL_SECONDS && replay_seconds(47, 6, 1, 1) > KERNEL_SECONDS && replay_seconds(48, 6, 1, 1) > replay_seconds(47, 6, 1, 1)
+    assert replay_seconds(47, 6, 5, 1) > replay_seconds(47, 6, 5, 5)
+}
+
+/// A kernel's place in the walk, which a hook decides by: the words it was started with hold the combination and the last symbol.
+priv const FIRST_UNIT: str = "case \"$$*\" in *--configs=default\\ *--last=U+0020*) first=1;; *) first=0;; esac\n"
+
+test "a disagreement stops the units that wait, and takes back what the record claimed for the texts that were walked" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-replay-red")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let _ = bench.pass([])?
+        assert bench.run("replay", ["--all"])?.walk_red() == "-"
+        bench.hook("replay-strings", "${FIRST_UNIT}if [ $$first = 1 ]; then echo 'a window settles otherwise' >&2; exit $KERNEL_FOUND; fi\n")?
+        let named = bench.run("replay", ["--families=qsNo", "--threads=1"])?
+        assert named.walk_red() == "1 deep replay: the table disagrees with the engine at maximum length 5: a window settles otherwise" && std.bytes.count_byte(bench.read("program/started"), '\n') == 1
+        assert bench.run("replay", ["--status"])?.answer == "deep replay: due — qsNo moved since the last walk, at maximum length 5; run `make replay-deep`\n"
+        // The next walk with nothing named takes them again.
+        bench.hook("replay-strings", "")?
+        assert bench.run("replay", [])?.told_lines()[0].contains(" over 1 families (qsNo), in ")
+        // Two that run at once are both told, in the units' order, and a walk of every text leaves no record.
+        bench.hook("replay-strings", "$FIRST_UNIT[ $$first = 1 ] && sleep 0.3\necho \"unit $$first settles otherwise\" >&2\nexit $KERNEL_FOUND\n")?
+        let whole = bench.run("replay", ["--all", "--threads=2"])?
+        assert whole.walk_red() == "1 deep replay: the table disagrees with the engine at maximum length 5: unit 1 settles otherwise / deep replay: the table disagrees with the engine at maximum length 5: unit 0 settles otherwise"
+        assert bench.kept(DEEP_REPLAY_GREEN) == "" && bench.journal() == ["replay-deep green 0", "replay-deep FAILED 1", "replay-deep green 0", "replay-deep FAILED 2"]
+        // What one unit found is told beside another's failure, and after a stop.
+        bench.hook("replay-strings", "")?
+        for stopped in [false, true] {
+            assert bench.run("replay", ["--all"])?.walk_red() == "-"
+            bench.hook("replay-strings", "${FIRST_UNIT}if [ $$first = 1 ]; then echo found >&2; exit $KERNEL_FOUND; fi\nsleep 0.3\n${if stopped { "exec sleep 60" } else { "echo 'ams: boom' >&2; exit 1" }}\n")?
+            let pid = bench.start("replay", ["--families=qsNo", "--threads=2"])?
+            if stopped {
+                bench.until_said("[progress] 1/")
+                bench.stop(pid)
+            }
+            let end = bench.ended(pid)
+            assert end.status == 1 && end.errors.contains("deep replay: the table disagrees with the engine at maximum length 5: found\n")
+            assert bench.run("replay", ["--status"])?.answer.starts_with("deep replay: due — qsNo moved since the last walk")
+            bench.hook("replay-strings", "")?
+        }
+    }
+}
+
+test "a green walk is no green once its program was built again, and restores nothing that another walk has taken back" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-replay-again")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let _ = bench.pass([])?
+        bench.hook("replay-strings", "if mkdir \"$$here/again\" 2>/dev/null; then cp -p \"$$here/kernel.sh\" \"$$here/again/k\" && mv \"$$here/again/k\" \"$$here/kernel.sh\"; fi\n")?
+        assert bench.run("replay", ["--threads=1"])?.walk_red() == "1 ams: the program was built again while the replay ran, so its units may have run another kernel; run it again"
+        assert bench.kept(DEEP_REPLAY_GREEN) == "" && bench.journal() == ["replay-deep FAILED 1"]
+        bench.hook("replay-strings", "")?
+        assert bench.run("replay", ["--threads=1"])?.walk_red() == "-"
+        // Another walk's red over ·Tea, as it leaves the record, while this one is over ·No.
+        let record = "${bench.root}/engine/out/$DEEP_REPLAY_GREEN"
+        let asked = plan_replay(["--families=qsTea"])?
+        asked.root = bench.root.clone()
+        let program = "${bench.home}/program/kernel.sh"
+        let work = asked.work(StampedCheckout.read(bench.root, .None, .None, program)?, program, "")?
+        let (other, _) = work.plan(.None)?
+        let .Some(held) = ReplayRecord.read(record) else { assert false }
+        let .Some(left) = held.withdrawn(other) else { assert false }
+        left.write("$record.left")?
+        bench.hook("replay-strings", "[ -e \"$record.left\" ] && mv \"$record.left\" \"$record\"\n:\n")?
+        assert bench.run("replay", ["--families=qsNo", "--threads=1"])?.walk_red() == "-"
+        assert bench.run("replay", ["--status"])?.answer.starts_with("deep replay: due — qsTea")
+        // Nor does a walk that finds something.
+        assert bench.run("replay", ["--all", "--threads=2"])?.walk_red() == "-"
+        let .Some(whole) = ReplayRecord.read(record) else { assert false }
+        let .Some(less) = whole.withdrawn(other) else { assert false }
+        less.write("$record.left")?
+        bench.hook("replay-strings", "[ -e \"$record.left\" ] && mv \"$record.left\" \"$record\"\necho found >&2\nexit $KERNEL_FOUND\n")?
+        assert bench.run("replay", ["--families=qsNo", "--threads=1"])?.status == 1
+        let due = bench.run("replay", ["--status"])?.answer
+        assert due.contains("qsTea") && due.contains("qsNo")
+        bench.hook("replay-strings", "")?
+        // The sums of a walk are held to all of its texts.
+        let plan = ReplayPlan.whole(work.gates.combination_names(), .None)
+        let counts: Vec<Vec<u64>> = []
+        for at in 0..plan.configs.len() {
+            let split = work.gates.texts_of(work.gates.combinations[at].groups, .None)?
+            counts.push([split.walked, 0, split.skipped])
+        }
+        assert (try work.gates.hold_sums(plan, counts)).is_ok()
+        counts[0][0] -= 1
+        assert (try work.gates.hold_sums(plan, counts)).is_err()
+    }
+}
+
+test "a kernel that fails or answers for other texts gives no green, and a stop ends the walk with its kernels" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-replay-fails")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let _ = bench.pass([])?
+        bench.hook("replay-strings", "echo 'ams: boom' >&2\nexit 1\n")?
+        let failed = bench.run("replay", ["--threads=1"])?
+        assert failed.walk_red().contains("boom") && failed.status == 1 && bench.kept(DEEP_REPLAY_GREEN) == ""
+        // A unit that walks the texts that end in another symbol, or to another length, answers other counts than were asked for.
+        bench.hook("replay-strings", "for word; do shift; case \"$$word\" in --max-length=5) word=--max-length=4;; esac; set -- \"$$@\" \"$$word\"; done\n")?
+        let short = bench.run("replay", ["--threads=2"])?
+        assert short.status == 1 && short.walk_red().contains("replay-strings answered default with texts=820 windows=") && short.walk_red().contains("which come to texts=7381 skipped=0") && bench.kept(DEEP_REPLAY_GREEN) == ""
+        bench.hook("replay-strings", "echo $$$$ >>\"$$here/pids\"\nexec sleep 60\n")?
+        let pid = bench.start("replay", ["--threads=3"])?
+        whole_until { => std.bytes.count_byte(bench.read("program/pids"), '\n') == 3 }
+        bench.stop(pid)
+        let stopped = bench.ended(pid)
+        assert stopped.status == 143 && stopped.walk_red() == "143 ams: stopped by SIGTERM" && bench.kept(DEEP_REPLAY_GREEN) == ""
+        for line in bench.read("program/pids").lines() { assert ams_sweep.Posix.kill(std.num.parse_i64(line)?.to_i32(), 0) != 0 }
+        assert bench.journal() == ["replay-deep FAILED 1", "replay-deep FAILED 1"]
+    }
+}
+
+test "a walk records the digests from before it, whatever is edited while it runs" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-replay-edited")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let _ = bench.pass([])?
+        bench.hook("replay-strings", "sed -i.bak 's/\"###\"/\" ##\"/' \"$$root/glyph_data/runes/qsNo.yaml\" && rm -f \"$$root/glyph_data/runes/qsNo.yaml.bak\"\n")?
+        assert bench.run("replay", ["--threads=1"])?.walk_red() == "-"
+        assert bench.run("replay", ["--status"])?.answer == "deep replay: due — qsNo moved since the last walk, at maximum length 5; run `make replay-deep`\n"
+    }
+}

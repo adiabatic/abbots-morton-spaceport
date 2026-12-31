@@ -12,7 +12,7 @@ import pytest
 
 from engine.review import store_lock
 from engine.tools import artifact_cycle as ac
-from engine.tools import console, cycle_paths
+from engine.tools import console, cycle_paths, cycle_stop
 from engine.tools import cycle_control as cc
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -185,6 +185,15 @@ def test_run_records_the_pass_status_for_wait(monkeypatch):
             cc.run([])
         status = json.loads(cc.detached_status().read_text())
         assert status["status"] == 1 and status["pid"] == os.getpid()
+        for stop, code in ((KeyboardInterrupt(), 130), (cycle_stop.CycleStopped(signal.SIGTERM), 143)):
+
+            def stopped(_argv, stop=stop):
+                raise stop
+
+            monkeypatch.setattr(ac, "main", stopped)
+            with pytest.raises(KeyboardInterrupt):
+                cc.run([])
+            assert json.loads(cc.detached_status().read_text())["status"] == code
     finally:
         signal.signal(signal.SIGTERM, previous)
 

@@ -11,7 +11,7 @@ A case is a folder of `engine/fixtures/program_runs.py`'s form, and `expect` in 
 
 A `made` that ends in `/` names every file under that folder of a session build, each laid under the run's name for it, which ends in `/` as well.
 
-`plan_runs(root)` gives the runs of `sweep-run --plan` over the requests of the mini build's sweeps as built (`sweep_cases.runs`), and `program_runs(scratch)` makes the session builds and gives both kinds of run.
+`program_runs(scratch)` makes the session builds and gives the runs.
 """
 
 from __future__ import annotations
@@ -239,17 +239,8 @@ def runs(root: Path) -> list[ProgramRun]:
     return found
 
 
-def plan_runs(root: Path) -> list[ProgramRun]:
-    """For each mode of `sweep_cases.MODES`, the run of `sweep-run --plan` over the request of its sweep of the mini build as built (`sweep_cases.runs`, over the session build `sweep-mini` under `root`), named `sweep-mini/<mode>-built-plan`."""
-    return [
-        dataclasses.replace(run, name=f"{run.name}-plan", arguments=(*run.arguments, "--plan"))
-        for run in sweep_cases.runs(root / sweep_cases.NAME)
-        if run.name.endswith("-built")
-    ]
-
-
 def program_runs(scratch: Path) -> list[ProgramRun]:
-    """The runs of `runs` and of `plan_runs`, over the session builds this writes into `scratch`: `scratch/sweep-commands` and `scratch/sweep-corpora`, and `scratch/sweep-mini` unless an earlier source of runs wrote it there."""
+    """The runs of `runs`, over the session builds this writes into `scratch`: `scratch/sweep-commands` and `scratch/sweep-corpora`, and `scratch/sweep-mini` unless an earlier source of runs wrote it there."""
     if not (scratch / sweep_cases.NAME).is_dir():
         (scratch / sweep_cases.NAME).mkdir(parents=True)
         sweep_cases.build_into(scratch / sweep_cases.NAME)
@@ -257,4 +248,4 @@ def program_runs(scratch: Path) -> list[ProgramRun]:
     build_into(scratch / NAME)
     (scratch / sweep_corpora.NAME).mkdir(parents=True)
     sweep_corpora.build_into(scratch / sweep_corpora.NAME)
-    return runs(scratch) + plan_runs(scratch)
+    return runs(scratch)

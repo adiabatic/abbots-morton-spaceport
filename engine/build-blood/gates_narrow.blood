@@ -1,4 +1,4 @@
-// Which texts a build's string replay walks: the last replay's record ([`read_replay_record`]), how many texts a walk takes and leaves out ([`ReplaySymbols.split`]), which runes a rune's records read ([`rune_closure`]), and the families whose texts are walked ([`replay_families`]). A narrowed walk is sound by induction only: it needs a passing full replay of the same combinations as its base and an unchanged structure stamp at every step since, so whatever does not read or agree widens the walk to every text. Only the replay narrows: the set-table check walks the whole table on every build.
+// Which texts a string replay walks: how many it takes and leaves out ([`ReplaySymbols.split`]) and which runes a rune's records read ([`rune_closure`]), for a build's and for the deep one (`replay_command.blood`); and for a build's the last replay's record ([`read_replay_record`]) and the families whose texts are walked ([`replay_families`]). A build's narrowed walk is sound by induction only: it needs a passing full replay of the same combinations as its base and an unchanged structure stamp at every step since, so whatever does not read or agree widens the walk to every text. Only the replay narrows: the set-table check walks the whole table on every build.
 namespace ams_build
 
 /// The form of the replay's record. A record of another form is not read as one.
@@ -66,6 +66,8 @@ priv fn push_modeled(index: ams_kernel.Index, name: ams_kernel.Sym, mut targets:
 /// The symbols a replay's texts are made of, and which of them name each rune.
 pub struct ReplaySymbols {
     pub count: u64,
+    /// Each symbol's code point, in the kernel's order.
+    pub points: Vec<u32>,
     /// Each rune, in the spec's order, with the places of the symbols a text must hold one of to name it: its own, and those of its components for a ligature. They are sorted.
     priv naming: Vec<(str, Vec<u64>)>,
 }
@@ -78,16 +80,18 @@ pub struct TextSplit {
 }
 
 pub fn ReplaySymbols.of(index: ams_kernel.Index) -> ReplaySymbols fails { BuildError } {
-    let letters = ams_kernel.alphabet(index) catch { ams_kernel.WalkError { message, .. } => fail build_failure(message) }
+    let letters = ams_kernel.coded_alphabet(index) catch { ams_kernel.WalkError { message, .. } => fail build_failure(message) }
     let naming: Vec<(str, Vec<u64>)> = []
     for entry in index.spec.root.runes {
         let runes: Vec<ams_kernel.Sym> = [entry.0]
         if entry.1.sequence is .Some(parts) { for part in parts { runes.push(part) } }
         let places: Vec<u64> = []
-        for at in 0..letters.len() { if letters[at].is_letter() && runes.contains(index.rune_sym(letters[at].code())) { places.push(at) } }
+        for at in 0..letters.len() { if letters[at].1.is_letter() && runes.contains(index.rune_sym(letters[at].1.code())) { places.push(at) } }
         naming.push((index.resolve(entry.0).to_owned(), places))
     }
-    ReplaySymbols { count: letters.len(), naming }
+    let points: Vec<u32> = []
+    for letter in letters { points.push(letter.0.to_u32()) }
+    ReplaySymbols { count: letters.len(), points, naming }
 }
 
 /// The places of the symbols that name one of `runes`, sorted, or None for a name that is no rune.
@@ -139,11 +143,19 @@ priv fn texts_up_to(symbols: u64, longest: u64) -> Option<u64> {
     .Some(sum)
 }
 
-/// How many texts of one symbol up to `longest` a replay walks and how many it skips: it walks each text that names a rune of every one of `groups`, the families it is narrowed to and a combination of the stylistic sets' own, and skips none when there are none. They are all of the texts less those that miss any group, counted by inclusion and exclusion. None for a name that is no rune, or for more texts than can be counted.
-pub fn ReplaySymbols.split(symbols: ReplaySymbols, longest: u64, groups: [Vec<str>]) -> Option<TextSplit> {
+/// How many texts of one symbol up to `longest` a replay walks and how many it skips: it walks each text that names a rune of every one of `groups`, the families it is narrowed to and a combination of the stylistic sets' own, and skips none when there are none. They are all of the texts less those that miss any group, counted by inclusion and exclusion. With `last`, the place of a symbol, both are of the texts that end in it. None for a name that is no rune, or for more texts than can be counted.
+pub fn ReplaySymbols.split(symbols: ReplaySymbols, longest: u64, groups: [Vec<str>], last: Option<u64>) -> Option<TextSplit> {
     let wanted: Vec<Vec<u64>> = []
-    for runes in groups { wanted.push(symbols.places(runes)?) }
-    let all = texts_up_to(symbols.count, longest)?
+    for runes in groups {
+        let places = symbols.places(runes)?
+        // The last symbol names a rune of the group already.
+        if last is .Some(place) && places.contains(place) { continue }
+        wanted.push(places)
+    }
+    // What stands before the last symbol may be nothing.
+    let bare: u64 = if last.is_some() { 1 } else { 0 }
+    let most = if last.is_some() { longest - 1 } else { longest }
+    let all = texts_up_to(symbols.count, most)? + bare
     // The sums between may pass 64 bits, and the last does not, so it is right modulo 2^64.
     let walked: u64 = 0
     for missed in 0..1u64 << wanted.len() {
@@ -154,7 +166,7 @@ pub fn ReplaySymbols.split(symbols: ReplaySymbols, longest: u64, groups: [Vec<st
             odd = !odd
             for place in wanted[at] { if !named.contains(place) { named.push(place) } }
         }
-        let without = texts_up_to(symbols.count - named.len(), longest)?
+        let without = texts_up_to(symbols.count - named.len(), most)? + bare
         walked = if odd { walked.wrapping_sub(without) } else { walked.wrapping_add(without) }
     }
     .Some(TextSplit { walked, skipped: all - walked })

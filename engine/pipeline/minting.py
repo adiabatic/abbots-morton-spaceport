@@ -268,11 +268,11 @@ def spec_extras(spec: ResolvedSpec) -> dict[str, Any]:
 def draw(
     spec: ResolvedSpec, cells: Iterable[CellId] = (), *, contact: Contact | None = None, build: bool = True
 ) -> Drawn:
-    """Draw `cells` as settled cells, with the bare glyphs, their copies, the cosmetic copies and the glyphs the variation sequences select, as a glyph chain mints them over a table that reaches exactly those cells, and make the contact checks `contact` asks for as the defect gates check a build's kerned breaks. With `build` false the binary a build left runs and no compiler does, as the review server's kern routes ask, and one its sources no longer build is refused (`ams_program.require_same_code`)."""
+    """Draw `cells` as settled cells, with the bare glyphs, their copies, the cosmetic copies and the glyphs the variation sequences select, as a glyph chain mints them over a table that reaches exactly those cells, and make the contact checks `contact` asks for as the defect gates check a build's kerned breaks. With `build` false the binary on disk runs and no compiler does, as the review server's kern routes ask, and one that is not what its sources make is refused (`ams_program.require_current`)."""
     if build:
         ams_program.ensure_built()
     else:
-        ams_program.require_same_code()
+        ams_program.require_current()
     dump = kernel_exec._spec_dump(spec)
     with tempfile.TemporaryDirectory() as scratch:
         directory = Path(scratch)

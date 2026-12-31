@@ -1,0 +1,357 @@
+// `ams replay`: the deep replay. It holds the table to the engine over every text up to a length past the build's own replay, or over the texts of the runes that moved since the last walk, with the kernel's `replay-strings`. The build's replay walks texts of up to [`REPLAY_MAX_LENGTH`] symbols, where a letter's third lookahead slot is reached only behind a boundary on the left and its fourth never, so a fault confined to those slots is seen by none of its checks. A deep sweep can see such a fault, over every text. This sees it in minutes, because it settles only what an edit could have changed and shapes nothing. It is no part of a build because of what it costs: the texts that name one family take several times what the build's own replay of every text does.
+//
+//     ams replay [--root=<checkout>] [--directory=<build directory>] [--runes=<names>] [--max-length=<n>] [--families=<names> | --all] [--threads=<n>]
+//     ams replay [--root=<checkout>] [--runes=<names>] [--max-length=<n>] --status
+//
+// A flag's value stands after an equals sign or in the next argument. `--max-length` is [`DEEP_REPLAY_LENGTH`] unless it is given, and more than the build's own. `--families` names the runes to walk, to which the ones whose records read them are added, since the record will call the named ones current. `--all` walks every text. Without either the record decides ([`replay_due`]), and a walk with nothing to take ends at once. `--status` says where the deep replay stands and walks nothing. It exits 0 when it is current.
+//
+// **The walks.** The table is for every combination of the stylistic sets, so each is walked: no set over every text, and each other one over the texts that name a letter each of its sets changes, since any other settles as it does under fewer sets.
+//
+// **The units** ([`TableGates.walk_units`]). A combination is walked once for each symbol of the alphabet, over the texts that end in it, or in one unit when it takes no more texts than one symbol ends. Each unit is one kernel on one thread. A window whose right slots reach a text's end names the unit's symbol, so a unit keeps what it settles for as long as it is of use. `--threads` is how many run at once, or what `AMS_DEEP_REPLAY_THREADS` states, or the cores the process may run on. Each unit's counts are held to the texts it was asked for, and each combination's sum to all of its texts, so a lost or doubled unit gives no green. The first disagreement keeps the units that wait from starting; the ones that run finish, and what they find is told too.
+//
+// **Memory.** A unit's walk lets go of its memos before they pass [`REPLAY_MEMO_WINDOWS`] windows, or what `AMS_DEEP_REPLAY_MEMO_WINDOWS` states. The records it settles and their labels are never let go, and grow with how many distinct ones there are.
+//
+// **The record** ([`ReplayRecord`]) is written after a green walk at the digests from before it. The build directory is locked for reading from before they are taken until the walk has ended, so no build replaces the tables under it, and the tables are held to those digests, so what the record names is what was walked, whatever has been edited since. A walk during which the program was built again gives no green, since a kernel starts from the program's file. A walk that finds a disagreement takes out of the record what it claims for the texts that were walked, whatever else ended it.
+//
+// **The end.** A green walk exits 0 and one that found a disagreement 1. The end is filed as `replay-deep` in the timings journal ([`CheckEnd.tell`]), and so is a walk that was refused or failed.
+namespace ams_build
+
+/// The most windows a unit's walk holds. It is a count of windows and not of bytes, so a walk lets go at the same point on every machine. The value is seven eighths of 2^22, the most that a table of 2^22 places holds before it doubles, so a walk at the ceiling fills that table and never makes the next.
+priv const REPLAY_MEMO_WINDOWS: u64 = 3_670_016
+priv const REPLAY_CHECK: str = "replay-deep"
+/// What the walk's lines begin with.
+priv const REPLAY_WHAT: str = "deep replay"
+
+/// What the command line asks for.
+pub struct ReplayAsked {
+    /// The checkout `--root` names, and then the one that is replayed.
+    named: Option<str> = .None,
+    pub root: str = "",
+    directory: Option<str> = .None,
+    runes: Option<str> = .None,
+    max_length: u64 = DEEP_REPLAY_LENGTH,
+    families: Option<Vec<str>> = .None,
+    all: bool = false,
+    threads: Option<u64> = .None,
+    status: bool = false,
+}
+
+priv fn plan_replay(rest: [str]) -> ReplayAsked fails { BadUsage } {
+    let asked = ReplayAsked {}
+    let words = FlagWords.of(rest)
+    while words.next()? is .Some(flag) {
+        match flag {
+            "--root" => asked.named = .Some(words.value()?),
+            "--directory" => asked.directory = .Some(words.value()?),
+            "--runes" => asked.runes = .Some(words.value()?),
+            "--max-length" => asked.max_length = flag_count(flag, words.value()?)?,
+            "--families" => {
+                let named: Vec<str> = []
+                for name in words.value()?.split(",") { if !name.trim().is_empty() { named.push(name.trim().clone()) } }
+                if named.is_empty() { fail BadUsage { line: .Some("--families takes names of runes with commas between") } }
+                asked.families = .Some(named)
+            },
+            "--all" => asked.all = true,
+            "--threads" => asked.threads = .Some(flag_count(flag, words.value()?)?),
+            "--status" => asked.status = true,
+            _ => fail unknown_flag(flag),
+        }
+    }
+    if asked.families.is_some() && (asked.all || asked.status) { fail BadUsage { line: .Some("--families names what to walk, so it goes with neither --all nor --status") } }
+    if asked.max_length <= REPLAY_MAX_LENGTH && !asked.status { fail BadUsage { line: .Some("--max-length ${asked.max_length} is no deeper than the build's own replay at $REPLAY_MAX_LENGTH; every build already walks that depth") } }
+    asked
+}
+
+/// The end of a walk that did not come to one.
+priv fn unended(status: str, message: str) -> CheckEnd { CheckEnd { check: REPLAY_CHECK, status: status.clone(), failures: [message.clone()] } }
+
+/// One kernel's share of a walk.
+@derive(Copy)
+priv struct WalkUnit {
+    /// The combination's place.
+    combination: u64,
+    /// The place of the symbol its texts end in, or None for a combination one kernel takes whole.
+    last: Option<u64>,
+}
+
+/// The units of the combinations that `plan` takes, in the order they start.
+priv fn TableGates.walk_units(gates: TableGates, plan: ReplayPlan) -> Vec<WalkUnit> fails { BuildError } {
+    let out: Vec<WalkUnit> = []
+    let one_symbol = gates.texts_of([], .Some(0))?.walked
+    for at in 0..plan.configs.len() {
+        if plan.families[at] is .Some(names) && names.is_empty() { continue }
+        if gates.texts_of(gates.combinations[at].groups, .None)?.walked <= one_symbol {
+            out.push(WalkUnit { combination: at, last: .None })
+            continue
+        }
+        for symbol in 0..gates.symbols.count { out.push(WalkUnit { combination: at, last: .Some(symbol) }) }
+    }
+    out
+}
+
+/// How many texts name a rune of each of `groups`, and end in `last`.
+pub fn TableGates.texts_of(gates: TableGates, groups: [Vec<str>], last: Option<u64>) -> TextSplit fails { BuildError } {
+    let split = gates.symbols.split(gates.request.max_length, groups, last)
+    let .Some(held) = split else { fail build_failure("the texts of up to ${gates.request.max_length} symbols are more than a count holds") }
+    held
+}
+
+/// What the units have come to so far.
+priv struct WalkState {
+    next: u64,
+    ended: u64,
+    /// Each combination's counts, in the order of [`REPLAY_COUNTS`].
+    counts: Vec<Vec<u64>>,
+    /// Each disagreement with its unit's place.
+    found: Vec<(u64, str)>,
+    failure: Option<RunFailure>,
+    peak: u64,
+}
+
+/// What the walks came to.
+priv struct WalkedUnits {
+    counts: Vec<Vec<u64>>,
+    /// The disagreements, in the units' order.
+    found: Vec<str>,
+    peak: u64,
+}
+
+/// Runs every unit, `width` at a time.
+priv fn TableGates.run_units(gates: TableGates, plan: ReplayPlan, units: [WalkUnit], width: u64, memo_windows: u64, watch: RunWatch) -> WalkedUnits needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+    let state = Mutex.new(WalkState { next: 0, ended: 0, counts: Vec.filled(plan.configs.len(), [0, 0, 0]), found: [], failure: .None, peak: 0 })
+    let _ = std.tasks.run_workers(width) { _ =>
+        loop {
+            let taken = state.with { mut held =>
+                let at = held.next
+                let more = at < units.len() && held.found.is_empty() && held.failure.is_none()
+                if more { held.next += 1 }
+                if more { Option<u64>.Some(at) } else { Option<u64>.None }
+            }
+            let .Some(at) = taken else { break }
+            let unit = units[at]
+            let walk = StringWalk { combinations: [unit.combination], families: plan.families[unit.combination].clone(), last: unit.last, threads: 1, memo_windows: .Some(memo_windows), limit: span(replay_seconds(gates.symbols.count, if unit.last.is_some() { gates.request.max_length - 1 } else { gates.request.max_length }, 1, 1)) }
+            let walked = try gates.walk_strings(walk, watch)
+            let told = state.with { mut held =>
+                match walked {
+                    .Err(failure) => { if held.failure.is_none() { held.failure = .Some(failure.clone()) } },
+                    .Ok(replayed) => {
+                        held.ended += 1
+                        held.peak = std.num.max(held.peak, replayed.peaks.resident ?? 0)
+                        if replayed.finding is .Some(finding) { held.found.push((at, finding.clone())) }
+                        for one in replayed.counted { for place in 0..one.counts.len() { held.counts[unit.combination][place] += one.counts[place] } }
+                    },
+                }
+                held.ended
+            }
+            if walked.is_ok() { ams_sweep.write_err("[progress] $told/${units.len()} units\n") }
+        }
+    }
+    let ended = Mutex.into_inner(move state)
+    // A disagreement is told whatever else ended the walk.
+    if ended.found.is_empty() {
+        watch.check()?
+        if ended.failure is .Some(failure) { fail failure.clone() }
+    } else if ended.failure is .Some(.Failed { message }) {
+        ams_sweep.write_err("[warn] $REPLAY_WHAT: a unit failed too: $message\n")
+    }
+    ended.found.sort_by { a, b => a.0.cmp(b.0) }
+    let found: Vec<str> = []
+    for one in ended.found { found.push(one.1.clone()) }
+    WalkedUnits { counts: ended.counts.clone(), found, peak: ended.peak }
+}
+
+/// The walk's opening words for what it covers.
+priv fn covered_told(plan: ReplayPlan) -> str {
+    let every: Vec<str> = []
+    let narrowed: Vec<str> = []
+    for at in 0..plan.configs.len() {
+        let .Some(names) = plan.families[at] else {
+            every.push(plan.configs[at].clone())
+            continue
+        }
+        let told = "${names.len()} families (${std.text.join(names, ", ")})"
+        if !names.is_empty() && !narrowed.contains(told) { narrowed.push(told) }
+    }
+    if every.len() == plan.configs.len() { return "every text" }
+    if every.is_empty() { return std.text.join(narrowed, ", ") }
+    let whole = "every text of ${capped_names(every)}"
+    if narrowed.is_empty() { whole } else { "$whole and ${std.text.join(narrowed, ", ")} in the others" }
+}
+
+/// Holds each combination's sums to the texts it takes, all of them for one that takes every text, and all of the texts of its lengths with the ones it left out.
+pub fn TableGates.hold_sums(gates: TableGates, plan: ReplayPlan, counts: [Vec<u64>]) fails { BuildError } {
+    for at in 0..plan.configs.len() {
+        let groups = gates.combinations[at].groups.clone()
+        if plan.families[at] is .Some(names) {
+            if names.is_empty() { continue }
+            groups.push(names.clone())
+        }
+        let split = gates.texts_of(groups, .None)?
+        if counts[at][0] != split.walked || counts[at][2] != split.skipped { fail build_failure("$REPLAY_WHAT[${plan.configs[at]}]: its units walked ${counts[at][0]} texts and skipped ${counts[at][2]}, not the ${split.walked} it takes and the ${split.skipped} it leaves out") }
+    }
+}
+
+/// The checkout with what a walk of its table needs, read under the build directory's lock.
+pub struct ReplayWork {
+    asked: ReplayAsked,
+    held: StampedCheckout,
+    pub gates: TableGates,
+    program: str,
+    /// The program's file as it was before its record was read ([`file_mark`]).
+    mark: str,
+}
+
+/// Reads the table and the checkout, and refuses a table of other sources.
+pub fn ReplayAsked.work(asked: ReplayAsked, move held: StampedCheckout, program: str, mark: str) -> ReplayWork needs { std.sys.Fs, std.sys.Env } fails { BuildError } {
+    let directory = held.inputs.checkout.directory.clone()
+    if !table_stands(gate_table_paths(directory), held.stamps.tables) { fail build_failure("the table under $directory is missing, unreadable, or was built from other sources than the ones on disk — run `make build` first, so that the walk holds no table the sources have outgrown") }
+    let seconds = GateSeconds { replay: span(KERNEL_SECONDS), witnesses: span(KERNEL_SECONDS), walk: span(KERNEL_SECONDS), set_table: span(KERNEL_SECONDS), relink: span(KERNEL_SECONDS), grace: span(GRACE_SECONDS) }
+    let request = GatesRequest {
+        kernel: program.clone(), relink_lock: relink_lock_of(program), spec: held.inputs.checkout.runes(), directory, inputs: held.stamps.tables.clone(), structure: held.stamps.walk.clone(), runes: held.stamps.runes.clone(),
+        max_length: asked.max_length, shipped: .None, threads: GateThreads { replay: 1, set_table: 1 }, seconds,
+    }
+    let read = try TableGates.read(move request, std.bytes.of_str(held.inputs.dump))
+    match move read {
+        .Ok(gates) => ReplayWork { asked: asked.clone(), held, gates, program: program.clone(), mark: mark.clone() },
+        .Err(failure) => fail build_failure(failure_text(failure)),
+    }
+}
+
+/// What the walk takes, and why.
+pub fn ReplayWork.plan(work: ReplayWork, record: Option<ReplayRecord>) -> (ReplayPlan, str) fails { BuildError } {
+    let configs = work.gates.combination_names()
+    let asked = work.asked
+    if asked.all { return (ReplayPlan.whole(configs, .None), "") }
+    let .Some(named) = asked.families else { return replay_due(record, work.gates.closure, configs, work.held.stamps.walk, work.held.stamps.runes, asked.max_length) }
+    let unknown: Vec<str> = []
+    for name in sorted_texts(named) { if !work.held.inputs.spec.runes.contains(name) { unknown.push(name.clone()) } }
+    if !unknown.is_empty() { fail build_failure("--families names runes this spec does not model: ${std.text.join(unknown, ", ")}") }
+    (ReplayPlan.whole(configs, .Some(with_readers(work.gates.closure, named))), "")
+}
+
+/// Records a green walk by `plan` at `path`, and says what the record holds.
+priv fn ReplayWork.settle(work: ReplayWork, record: Option<ReplayRecord>, plan: ReplayPlan, path: str) needs { std.sys.Host, ams_sweep.Posix } fails { BuildError } {
+    let runes: Vec<NamedText> = []
+    let named = plan.named()
+    for rune in work.held.stamps.runes { if named.is_none() || (named ?? []).contains(rune.name) { runes.push(rune.clone()) } }
+    let covered: Vec<(str, Vec<str>)> = []
+    for at in 0..plan.configs.len() { if plan.families[at] is .Some(names) { covered.push((plan.configs[at].clone(), names.clone())) } }
+    let depth = work.asked.max_length
+    let after = ReplayRecord.walked(record, WalkedTexts { runes, max_length: depth, covered, lengths: [] }, work.held.stamps.walk, work.held.stamps.runes)
+    after.write(path)?
+    let short = false
+    let deep = false
+    for at in 0..plan.configs.len() {
+        if plan.families[at] is .Some(names) && names.is_empty() { continue }
+        let held = after.depths.of(plan.configs[at]) ?? 0
+        short = short || held < depth
+        deep = deep || held > depth
+    }
+    let note = "recorded in $DEEP_REPLAY_GREEN"
+    if deep { note = "$DEEP_REPLAY_GREEN keeps ${after.depths.told()} from an earlier walk over the same runes" }
+    if short { note = "$DEEP_REPLAY_GREEN stays at ${after.depths.told()}, the depth the runes this walk did not cover were walked to" }
+    say("$REPLAY_WHAT: green at maximum length $depth — $note\n")
+}
+
+/// The whole walk, from its plan to its record. Answers whether the table held.
+priv fn ReplayWork.walk(work: ReplayWork, arguments: [str], width: Option<u64>, memo_windows: u64, watch: RunWatch) -> bool needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+    let gates = work.gates
+    let depth = work.asked.max_length
+    let path = work.held.inputs.checkout.record(DEEP_REPLAY_GREEN)
+    let record = ReplayRecord.read(path)
+    let (plan, why) = as_run(try work.plan(record))?
+    if !why.is_empty() { as_run(try write_answer("$REPLAY_WHAT: $why\n"))? }
+    let units = as_run(try gates.walk_units(plan))?
+    if units.is_empty() { return true }
+    let at_once = std.num.min(width ?? std.num.max(std.tasks.Tasks.width(), 1), units.len())
+    as_run(try write_answer("$REPLAY_WHAT: maximum length $depth over ${covered_told(plan)}, in ${units.len()} units of one combination and one last symbol, $at_once at a time, at most $memo_windows windows memoized per walk\n"))?
+    let since = std.sys.Clock.now()
+    let root = work.asked.root
+    let walked = gates.run_units(plan, units, at_once, memo_windows, watch)?
+    let took = std.sys.Clock.now() - since
+    let end = CheckEnd { check: REPLAY_CHECK, status: "green", failures: [] }
+    end.peak = .Some(walked.peak)
+    if !walked.found.is_empty() {
+        end.status = "FAILED"
+        for finding in walked.found {
+            let line = "the table disagrees with the engine at maximum length $depth: $finding"
+            ams_sweep.write_err("$REPLAY_WHAT: $line\n")
+            end.failures.push(line)
+        }
+        // Another replay may have written the record since this one read it.
+        if ReplayRecord.read(path) is .Some(held) {
+            let written: Result<(), BuildError> = if held.withdrawn(plan) is .Some(left) { try left.write(path) } else { .Err(build_failure("")) }
+            // A record that cannot be written again is one that claims too much.
+            if written.is_err() { ams_sweep.remove_file_quietly(path) }
+        }
+        end.tell(root, "replay", arguments, took, [])
+        return false
+    }
+    as_run(try gates.hold_sums(plan, walked.counts))?
+    if file_mark(work.program) != work.mark { fail run_failure("the program was built again while the replay ran, so its units may have run another kernel; run it again") }
+    for at in 0..plan.configs.len() {
+        if plan.families[at] is .Some(names) && names.is_empty() { continue }
+        let counts = walked.counts[at]
+        say("$REPLAY_WHAT[${plan.configs[at]}]: ${counts[0]} texts, ${counts[1]} window settles, ${counts[2]} skipped\n")
+    }
+    as_run(try work.settle(ReplayRecord.read(path), plan, path))?
+    end.tell(root, "replay", arguments, took, [])
+    true
+}
+
+/// A step's error as a failure of the run.
+priv fn as_run<T>(move tried: Result<T, BuildError>) -> T fails { RunFailure } {
+    match move tried {
+        .Ok(done) => done,
+        .Err(error) => fail run_failure(error.message),
+    }
+}
+
+/// Runs `replay` over the arguments after its name, and answers its exit status. `runs_by` is the program whose record stamps the build and that runs the kernels, or None for this one.
+pub fn replay_command(rest: [str], runs_by: Option<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { BadUsage, BuildError } {
+    let asked = plan_replay(rest)?
+    let runes = switched_alphabet(asked.runes, "replay")?
+    let program = running_program(runs_by)?
+    asked.root = checkout_of(asked.named, program)?
+    if asked.status {
+        let held = StampedCheckout.read(asked.root, asked.directory, runes, program)?
+        return told_standing(REPLAY_WHAT, held.replay_standing(asked.max_length))?
+    }
+    let width = asked.threads
+    if width.is_none() { width = stated_width("AMS_DEEP_REPLAY_THREADS")? }
+    let memo_windows = stated_windows("AMS_DEEP_REPLAY_MEMO_WINDOWS", REPLAY_MEMO_WINDOWS)?
+    let checkout = Checkout.at(asked.root, asked.directory)
+    let mark = file_mark(program)
+    let lock = BuildLock.reading(checkout.directory) { line => ams_sweep.write_err("$line\n") }?
+    let since = std.sys.Clock.now()
+    let ready = try {
+        if file_mark(program) != mark { fail build_failure("the program was built again while the replay waited to begin; run it again") }
+        asked.work(StampedCheckout.read(asked.root, asked.directory, runes, program)?, program, mark)?
+    }
+    let work = match move ready {
+        .Ok(made) => made,
+        .Err(error) => {
+            unended("REFUSED", error.message).tell(asked.root, "replay", rest, std.sys.Clock.now() - since, [])
+            fail error
+        },
+    }
+    let guard = RunGuard.open()
+    defer guard.close()
+    if guard.refusal is .Some(message) { return guard.ended(.Err(run_failure(message))) }
+    let status = scope {
+        let listener = fork { guard.keep_listening() }
+        defer std.tasks.Task.cancel(move listener)
+        guard.wait_for_listener()
+        // Nothing on disk changes before the record, so a stop may end the process where it is once the kernels are down.
+        let walked = try { guard.watch.begin()?; work.walk(rest, width, memo_windows, guard.watch)? }
+        match move walked {
+            .Ok(held) => if held { 0 } else { 1 },
+            .Err(failure) => {
+                if failure is .Failed { message } { unended("FAILED", message).tell(asked.root, "replay", rest, std.sys.Clock.now() - since, []) }
+                guard.ended(.Err(failure))
+            },
+        }
+    }
+    lock.release(checkout.directory)
+    status
+}

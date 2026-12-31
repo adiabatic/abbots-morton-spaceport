@@ -35,7 +35,7 @@ pub const DIGEST_NAME_LENGTH: u64 = 12
 
 priv const STAGING_PREFIX: str = ".taking-"
 
-priv const REBUILD: str = "run `uv run python -m engine.pipeline.run_build`"
+priv const REBUILD: str = "run `make build`"
 
 priv const TAKE_FIELDS: [str; 6] = ["format", "tables", "home", "spec", "source", "python"]
 

@@ -1,4 +1,4 @@
-"""Run the shaping subcommands of `ams sweep`, which shape with HarfBuzz at the version uharfbuzz bundles: `shape` and `harfbuzz-version`. `USAGE` in `engine/sweep-blood/main.blood` gives the subcommands with their arguments. The sweeps themselves run in the sweep driver (`engine/tools/sweep_run_exec.py`); the engine suite holds `shape` equal to uharfbuzz (`engine/test_compile_exec.py`). `engine/tools/ams_program.py` builds the program and `engine/tools/sweep_binary.py` starts these commands for every caller, this one among them, under the relink lock."""
+"""Run the shaping subcommands of `ams sweep`, which shape with HarfBuzz at the version uharfbuzz bundles: `shape` and `harfbuzz-version`. `USAGE` in `engine/sweep-blood/main.blood` gives the subcommands with their arguments. The sweeps themselves are `ams conform`'s; the engine suite holds `shape` equal to uharfbuzz (`engine/test_compile_exec.py`). `engine/tools/ams_program.py` has the program compiled and `engine/tools/sweep_binary.py` starts these commands for every caller, this one among them."""
 
 from __future__ import annotations
 

@@ -1,86 +1,266 @@
-// `ams conform`: gate:conform's sweep ([`run_conformance`]) over the build of a checkout.
+// `ams conform`: the sweep of the font that a build left ([`run_conformance`]), in each of its forms, with its record and its line in the timings journal.
 //
-//     ams conform [--root=<checkout>] [--directory=<build directory>] [--runes=<names>] [--max-length=<n>] [--jobs=<n>] [--lifeline=<path>]
+//     ams conform [--root=<checkout>] [--directory=<build directory>] [--runes=<names>] [--max-length=<n>] [--jobs=<n>] [--if-due] [--lifeline=<path>]
+//     ams conform [--root=<checkout>] … --deep [--max-length=<n>]
+//     ams conform [--root=<checkout>] … --targeted
+//     ams conform [--root=<checkout>] … [--deep | --targeted] --status
 //
-// It loads the checkout as `ams build` does, the one the program stands in unless `--root` names another ([`checkout_of`]), refuses a build whose tables' stamp is not the one a build of this checkout by this program gives, and sweeps the font beside them. `--max-length` is the longest text of a settlement configuration, [`REPLAY_MAX_LENGTH`] unless it is given, and `--jobs` how many units run at once, the cores unless it is given. `--lifeline` is a pipe the caller holds the other end of: when that closes, the caller is gone and the sweep stops, since it holds no lock and what it reads may be replaced.
+// The checkout is the one the program stands in unless `--root` names another ([`checkout_of`]). A flag's value stands after an equals sign or in the next argument.
 //
-// **The answer.** One line on standard output, `{"format": "ams-conform/1", "refused": …, "summary": …}`: why the build is none to sweep, or null, and what `conform_summary.json` holds with the examples of its divergences, or null. Both exit 0, a sweep that found divergences among them. A failed unit, a checkout that does not load and a program that was built again while its units started from it exit 1 with `ams: ` and the reason on standard error, and a stop signal with 128 and its number, with no summary written.
+// **The forms.** Without a flag it is gate:conform's sweep, of every text of up to `--max-length` symbols, [`REPLAY_MAX_LENGTH`] unless it is given. A greater length is the deep sweep, which `--deep` asks for at [`DEEP_SWEEP_LENGTH`]: over texts long enough to reach a letter's fourth lookahead slot, which none of the gate's does, less the texts that `default` answers for (`conform_plan.blood`). `--targeted` shapes the texts of the table's deepest rules alone, and takes no length. It refreshes no record but its own. The artifact cycle runs the first and says where the other two stand; no check depends on either.
+//
+// **When it runs.** `--if-due` says that the sweep is current and ends at once where its record stands (`sweep_records.blood`), and `--status` says where it stands and sweeps nothing. Without either it sweeps. A status exits 0 when the sweep is current.
+//
+// **The build.** The build directory's lock is held for reading from before the keys are taken to the end of the sweep, so the font, the tables and the kern assignment are one build's. The checkout is loaded as `ams build` loads it, and a build whose tables' stamp is not the one a build of this checkout by this program gives is refused. A program that is built again while its units start from it fails the sweep, since they may have run other code.
+//
+// **The end.** A sweep that found nothing exits 0, and one that found divergences, was refused or failed 1, with `ams: ` and the reason on standard error. Standard output gets the summary with the examples of its divergences, and what was recorded. Each end is filed under `conform`, `conform-deep` or `conform-deep-targeted` ([`CheckEnd.tell`]). A stop signal ends the sweep with 128 and its number and files nothing. `--lifeline` is a pipe the caller holds the other end of: when that closes, the caller is gone and the sweep stops.
+//
+// **The records.** A green is recorded where the key is as it was before the sweep. A sweep that found divergences deletes its record over the same key, which it contradicts, and every other sweep's over the same shapes. A sweep that was refused compared nothing, so it leaves the record; one whose unit failed deletes the gate's, and leaves the others, which nothing skips on.
+//
+// **Settings.** How many units run at once: `--jobs`, or for the two longer forms what `AMS_DEEP_SWEEP_JOBS` states, or the cores, and never more than there are units. `AMS_DEEP_SWEEP_MEMO_WINDOWS` states how many windows a unit's walk holds before it lets go of its memos, and `AMS_DEEP_SWEEP_REPORT_SECONDS` how often it is told how far the units are, each configuration in a line of its own (`engine/sweep-blood/sweep_report.blood`).
 namespace ams_build
 
-priv const CONFORM_ANSWER_FORMAT: str = "ams-conform/1"
+/// The most windows a unit's walk holds. It is a count of windows and not of bytes, so a walk lets go at the same point on every machine. The value is seven eighths of 2^23, the most that a table of 2^23 places holds before it doubles, so a walk at the ceiling fills that table and never makes the next.
+priv const SWEEP_MEMO_WINDOWS: u64 = 7_340_032
+priv const REPORT_SECONDS: f64 = 1200.0
 
-priv struct ConformPlan {
-    root: Option<str> = .None,
+/// What the command line asks for.
+pub struct ConformPlan {
+    /// The checkout `--root` names, and then the one that is swept.
+    named: Option<str> = .None,
+    root: str = "",
     directory: Option<str> = .None,
     runes: Option<str> = .None,
-    max_length: u64 = REPLAY_MAX_LENGTH,
+    max_length: Option<u64> = .None,
     jobs: Option<u64> = .None,
     lifeline: Option<str> = .None,
+    deep: bool = false,
+    targeted: bool = false,
+    if_due: bool = false,
+    status: bool = false,
 }
 
 priv fn plan_conform(rest: [str]) -> ConformPlan fails { BadUsage } {
     let plan = ConformPlan {}
-    for argument in rest {
-        let at = argument.find("=") catch { NotFound => fail unknown_flag(argument) }
-        let value = argument[at + 1..].clone()
-        match argument[0..at] {
-            "--root" => plan.root = .Some(value),
-            "--directory" => plan.directory = .Some(value),
-            "--runes" => plan.runes = .Some(value),
-            "--max-length" => plan.max_length = flag_count("--max-length", value)?,
-            "--lifeline" => plan.lifeline = .Some(value),
-            "--jobs" => plan.jobs = .Some(flag_count("--jobs", value)?),
-            _ => fail unknown_flag(argument),
+    let words = FlagWords.of(rest)
+    while words.next()? is .Some(flag) {
+        match flag {
+            "--root" => plan.named = .Some(words.value()?),
+            "--directory" => plan.directory = .Some(words.value()?),
+            "--runes" => plan.runes = .Some(words.value()?),
+            "--max-length" => plan.max_length = .Some(flag_count(flag, words.value()?)?),
+            "--lifeline" => plan.lifeline = .Some(words.value()?),
+            "--jobs" => plan.jobs = .Some(flag_count(flag, words.value()?)?),
+            "--deep" => plan.deep = true,
+            "--targeted" => plan.targeted = true,
+            "--if-due" => plan.if_due = true,
+            "--status" => plan.status = true,
+            _ => fail unknown_flag(flag),
         }
     }
+    if plan.targeted && plan.max_length.is_some() { fail BadUsage { line: .Some("--targeted shapes the texts the $TARGETED_CLASS rules give, not every text up to a maximum length; drop --max-length") } }
+    if plan.deep && plan.length() < REPLAY_MAX_LENGTH { fail BadUsage { line: .Some("--max-length ${plan.length()} is shorter than the per-edit sweep's $REPLAY_MAX_LENGTH, which already covers that depth on every edit") } }
     plan
 }
 
-/// The answer's line.
-priv fn conform_answer(refused: Option<str>, summary: Option<ams_sweep.SweepSummary>) -> str {
-    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
-    pen.begin_map()
-    pen.key("format")
-    pen.text(CONFORM_ANSWER_FORMAT)
-    pen.key("refused")
-    pen.opt_text(refused)
-    pen.key("summary")
-    if summary is .Some(swept) { pen.raw(conform_text(swept).replace("\n", " ")) } else { pen.null() }
-    pen.end_map()
-    "${pen.take()}\n"
+pub fn ConformPlan.length(plan: ConformPlan) -> u64 { plan.max_length ?? if plan.deep { DEEP_SWEEP_LENGTH } else { REPLAY_MAX_LENGTH } }
+
+pub fn ConformPlan.is_deep(plan: ConformPlan) -> bool { !plan.targeted && (plan.deep || plan.length() > REPLAY_MAX_LENGTH) }
+
+/// The check's name in the journal, and what its lines call it.
+pub fn ConformPlan.check(plan: ConformPlan) -> str { if plan.targeted { "conform-deep-targeted" } else if plan.is_deep() { "conform-deep" } else { "conform" } }
+
+priv fn ConformPlan.what(plan: ConformPlan) -> str { if plan.targeted { "deep sweep, targeted" } else if plan.is_deep() { "deep sweep" } else { "gate:conform" } }
+
+priv fn ConformPlan.standing(plan: ConformPlan, held: StampedCheckout) -> Standing needs { std.sys.Fs } {
+    let checkout = held.inputs.checkout
+    if plan.targeted { targeted_standing(checkout, held.shapes) } else if plan.is_deep() { deep_standing(checkout, held.shapes, plan.length()) } else { gate_standing(checkout, held.shapes, plan.length()) }
 }
 
-/// The checkout loaded and stamped, as a build of it by this program would be.
-priv fn stamped_checkout(plan: ConformPlan, root: str, program: str) -> (BuildInputs, BuildStamps) needs { std.sys.Fs } fails { BuildError } {
-    let record = ProgramRecord.read(program)?
-    let digests = ams_spec.data_digests(root) catch { ams_spec.PyErr { message, .. } => fail build_failure("the data of the checkout: $message") }
-    let inputs = BuildInputs.load(Checkout.at(root, plan.directory), plan.runes)?
-    let stamps = BuildStamps.of(inputs, digests, record)
-    (inputs, stamps)
+/// The key of a sweep, and the record that is kept over it.
+priv struct ConformKey {
+    form: SweepForm,
+    /// None where the build left nothing to key it on.
+    lines: Option<Vec<NamedText>>,
+    path: str,
+}
+
+priv fn ConformPlan.key(plan: ConformPlan, held: StampedCheckout, shapes: Option<Vec<NamedText>>) -> ConformKey needs { std.sys.Fs } fails { BuildError } {
+    let checkout = held.inputs.checkout
+    if !plan.targeted && !plan.is_deep() { return ConformKey { form: .Gate, lines: if shapes is .Some(lines) { .Some(gate_lines(lines, plan.length())) } else { .None }, path: checkout.record(CONFORM_GREEN) } }
+    let .Some(lines) = shapes else { fail build_failure("the build under ${checkout.directory} has left no list of its rules' shapes ($BEHAVIOR_CLASSES) to key this sweep on; run `make build`") }
+    if !plan.targeted { return ConformKey { form: .Deep, lines: .Some(lines.clone()), path: checkout.record(DEEP_SWEEP_GREEN) } }
+    let rules = ams_sweep.targeted_digest(checkout.directory) catch { ams_sweep.SweepError { message } => fail build_failure("the table's head does not read: $message; run `make build`") }
+    ConformKey { form: .Targeted { rules: rules.rules }, lines: .Some(targeted_lines(lines, rules)), path: checkout.record(TARGETED_GREEN) }
+}
+
+/// How often the units' progress is told, in seconds.
+priv fn stated_interval() -> f64 needs { std.sys.Env } fails { BuildError } {
+    let variable = "AMS_DEEP_SWEEP_REPORT_SECONDS"
+    let .Some(stated) = std.sys.Env.var(variable) else { return REPORT_SECONDS }
+    let seconds = (try std.num.parse_f64(stated)).ok() ?? 0.0
+    if !std.f64.is_finite(seconds) || !(seconds > 0.0) { fail build_failure("$variable=${ams_sweep.repr(stated)} is no positive number of seconds between two reports") }
+    seconds
+}
+
+/// What the sweep is asked for beside the build.
+priv fn ConformPlan.ask(plan: ConformPlan, form: SweepForm, program: str, unit_program: Option<str>) -> ConformAsk needs { std.sys.Env, std.tasks.Tasks } fails { BuildError } {
+    let cores = std.num.max(std.tasks.Tasks.width(), 1)
+    let ask = ConformAsk { form, max_length: plan.length(), jobs: plan.jobs ?? cores, relink_lock: relink_lock_of(program), unit_program: unit_program.clone() }
+    if form == .Gate { return ask }
+    let variable = "AMS_DEEP_SWEEP_JOBS"
+    if plan.jobs.is_some() {
+        ask.stated_by = " stated by --jobs"
+    } else if stated_width(variable)? is .Some(width) {
+        ask.jobs = width
+        ask.stated_by = " stated by $variable"
+    }
+    ask.memo_windows = .Some(stated_windows("AMS_DEEP_SWEEP_MEMO_WINDOWS", SWEEP_MEMO_WINDOWS)?)
+    ask.report_seconds = .Some(stated_interval()?)
+    ask
+}
+
+/// How the command ends.
+priv enum ConformDone {
+    /// The sweep's record stands, as `told` says.
+    Current { told: str },
+    Ended { end: CheckEnd },
+    Stopped { cause: ams_sweep.StopCause },
+}
+
+priv fn red_end(plan: ConformPlan, status: str, message: str) -> CheckEnd { CheckEnd { check: plan.check(), status: status.clone(), failures: [message.clone()] } }
+
+/// The whole of the command but for its lock and its line in the journal.
+priv fn sweep_checkout(plan: ConformPlan, program: str, mark: str, unit_program: Option<str>) -> ConformDone needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix } fails { BuildError } {
+    if file_mark(program) != mark { fail build_failure("the program was built again while the sweep waited to begin; run it again") }
+    let held = StampedCheckout.read(plan.root, plan.directory, switched_alphabet(plan.runes, "conform")?, program)?
+    if plan.if_due {
+        let standing = plan.standing(held)
+        if standing.current { return .Current { told: standing.told } }
+    }
+    let key = plan.key(held, held.shapes)?
+    let ask = plan.ask(key.form, program, unit_program)?
+    // Before anything here starts a thread, which would take the signals the watch blocks. Until now a stop ends the process at once.
+    let watch = ams_sweep.StopWatch.open(plan.lifeline) catch { ams_sweep.SweepError { message } => fail build_failure(message) }
+    let swept = try run_conformance(held.inputs, held.stamps.tables, ask, mut watch)
+    watch.close()
+    match move swept {
+        .Ok(run) => {
+            if run.passed() && file_mark(program) != mark { return .Ended { end: red_end(plan, "FAILED", "the program was built again while the sweep ran, so its units may have run other code; run it again") } }
+            .Ended { end: plan.settle(held, key, run)? }
+        },
+        .Err(.Refused { message }) => .Ended { end: red_end(plan, "REFUSED", message) },
+        .Err(.Failed { message }) => {
+            if key.form == .Gate { drop_key(key) }
+            .Ended { end: red_end(plan, "FAILED", message) }
+        },
+        .Err(.Stopped { cause }) => .Stopped { cause },
+    }
+}
+
+/// Tells a line on standard output. One that cannot be written changes nothing of what a sweep came to.
+priv fn say(text: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out(text) }
+
+/// Deletes the records that what a sweep found contradicts: its own, and every other sweep's over the same shapes. Each record says that a font whose rules have these shapes passes, and this one does not.
+priv fn drop_red(held: StampedCheckout, key: ConformKey) needs { ams_sweep.Posix, std.sys.Fs } {
+    drop_key(key)
+    let .Some(shapes) = held.shapes else { return }
+    drop_contradicted(held.inputs.checkout.record(CONFORM_GREEN), gate_lines(shapes, REPLAY_MAX_LENGTH))
+    drop_contradicted(held.inputs.checkout.record(DEEP_SWEEP_GREEN), shapes)
+    if (try ams_sweep.targeted_digest(held.inputs.checkout.directory)) is .Ok(rules) { drop_contradicted(held.inputs.checkout.record(TARGETED_GREEN), targeted_lines(shapes, rules)) }
+}
+
+/// Deletes the record over `key`: one over the same lines, or any where there is no saying what they are.
+priv fn drop_key(key: ConformKey) needs { ams_sweep.Posix, std.sys.Fs } { if key.lines is .Some(lines) { drop_contradicted(key.path, lines) } else { ams_sweep.remove_file_quietly(key.path) } }
+
+/// Prints what a sweep that ran to its end came to, and settles its records.
+priv fn ConformPlan.settle(plan: ConformPlan, held: StampedCheckout, key: ConformKey, run: ConformRun) -> CheckEnd needs { std.sys.Host, ams_sweep.Posix } fails { BuildError } {
+    say("${run.text()}\n")
+    for line in run.config_lines() { say("$line\n") }
+    let what = plan.what()
+    if !run.passed() {
+        drop_red(held, key)
+        let where_found = if key.form == .Deep { " at maximum length ${plan.length()}" } else { "" }
+        let end = red_end(plan, "FAILED", "${run.summary.divergences} font-vs-settle divergence(s)$where_found; see ${key.form.summary()}")
+        end.peak = run.peak()
+        return end
+    }
+    let end = CheckEnd { check: plan.check(), status: "green", failures: [], peak: run.peak() }
+    let name = ams_sweep.file_name(key.path)
+    let .Some(lines) = key.lines else {
+        ams_sweep.write_err("[warn] $what: green, but the build left nothing to key it on ($BEHAVIOR_CLASSES is missing or does not read) — green not recorded\n")
+        return end
+    }
+    let shapes = held.shapes_now()
+    let after = try plan.key(held, shapes)
+    let stands = after is .Ok(now) && now.lines is .Some(again) && moved_since(lines, again).is_empty()
+    if !stands {
+        ams_sweep.write_err("[warn] $what: green, but its inputs changed while it ran — green not recorded\n")
+        return end
+    }
+    if key.form == .Deep {
+        let depth = record_deep_sweep(key.path, lines, plan.length())?
+        let note = if depth == plan.length() { "recorded in $name" } else { "$name keeps maximum length $depth from an earlier green over the same shapes" }
+        say("$what: green at maximum length ${plan.length()} — $note\n")
+        answer_for_more(held, lines, run, plan.length())?
+        return end
+    }
+    (GreenRecord { lines: lines.clone() }).write(key.path)?
+    say("$what: green — recorded in $name\n")
+    end
+}
+
+/// The depths that a green deep sweep to `max_length` answers for in the deep replay, in the settlement configurations and in the other combinations of the sets, which a sweep that takes them (`combined`) takes no deeper than [`COMBINED_MAX_LENGTH`]. None for one that is shallower than the replay.
+priv fn replay_depths(max_length: u64, combined: bool) -> Option<(u64, u64)> {
+    if max_length < DEEP_REPLAY_LENGTH { return .None }
+    .Some((max_length, if combined { std.num.min(max_length, COMBINED_MAX_LENGTH) } else { max_length }))
+}
+
+/// Records gate:conform and the deep replay as green too, for a green deep sweep to `max_length` over the shapes `shapes`.
+priv fn answer_for_more(held: StampedCheckout, shapes: [NamedText], run: ConformRun, max_length: u64) needs { std.sys.Host, ams_sweep.Posix } fails { BuildError } {
+    if !run.unconfined.is_empty() {
+        say("gate:conform and the deep replay: not recorded — ${series(run.unconfined)} failed the plan-time check, and a deep sweep answers for the texts a configuration skips only when the check passed in every configuration\n")
+        return
+    }
+    let checkout = held.inputs.checkout
+    if replay_depths(max_length, run.combined) is .Some((_, combined)) {
+        let path = checkout.record(DEEP_REPLAY_GREEN)
+        let after = ReplayRecord.swept(ReplayRecord.read(path), held.stamps.walk, held.stamps.runes, max_length, combined)
+        after.write(path)?
+        let mixed = combined != max_length
+        say("deep replay: green too — every text up to length $max_length was settled here${if mixed { " under the settlement configurations" } else { "" }}, in `default` alone where a configuration settles it as `default` does${if mixed { ", and under the other combinations up to length $combined" } else { "" }}; $DEEP_REPLAY_GREEN holds ${after.depths.told()}\n")
+    }
+    (GreenRecord { lines: gate_lines(shapes, REPLAY_MAX_LENGTH) }).write(checkout.record(CONFORM_GREEN))?
+    say("gate:conform: green too — every per-edit sweep text up to length $REPLAY_MAX_LENGTH was swept here, in `default` alone where a configuration shapes and settles it as `default` does, so the next cycle skips it\n")
 }
 
 /// Runs `conform` over the arguments after its name, and answers its exit status. `runs_by` is the program whose record stamps the build that is swept, or None for this one, and `unit_program` one that takes a unit's arguments and runs in place of this one.
 pub fn conform_command(rest: [str], runs_by: Option<str>, unit_program: Option<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix } fails { BadUsage, BuildError } {
     let plan = plan_conform(rest)?
     let program = running_program(runs_by)?
+    plan.root = checkout_of(plan.named, program)?
+    if plan.status { return told_standing(plan.what(), plan.standing(StampedCheckout.read(plan.root, plan.directory, switched_alphabet(plan.runes, "conform")?, program)?))? }
     let mark = file_mark(program)
-    let (inputs, stamps) = stamped_checkout(plan, checkout_of(plan.root, program)?, program)?
-    let ask = ConformAsk { max_length: plan.max_length, jobs: plan.jobs ?? std.num.max(std.tasks.Tasks.width(), 1), relink_lock: relink_lock_of(program), unit_program: unit_program.clone() }
-    // Before anything here starts a thread, which would take the signals the watch blocks. Until now a stop ends the process at once.
-    let watch = ams_sweep.StopWatch.open(plan.lifeline) catch { ams_sweep.SweepError { message } => fail build_failure(message) }
-    let swept = try run_conformance(inputs, stamps.tables, ask, mut watch)
-    watch.close()
-    match move swept {
-        .Ok(summary) => {
-            if file_mark(program) != mark { fail build_failure("the program was built again while the sweep ran, so its units may have run other code; run it again") }
-            write_answer(conform_answer(.None, .Some(summary)))?
+    let directory = Checkout.at(plan.root, plan.directory).directory
+    let lock = BuildLock.reading(directory) { line => ams_sweep.write_err("$line\n") }?
+    let since = std.sys.Clock.now()
+    let done = sweep_checkout(plan, program, mark, unit_program) catch { BuildError { message } => .Ended { end: red_end(plan, "FAILED", message) } }
+    lock.release(directory)
+    match move done {
+        .Current { told } => {
+            write_answer("${plan.what()}: $told\n")?
+            0
         },
-        .Err(.Refused { message }) => write_answer(conform_answer(.Some(message), .None))?,
-        .Err(.Failed { message }) => fail build_failure(message),
-        .Err(.Stopped { cause }) => {
+        .Stopped { cause } => {
             ams_sweep.write_err("ams: the sweep was stopped, with every unit killed and nothing written\n")
-            return ams_sweep.stop_status(cause).to_u8()
+            ams_sweep.stop_status(cause).to_u8()
+        },
+        .Ended { end } => {
+            end.tell(plan.root, "conform", rest, std.sys.Clock.now() - since, [])
+            if end.passed() { return 0 }
+            let head = if plan.check() == "conform" && end.status == "FAILED" { "font conformance failed: " } else { "" }
+            ams_sweep.write_err("ams: $head${std.text.join(end.failures, "; ")}\n")
+            1
         },
     }
-    0
 }

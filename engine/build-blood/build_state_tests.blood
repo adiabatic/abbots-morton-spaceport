@@ -1,0 +1,392 @@
+// What a build decides to do and what it records, over the small checkout of `build_bench_tests.blood`: `make` is the command deciding for itself.
+namespace ams_build
+
+/// What a build that decided for itself said it does: `nothing`, `font` or `build`, with why after a space.
+priv fn CommandEnd.decided(end: CommandEnd) -> str {
+    if end.answer.starts_with("build: current, since ") { return "nothing ${end.answer["build: current, since ".len()..].trim()}" }
+    for line in end.errors.lines() {
+        if line.starts_with("build: the font alone, since ") { return "font ${line["build: the font alone, since ".len()..]}" }
+        if line.starts_with("build: everything, since ") { return "build ${line["build: everything, since ".len()..]}" }
+    }
+    "undecided ${end.errors}"
+}
+
+/// The green record of the checkout, which is there.
+priv fn BuildBench.green(bench: BuildBench) -> GreenRecord needs { std.sys.Fs } {
+    let .Some(record) = GreenRecord.read("${bench.root}/engine/out/$BUILD_GREEN") else { assert false }
+    record
+}
+
+test "a build does nothing, the font alone or everything, as what moved since the last green one asks" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-state-need")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        assert bench.run("make", [])?.decided() == "build there is no green build on record"
+        let before = bench.files()?
+        let idle = bench.run("make", [])?
+        assert idle.status == 0 && idle.decided() == "nothing nothing has moved since the last green build" && files_moved(before, bench.files()?) == ""
+        // A kern edit reaches the font alone, and a drawing everything.
+        bench.edit("glyph_data/runes/qsPea.yaml", SMALL_KERN, "by: 2}")?
+        let kerned = bench.run("make", [])?
+        assert kerned.decided() == "font only what the font alone reads has moved since the last green build: glyph_data/runes/qsPea.yaml#kern (changed)" && kerned.status == 0 && !kerned.errors.contains("ligature_outgoing")
+        assert bench.run("make", [])?.decided().starts_with("nothing ")
+        bench.write_rune("qsNo", small_rune("qsNo", "0xE666", armed_stroke(6, 4), ""))?
+        assert bench.run("make", [])?.decided() == "build inputs have moved since the last green build: glyph_data/runes/qsNo.yaml (changed)"
+        // A ledger asks for the checks again, over the same tables.
+        bench.write("checkout/engine/contact-allow.yaml", "- {signature: none such, why: a test}\n")?
+        let judged = bench.run("make", [])?
+        assert judged.decided() == "build inputs have moved since the last green build: engine/contact-allow.yaml (changed)" && judged.errors.contains("reused=true")
+        // Another program is another build, and so is a fresh one.
+        bench.write_record("other code")?
+        assert bench.run("make", [])?.decided() == "build inputs have moved since the last green build: ams (changed)"
+        assert bench.run("make", ["--fresh"])?.errors.contains("[phase] ligature_outgoing")
+        assert bench.run("make", [])?.decided().starts_with("nothing ")
+    }
+}
+
+test "files that are not the last green build's are made again, by the least that makes them" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-state-files")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        assert bench.run("make", [])?.status == 0
+        let font = std.sys.Fs.read("${bench.out}/Senior-Regular.otf")?
+        std.sys.write_text("${bench.out}/Senior-Regular.otf", "another font")?
+        assert bench.run("make", [])?.decided() == "font nothing has moved since the last green build, and its font or a file beside it has been replaced" && std.sys.Fs.read("${bench.out}/Senior-Regular.otf")? == font
+        for name in ["kern-classes.json", STAGE_A_RECORD, "joins-every-set.tsv"] {
+            std.sys.Fs.remove("${bench.out}/$name")?
+            assert bench.run("make", [])?.decided() == "build nothing has moved since the last green build, and its files have been replaced or are missing"
+            assert bench.has(name) && bench.run("make", [])?.decided().starts_with("nothing ")
+        }
+        // What stands beside the fonts is the record's too.
+        std.sys.write_text("${bench.out}/kern.tsv", "another table")?
+        assert bench.run("make", [])?.decided().starts_with("font nothing has moved") && bench.run("make", [])?.decided().starts_with("nothing ")
+    }
+}
+
+test "a red leaves the green record as far as the files on disk are still its own" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-state-red")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        assert bench.run("make", [])?.status == 0
+        // Sources that do not load change nothing.
+        bench.edit("glyph_data/runes/qsPea.yaml", "motion: sole", "motion: none")?
+        assert bench.run("make", [])?.status == 1
+        bench.edit("glyph_data/runes/qsPea.yaml", "motion: none", "motion: sole")?
+        assert bench.run("make", [])?.decided().starts_with("nothing ")
+        // A red of the run's own may have replaced files.
+        bench.edit("glyph_data/runes/qsPea.yaml", SMALL_KERN, CLASHING_KERN)?
+        let clash = bench.run("make", [])?
+        assert clash.status == 1 && clash.decided().starts_with("font ") && clash.errors.contains("ams: ") && clash.errors.contains("E-CONTACT")
+        bench.edit("glyph_data/runes/qsPea.yaml", CLASHING_KERN, SMALL_KERN)?
+        assert bench.run("make", [])?.decided().starts_with("font nothing has moved") && bench.font_stands()?
+        // A build that would not start says nothing of the sources, nor does one that failed, and neither takes the record away.
+        assert bench.run_set(["AMS_REPLAY_THREADS=two"], "make", ["--fresh"])?.status == 1 && bench.font_stands()?
+        bench.hook("ligature-outgoing", "${TAKES}exit 1\n")?
+        assert bench.run("make", ["--fresh"])?.status == 1 && bench.font_stands()?
+        // Nor does one over an edit that is undone, whether it failed or could not say so.
+        bench.edit("glyph_data/runes/qsNo.yaml", "\"###\"", "\" ##\"")?
+        assert bench.run("make", [])?.status == 1
+        bench.edit("glyph_data/runes/qsNo.yaml", "\" ##\"", "\"###\"")?
+        assert bench.font_stands()?
+        bench.hook("ligature-outgoing", "")?
+        // One over inputs that moved while it ran says nothing of the record's.
+        bench.edit("site/the-manual.html", "·Tea | ·Pea", "·Tea ~b~ ·Pea")?
+        bench.hook("derive-spec", "sed -i.was 's/draws no letter/draws none/' \"$$root/glyph_data/script.yaml\"\n")?
+        assert bench.run("make", ["--fresh"])?.errors.contains("Manual-pin gate failed")
+        bench.hook("derive-spec", "")?
+        bench.edit("glyph_data/script.yaml", "draws none", "draws no letter")?
+        assert GreenRecord.read("${bench.root}/engine/out/$BUILD_GREEN").is_some() && !bench.font_stands()?
+        bench.edit("site/the-manual.html", "·Tea ~b~ ·Pea", "·Tea | ·Pea")?
+        // One over the very inputs of the green takes it away.
+        bench.edit("site/the-manual.html", "·Tea | ·Pea", "·Tea ~b~ ·Pea")?
+        assert bench.run("make", ["--fresh"])?.status == 1 && GreenRecord.read("${bench.root}/engine/out/$BUILD_GREEN") is .None
+    }
+}
+
+test "a build that waited for others starts over the sources as they are then, and not by a program built meanwhile" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-state-waited")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        assert bench.run("make", [])?.status == 0
+        // The checkout's own directory by its name is the same build, under the same lock.
+        for more in ["--kernel-threads=1", "--directory=${bench.out}", "--directory=${bench.root}/engine/../engine/out/build/"] {
+            let reader = BuildLock.reading(bench.out, { _ => () })?
+            let pid = bench.start("make", [more.clone()])?
+            bench.until_said("[warn] waiting for the runs that read ")
+            bench.edit("glyph_data/runes/qsPea.yaml", SMALL_KERN, "by: 2}")?
+            reader.release(bench.out)
+            let end = bench.ended(pid)
+            assert end.status == 0 && end.decided().starts_with("font only what the font alone reads has moved")
+            bench.edit("glyph_data/runes/qsPea.yaml", "by: 2}", SMALL_KERN)?
+            assert bench.run("make", [])?.status == 0
+        }
+        assert bench.run("make", ["--directory=${bench.out}", "--rune-files=${bench.root}/glyph_data/runes"])?.status == 1
+        let reader = BuildLock.reading(bench.out, { _ => () })?
+        let pid = bench.start("make", ["--fresh"])?
+        bench.until_said("[warn] waiting for the runs that read ")
+        bench.write("program/again", bench.read("program/kernel.sh"))?
+        assert shell_says("mv '${bench.home}/program/again' '${bench.home}/program/kernel.sh'", -1, [], false)?.2 == 0
+        reader.release(bench.out)
+        let end = bench.ended(pid)
+        assert end.status == 1 && end.errors.ends_with("ams: the program was built again while this build waited to begin; run it again\n") && bench.font_stands()?
+    }
+}
+
+test "a build files its end in the journal, or tells it to the cycle that started it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-state-journal")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        assert bench.run("make", [])?.status == 0
+        let journal = bench.read("checkout/engine/out/cycle-timings.ndjson")
+        let doc = ams_kernel.parse_json(journal)?
+        assert text_at(doc, doc.root, "check") == "build" && text_at(doc, doc.root, "outcome") == "green" && text_at(doc, doc.root, "status") == "green" && text_at(doc, doc.root, "kind") == "check"
+        assert number_at(doc, doc.root, "peak_rss_bytes") > 1000000
+        assert text_at(doc, doc.root, "finished_at").ends_with("Z") && journal.contains("\"argv\":[\"ams\",\"build\",\"--root=") && journal.contains("[t] kernel_build_tables") && journal.contains("[t] readback ")
+        // A build with nothing to do is no check, and neither is one into a directory of the caller's.
+        let _ = bench.run("make", [])?
+        let _ = bench.run("make", ["--directory=${dir.path()}/elsewhere"])?
+        assert bench.read("checkout/engine/out/cycle-timings.ndjson") == journal
+        // The cycle reads how one it started ended, and files it itself.
+        bench.edit("glyph_data/runes/qsPea.yaml", SMALL_KERN, "by: 2}")?
+        let told = bench.run_set(["AMS_CYCLE_RUN=bench"], "make", [])?
+        assert told.status == 0 && told.answer.contains("[check] {\"check\":\"build\",\"outcome\":\"green\",\"status\":\"green\",\"failures\":[]}\n")
+        bench.edit("glyph_data/runes/qsPea.yaml", "by: 2}", CLASHING_KERN)?
+        let red = bench.run_set(["AMS_CYCLE_RUN=bench"], "make", [])?
+        assert red.status == 1 && red.answer.contains("[check] {\"check\":\"build\",\"outcome\":\"red\",\"status\":\"FAILED\",\"failures\":[\"") && red.answer.contains("E-CONTACT")
+        assert bench.read("checkout/engine/out/cycle-timings.ndjson") == journal
+        assert bench.run("make", [])?.status == 1
+        let lines = bench.read("checkout/engine/out/cycle-timings.ndjson").trim().lines()
+        assert lines.len() == 2 && lines[1].contains("\"outcome\":\"red\",\"status\":\"FAILED\"") && lines[1].contains("E-CONTACT")
+    }
+}
+
+test "a green build that nothing may vouch for says so, and the last one's record does not vouch for its files" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-state-unrecorded")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let unrecorded = "[warn] build: green, and nothing records it: "
+        assert bench.run("make", [])?.status == 0
+        // An input edited while the build runs.
+        bench.hook("derive-spec", "sed -i.was 's/by: 1}/by: 2}/' \"$$root/glyph_data/runes/qsPea.yaml\"\n")?
+        let edited = bench.run("make", ["--fresh"])?
+        assert edited.status == 0 && edited.answer.contains("${unrecorded}what it was made from is not what is on disk")
+        bench.hook("derive-spec", "")?
+        bench.edit("glyph_data/runes/qsPea.yaml", "by: 2}", SMALL_KERN)?
+        assert !bench.font_stands()? && bench.run("make", [])?.status == 0 && bench.font_stands()?
+        bench.edit("glyph_data/runes/qsPea.yaml", SMALL_KERN, "by: 2}")?
+        assert bench.run("make", [])?.status == 0
+        // The font alone, where a ledger has moved too.
+        bench.write("checkout/engine/contact-allow.yaml", "- {signature: none such, why: a test}\n")?
+        let kerned = bench.run("make", ["--kern-only"])?
+        assert kerned.status == 0 && kerned.answer.contains("${unrecorded}more has moved since the last green build than the font alone reads: engine/contact-allow.yaml (changed)")
+        assert bench.run("make", [])?.decided().starts_with("build inputs have moved")
+        // A ledger edited while the build runs.
+        bench.hook("derive-spec", "echo '# a remark' >>\"$$root/engine/ligature-omissions.yaml\"\n")?
+        assert bench.run("make", ["--fresh"])?.answer.contains("${unrecorded}what it was made from is not what is on disk")
+        bench.hook("derive-spec", "")?
+        assert bench.run("make", [])?.status == 0
+        // The font alone, with no build on record.
+        std.sys.Fs.remove("${bench.root}/engine/out/$BUILD_GREEN")?
+        assert bench.run("make", ["--kern-only"])?.answer.contains("${unrecorded}there is no green build on record for what the font alone does not read\n")
+        assert bench.run("make", [])?.status == 0
+        // A record that cannot be written.
+        let green = "${bench.root}/engine/out/$BUILD_GREEN"
+        std.sys.Fs.remove(green)?
+        std.sys.Fs.make_dir_all("$green/held")?
+        let refused = bench.run("make", [])?
+        assert refused.status == 0 && refused.answer.contains("${unrecorded}renaming $green.tmp to $green: ")
+        std.sys.Fs.remove_tree(green)?
+        // Another run's record of what it made is of files that this one has written over.
+        bench.edit("glyph_data/runes/qsPea.yaml", "by: 2}", CLASHING_KERN)?
+        bench.hook("witness-rules", "echo another >\"$$out/$STAGE_A_RECORD\"\n")?
+        let shared = bench.run("make", ["--fresh"])?
+        assert shared.status == 1 && shared.errors.contains("E-CONTACT") && shared.errors.contains("[warn] build: another run wrote to the directory meanwhile\n") && !bench.has(STAGE_A_RECORD)
+    }
+}
+
+test "a build that is stopped before it replaces anything leaves the last one as it was" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-state-stopped")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        // The checkout's own directory is its own by any name, before it is there too.
+        assert bench.run("make", ["--directory=${bench.root}/engine/./out/build"])?.status == 0 && bench.green().lines.len() > 5
+        let current = bench.run("make", ["--answer"])?
+        assert current.red() == "-" && current.settled() && !current.replaced()
+        // Over the sources of the last build, over an edit that is undone, and by a build of the font alone.
+        for edited in [false, true] {
+            if edited { bench.edit("glyph_data/runes/qsNo.yaml", "\"###\"", "\" ##\"")? }
+            bench.hook("ligature-outgoing", "${TAKES}exec sleep 60\n")?
+            let pid = bench.start("make", ["--fresh"])?
+            whole_until { => bench.read("program/started").contains("ligature-outgoing") }
+            bench.stop(pid)
+            assert bench.ended(pid).status == 143
+            bench.hook("ligature-outgoing", "")?
+            if edited { bench.edit("glyph_data/runes/qsNo.yaml", "\" ##\"", "\"###\"")? }
+            assert bench.font_stands()? && bench.run("make", [])?.decided().starts_with("nothing ")
+        }
+        let page = "site/index.html"
+        let words = bench.hold_at(page)?
+        let alone = bench.start("make", ["--kern-only"])?
+        bench.until_said("[phase] kern_inventory\n")
+        bench.stop(alone)
+        assert bench.ended(alone).status == 143
+        std.sys.Fs.remove("${bench.root}/$page")?
+        bench.write("checkout/$page", words)?
+        assert bench.font_stands()?
+        // One that is stopped once it has begun leaves nothing that vouches for its files.
+        bench.hook("derive-spec", "${TAKES}exec sleep 60\n")?
+        let late = bench.start("make", ["--fresh"])?
+        whole_until { => bench.read("program/started").contains("derive-spec") }
+        bench.stop(late)
+        assert bench.ended(late).status == 143 && !bench.font_stands()?
+    }
+}
+
+test "the shipped fonts are replaced together, or not at all where the Senior is stale once the build lets go" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-state-fonts")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        assert bench.run("make", [])?.status == 0
+        let out = "${dir.path()}/site"
+        let lock = BuildLock.writing(bench.out, "a build", { _ => () })?
+        let pid = bench.start("fonts", ["--out=$out"])?
+        bench.until_said("[warn] waiting for ")
+        bench.edit("glyph_data/runes/qsPea.yaml", SMALL_KERN, "by: 2}")?
+        lock.release(bench.out)
+        let end = bench.ended(pid)
+        assert end.status == 1 && end.answer == "" && end.errors.contains("ams: the build's Senior is not what these sources make: ") && !std.sys.Fs.exists(out)?
+        bench.edit("glyph_data/runes/qsPea.yaml", "by: 2}", SMALL_KERN)?
+        assert bench.run("fonts", ["--out=$out"])?.answer.lines().len() == 6 && family_left(out).len() == 6
+        // Nor beside a Senior that another build has made meanwhile, from other sources than the rest.
+        let first = std.sys.Fs.read("$out/${FAMILY_FILES[2]}")?
+        let outs = "${bench.root}/engine/out"
+        assert shell_says("mkdir '${bench.home}/one' && cp -Rp '$outs/build' '$outs/$BUILD_GREEN' '${bench.home}/one/'", -1, [], false)?.2 == 0
+        bench.edit("glyph_data/runes/qsPea.yaml", SMALL_KERN, "by: 2}")?
+        assert bench.run("make", [])?.status == 0
+        assert shell_says("mkdir '${bench.home}/two' && mv '$outs/build' '$outs/$BUILD_GREEN' '${bench.home}/two/' && mv '${bench.home}/one/build' '${bench.home}/one/$BUILD_GREEN' '$outs/'", -1, [], false)?.2 == 0
+        bench.edit("glyph_data/runes/qsPea.yaml", "by: 2}", SMALL_KERN)?
+        let again = BuildLock.writing(bench.out, "a build", { _ => () })?
+        let waiting = bench.start("fonts", ["--out=$out"])?
+        bench.until_said("[warn] waiting for ")
+        bench.edit("glyph_data/runes/qsPea.yaml", SMALL_KERN, "by: 2}")?
+        assert shell_says("rm -r '$outs/build' && mv '${bench.home}/two/build' '${bench.home}/two/$BUILD_GREEN' '$outs/'", -1, [], false)?.2 == 0
+        again.release(bench.out)
+        let other = bench.ended(waiting)
+        assert other.status == 1 && other.errors.ends_with("ams: the sources changed while the fonts were made; run it again\n") && std.sys.Fs.read("$out/${FAMILY_FILES[2]}")? == first
+        assert bench.font_stands()?
+    }
+}
+
+test "a build that is killed leaves nothing that vouches for its files, and its lock lasts as long as its kernel" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-state-killed")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        assert bench.run("make", [])?.status == 0
+        assert shell_says("mkfifo '${bench.home}/program/gate'", -1, [], false)?.2 == 0
+        bench.hook("derive-spec", "read line <\"$$here/gate\"\n")?
+        let pid = bench.start("make", ["--fresh"])?
+        whole_until { => bench.read("program/started").contains("derive-spec") }
+        ams_sweep.kill_unit(pid)
+        assert bench.ended(pid).status == -9 && !bench.font_stands()?
+        bench.hook("derive-spec", "")?
+        let next = bench.start("make", [])?
+        bench.until_said("[warn] waiting for ")
+        assert shell_says("echo go >'${bench.home}/program/gate'", -1, [], false)?.2 == 0
+        let end = bench.ended(next)
+        assert end.status == 0 && !end.decided().starts_with("nothing ") && bench.font_stands()?
+    }
+}
+
+/// What stands for the content of the input at `label`, another where that is the one at `at`.
+priv fn content_at(label: str, at: str) -> str { if label == at { "edited" } else { "as it was" } }
+
+priv fn digest_at(label: str, at: str) -> ams_spec.FileDigest { ams_spec.FileDigest { label: label.clone(), digest: content_at(label, at) } }
+
+/// The lines and the tables' stamp of a checkout with one input of each kind, the one at `at` edited.
+priv fn small_inputs(at: str) -> (Vec<NamedText>, str) {
+    let digests = ams_spec.DataDigests { data: [digest_at("runes/qsPea.yaml", at)], kern: [digest_at("runes/qsPea.yaml#kern", at)], font: [digest_at("latin.yaml#font", at)], documents: [], allow: .Some(digest_at(ALLOW_LABEL, at)) }
+    let code = content_at(PROGRAM_LABEL, at)
+    let alphabet = content_at("alphabet", at)
+    (input_lines(digests, code, .Some(content_at(OMISSIONS_LABEL, at)), .Some(alphabet.clone())), tables_stamp(digests, code, .Some(alphabet)))
+}
+
+test "each input of a build is in the tables' stamp, or reaches the font alone, or is a ledger" {
+    let (held, stamp) = small_inputs("")
+    assert held.len() == 7
+    for one in held {
+        let (lines, now) = small_inputs(one.name)
+        assert moved_told(moved_since(held, lines)) == "${one.name} (changed)"
+        assert (now == stamp) == (is_font_label(one.name) || is_ledger_label(one.name)) && !(is_font_label(one.name) && is_ledger_label(one.name))
+    }
+}
+
+/// Whether the Senior on disk is what the sources make, by the status.
+priv fn BuildBench.font_stands(bench: BuildBench) -> bool needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError, ams_kernel.JsonError } { bench.status()?.1 == "current" }
+
+/// What `status --json` says of the checkout: what a build would do, and whether the Senior is these sources', or why it is not.
+priv fn BuildBench.status(bench: BuildBench) -> (str, str) needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError, ams_kernel.JsonError } {
+    let end = bench.run("status", ["--json"])?
+    assert end.status == 0 && end.errors == ""
+    let doc = ams_kernel.parse_json(end.answer)?
+    let build = at_key(doc, doc.root, "build")
+    let font = at_key(doc, doc.root, "font")
+    let current = value_at(doc, font, "current") == "true"
+    assert current == text_at(doc, font, "told").is_empty()
+    ("${text_at(doc, build, "needs")} ${text_at(doc, build, "told")}", if current { "current" } else { text_at(doc, font, "told") })
+}
+
+test "the status says what a build would do, and the Senior is published only while it is what the sources make" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-state-status")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let out = "${dir.path()}/site"
+        let refusal = "ams: the build's Senior is not what these sources make: "
+        assert bench.status()? == ("build there is no green build on record", "Senior-Regular.otf and Senior-Bold.otf and Senior.glyph-facts.json are missing")
+        assert bench.run("fonts", ["--out=$out"])?.errors.starts_with(refusal) && !std.sys.Fs.exists(out)?
+        assert bench.run("make", [])?.status == 0
+        assert bench.status()? == ("nothing nothing has moved since the last green build", "current")
+        assert bench.run("status", [])?.answer.starts_with("build: current, since nothing has moved since the last green build\nfont: what these sources make\ngate:conform: never-run — ")
+        let stamp = bench.stamps(.None)?.tables
+        assert bench.run("status", ["--json"])?.answer.contains("\"tables\":\"$stamp\"")
+        let made = bench.run("fonts", ["--out=$out", "--only=senior"])?
+        assert made.status == 0 && made.answer == "wrote $out/AbbotsMortonSpaceportSansSenior-Regular.otf\nwrote $out/AbbotsMortonSpaceportSansSenior-Bold.otf\n"
+        assert std.sys.Fs.read("$out/AbbotsMortonSpaceportSansSenior-Bold.otf")? == std.sys.Fs.read("${bench.out}/Senior-Bold.otf")?
+        // So is an edit to a file of the font's other glyphs, or to the names of glyphs, for the font alone.
+        let names = bench.read("checkout/postscript_glyph_names.yaml")
+        bench.write("checkout/postscript_glyph_names.yaml", "${names}qsOut: 0xE665\n")?
+        assert bench.status()?.0 == "font only what the font alone reads has moved since the last green build: postscript_glyph_names.yaml#font (changed)"
+        bench.write("checkout/postscript_glyph_names.yaml", names)?
+        // A ledger is held to the font and makes none of it.
+        bench.write("checkout/engine/contact-allow.yaml", "- {signature: none such, why: a test}\n")?
+        assert bench.status()? == ("build inputs have moved since the last green build: engine/contact-allow.yaml (changed)", "current")
+        bench.write("checkout/engine/contact-allow.yaml", "[]\n")?
+        bench.edit("glyph_data/runes/qsPea.yaml", SMALL_KERN, "by: 2}")?
+        let moved = "its inputs have moved since the last green build: glyph_data/runes/qsPea.yaml#kern (changed)"
+        assert bench.status()?.1 == moved && bench.run("fonts", ["--out=$out", "--only=senior"])?.errors == "$refusal$moved; run `make build`\n"
+        bench.edit("glyph_data/runes/qsPea.yaml", "by: 2}", SMALL_KERN)?
+        std.sys.write_text("${bench.out}/Senior-Bold.otf", "another font")?
+        assert bench.status()? == ("font nothing has moved since the last green build, and its font or a file beside it has been replaced", "a run since the last green build has replaced its font or a file beside it")
+        std.sys.Fs.remove("${bench.out}/$STAGE_A_RECORD")?
+        assert bench.status()?.1 == "no build of these sources has passed since something was last written there"
+    }
+}

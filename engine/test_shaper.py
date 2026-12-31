@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.fixtures import sweep_cases
+from engine.fixtures import sweep_cases, sweep_facts
 from engine.test_program_runs_sweep import sweep_mini, sweep_mini_fonts  # noqa: F401 (both are fixtures)
 from engine.tools import ams_program
 
@@ -130,15 +130,14 @@ def _checked_in_fonts(built: Path) -> list[Path]:
 def font_half_refusals(fonts: list[Path], scratch: Path) -> dict[str, str]:
     """Run the binary's facts over each of `fonts` alone, no table and no kern assignment, writing into `scratch`, and hold the glyph order, advances and outline classes it gives for each font it does not refuse to what `Shaper` reads. Returns each refused font, by its path under the repository or else its name, with the refusal the binary gives after the font's path."""
     from engine.pipeline.fixtures import mini_spec
-    from engine.tools import sweep_facts_exec
 
     spec = mini_spec()
     refused: dict[str, str] = {}
     for index, font in enumerate(fonts):
         output = scratch / f"facts-{index}.json"
         try:
-            sweep_facts_exec.sweep_facts(output, font, spec, None, "font-half", None)
-        except sweep_facts_exec.SweepFactsRunError as error:
+            sweep_facts.sweep_facts(output, font, spec, None, "font-half", None)
+        except sweep_facts.SweepFactsRunError as error:
             label = font.relative_to(REPO_ROOT).as_posix() if font.is_relative_to(REPO_ROOT) else font.name
             refused[label] = str(error).removeprefix(f"{font}: ")
             continue

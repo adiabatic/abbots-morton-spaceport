@@ -32,7 +32,7 @@ def _event(command: str) -> dict:
     ("command", "words"),
     [
         ("python3 tools/serve.py", ["python3"]),
-        ("python -m engine.tools.build_fonts", ["python"]),
+        ("python -m engine.tools.repo_lint", ["python"]),
         ("pytest engine/ -n auto", ["pytest"]),
         ("pip install pyyaml", ["pip"]),
         ("python3.15 -c 'print(1)'", ["python3.15"]),
@@ -55,7 +55,7 @@ def test_a_bare_command_word_is_found(command, words):
 @pytest.mark.parametrize(
     "command",
     [
-        "uv run python -m engine.tools.build_fonts",
+        "uv run python -m engine.tools.repo_lint",
         "uv run pytest engine/ -n auto --dist worksteal",
         "uv pip list",
         ".venv/bin/python -m engine.tools.fault_kit",

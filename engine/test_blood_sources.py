@@ -1,225 +1,78 @@
-"""What the tools take for granted of the Blood packages' sources, read from their text without a compiler: that every key, stamp and green record moves with an edit to any source it hashes, which is every source the program is compiled from (`blood_build.key_lines`) except for the keys the next paragraph names, so no result of the old code passes for the new code's, and stays with an edit to a file the program is not compiled from; that no manifest compiles in a file the keys leave out, and no source names a package that `blood_build.GROUPS` leaves out of its group; and that the C library is called, and a kernel started, from the files meant for it.
-
-Every key has the lines of every package, but for the stamps over the kernel alone (`KERNEL_ALONE`), and for the table-reuse key's `driver` line (`TABLE_DRIVER`) and the sweeps' keys, which hash the sources the compiler says some definitions reach (`blood_build.reach_lines`) and every source of the kernel's packages. `engine/test_blood_build.py` holds how one source is read and which packages each group of commands runs, and `engine/test_blood_code_closure.py` holds the keys' files to the compiler's own list.
-"""
+"""What the tools take for granted of the Blood packages' sources, read from their text without a compiler: that no manifest compiles in a file that the program's record leaves out (`program_sources` in `engine/build-blood/program_record.blood`); that no source names a package outside the group of commands that a test's closure takes for its inputs (`closure_record.PROGRAMS`); that no derive takes the text of a comment, which the digests of the code leave out; and that the C library is called, and a kernel started, from the files meant for it. What the record covers of a source is the compiler's answer and `engine/build-blood/program_record_tests.blood`'s to hold, and `engine/test_blood_code_closure.py` holds which code its digests of a part leave out."""
 
 from __future__ import annotations
 
 import re
-import shutil
-import subprocess
-from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
-from typing import Any
 
 import pytest
 
-from engine.pipeline import kernel_exec
-from engine.test_blood_build import checkout_answers, classes, dependencies
-from engine.test_blood_build import keys as every_key
-from engine.tools import blood_build, blood_harfbuzz, skip_keys
+from engine.tools import ams_program, closure_record
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-# The keys over the kernel's code alone: the kernel's digest of the program's record, in the structure stamp a build reuses tables by, and the deep replay's.
-KERNEL_ALONE = {"kernel", "deep replay"}
-# The workspace's own files: its manifest, and its lock, which pins the compiler and the packages from elsewhere.
-WORKSPACE_FILES = ("engine/workspace.blood", "engine/package.lock")
-# The engine suite's key, which covers every file a test can read.
-ENGINE_SUITE = "contracts"
-# What a copy of the tree needs for every key to have its value there.
-COPIED = (
-    "engine/pipeline",
-    "engine/tools",
-    "engine/review",
-    "engine/schema",
-    "engine/contact-allow.yaml",
-    "engine/ligature-omissions.yaml",
-    "glyph_data",
-    "postscript_glyph_names.yaml",
-    "uv.lock",
-    *WORKSPACE_FILES,
-)
+ENGINE = REPO_ROOT / "engine"
+# The package that picks the group of commands a command line names, and holds the program's entry.
+MAIN_PACKAGE = "ams-blood"
+# The packages whose code each group's commands run, by the word that names the group.
+GROUPS = {program.group: program.packages for program in closure_record.PROGRAMS}
+# The folder that the script puts HarfBuzz's library in, and the package that links it.
+LIBRARY_FOLDER = "harfbuzz/lib"
+LIBRARY = "harfbuzz_ams"
+SWEEP_PACKAGE = "sweep-blood"
 
 
-def _package_files(package: str) -> list[Path]:
-    """Every file of a package but the compiler's stores and the HarfBuzz source and library, by a walk that shares no rule with the keys'."""
-    home = REPO_ROOT / blood_build.WORKSPACE / package
-    vendored = [REPO_ROOT / blood_harfbuzz.PACKAGE_HOME / name for name in ("src", blood_harfbuzz.LIB_DIR)]
-    return [
-        path
-        for path in sorted(home.rglob("*"))
-        if path.is_file()
-        and not any(folder in path.parents for folder in vendored)
-        and not any(part.startswith(".") for part in path.relative_to(home).parts)
-    ]
+def _manifests() -> dict[str, str]:
+    """The text of each package's manifest, by the package's folder, and of the workspace's, under `engine`."""
+    found = {path.parent.name: path for path in ENGINE.glob("*-blood/package.blood")}
+    found[ENGINE.name] = ENGINE / "workspace.blood"
+    return {home: path.read_text(encoding="utf-8") for home, path in found.items()}
 
 
-def _compiled(paths: Iterable[Path]) -> list[Path]:
-    return [path for path in paths if path.suffix == ".blood" and not path.stem.endswith("_tests")]
-
-
-def _copy(paths: Iterable[Path], root: Path) -> None:
-    for path in paths:
-        target = root / path.relative_to(REPO_ROOT)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, target)
-
-
-def _lines(root: Path, *names: str) -> dict[str, str]:
-    lines = [line.split("\t", 1) for line in blood_build.key_lines(root, *names)]
-    assert len({label for label, _ in lines}) == len(lines)
-    return {label: digest for label, digest in lines}
-
-
-@pytest.mark.parametrize("name", [None, kernel_exec.GROUP])
-def test_an_edit_to_any_source_moves_its_line_of_the_keys(name, tmp_path):
-    """Over a copy of the packages, for the keys that cover the whole program and for those that cover the kernel alone: the keys have a line for each source and manifest of the packages they cover, the workspace's own files, the compiler version and the HarfBuzz line, and for nothing else, and a line of code added to each source at once moves every source's line."""
-    names = () if name is None else (name,)
-    packages = blood_build.PACKAGES if name is None else blood_build.GROUPS[name]
-    files = [path for package in packages for path in _package_files(package)]
-    sources = _compiled(files)
-    shared = [REPO_ROOT / path for path in WORKSPACE_FILES]
-    assert {path.parent.name for path in sources} >= set(packages)
-    _copy([*sources, *shared, REPO_ROOT / "uv.lock"], tmp_path)
-    before = _lines(tmp_path, *names)
-    labels = {path.relative_to(REPO_ROOT).as_posix() for path in (*sources, *shared)}
-    assert set(before) == labels | {blood_build.VERSION_LABEL, blood_harfbuzz.PACKAGE_HOME.as_posix()}
-    for label in labels:
-        with (tmp_path / label).open("a", encoding="utf-8") as source:
-            source.write("\npriv const ADDED: u64 = 1\n")
-    after = _lines(tmp_path, *names)
-    assert {label for label in before if before[label] != after[label]} == labels
-
-
-# The key over the code that makes the tables (`blood_build.driver_digest`), which covers what the table driver reaches and the kernel's packages.
-TABLE_DRIVER = "table driver"
-# The packages whose `main.blood` that key covers: the build package's, which defines one of the driver's homes, and the kernel's.
-DRIVEN_MAINS = {"build-blood", *blood_build.GROUPS["kernel"]}
-
-
-@pytest.fixture(scope="module", autouse=True)
-def answered() -> Iterator[None]:
-    """The compiler is asked about this checkout alone, so a copy is answered with what it says the table driver and the sweeps reach here, which a definition nothing calls leaves as it is."""
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(blood_build, "_ask_reach", checkout_answers())
-        yield
-
-
-@pytest.fixture(scope="module")
-def tree(tmp_path_factory) -> Path:
-    """A copy of the checkout that holds what the keys read, with a sidecar of behavior classes, without which the sweeps have no key."""
-    root = tmp_path_factory.mktemp("blood-sources")
-    paths = [REPO_ROOT / name for name in COPIED]
-    files = [
-        found
-        for path in paths
-        for found in ([path] if path.is_file() else sorted(path.rglob("*")))
-        if found.is_file() and "__pycache__" not in found.parts
-    ]
-    _copy([*files, *(path for package in blood_build.PACKAGES for path in _package_files(package))], root)
-    built = root / "engine" / "out" / "build"
-    built.mkdir(parents=True)
-    classes(built)
-    subprocess.run(["git", "init", "-q", str(root)], check=True)
-    return root
-
-
-def _keys(root: Path) -> dict[str, Any]:
-    """Every key over the program's code under `root`, each of which has a value there. The stamp the table build is handed is left out, since it reads the checkout it runs in; `tables_value` is that stamp's own digest."""
-    found = every_key(root)
-    del found["tables' stamp"]
-    assert None not in (found["deep sweep"], found["conform"], found[ENGINE_SUITE][0])
+def dependencies(manifest: str) -> list[tuple[str, str | None]]:
+    """Each `Dep` of a package's manifest, by its name, with the source it states, or None where it states none: Blood then takes the workspace's package of that name."""
+    code = re.sub(r"//[^\n]*", "", manifest)
+    bodies = re.findall(r'\bDep\s*\{((?:[^{}"]|"[^"]*"|\{[^}]*\})*)\}', code)
+    assert len(bodies) == len(re.findall(r"\bDep\b", code))
+    found: list[tuple[str, str | None]] = []
+    for body in bodies:
+        name = re.search(r'\bname:\s*"([^"]*)"', body)
+        source = re.search(r"\bsource:\s*([^\s,{]*(?:\s*\{[^}]*\})?)", body)
+        assert name is not None, body
+        found.append((name[1], None if source is None else source[1]))
     return found
 
 
-@pytest.fixture(scope="module")
-def standing(tree) -> dict[str, Any]:
-    """The keys of `tree` as it stands."""
-    return _keys(tree)
+def test_the_groups_are_the_packages_the_manifests_name():
+    """`closure_record.PROGRAMS` holds the packages whose code each group's commands run: the package that dispatches them, and the group's own with what its manifest depends on. So an edit to any of them runs the tests of that group again. A dependency on a package of the workspace that the manifest states without a source is followed as well."""
+    manifests = _manifests()
+    members = re.search(r"members:\s*\[([^\]]*)\]", manifests.pop(ENGINE.name))
+    assert members is not None
+    assert (
+        sorted(re.findall(r'"([^"]*)"', members[1])) == sorted(closure_record.PACKAGES) == sorted(manifests)
+    )
+    named = {}
+    for home, text in manifests.items():
+        name = re.search(r'^\s+name:\s*"([^"]*)"', text, re.MULTILINE)
+        assert name is not None, home
+        named[name[1]] = home
+
+    def linked(home: str) -> set[str]:
+        found = {home}
+        for name, source in dependencies(manifests[home]):
+            if name in named:
+                found |= linked(named[name])
+            else:
+                assert source == ".Blood", (home, name)
+        return found
+
+    assert [home for home, text in manifests.items() if 'entry: "ams.main"' in text] == [MAIN_PACKAGE]
+    assert set(GROUPS["checkout"]) == linked(MAIN_PACKAGE) == set(closure_record.PACKAGES)
+    assert {group: set(packages) for group, packages in GROUPS.items() if group != "checkout"} == {
+        group: {MAIN_PACKAGE} | linked(f"{group}-blood") for group in GROUPS if group != "checkout"
+    }
 
 
-def _add_code(text: bytes) -> bytes:
-    return text + b"\npriv const ADDED: u64 = 1\n"
-
-
-@pytest.fixture
-def moved(tree, standing) -> Iterator[Callable[..., set[str]]]:
-    """Which keys an edit moves: a call takes the edit and the labels of the files to make it in, which are put back after the test."""
-    held: dict[Path, bytes] = {}
-
-    def make(edit: Callable[[bytes], bytes], *labels: str) -> set[str]:
-        assert labels
-        for label in labels:
-            path = tree / label
-            held[path] = path.read_bytes()
-            assert edit(held[path]) != held[path], label
-            path.write_bytes(edit(held[path]))
-        after = _keys(tree)
-        return {name for name in standing if standing[name] != after[name]}
-
-    yield make
-    for path, content in held.items():
-        path.write_bytes(content)
-
-
-@pytest.mark.parametrize("package", blood_build.PACKAGES)
-def test_an_edit_to_a_package_moves_every_key_over_the_programs_code(package, standing, moved):
-    """The font, the review data, the other gates' greens and the review server that the old code made or ran under are all taken for old after an edit to a package, the tables after an edit to code the table driver reaches, and the sweeps' greens after an edit to a source their keys hash, which every package's `main.blood` is (`skip_keys.deep_sweep_skip_lines`). An edit outside the packages of `ams kernel` leaves the stamps over the kernel alone."""
-    kernel = package in blood_build.GROUPS["kernel"]
-    assert KERNEL_ALONE | {TABLE_DRIVER} < set(standing)
-    expected = set(standing) if kernel else set(standing) - KERNEL_ALONE
-    if package not in DRIVEN_MAINS:
-        expected -= {TABLE_DRIVER}
-    assert moved(_add_code, f"engine/{package}/main.blood") == expected
-
-
-@pytest.mark.parametrize("label", WORKSPACE_FILES)
-def test_an_edit_to_the_workspaces_files_moves_every_key(label, standing, moved):
-    assert moved(_add_code, label) == set(standing)
-
-
-def test_another_harfbuzz_moves_every_key(tree, standing, moved):
-    """By the pin in uv.lock, which names the HarfBuzz source the sweep package's library is compiled from."""
-    pin = blood_build.harfbuzz_source.locked_pin(tree / "uv.lock").sha256.encode()
-    assert moved(lambda text: text.replace(pin, b"0" * len(pin)), "uv.lock") == set(standing)
-
-
-def _labels(holds: Callable[[Path], bool]) -> list[str]:
-    """The files of the packages that `holds` is true of, by their labels."""
-    files = [path for package in blood_build.PACKAGES for path in _package_files(package)]
-    return [path.relative_to(REPO_ROOT).as_posix() for path in files if holds(path)]
-
-
-@pytest.mark.parametrize(
-    ("holds", "edit"),
-    [
-        (lambda path: path.name.endswith("_tests.blood"), _add_code),
-        (lambda path: "fixtures" in path.parts, _add_code),
-        (
-            lambda path: _compiled([path]) and path.name not in blood_build.MANIFEST_NAMES,
-            lambda text: b"// A comment.\n" + text,
-        ),
-    ],
-    ids=["the tests", "the fixtures", "a comment in every source"],
-)
-def test_an_edit_no_program_is_compiled_from_moves_the_engine_suites_key_alone(holds, edit, moved):
-    """An edit to the packages' tests, to their fixtures or to whole-line comments builds nothing and makes no gate due but the suite, whose tests read sources."""
-    assert moved(edit, *_labels(holds)) == {ENGINE_SUITE}
-
-
-def test_after_an_edit_to_a_package_the_tables_are_built_again():
-    """No label of the packages belongs to the gates or to the font alone, so a build that is due because one of them moved is a full one. A font-only rebuild would keep the tables on disk."""
-    files = skip_keys.run_build_skip_files(REPO_ROOT)
-    labels = list(_lines(REPO_ROOT))
-    assert labels and set(labels) <= set(files)
-    for label in labels:
-        record = {"fingerprint": "green", "files": {**files, label: "another digest"}}
-        assert skip_keys.moved_input_labels(record, files) == [label]
-        assert skip_keys.kern_only_rebuild(record, files) is None, label
-        assert not skip_keys.gate_side_label(label), label
-
-
-# The fields a manifest may write. The rest of what Blood takes there needs a rule in the keys first: `src` and `batches` choose which files a build compiles, a batch being able to compile a `*_tests.blood` file into the program, and `frameworks` and `ld_flags` link what no key names. `lib_dirs` may name the HarfBuzz library's folder alone, which the keys name by the HarfBuzz line (`blood_build._harfbuzz_line`).
+# The fields a manifest may write. The rest of what Blood takes there needs a rule in the record first: `src` and `batches` choose which files a build compiles, a batch being able to compile a `*_tests.blood` file into the program, and `frameworks` and `ld_flags` link what no record names. `lib_dirs` may name the HarfBuzz library's folder alone, which the record names by what `engine/bootstrap.sh` writes beside the library.
 MANIFEST_FIELDS = {
     "Workspace": {"members"},
     "Package": {"name", "version", "entry", "deps", "ffi"},
@@ -231,13 +84,13 @@ MANIFEST_FIELDS = {
 
 
 def _is_read(source: str | None) -> bool:
-    """Whether the keys read the package that a dependency's `source` names: a folder beside this one, or the compiler's release of a package, which the lock pins."""
+    """Whether the record covers the package that a dependency's `source` names: a folder beside this one, or the compiler's release of a package, which the lock pins."""
     folder = re.fullmatch(r'\.Path\s*\{\s*path:\s*"\.\./([\w-]+)"\s*\}', source or "")
-    return source == ".Blood" or (folder is not None and folder[1] in blood_build.PACKAGES)
+    return source == ".Blood" or (folder is not None and folder[1] in closure_record.PACKAGES)
 
 
 def _unread_of_a_manifest(text: str, *, vendored: bool) -> list[str]:
-    """What a manifest writes that could compile or link in a file the keys leave out: a field `MANIFEST_FIELDS` lacks, a dependency whose source the keys do not read (`_is_read`) or that states none, which Blood finds in the workspace by its name, a C source or include directory outside the HarfBuzz source and a library folder other than the HarfBuzz library's, which only the package that holds them may name (`vendored`), and a C flag that names a file."""
+    """What a manifest writes that could compile or link in a file the record leaves out: a field `MANIFEST_FIELDS` lacks, a dependency whose source the record does not cover (`_is_read`) or that states none, which Blood finds in the workspace by its name, a C source or an include directory, a library folder other than the HarfBuzz library's, which only the package that holds it may name (`vendored`), and a C flag that names a file."""
     code = re.sub(r"//[^\n]*", "", text)
     found: list[str] = []
     opened: list[str] = []
@@ -253,14 +106,9 @@ def _unread_of_a_manifest(text: str, *, vendored: bool) -> list[str]:
     assert opened == []
     found += [f"{name}: {source}" for name, source in dependencies(text) if not _is_read(source)]
     for listed in re.findall(r"(?:c_sources|include_dirs):\s*\[([^\]]*)\]", code):
-        found += [
-            path
-            for path in re.findall(r'"([^"]*)"', listed)
-            if not vendored or not f"{path}/".startswith("harfbuzz/src/") or ".." in path
-        ]
-    library = f"{blood_harfbuzz.PACKAGE_HOME.name}/{blood_harfbuzz.LIB_DIR}"
+        found += re.findall(r'"([^"]*)"', listed)
     for listed in re.findall(r"lib_dirs:\s*\[([^\]]*)\]", code):
-        found += [path for path in re.findall(r'"([^"]*)"', listed) if not vendored or path != library]
+        found += [path for path in re.findall(r'"([^"]*)"', listed) if not vendored or path != LIBRARY_FOLDER]
     for listed in re.findall(r"c_flags:\s*\[([^\]]*)\]", code):
         found += [
             flag for flag in re.findall(r'"([^"]*)"', listed) if not re.match(r"-(?:std=|D|O|w$)", flag)
@@ -268,17 +116,11 @@ def _unread_of_a_manifest(text: str, *, vendored: bool) -> list[str]:
     return found
 
 
-def test_no_manifest_compiles_in_a_file_the_keys_leave_out():
-    """The keys read the `.blood` files of each package's folder but `*_tests.blood`, as the compiler does for a manifest that says nothing else, and name HarfBuzz by its pin and the command that compiles its library. So the manifests say nothing that changes which files are compiled, and the only C they compile or link from the packages is HarfBuzz."""
-    manifests = {
-        path.parent.name: path.read_text(encoding="utf-8")
-        for path in blood_build._sources_of(REPO_ROOT, blood_build.PACKAGES)
-        if path.name in blood_build.MANIFEST_NAMES
-    }
-    assert set(manifests) == {*blood_build.PACKAGES, blood_build.WORKSPACE.name}
-    vendored = blood_harfbuzz.PACKAGE_HOME.parent.name
+def test_no_manifest_compiles_in_a_file_the_record_leaves_out():
+    """The record is over the `.blood` files of each package's folder but `*_tests.blood`, as the compiler compiles for a manifest that says nothing else, and names HarfBuzz by its release and the flags that compile it. So the manifests say nothing that changes which files are compiled, and the only C they link is HarfBuzz."""
     unread = {
-        home: _unread_of_a_manifest(text, vendored=home == vendored) for home, text in manifests.items()
+        home: _unread_of_a_manifest(text, vendored=home == SWEEP_PACKAGE)
+        for home, text in _manifests().items()
     }
     assert {home: found for home, found in unread.items() if found} == {}
 
@@ -308,36 +150,78 @@ def test_no_manifest_compiles_in_a_file_the_keys_leave_out():
         ('ffi: Ffi { macos: Link { ld_flags: ["x.o"] } }', ["ld_flags"]),
     ],
 )
-def test_the_reading_of_a_manifest_finds_what_the_keys_leave_out(line, unread):
+def test_the_reading_of_a_manifest_finds_what_the_record_leaves_out(line, unread):
     """The library folder the package that holds HarfBuzz may name is found in any other package and not in that one."""
     text = f'Package {{\n    name: "ams_x"\n    {line}\n}}\n'
     assert _unread_of_a_manifest(text, vendored=False) == unread
     assert _unread_of_a_manifest(text, vendored=True) == [path for path in unread if path != "harfbuzz/lib"]
 
 
-def test_the_sweep_package_links_the_library_that_blood_harfbuzz_compiles():
-    """The manifest names the folder and the library `blood_harfbuzz.ensure_archive` writes, first among each host's libraries, and compiles no C itself."""
-    text = (REPO_ROOT / blood_harfbuzz.PACKAGE_HOME.parent / "package.blood").read_text(encoding="utf-8")
-    code = re.sub(r"//[^\n]*", "", text)
-    folder = blood_harfbuzz.archive_path(REPO_ROOT).parent.relative_to(
-        REPO_ROOT / blood_harfbuzz.PACKAGE_HOME.parent
-    )
-    assert re.findall(r"lib_dirs:\s*\[([^\]]*)\]", code) == [f'"{folder.as_posix()}"']
-    hosts = dict(re.findall(r"(\w+): Link \{ libs: \[\"(\w+)\"", code))
-    assert hosts == {"macos": blood_harfbuzz.LIBRARY, "linux": blood_harfbuzz.LIBRARY}
+def test_the_sweep_package_links_the_library_that_the_script_compiles():
+    """The manifest names the folder and the library that `engine/bootstrap.sh` writes, first among each host's libraries, and compiles no C itself."""
+    code = re.sub(r"//[^\n]*", "", _manifests()[SWEEP_PACKAGE])
+    assert re.findall(r"lib_dirs:\s*\[([^\]]*)\]", code) == [f'"{LIBRARY_FOLDER}"']
+    assert dict(re.findall(r"(\w+): Link \{ libs: \[\"(\w+)\"", code)) == {"macos": LIBRARY, "linux": LIBRARY}
     assert "c_sources" not in code
+    script = (REPO_ROOT / ams_program.BOOTSTRAP).read_text(encoding="utf-8")
+    assert f"vendored={SWEEP_PACKAGE}/harfbuzz\n" in script and f"/lib/lib{LIBRARY}.a" in script
 
 
 @pytest.fixture(scope="module")
 def code() -> dict[str, str]:
     """Each source the program is compiled from without its comment lines, by its path under engine/."""
     return {
-        path.relative_to(REPO_ROOT / "engine").as_posix(): re.sub(
+        path.relative_to(ENGINE).as_posix(): re.sub(
             r"^\s*//.*$", "", path.read_text(encoding="utf-8"), flags=re.MULTILINE
         )
-        for package in blood_build.PACKAGES
-        for path in _compiled(_package_files(package))
+        for path in sorted(ENGINE.glob("*-blood/*.blood"))
+        if path.name != "package.blood" and not path.name.endswith(closure_record.TEST_SUFFIX)
     }
+
+
+BLIND_DERIVE = r"(?:std\.)?(?:Copy|Eq|Hash|Ord|Show)"
+
+
+def derives_that_may_read_comments(source: str) -> list[str]:
+    """The derives in `source` that may compile a `///` comment into the program, as `cli.Command` compiles one into its help: each that names more than the derives known not to, and each spelled in any way but the plain one."""
+    return [
+        found
+        for found in re.findall(r"@(?:\s|//[^\n]*\n)*(?:r#)?deriv\w*(?:\([^()]*\))?", source)
+        if not re.fullmatch(rf"@derive\({BLIND_DERIVE}(?:, {BLIND_DERIVE})*\)", found)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("source", "caught"),
+    [
+        ("@derive(Copy, std.Eq, Hash, Ord, Show)", False),
+        ("@derive(cli.Command)", True),
+        ("@derive(Eq, cli.Command)", True),
+        ('@derive(Eq, cli.Command(about: f("x")))', True),
+        ("@deriver(help_of)", True),
+        ("@r#derive(Eq)", True),
+        ("@ derive(Eq)", True),
+        ("@ // why\nderive(Eq)", True),
+    ],
+)
+def test_the_check_of_the_derives_catches_every_spelling(source, caught):
+    assert bool(derives_that_may_read_comments(f"{source}\npub struct Pair {{}}\n")) is caught
+
+
+def test_every_source_stands_at_the_top_of_its_package():
+    """The record asks the compiler about each package by its namespace and reads every folder below it, and the tests here read the top of each package alone."""
+    nested = [
+        path
+        for path in ENGINE.glob("*-blood/*/**/*.blood")
+        if not any(part.startswith(".") for part in path.parts)
+    ]
+    assert [path.relative_to(ENGINE).as_posix() for path in nested] == []
+
+
+def test_no_source_compiles_a_comment_into_the_program(code):
+    """The digests of the program's code are over the compiler's hash of each definition, which leaves its comments out, so a derive that made something of a `///` comment would let a change to the program move none of them."""
+    found = {name: derives_that_may_read_comments(text) for name, text in code.items()}
+    assert {name: derives for name, derives in found.items() if derives} == {}
 
 
 def _naming(code: dict[str, str], pattern: str) -> dict[str, int]:
@@ -346,20 +230,19 @@ def _naming(code: dict[str, str], pattern: str) -> dict[str, int]:
     return {name: count for name, count in counts.items() if count}
 
 
-@pytest.mark.parametrize("name", blood_build.GROUPS)
+@pytest.mark.parametrize("name", GROUPS)
 def test_a_groups_code_names_no_package_outside_the_group(name, code):
-    """Blood lets a source name any package of the workspace, whether or not a manifest states the dependency, so the sources are held to the packages whose digests answer for the program (`blood_build.GROUPS`)."""
+    """Blood lets a source name any package of the workspace, whether or not a manifest states the dependency, so the sources are held to the packages that a test of the group is run again for (`closure_record.PROGRAMS`)."""
     spaces: dict[str, str] = {}
     for path, text in code.items():
-        if Path(path).name not in blood_build.MANIFEST_NAMES:
-            [space] = re.findall(r"^namespace (\w+)$", text, re.MULTILINE)
-            assert spaces.setdefault(space, path.split("/")[0]) == path.split("/")[0], path
-    assert sorted(spaces.values()) == sorted(blood_build.PACKAGES)
-    packages = blood_build.GROUPS[name]
+        [space] = re.findall(r"^namespace (\w+)$", text, re.MULTILINE)
+        assert spaces.setdefault(space, path.split("/")[0]) == path.split("/")[0], path
+    assert sorted(spaces.values()) == sorted(closure_record.PACKAGES)
+    packages = GROUPS[name]
     others = "|".join(space for space, package in spaces.items() if package not in packages)
     named = _naming(code, rf"\b(?:{others})\.") if others else {}
     # The package that picks a group names every one of them.
-    own = set(packages) - {blood_build.MAIN_PACKAGE}
+    own = set(packages) - {MAIN_PACKAGE}
     assert [path for path in named if path.split("/")[0] in own] == []
 
 
@@ -384,8 +267,8 @@ STD_STARTS = (
 )
 
 
-def test_the_build_package_starts_a_process_in_one_place_alone(code):
-    """The package's code starts a process through `start_child` in `engine/build-blood/kernel_run.blood` alone, which starts a kernel, so none runs without the relink lock, the limits and the stops that function holds a child to. Each function on the way to the C call is named where it is defined and where the next one calls it, and nowhere else. The other packages hold other starts, the sweep's units and the kernel's questions to the system's tools, and `engine/test_blood_code_closure.py` holds the font builder to the ones it may reach."""
+def test_the_build_package_starts_a_kernel_in_one_place_alone(code):
+    """The package's code starts a kernel through `start_child` in `engine/build-blood/kernel_run.blood` alone, so none runs without the relink lock, the limits and the stops that function holds a child to. `std` runs what else it asks: git, for the commit a build names, the system's tool that tells the power mode, for the journal, and the compiler, for the program's record. Each function on the way to the C call is named where it is defined and where the next one calls it, and nowhere else. The other packages hold other starts, the sweep's units and the kernel's questions to the system's tools, and `engine/test_blood_code_closure.py` holds the font builder to the ones it may reach."""
     assert _naming(code, C_STARTS) == {"build-blood/kernel_proc.blood": 1, "sweep-blood/posix.blood": 1}
     assert _naming(code, r"\bKernelPosix\.spawn\b") == {"build-blood/kernel_proc.blood": 1}
     assert _naming(code, r"\bstart_program\b") == {"build-blood/kernel_proc.blood": 2}
@@ -395,7 +278,12 @@ def test_the_build_package_starts_a_process_in_one_place_alone(code):
     }
     assert _naming(code, r"\bstart_child\b") == {"build-blood/kernel_run.blood": 2}
     assert _naming(code, r"\bPosix\.spawn\b") == {"sweep-blood/sweep_proc.blood": 1}
-    assert set(_naming(code, STD_STARTS)) == {"kernel-blood/stats.blood"}
+    assert set(_naming(code, STD_STARTS)) == {
+        "build-blood/build_command.blood",
+        "build-blood/journal.blood",
+        "build-blood/program_record.blood",
+        "kernel-blood/stats.blood",
+    }
 
 
 # The fields of the emission's plan that `behavior_classes` gives no token: the feature code, whose shapes the other fields hold, and lists of glyphs.

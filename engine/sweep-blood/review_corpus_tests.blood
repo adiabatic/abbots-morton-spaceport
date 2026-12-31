@@ -190,7 +190,7 @@ test "without a spec there is no corpus where only a join table changed, nor a c
         let found = try find_units(parse_corpus_request(request_json(at, []))?, snapshot, .None, 1)
         assert (if found is .Err(error) { error.message.clone() } else if found is .Ok(none) { if none.is_none() { "no spec" } else { "a corpus" } } else { "" }) == "no spec"
         // A build without the table is refused by its name, and a snapshot without it by the file it lacks; a build is looked at first.
-        let of_build = "the build $at/new has no `every-set` table; rebuild it with `uv run python -m engine.pipeline.run_build`"
+        let of_build = "the build $at/new has no `every-set` table; rebuild it with `make build`"
         let of_snapshot = "$at/bare/${settlement_name(ams_kernel.EVERY_SET)}: No such file or directory (os error 2); take the snapshot again"
         make_directories("$at/bare")?
         let without = Snapshot { directory: "$at/bare", record: ams_kernel.parse_json("{}")? }

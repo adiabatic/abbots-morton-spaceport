@@ -30,25 +30,18 @@ import pytest
 
 from engine.tools import closure_record, cycle_paths, cycle_timings
 
-LIVE_DELETION_TARGETS = (
-    *cycle_paths.BUILD_SUMMARY_FILES.values(),
-    cycle_paths.CONFORM_SUMMARY,
-)
-
 REPO_ROOT = Path(__file__).resolve().parent.parent
 GREEN_RECORDS = (
-    "CONFORM_GREEN",
     "ENGINE_CONTRACTS_GREEN",
     "BUILD_GREEN",
     "MAKE_TEST_GREEN",
     "PYRIGHT_GREEN",
-    "DEEP_REPLAY_GREEN",
 )
 
 ENGINE_DIR = Path(__file__).resolve().parent
 # Collection skips the HarfBuzz source, the built program and the build output; `engine/test_contracts.py` pins the list. Every visited entry costs each xdist worker a `collect_ignore_glob` lookup that misses on each conftest, since none defines it, and on CPython 3.13+ a module attribute miss formats its error through getcwd() when sys.path[0] is empty, as it is in xdist's `python -c` workers, so without these entries the walk is most of a narrowed run's fixed startup cost.
 collect_ignore = ["blood-target", "harfbuzz", "out"]
-# The live trees: engine/out/, all of tmp/ and var/, the fonts `engine/tools/build_fonts.py` publishes under site/ (each named `AbbotsMortonSpaceport…`), the root verdicts-* stores, and the engine gate's exempt prefixes, minus `_EXEMPT_SOURCE`. The gate exempts engine/review/jstests/ (the JS suite) and engine/contact-allow.yaml (read only by the defect gate) only because it has no reason to hash them. Those two are checked-in source, which a contracts test may read. A test that needs a scratch directory takes `tmp_path`.
+# The live trees: engine/out/, all of tmp/ and var/, the fonts `ams fonts` publishes under site/ (each named `AbbotsMortonSpaceport…`), the root verdicts-* stores, and the engine gate's exempt prefixes, minus `_EXEMPT_SOURCE`. The gate exempts engine/review/jstests/ (the JS suite) and engine/contact-allow.yaml (read only by the defect gate) only because it has no reason to hash them. Those two are checked-in source, which a contracts test may read. A test that needs a scratch directory takes `tmp_path`.
 _EXEMPT_SOURCE = ("engine/review/jstests/", "engine/contact-allow.yaml")
 _FORBIDDEN = tuple(
     os.path.join(str(REPO_ROOT), rel)
@@ -184,10 +177,25 @@ _import_reads: dict[str, set[str]] = {}
 _worker_closures: list[dict] = []
 
 
+def _forbid(event: str, what: str) -> None:
+    """Fail the running item for reaching a live build artifact, `what`."""
+    _guard.violations.append((event, what))
+    raise ContractsLaneViolation(
+        f"{_guard.nodeid} is an engine-suite test but reached a live build artifact: {event} on {what}. "
+        f"A claim about live build output belongs in the build itself (a stage of `ams build` or a corpus check), "
+        f"and a test that only needed *a* directory should build one under `tmp_path`."
+    )
+
+
+def _asks_of_the_live_build(argv: object) -> bool:
+    """Whether a spawned command is `ams status` over this checkout (`ams_program.status`), whose answer is about the build under engine/out and moves with it."""
+    return isinstance(argv, (list, tuple)) and "status" in argv[1:2] and f"--root={REPO_ROOT}" in argv
+
+
 def _audit(event: str, args: tuple[object, ...]) -> None:
     """Check and record one audit event. It runs on every audited event in the process, so the inactive path stays cheap.
 
-    The guard has two gaps. A subprocess child runs without this hook, so nothing a test spawns is checked, which is why a spawn leaves the item's inputs untraced. `Path.exists()` and `os.stat` raise no audit event, so a contracts test may still ask whether a live artifact exists. The guard catches content reads, which are what would make a test depend on today's artifacts.
+    The guard has two gaps. A subprocess child runs without this hook, so nothing a test spawns is checked, which is why a spawn leaves the item's inputs untraced; the one child refused by its command line is `ams status` over this checkout (`_asks_of_the_live_build`), which counts as traced and answers from the live build's records. `Path.exists()` and `os.stat` raise no audit event, so a contracts test may still ask whether a live artifact exists. The guard catches content reads, which are what would make a test depend on today's artifacts.
     """
     if event == "import":
         if args and isinstance(args[0], str):
@@ -208,13 +216,7 @@ def _audit(event: str, args: tuple[object, ...]) -> None:
     if event in _AUDITED_EVENTS:
         for arg in args:
             if is_live_artifact_path(arg):
-                path = os.fsdecode(arg)  # pyright: ignore[reportArgumentType]
-                _guard.violations.append((event, path))
-                raise ContractsLaneViolation(
-                    f"{_guard.nodeid} is an engine-suite test but reached a live build artifact: {event} on {path}. "
-                    f"A claim about live build output belongs in the build itself (a run_build stage or a corpus check), "
-                    f"and a test that only needed *a* directory should build one under `tmp_path`."
-                )
+                _forbid(event, os.fsdecode(arg))  # pyright: ignore[reportArgumentType]
         if event in _READ_EVENTS and args:
             rel = repo_relative_read(args[0])
             if rel is not None:
@@ -227,6 +229,8 @@ def _audit(event: str, args: tuple[object, ...]) -> None:
             return
         program = closure_record.program_child(argv)
         if program is not None:
+            if _asks_of_the_live_build(argv):
+                _forbid(event, "what `ams status` says of it")
             _guard.program(program.group)
         else:
             _guard.spawn()
@@ -470,31 +474,23 @@ def _redirect_cycle_writes(monkeypatch, tmp_path):
 
     The type check's lock (`cycle_paths.PYRIGHT_LOCK`) is redirected because the controller of a real gate holds it while its check runs, so a test that begins a check against the live one would wait on that gate.
 
-    The build directory (`cycle_paths.BUILD_OUT`) is redirected because the cycle takes the lock beside it as it settles a build's green (engine/pipeline/build_lock.py), which a real build may hold while the suite runs.
+    The build directory (`cycle_paths.BUILD_OUT`) is redirected because a pass holds the lock beside it while its build is read (engine/pipeline/build_lock.py), which a real build may hold while the suite runs.
 
-    The timings journal (`cycle_timings.JOURNAL`) is redirected because most of its writers are not the cycle. Every evaluated check records its outcome there, so a test driving either gate wrapper or run_build's CLI would add a stubbed suite's outcome to what `make cycle-timings --by-outcome` reports. `record_check` reads the constant at call time, so this redirect reaches every writer.
+    The timings journal (`cycle_timings.JOURNAL`) is redirected because most of its writers are not the cycle. Every evaluated check records its outcome there, so a test driving either gate wrapper or gate:conform's command would add a stubbed suite's outcome to what `make cycle-timings --by-outcome` reports. `record_check` reads the constant at call time, so this redirect reaches every writer.
 
-    `cycle_timings.CYCLE_RUN_ENV` (AMS_CYCLE_RUN) is removed from the environment, because run_build's CLI and the make-test gate wrapper skip recording their check line when it is set. It can come from outside, because the engine suite runs as a cycle child and inherits a real pass's run id, or from inside, because `artifact_cycle.main` sets it on this process and it would stay set for whatever test the xdist worker runs next. `setenv` comes before `delenv` so that `delenv` cannot raise on an absent variable and so that teardown restores the variable's original state, removing any value the test set. A test that wants to be a cycle's child sets the variable itself.
+    `cycle_timings.CYCLE_RUN_ENV` (AMS_CYCLE_RUN) is removed from the environment, because gate:conform's command and the make-test gate wrapper skip recording their check line when it is set. It can come from outside, because the engine suite runs as a cycle child and inherits a real pass's run id, or from inside, because `artifact_cycle.main` sets it on this process and it would stay set for whatever test the xdist worker runs next. `setenv` comes before `delenv` so that `delenv` cannot raise on an absent variable and so that teardown restores the variable's original state, removing any value the test set. A test that wants to be a cycle's child sets the variable itself.
 
     `cycle_timings.OUTPUT_COUNTS_ENV` (AMS_OUTPUT_COUNTS) is removed the same way, and `pytest_configure` removes it before any fixture runs, the session fixtures among them. An engine suite a cycle runs inherits the pass's counts file, which is under var/cycle/, so a test's write through `output_sink`'s helper would count toward the pass and trip the guard; `artifact_cycle.main` sets it on this process too.
 
     The power mode that run and check lines record (`cycle_timings.power_mode`) is pinned to null, because reading it spawns a command (`pmset`, and `powerprofilesctl` where that gives no mode) and a spawn marks the item's inputs untraced (`_audit`). The mode is read once per process, so without the pin the item marked would be whichever one first wrote a run or check line in its worker, and which items the contracts lane can skip would depend on the order the tests ran in. A test that reads the mode patches `cycle_timings._power_mode_read` back to an empty list.
 
-    Three steps delete stale artifacts before rebuilding them: the unlink of run_build's three summaries and of gate:conform's summary, each just before its subprocess spawns, and the retention pass. Redirecting the constants covers the unlinks. Retention prunes the build logs under `cycle_paths.BUILD_LOGS_ROOT`, which the redirect covers, and it is switched off as well (`cycle_paths.RETENTION_ENABLED`), so `_finish` records a retention result with no lines and a test reaching a green finish with `record_greens` set prunes nothing. A test that wants the real retention calls `artifact_cycle.run_retention` with a plan whose `artifact_cycle.ROOT` points somewhere disposable, and a test asserting that `_finish` reaches retention sets the switch back on and patches `run_retention`. The readiness checklist is switched off the same way (`cycle_paths.READINESS_ENABLED`), because it reads the served corpus and the root autosave; a test asserting that `_finish` prints it sets the switch and patches `readiness_block`. The reload the cycle sends to a listening review server after an assets refresh or a pass that moved the served corpus is switched off too (`cycle_paths.REVIEW_RELOAD_ENABLED`), because it goes to the live port and would reload the reviewer's open tabs. The engine suite's RAM disk is switched off too (`cycle_paths.ENGINE_RAM_DISK_ENABLED`), because on a Mac a test that drives `make test-engine`'s wrapper or gate:engine-contracts would attach a real one.
+    The retention pass deletes stale artifacts. It prunes the build logs under `cycle_paths.BUILD_LOGS_ROOT`, which the redirect covers, and it is switched off as well (`cycle_paths.RETENTION_ENABLED`), so `_finish` records a retention result with no lines and a test reaching a green finish with `record_greens` set prunes nothing. A test that wants the real retention calls `artifact_cycle.run_retention` with a plan whose `artifact_cycle.ROOT` points somewhere disposable, and a test asserting that `_finish` reaches retention sets the switch back on and patches `run_retention`. The readiness checklist is switched off the same way (`cycle_paths.READINESS_ENABLED`), because it reads the served corpus and the root autosave; a test asserting that `_finish` prints it sets the switch and patches `readiness_block`. The reload the cycle sends to a listening review server after an assets refresh or a pass that moved the served corpus is switched off too (`cycle_paths.REVIEW_RELOAD_ENABLED`), because it goes to the live port and would reload the reviewer's open tabs. The engine suite's RAM disk is switched off too (`cycle_paths.ENGINE_RAM_DISK_ENABLED`), because on a Mac a test that drives `make test-engine`'s wrapper or gate:engine-contracts would attach a real one.
 
     Every constant is patched on `cycle_paths` and not on the cycle driver, because this file must not import the driver (the module docstring says why). The driver reads each of these through `cycle_paths.<NAME>` at call time, so the patch reaches it.
     """
     monkeypatch.setattr(cycle_paths, "CYCLE_SUMMARY", tmp_path / "cycle_summary.json")
     for name in GREEN_RECORDS:
         monkeypatch.setattr(cycle_paths, name, tmp_path / f"{name.lower().replace('_', '-')}.json")
-    monkeypatch.setattr(
-        cycle_paths,
-        "BUILD_SUMMARY_FILES",
-        {name: tmp_path / path.name for name, path in cycle_paths.BUILD_SUMMARY_FILES.items()},
-    )
-    monkeypatch.setattr(
-        cycle_paths, "BUILD_FONTS", tuple(tmp_path / path.name for path in cycle_paths.BUILD_FONTS)
-    )
     monkeypatch.setattr(cycle_paths, "BUILD_OUT", tmp_path / "build")
     monkeypatch.setattr(cycle_paths, "CONFORM_SUMMARY", tmp_path / cycle_paths.CONFORM_SUMMARY.name)
     monkeypatch.setattr(cycle_paths, "BUILD_LOGS_ROOT", tmp_path / "build-logs")
@@ -519,7 +515,7 @@ def _redirect_cycle_writes(monkeypatch, tmp_path):
 
 @pytest.fixture
 def stop_dispositions():
-    """Set SIGINT, SIGTERM and SIGHUP to the dispositions a process started from a terminal inherits, and restore the ones they had afterwards. A suite run inside a detached pass is under `nohup` and inherits SIGHUP ignored, and one in the background of a shell without job control inherits SIGINT ignored. The code that catches these signals (`cycle_stop.stop_signals`, `kernel_exec._stop_signals_interrupt`) leaves an ignored one alone, so a test that stops this process with one of them, or asks what they are set to, takes this fixture."""
+    """Set SIGINT, SIGTERM and SIGHUP to the dispositions a process started from a terminal inherits, and restore the ones they had afterwards. A suite run inside a detached pass is under `nohup` and inherits SIGHUP ignored, and one in the background of a shell without job control inherits SIGINT ignored. The code that catches these signals (`cycle_stop.stop_signals`) leaves an ignored one alone, so a test that stops this process with one of them, or asks what they are set to, takes this fixture."""
     stops = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
     before = {signum: signal.getsignal(signum) for signum in stops}
     signal.signal(signal.SIGINT, signal.default_int_handler)
@@ -528,12 +524,6 @@ def stop_dispositions():
     yield
     for signum, handler in before.items():
         signal.signal(signum, signal.SIG_DFL if handler is None else handler)
-
-
-@pytest.fixture
-def live_deletion_targets():
-    """Return the live paths of the summaries a cycle unlinks before spawning run_build and gate:conform, which the autouse fixture redirects."""
-    return list(LIVE_DELETION_TARGETS)
 
 
 def run_temp_root(tmp_path_factory: pytest.TempPathFactory, config: pytest.Config) -> Path:

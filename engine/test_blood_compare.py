@@ -1,4 +1,4 @@
-"""Tests for `make blood-compare` (`engine/tools/blood_compare.py`): what it reports of two builds, what each build is compiled from and where, what a run deletes, and what it says when there is nothing to compare; and, with `--runs`, what the two sides' runs leave over the same laid inputs, a font named by the tables that differ, and the commits whose runs cannot differ. The compiler is a stand-in, so none of it needs `blood`."""
+"""Tests for `make blood-compare` (`engine/tools/blood_compare.py`): what it reports of two builds, what each build is compiled from and where, what a run deletes, and what it says when there is nothing to compare; and, with `--runs`, what the two sides' runs leave over the same laid inputs, a font named by the tables that differ, and the commits whose runs cannot differ. The compiler and the script that runs it are stand-ins, so none of it needs `blood`; engine/test_bootstrap.py holds the script itself."""
 
 import json
 import os
@@ -12,22 +12,44 @@ from pathlib import Path
 
 import pytest
 
-from engine.test_blood_build import LOCK_TEXT, PIN, REPO_ROOT
-from engine.test_blood_build import checkout as checkout
 from engine.fixtures import program_runs
-from engine.pipeline import run_build, spec_load
-from engine.tools import (
-    ams_program,
-    blood_build,
-    blood_compare,
-    blood_harfbuzz,
-    build_fonts,
-    build_record,
-    harfbuzz_source,
-)
+from engine.pipeline import spec_load
+from engine.tools import ams_program, blood_compare, closure_record
 
-# The Blood version that the tests compare `PIN` with.
+REPO_ROOT = Path(__file__).resolve().parents[1]
+# The Blood version that today's lock pins, and the one that the tests compare it with.
+PIN = "0.0.7"
 OLD = "0.0.6"
+LOCK_TEXT = f"""Lock {{
+  deps: [
+    LockedDep {{
+      name: "regex"
+      url: "https://example.invalid/blood.git"
+      ref: "refs/tags/v{PIN}"
+    }}
+  ]
+}}
+"""
+# A stand-in for `engine/bootstrap.sh`: it compiles with the version the lock names, unless the program there was made from the sources and it is given nothing else to run, and leaves the version in the store beside it. A version of `OLD` compiles no source that holds `new syntax`. `ROOT` is the checkout it stands in for, whose `program` file is what a program does.
+SCRIPT = """#!/bin/sh
+cd "$(dirname "$0")"
+v=$(sed -n 's|.*tags/v\\([0-9.]*\\)".*|\\1|p' package.lock)
+sum() { cat *-blood/main.blood package.lock | cksum; }
+if [ $# = 0 ] && [ "$(cat blood-target/built 2>/dev/null)" = "$(sum)" ]; then exit 0; fi
+echo "$v build $*" >>"ROOT/commands"
+if [ "$v" = OLD ] && grep -q "new syntax" kernel-blood/main.blood; then echo "error: syntax"; exit 1; fi
+mkdir -p .blood blood-target && touch blood-target/.bootstrap.lock
+echo "$v" >>.blood/store
+{ echo "#!/bin/sh"; echo "# $v"; cat "ROOT/program"; } >blood-target/ams
+chmod +x blood-target/ams
+sum >blood-target/built
+"""
+PROGRAM = """home=$(dirname "$0")/..
+if [ "$1" = record ]; then
+    [ "$(cat "$home/blood-target/built")" = "$(cd "$home" && cat *-blood/main.blood package.lock | cksum)" ]
+    exit
+fi
+"""
 
 
 def test_the_comparison_names_real_differences_apart_from_the_folders_own_name(tmp_path):
@@ -66,9 +88,9 @@ def comparison(monkeypatch, tmp_path):
     monkeypatch.delenv("AMS_RUNES", raising=False)
     (tmp_path / "engine").mkdir()
     (tmp_path / "engine" / "package.lock").write_text(LOCK_TEXT, encoding="utf-8")
-    monkeypatch.setattr(blood_compare.blood_build, "find_compiler", lambda _root: "blood")
+    monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
     monkeypatch.setattr(blood_compare, "_sources", lambda: "still")
-    for name in ("_check_installed", "_make_checkout", "_have_packages"):
+    for name in ("_check_installed", "_make_checkout", "_have_packages", "_compile"):
         monkeypatch.setattr(blood_compare, name, lambda *_arguments: None)
     left: dict[str, dict[str, bytes]] = {
         version: {"a.otf": b"one", "report.json": str(home / version).encode()} for version in (OLD, PIN)
@@ -79,9 +101,7 @@ def comparison(monkeypatch, tmp_path):
         directory, answer = map(Path, command[-2:])
         version = directory.name
         ran.append(version)
-        answer.write_text(
-            json.dumps({"seconds": 1.0, "peaks": {"resident": 10**9, "footprint": None}, "blood": version})
-        )
+        answer.write_text(json.dumps({"seconds": 1.0, "peaks": {"resident": 10**9, "footprint": None}}))
         for name, data in left.get(version, {}).items():
             (directory / name).write_bytes(data)
         return subprocess.CompletedProcess(command, 0 if version in left else 1)
@@ -151,31 +171,59 @@ def test_the_comparison_exits_2_when_the_sources_move(comparison, monkeypatch, c
     assert "the sources changed while the builds ran" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("red", [None, run_build.Red("found", "defects", "1 defect-gate error(s)")])
+@pytest.mark.parametrize("red", [None, {"stage": "defects", "message": "1 defect-gate error(s)"}])
 def test_a_side_s_build_is_of_the_runes_on_disk_as_candidates_and_stops_the_comparison_when_red(
     monkeypatch, tmp_path, red
 ):
-    """A build of candidates is stamped the same whatever program made it (`run_build.build_candidates`), so the two sides' files can agree byte for byte."""
+    """A build of candidates is stamped the same whatever program made it, so the two sides' files can agree byte for byte."""
     peaks = {"resident": 10**9, "footprint": None}
-    made: list[tuple] = []
+    asked: list[str] = []
+
+    def answer(arguments):
+        asked.extend(arguments)
+        return {"red": red, "peaks": peaks}
+
+    def run(arguments):
+        asked.extend(arguments)
+        return subprocess.CompletedProcess(arguments, 0, "", "")
+
     monkeypatch.delenv("AMS_RUNES", raising=False)
-    monkeypatch.setattr(
-        run_build,
-        "build_candidates",
-        lambda *asked: made.append(asked) or run_build.Answer(red, True, False, (), {}, peaks),
-    )
-    monkeypatch.setattr(build_fonts, "build_mono_and_junior", lambda *asked: made.append(asked))
+    monkeypatch.setattr(ams_program, "answer", answer)
+    monkeypatch.setattr(ams_program, "run", run)
     if red is not None:
         with pytest.raises(SystemExit, match="1 defect-gate error"):
             blood_compare.build(tmp_path)
+        assert "fonts" not in asked
         return
     assert blood_compare.build(tmp_path)["peaks"] == peaks
-    assert made == [(spec_load.DEFAULT_RUNES_DIR, tmp_path), (tmp_path,)]
+    assert asked[0] == "build" and f"--rune-files={spec_load.DEFAULT_RUNES_DIR}" in asked
+    assert f"--directory={tmp_path}" in asked and "--only=mono,junior" in asked[asked.index("fonts") :]
+
+
+@pytest.fixture
+def checkout(tmp_path, monkeypatch) -> Path:
+    """A checkout with the packages, a lock that pins `PIN` and the stand-in for the script, in which this process's `ams_program` works."""
+    engine = tmp_path / "engine"
+    for package in closure_record.PACKAGES:
+        (engine / package).mkdir(parents=True)
+        (engine / package / "main.blood").write_text(f"{package}\n", encoding="utf-8")
+    (engine / "workspace.blood").write_text("Workspace {}\n", encoding="utf-8")
+    (engine / "package.lock").write_text(LOCK_TEXT, encoding="utf-8")
+    script = engine / "bootstrap.sh"
+    script.write_text(SCRIPT.replace("ROOT", str(tmp_path)).replace("OLD", OLD), encoding="utf-8")
+    script.chmod(0o755)
+    (tmp_path / "program").write_text(f"{PROGRAM}exit 2\n", encoding="utf-8")
+    (tmp_path / "bin").mkdir()
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:/usr/bin:/bin")
+    monkeypatch.setattr(ams_program, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(ams_program, "BINARY", tmp_path / ams_program.TARGET / "ams")
+    monkeypatch.setattr(ams_program, "_BUILT", False)
+    return tmp_path
 
 
 @pytest.fixture
 def two_versions(checkout, monkeypatch) -> Path:
-    """`checkout` as a git repository whose one commit pins `OLD`, with the pin moved to `PIN` in the work tree, and with a `blood` that holds both versions. A compile leaves a line with its version in the store beside it, writes a program that names it, and fails under `OLD` on a source that holds `new syntax`. The packages of a version are at hand unless a file `lacks` names it. The child of `blood_compare` runs here, in the checkout it is started in, with a stand-in for what follows the compiles: a font that holds the kernel's source and the glyph data."""
+    """`checkout` as a git repository whose one commit pins `OLD`, with the pin moved to `PIN` in the work tree, and with a `blood` that holds both versions. The packages of a version are at hand unless a file `lacks` names it. The child of `blood_compare` runs here, in the checkout it is started in, with a stand-in for what follows the compiles: a font that holds the kernel's source and the glyph data."""
     lock = checkout / "engine" / "package.lock"
     (checkout / "glyph_data").mkdir()
     (checkout / "glyph_data" / "runes.yaml").write_text("runes\n")
@@ -194,7 +242,7 @@ def two_versions(checkout, monkeypatch) -> Path:
         ("tag", "requests"),
     ):
         subprocess.run(["git", *arguments], cwd=checkout, check=True)
-    (checkout / "engine" / "build-blood" / "build_command.blood").write_text("ams build\n")
+    (checkout / "engine" / "build-blood" / "build_command.blood").write_text('ams build "--answer"\n')
     commit_all(checkout)
     lock.write_text(LOCK_TEXT)
     (checkout / "bin" / "blood").write_text(
@@ -209,18 +257,14 @@ if [ "$1" = pkg ]; then
   [ "$2" = update ] && sed "s,tags/v[0-9.]*,tags/v$v," package.lock > .lock.new && mv .lock.new package.lock
   exit 0
 fi
-if [ "$v" = {OLD} ] && grep -q "new syntax" kernel-blood/main.blood; then echo "error: syntax"; exit 3; fi
-mkdir -p .blood && echo "$v" >> .blood/store
-printf '#!/bin/sh\\n# %s\\nexit 2\\n' "$v" > "$4"
-chmod +x "$4"
 """,
         encoding="utf-8",
     )
-    monkeypatch.delenv(blood_build.TOOLCHAIN_ENV, raising=False)
+    (checkout / "bin" / "blood").chmod(0o755)
+    monkeypatch.delenv("BLOOD_TOOLCHAIN", raising=False)
     monkeypatch.delenv("AMS_RUNES", raising=False)
     monkeypatch.setattr(blood_compare, "ROOT", checkout)
     monkeypatch.setattr(blood_compare, "HOME", checkout / "tmp" / "blood-compare")
-    monkeypatch.setattr(blood_compare.harfbuzz_source, "seed_source", lambda _root, _from_root: None)
 
     def built(directory: Path) -> dict:
         kernel = blood_compare.ROOT / "engine" / "kernel-blood" / "main.blood"
@@ -240,14 +284,10 @@ chmod +x "$4"
                 inner.setenv(name, value)
             inner.chdir(options["cwd"])
             inner.setattr(blood_compare, "ROOT", options["cwd"])
-            inner.setattr(blood_build, "REPO_ROOT", options["cwd"])
             inner.setattr(ams_program, "REPO_ROOT", options["cwd"])
-            inner.setattr(
-                ams_program, "sources_digest", lambda: blood_build.sources_digest(blood_build.REPO_ROOT)
-            )
-            inner.setattr(ams_program, "BINARY", blood_build.binary())
-            inner.setattr(ams_program, "LOCK_PATH", blood_build.relink_lock())
+            inner.setattr(ams_program, "BINARY", options["cwd"] / ams_program.TARGET / "ams")
             inner.setattr(ams_program, "_BUILT", False)
+            inner.setattr(ams_program, "build_binary", lambda: pytest.fail("a side's child compiled"))
             status = blood_compare.main(command[command.index(flag) :])
         return subprocess.CompletedProcess(command, status)
 
@@ -273,7 +313,7 @@ def commit_all(root: Path) -> str:
 
 
 def commands(root: Path, verb: str) -> list[str]:
-    """The commands `two_versions`' compiler was given that begin with `verb`, each after the version it ran as."""
+    """The commands `two_versions`' compiler and script were given that begin with `verb`, each after the version it ran as."""
     log = root / "commands"
     lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
     return [line for line in lines if line.split()[1] == verb]
@@ -291,22 +331,10 @@ def test_two_blood_versions_share_no_program_and_no_store(two_versions, capsys):
     assert "Both builds were compiled" not in out
     assert {path: path.read_bytes() for path in engine.rglob("*") if path.is_file()} == before
     other = blood_compare.HOME / f"checkout-{OLD}-today"
-    assert blood_build.pinned_version(other) == OLD
+    assert ams_program.pinned_blood((other / ams_program.PACKAGE_LOCK).read_text()) == OLD
     for root, version in ((two_versions, PIN), (other, OLD)):
         assert set((root / "engine" / ".blood" / "store").read_text().split()) == {version}
-        assert f"# {version}\n" in (root / blood_build.TARGET / blood_build.PROGRAM).read_text()
-
-
-def test_a_program_of_the_other_version_is_current_for_no_build_here(two_versions):
-    """Even in the place of this checkout's own program, record and all, the other version's is compiled again, since the digest of the program's sources covers the lock."""
-    assert blood_compare.main([OLD]) == 0
-    other = blood_compare.HOME / f"checkout-{OLD}-today" / blood_build.TARGET / blood_build.PROGRAM
-    for path in (other, build_record.record_path(other)):
-        path.copy(ams_program.BINARY.with_name(path.name))
-    record = build_record.record_path(ams_program.BINARY)
-    assert not build_record.current(ams_program.BINARY, record, ams_program.sources_digest())
-    ams_program.build_binary()
-    assert f"# {PIN}\n" in ams_program.BINARY.read_text()
+        assert f"# {version}\n" in (root / ams_program.TARGET / "ams").read_text()
 
 
 def test_a_run_deletes_what_the_run_before_made_and_nothing_else(two_versions):
@@ -322,22 +350,13 @@ def test_a_run_deletes_what_the_run_before_made_and_nothing_else(two_versions):
     }
     other = home / f"checkout-{OLD}-today"
     engine = other / "engine"
-    vendored = other / blood_harfbuzz.PACKAGE_HOME
     planted = [
         engine / "left",
         engine / "empty",
         engine / "kernel-blood" / "__pycache__",
         engine / "kernel-blood" / "linked.blood",
-        vendored / "stray.blood",
     ]
-    kept = [
-        other / blood_build.TARGET / "left",
-        vendored / "src" / "hb.cc",
-        vendored / harfbuzz_source.STAMP_NAME,
-        vendored / blood_harfbuzz.LIB_DIR / f"lib{blood_harfbuzz.LIBRARY}.a",
-        vendored / blood_harfbuzz.LIB_DIR / blood_harfbuzz.ARCHIVE_STAMP_NAME,
-        other / harfbuzz_source.STORE / "uharfbuzz-1.0" / "src" / "hb.cc",
-    ]
+    kept = [other / folder / "left" for folder in ams_program.MADE]
     kernel = engine / "kernel-blood" / "main.blood"
     spec = engine / "spec-blood" / "main.blood"
     build = engine / "build-blood" / "main.blood"
@@ -375,7 +394,7 @@ def test_a_run_deletes_what_the_run_before_made_and_nothing_else(two_versions):
         (engine / "kernel-blood" / "linked.blood").symlink_to("main.blood")
         kernel.unlink()
         kernel.symlink_to("../build-blood/main.blood")
-        for path in (vendored / "stray.blood", *kept):
+        for path in kept:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("")
 
@@ -471,7 +490,7 @@ def test_each_commit_s_packages_have_a_checkout_of_their_own(two_versions):
 def test_a_run_keeps_its_checkout_and_the_one_used_last_if_used_lately(two_versions):
     """With `KEPT_CHECKOUTS` at two, a run keeps its own checkout and the one a run used last before it, if a run used that within `KEPT_DAYS` days, and a run that uses a checkout marks it used. A checkout the run before did not list is made anew, and a line of `MADE` that is empty, names a path outside `HOME` or names a link there deletes nothing but the link."""
     home = blood_compare.HOME
-    unlisted = home / "checkout-0.0.5-today" / blood_build.TARGET / "mine"
+    unlisted = home / "checkout-0.0.5-today" / ams_program.TARGET / "mine"
     unlisted.parent.mkdir(parents=True)
     unlisted.write_text("")
     assert blood_compare.main(["0.0.5"]) == 0
@@ -512,7 +531,7 @@ def test_a_run_cut_off_while_it_deletes_a_checkout_leaves_none_a_later_run_keeps
     assert blood_compare.main(["0.0.5"]) == 0
     assert blood_compare.main([OLD]) == 0
     evicted = home / "checkout-0.0.5-today"
-    left = evicted / blood_build.TARGET / "left"
+    left = evicted / ams_program.TARGET / "left"
     left.write_text("")
     stale = time.time() - (blood_compare.KEPT_DAYS + 1) * 86400
     os.utime(evicted, (stale, stale))
@@ -526,7 +545,7 @@ def test_a_run_cut_off_while_it_deletes_a_checkout_leaves_none_a_later_run_keeps
     with pytest.raises(KeyboardInterrupt):
         blood_compare.main([OLD])
     assert not evicted.exists()
-    assert (home / blood_compare.GONE / evicted.name / blood_build.TARGET / "left").exists()
+    assert (home / blood_compare.GONE / evicted.name / ams_program.TARGET / "left").exists()
     assert blood_compare.main(["0.0.5"]) == 0
     assert not left.exists()
     assert not (home / blood_compare.GONE).exists()
@@ -537,7 +556,11 @@ def test_a_commit_whose_program_builds_no_checkout_is_refused_before_anything_is
 ):
     assert blood_compare.main(["requests"]) == 2
     said = capsys.readouterr().err
-    assert "has no `ams build` to make a build with" in said and "--runs" in said and said.count("\n") == 1
+    assert (
+        "has no `ams build --answer` to make a build with" in said
+        and "--runs" in said
+        and said.count("\n") == 1
+    )
     assert commands(two_versions, "build") == []
 
 
@@ -574,12 +597,34 @@ def test_a_change_to_the_packages_alone_is_compared_as_one_compilers(change, two
     )
 
 
-def test_a_build_by_another_compiler_than_the_one_meant_fails(two_versions, monkeypatch, capsys):
-    """Each child says which version compiled its program."""
-    monkeypatch.setattr(blood_compare, "_compiler", lambda: PIN)
+def test_a_version_whose_lock_is_not_made_again_is_refused(two_versions, capsys):
+    """The script would compile both sides with the version the lock names, and the two would agree."""
+    blood = two_versions / "bin" / "blood"
+    blood.write_text(blood.read_text().replace('[ "$2" = update ]', "false"))
     assert blood_compare.main([OLD]) == 2
     said = capsys.readouterr().err
-    assert f"nothing was compared: its programs were compiled with Blood {PIN}, not {OLD}" in said
+    assert f"pins Blood {PIN} after `blood pkg update`, not {OLD}" in said
+
+
+def test_a_commit_without_the_script_is_compiled_by_todays(two_versions):
+    """Its program keeps no record of its sources, so today's script only runs `blood build` over it; a commit with a script of its own is compiled by that one."""
+    script = two_versions / "engine" / "bootstrap.sh"
+    today = script.read_text()
+    script.unlink()
+    without = commit_all(two_versions)
+    script.write_text(today.replace("#!/bin/sh\n", "#!/bin/sh\n# Another.\n"))
+    script.chmod(0o755)
+    other = commit_all(two_versions)
+    script.write_text(today)
+    (two_versions / "engine" / "kernel-blood" / "main.blood").write_text("today's\n")
+    for commit, held, given in (
+        (without, today, "blood build ams.main -o blood-target/ams"),
+        (other, None, ""),
+    ):
+        assert blood_compare.main([commit]) == 1
+        checkout = blood_compare.HOME / blood_compare._checkout_name(PIN, commit)
+        assert "# Another." in (text := (checkout / "engine" / "bootstrap.sh").read_text()) or text == held
+        assert commands(two_versions, "build")[-1] == f"{PIN} build {given}"
 
 
 @pytest.mark.parametrize("failure", ["full", "slow"])
@@ -595,7 +640,7 @@ def test_a_checkout_that_cannot_be_made_is_one_line(failure, two_versions, monke
         )
     else:
         (two_versions / "slow").touch()
-        monkeypatch.setattr(blood_build, "FETCH_TIMEOUT", 0.5)
+        monkeypatch.setattr(blood_compare, "BLOOD_TIMEOUT", 0.5)
         said = "`blood pkg update --offline` gave no answer within 0.5 seconds"
     assert blood_compare.main([OLD]) == 2
     error = capsys.readouterr().err
@@ -611,7 +656,7 @@ def test_packages_the_other_version_does_not_compile_are_taken_from_a_commit(two
     (two_versions / "glyph_data" / "runes.yaml").write_text("edited runes\n")
     assert blood_compare.main([OLD]) == 2
     said = capsys.readouterr().err
-    assert f"the {OLD} build failed, so nothing was compared: today's packages do not compile" in said
+    assert f"today's packages under Blood {OLD} do not compile" in said
     assert "Name a commit whose packages do" in said
     assert blood_compare.main(["HEAD"]) == 1
     out = capsys.readouterr().out
@@ -731,19 +776,10 @@ def runs(two_versions, monkeypatch) -> Path:
     monkeypatch.setitem(sys.modules, "stand_in_runs", source)
     monkeypatch.setattr(blood_compare, "RUN_SOURCES", ("stand_in_runs", "engine.fixtures.no_such_runs"))
     monkeypatch.setitem(program_runs.EDITS, "test-upper", bytes.upper)
-    compiled = blood_compare.compile_programs
-
-    def compile_programs():
-        compiled()
-        kernel = blood_compare.ROOT / "engine" / "kernel-blood" / "main.blood"
-        program = blood_build.binary()
-        program.write_text(
-            f'#!/bin/sh\nfor last; do :; done\ncat "{kernel}"\ncat "$last"\necho "$PWD"\ncat base.txt f.otf 2>/dev/null\ncat "{kernel}" > wrote.txt\necho told >&2\n',
-            encoding="utf-8",
-        )
-        program.chmod(0o755)
-
-    monkeypatch.setattr(blood_compare, "compile_programs", compile_programs)
+    (two_versions / "program").write_text(
+        f'{PROGRAM}kernel=$home/kernel-blood/main.blood\nfor last; do :; done\ncat "$kernel"\ncat "$last"\necho "$PWD"\ncat base.txt f.otf 2>/dev/null\ncat "$kernel" > wrote.txt\necho told >&2\n',
+        encoding="utf-8",
+    )
     return two_versions
 
 
@@ -885,18 +921,10 @@ def test_a_side_records_its_runs_without_what_differs_from_run_to_run(runs, monk
 
     monkeypatch.setattr(sys.modules["stand_in_runs"], "program_runs", varying)
     monkeypatch.setenv("AMS_OUTPUT_COUNTS", "/a/cycle/counts.tsv")
-    compiled = blood_compare.compile_programs
-
-    def compile_programs():
-        compiled()
-        program = blood_build.binary()
-        program.write_text(
-            '#!/bin/sh\nfor last; do :; done\ncat "$last"\necho "{\\"seconds\\": $$, \\"runes\\": 3}"\necho "[t] took $$ ms"\necho "counts ${AMS_OUTPUT_COUNTS:-none}"\necho "pid $$" >&2\nrm -f doomed.txt\n',
-            encoding="utf-8",
-        )
-        program.chmod(0o755)
-
-    monkeypatch.setattr(blood_compare, "compile_programs", compile_programs)
+    (runs / "program").write_text(
+        f'{PROGRAM}for last; do :; done\ncat "$last"\necho "{{\\"seconds\\": $$, \\"runes\\": 3}}"\necho "[t] took $$ ms"\necho "counts ${{AMS_OUTPUT_COUNTS:-none}}"\necho "pid $$" >&2\nrm -f doomed.txt\n',
+        encoding="utf-8",
+    )
     commit_all(runs)
     (runs / "engine" / "spec-blood" / "main.blood").write_text("spec-blood, with a comment\n")
     assert blood_compare.main(["--runs"]) == 1

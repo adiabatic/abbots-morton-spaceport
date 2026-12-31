@@ -1,0 +1,131 @@
+// What makes each sweep of the font due, and what its green says: gate:conform's, the deep sweep's and the targeted sweep's. Each keeps a [`GreenRecord`] of its own beside the build's directory, over the lines of [`shape_lines`] and a line or two more, and is current while the lines are as the record holds them.
+//
+// **The key** is what a sweep tests for and not what a build reads. A sweep asks how HarfBuzz applies the shapes of rule that the emitted lookups hold, so the lines are those shapes, a line each, as the emission lists them in `behavior_classes.json` (`behavior_classes` in `emit_gsub.blood`); the map of glyph names, which the font's `cmap` is made from and which names the glyphs of the code points the sweep looks for; the digest of the code that makes the font and sweeps it, with the HarfBuzz it links (`ProgramRecord.sweep`); and the alphabet, for a small one.
+//
+// The runes, the tables' stamp and the font's bytes are in no line, because an edit to a rune moves all three. An edit that brings no new shape leaves a green standing. The emission refuses a rule of a shape that it has no name for, so a new shape among those always moves a line; a field added to its plan needs its names given by hand.
+//
+// **What a green says**: that HarfBuzz applied each of these shapes as settlement does in every text swept over the build that earned it. It says nothing of the rows, the letters or the bytes of the font on disk, since a line names a rule's shape and neither the letters in it nor the rules around it. Rules of known shapes can still go wrong together over new letters, and other checks hold that on every build:
+//
+// - The string replay holds the stored rules to the engine over every text up to its length, and the walk of the shipped order holds the order the font tries them in. Neither forms a ligature with the font's lookups.
+// - The emission refuses two formations that the font's guarded and plain lookups cannot make as settlement does, as when the last letter of a plain ligature begins a guarded one (`check_formation_order` in `emit_gsub.blood`), and the loader refuses a ligature of three letters.
+// - Read-back holds the font to the emission's plan, row for row, and its ink to the minted drawings, and shapes nothing.
+// - The kern inventory's check shapes every text of the inventory over the font just built, and holds each glyph's name and place to settlement's (`inventory_gate.blood`). It reads the texts the inventory holds and no others.
+//
+// So a disagreement that only HarfBuzz can see, in a text the inventory does not hold, waits for the next code change or deep sweep.
+//
+// **Depth.** gate:conform's key ends with its length, so a green at one length is no answer about another. A deep sweep's record holds the depth instead, and is current for every depth up to it: a shallower run over the same lines keeps the depth of the deeper one ([`record_deep_sweep`]). The targeted sweep's key ends with the digest of the rules it is for, so an edit to a rune makes it due only when it changes one of them.
+//
+// **A green deep sweep answers for two more checks**, where every configuration that left texts out had every record confined (`conform_plan.blood`): gate:conform, whose every text it shaped or answered for, and the deep replay to the same depth ([`ReplayRecord.swept`]), since it settled every text it shaped against the table in the font.
+namespace ams_build
+
+pub const CONFORM_GREEN: str = "conform-green.json"
+pub const DEEP_SWEEP_GREEN: str = "deep-sweep-green.json"
+pub const TARGETED_GREEN: str = "targeted-sweep-green.json"
+
+/// How deep the deep sweep goes unless it is asked for more.
+pub const DEEP_SWEEP_LENGTH: u64 = 5
+
+/// The commands that make each check current.
+pub const GATE_COMMAND: str = "`make conform`"
+pub const DEEP_COMMAND: str = "`make conform-deep`"
+pub const TARGETED_COMMAND: str = "`make conform-deep ARGS=--targeted`"
+
+priv const BEHAVIOR_CLASSES: str = "behavior_classes.json"
+priv const GLYPH_NAMES_LINE: str = "postscript_glyph_names.yaml#font"
+
+/// A check's record, beside the build's directory as its lock is.
+pub fn Checkout.record(checkout: Checkout, name: str) -> str { ams_sweep.path_in(ams_sweep.parent_path(checkout.directory) ?? "", name) }
+
+/// The lines every sweep's key begins with, or None where the build left no list of its shapes that reads, so that nothing says what a sweep would test.
+pub fn shape_lines(checkout: Checkout, digests: ams_spec.DataDigests, program: ProgramRecord, alphabet: Option<str>) -> Option<Vec<NamedText>> needs { std.sys.Fs } {
+    let read = try ams_sweep.read_named_json(checkout.built(BEHAVIOR_CLASSES))
+    let .Ok(doc) = move read else { return .None }
+    if doc.kind(doc.root) != .Object { return .None }
+    let .Some(format) = doc.field(doc.root, "format") else { return .None }
+    let .Some(classes) = doc.field(doc.root, "classes") else { return .None }
+    if !ams_sweep.is_the_text(doc, format, BEHAVIOR_CLASSES_FORMAT) || doc.kind(classes) != .Array { return .None }
+    let out: Vec<NamedText> = []
+    for at in 0..doc.len(classes) {
+        let token = doc.item(classes, at)
+        if doc.kind(token) != .String { return .None }
+        // A line of its own for each, so that what moved can be named.
+        out.push(NamedText { name: "class:${doc.text(token)}", value: "present" })
+    }
+    for one in digests.font { if one.label == GLYPH_NAMES_LINE { out.push(NamedText { name: one.label.clone(), value: one.digest.clone() }) } }
+    out.push(NamedText { name: "sweep", value: program.sweep.clone() })
+    if alphabet is .Some(token) { out.push(NamedText { name: "alphabet", value: token.clone() }) }
+    .Some(out)
+}
+
+/// gate:conform's lines at a length.
+pub fn gate_lines(shapes: [NamedText], max_length: u64) -> Vec<NamedText> {
+    let out = shapes.to_vec()
+    out.push(NamedText { name: "max_length", value: "$max_length" })
+    out
+}
+
+/// The targeted sweep's lines, over the rules that `rules` is read from.
+pub fn targeted_lines(shapes: [NamedText], rules: ams_sweep.TargetedDigest) -> Vec<NamedText> {
+    let out = shapes.to_vec()
+    out.push(NamedText { name: "$TARGETED_CLASS[${ams_kernel.EVERY_SET}]", value: rules.digest.clone() })
+    out
+}
+
+/// Where a check stands beside the checkout as it is.
+@derive(Eq)
+pub struct Standing {
+    pub current: bool,
+    /// `current`, `due`, `never-run` or `unknown`, and after a dash what it covers, or what makes it due and the command that would make it current.
+    pub told: str,
+}
+
+pub fn current_as(what: str) -> Standing { Standing { current: true, told: "current — $what" } }
+
+pub fn lapsed(word: str, why: str) -> Standing { Standing { current: false, told: "$word — $why" } }
+
+/// The inputs that moved since a record, before what else a line says.
+priv fn moved_clause(record: GreenRecord, lines: [NamedText]) -> Option<str> {
+    let moved = moved_since(record.lines, lines)
+    if moved.is_empty() { .None } else { .Some("${moved_told(moved)}; ") }
+}
+
+priv fn no_shapes() -> Standing { lapsed("unknown", "the build has left no list of its rules' shapes ($BEHAVIOR_CLASSES); it comes with the next build") }
+
+/// Where gate:conform stands at a length.
+pub fn gate_standing(checkout: Checkout, shapes: Option<Vec<NamedText>>, max_length: u64) -> Standing needs { std.sys.Fs } {
+    let .Some(held) = shapes else { return no_shapes() }
+    let .Some(record) = GreenRecord.read(checkout.record(CONFORM_GREEN)) else { return lapsed("never-run", "no sweep has been recorded; run $GATE_COMMAND") }
+    if moved_clause(record, gate_lines(held, max_length)) is .Some(moved) { return lapsed("due", "${moved}run $GATE_COMMAND") }
+    current_as("maximum length $max_length")
+}
+
+/// Where the deep sweep stands at a depth.
+pub fn deep_standing(checkout: Checkout, shapes: Option<Vec<NamedText>>, max_length: u64) -> Standing needs { std.sys.Fs } {
+    let .Some(held) = shapes else { return no_shapes() }
+    let .Some(record) = GreenRecord.read(checkout.record(DEEP_SWEEP_GREEN)) else { return lapsed("never-run", "no deep sweep has been recorded; run $DEEP_COMMAND") }
+    if moved_clause(record, held) is .Some(moved) { return lapsed("due", "${moved}the build has shapes or the program has code that the last deep sweep never saw; run $DEEP_COMMAND") }
+    let depth = record.depth ?? 0
+    if depth < max_length { return lapsed("due", "the recorded deep sweep reached maximum length $depth, shorter than $max_length; run ${deep_command(max_length)}") }
+    current_as("maximum length $depth")
+}
+
+/// The command that sweeps to a depth.
+priv fn deep_command(max_length: u64) -> str { if max_length > DEEP_SWEEP_LENGTH { "`make conform-deep ARGS=--max-length=$max_length`" } else { DEEP_COMMAND.clone() } }
+
+/// Where the targeted sweep stands.
+pub fn targeted_standing(checkout: Checkout, shapes: Option<Vec<NamedText>>) -> Standing needs { std.sys.Fs } {
+    let .Some(held) = shapes else { return no_shapes() }
+    let read = try ams_sweep.targeted_digest(checkout.directory)
+    let .Ok(rules) = move read else { return lapsed("unknown", "the build has left no table head that reads; it comes with the next build") }
+    let .Some(record) = GreenRecord.read(checkout.record(TARGETED_GREEN)) else { return lapsed("never-run", "no targeted sweep has been recorded; run $TARGETED_COMMAND") }
+    if moved_clause(record, targeted_lines(held, rules)) is .Some(moved) { return lapsed("due", "${moved}run $TARGETED_COMMAND") }
+    current_as("every $TARGETED_CLASS rule's certificate and contexts shaped")
+}
+
+/// Records a green deep sweep to `max_length` at `path`, and answers the depth the record holds: a deeper one that it held over the same lines, or this one.
+pub fn record_deep_sweep(path: str, lines: [NamedText], max_length: u64) -> u64 needs { ams_sweep.Posix, std.sys.Clock, std.sys.Fs } fails { BuildError } {
+    let depth = max_length
+    if GreenRecord.read(path) is .Some(held) && moved_since(held.lines, lines).is_empty() { depth = std.num.max(depth, held.depth ?? 0) }
+    (GreenRecord { lines: lines.to_vec(), depth: .Some(depth) }).write(path)?
+    depth
+}

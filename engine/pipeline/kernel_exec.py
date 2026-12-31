@@ -1,95 +1,49 @@
-"""Run the kernel's commands that something beside a build starts, `ams kernel <command>`, and decode their answers: the Blood package `engine/kernel-blood`. `resolve_kern` resolves the kern stage's records for the review server's kern editor, and `replay_strings` runs the string replay for the deep replay. A build starts its kernels itself (`ams build`). `kernel_threads_default` and `replay_threads_default` give the widths the artifact cycle hands it, and one run by hand reads the same variables itself (`width_of` in `engine/build-blood/build_command.blood`).
+"""Run the kernel's commands that something beside a build starts, `ams kernel <command>`, and decode their answers: the Blood package `engine/kernel-blood`. `resolve_kern` resolves the kern stage's records for the review server's kern editor. A build and the deep replay start their kernels themselves (`ams build`, `ams replay`).
 
-`engine/tools/ams_program.py` builds the program and holds the lock its starts take. A function here that may build runs `ams_program.ensure_built` first. One told not to build (`build` false) runs the binary a build left, and raises `ams_program.StaleError` when there is none or it does not run the code on disk (`ams_program.require_same_code`).
+`engine/tools/ams_program.py` has the program compiled and starts it. A function here that may have it compiled runs `ams_program.ensure_built` first. One told not to (`build` false) runs the binary on disk, and raises `ams_program.StaleError` when there is none or it is not the one its sources make (`ams_program.require_current`).
 
 `resolve_kern` is the kern stage's resolution (`kern.resolve`): one `resolve-kern` process reads the spec dump, the kern request (`kernel_io.kern_request_json`) and the table's join rows, each on a pipe of its own, makes each reported configuration's view of the table, and answers every break with the configurations that reach it, then the sides and the facing pairs, or the authoring errors, or the message of an invariant of the stage that fails. It returns plain data (`ResolvedKern`), since this module does not import `kern`. Its caller says whether it may build the program first, and the review server's kern routes call it with `build` false.
 
-`replay_strings` is the enumeration-completeness check, which every build makes at its own length (`engine/build-blood/table_gates.blood`) and `engine/tools/deep_replay.py` makes here at a greater one. A `replay-strings` process reads the settlement TSV of the table the build wrote and walks every text up to the maximum length under each named combination of the settlement sets, or only the texts naming the families the caller says changed, checking each window against the kernel's own settlement, every named combination in one process: `default` over every text, and any other over the texts in which each of its sets changes a letter. A disagreement raises `ReplayDisagreement` with the kernel's message, which names the configuration, the window and the text.
+`_spec_dump` holds one dump of each live spec for every run that reads one from a file, as the draws' do (`minting.draw`).
 
-`_spec_dump` holds one dump of each live spec for every run that reads one from a file: the replay's, the draws' (`minting.draw`) and the sweeps' (`engine/tools/sweep_run_exec.py`, `engine/tools/sweep_facts_exec.py`).
-
-Every invocation is waited for up to a limit, and one that has not answered by then is killed and raises `KernelRunError` (`_run_kernel_reaped`'s `timeout`). `resolve-kern` waits `TIMEOUT`. `replay-strings` grows with the alphabet, so its limit is derived at the call from the size of the spec's alphabet (`replay_timeout`), and is never less than `TIMEOUT`.
+Every invocation is waited for up to a limit, and one that has not answered by then is killed and raises `KernelRunError` (`_run_kernel_reaped`'s `timeout`).
 
 Every invocation's result is checked strictly against the CLI contract. Exit 2 is a usage error, which for a well-formed invocation means the subcommand is missing or the flag sets on the two sides have diverged. Any other nonzero exit is the kernel rejecting its inputs. Output on stderr after a clean exit is a failure.
 """
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
-import signal
 import subprocess
-import sys
 import tempfile
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any
 
-from engine.pipeline import kernel_io, labels, table
+from engine.pipeline import kernel_io, table
 from engine.pipeline.model import CellId, GlyphRecord, ResolvedSpec, kern_glyph_cell
 from engine.pipeline.table import DecisionTable, JoinTable
 from engine.tools import ams_program
-from engine.tools.cores import usable_cores
 from engine.tools.peak_rss import ReapedPeaks, reap_peaks_bytes
 
-# The word that names the kernel's commands (`blood_build.GROUPS`).
+# The word that names the kernel's commands (`ams_program.command`).
 GROUP = "kernel"
 # How a command of the kernel starts. A test puts a stand-in here.
 COMMAND = ams_program.command(GROUP)
-# What a build (`run_build.build`), gate:conform's sweep (`run_build.conform_run`) and each deep replay unit (`replay_strings`) add to the environment of their process on macOS (`_allocator_environment`), whose memos grow through doublings into tables of gigabytes. `MallocLargeCache=0` turns off the allocator's cache of freed large allocations, so a table that a memo, the enumeration's base index or its item table outgrows goes back to the system when it is freed, rather than staying resident and in the footprint until the kernel reclaims it at a time of its own choosing. The tables and a walk's counts are the same either way.
-KERNEL_ALLOCATOR_ENVIRONMENT = {"MallocLargeCache": "0"}
 
 
-def kernel_threads_default() -> int:
-    """How many threads the table build's re-settle runs on (`engine/kernel-blood/resettle.blood`): `AMS_KERNEL_THREADS` when it is set, and otherwise the usable cores. Over the whole alphabet the re-settle takes 59 s of a 255 s build at 6 threads, and its spans are independent, so every core shortens it. A stated width is floored at one and not capped here: the cycle's `artifact_cycle.kernel_threads_budget` caps either at the usable cores. A value that is not a bare count (a typo, an empty variable) raises instead of falling back to the default, since this variable is what someone sets to keep a build out of swap, and a width they did not ask for defeats that."""
-    stated = os.environ.get("AMS_KERNEL_THREADS")
-    if stated is not None:
-        try:
-            return max(1, int(stated))
-        except ValueError:
-            raise RuntimeError(
-                f"AMS_KERNEL_THREADS={stated!r} is not a width: it takes a bare decimal count of threads for the table build, and leaving it unset is what asks for the default."
-            ) from None
-    return usable_cores()
-
-
-def replay_threads_default() -> int:
-    """How many threads the string replay walks the combinations of the settlement sets on, in its one kernel process, which walks at most one combination a thread: `AMS_REPLAY_THREADS` when it is set, and otherwise the usable cores. The cycle's `artifact_cycle.replay_threads_budget` caps it at the usable cores. A stated width is floored at one and not capped here, and a value that is not a bare count raises, as with `AMS_KERNEL_THREADS`."""
-    stated = os.environ.get("AMS_REPLAY_THREADS")
-    if stated is not None:
-        try:
-            return max(1, int(stated))
-        except ValueError:
-            raise RuntimeError(
-                f"AMS_REPLAY_THREADS={stated!r} is not a width: it takes a bare decimal count of threads to replay the combinations on, and leaving it unset is what asks for the default."
-            ) from None
-    return usable_cores()
-
-
-# The least a kernel call is waited for before it is killed. A limit is there to stop a kernel that has hung, not to bound a slow one, and a call it kills records nothing. So `replay-strings`, whose time grows with the alphabet, derives its limit from it at the call (`replay_timeout`).
+# How long a kernel call is waited for before it is killed: a limit that stops a kernel that has hung, not one that bounds a slow one.
 TIMEOUT = 1800
-# The factor between the duration `replay_timeout` scales from a measurement and the limit it returns. It covers what the scaling leaves out: a slower machine, a call that shares its cores with another pool, and the growth in what a text costs as the tables grow, which the full-alphabet projection puts at up to 1.3 times. A limit set too low kills a healthy call and loses its whole work, while one set too high only delays the error a hung kernel gets, so the margin errs high.
-KERNEL_TIMEOUT_MARGIN = 3
-# What one text costs the replay over the 37 symbols of a 44-rune alphabet: the slowest of five walks over every text at maximum length 5, one configuration each, run at once in one `replay-strings` process at a memo ceiling of 7,340,032 windows on the 18-core M5 Pro 48 GiB MacBook Pro, 71,270,177 texts in 542.3 s (#495).
-REPLAY_TEXT_SECONDS = 542.3 / 71_270_177
 
 # One scratch dump per live spec, keyed on identity. Each entry holds the spec itself so its id cannot be reused while the entry exists. A dump costs about ten milliseconds and a couple of hundred kilobytes, which every run over the spec would otherwise pay. The cap is small because the callers that matter hold one spec, and eviction deletes the dump's directory.
 _SPEC_DUMPS: OrderedDict[int, tuple[ResolvedSpec, tempfile.TemporaryDirectory | None, Path]] = OrderedDict()
 _SPEC_DUMPS_CAP = 4
 _SPEC_DUMPS_LOCK = threading.Lock()
-
-
-def replay_timeout(*, symbols: int, max_length: int, configs: int, threads: int, last: bool) -> float:
-    """How long one `replay-strings` call is waited for: `KERNEL_TIMEOUT_MARGIN` times what its walks take at `REPLAY_TEXT_SECONDS` a text, and at least `TIMEOUT`. A walk covers every text of length 1 to `max_length` over `symbols` symbols, or with `last` the texts ending in one of them; a family list only narrows that, so the limit counts every text. A call's workers each walk their configurations one after another, so it takes as many walks' time as the most configurations one worker walks: `configs` over the width, rounded up, where the width is the smallest of `threads`, `configs` and the usable cores, as the kernel caps it."""
-    texts = sum(symbols ** (length - 1 if last else length) for length in range(1, max_length + 1))
-    width = max(1, min(threads, configs, usable_cores()))
-    rounds = -(-configs // width)
-    return max(float(TIMEOUT), KERNEL_TIMEOUT_MARGIN * REPLAY_TEXT_SECONDS * texts * rounds)
 
 
 class KernelRunError(ams_program.RunError):
@@ -103,7 +57,7 @@ def _spawn_kernel(
     env: Mapping[str, str] | None = None,
     pass_fds: Sequence[int] = (),
 ) -> subprocess.Popen:
-    """Spawn the binary with the relink lock held shared for the spawn only, the moment a concurrent build could make the path disappear, so the caller waits without the lock and a long enumeration never blocks a build elsewhere. `stdin` is the child's standard input as `subprocess.Popen` takes it: `subprocess.PIPE` for a pipe the caller writes through `communicate`, a descriptor the child reads, or None for this process's own. With `env`, the child runs with that environment instead of this process's. `pass_fds` are the descriptors the child inherits at their own numbers (`_InheritedPipes`); `subprocess` closes every other descriptor in the child, so a child spawned beside another call's never holds that call's pipes. Raises `KernelRunError` for a missing binary."""
+    """Spawn the binary. `stdin` is the child's standard input as `subprocess.Popen` takes it: `subprocess.PIPE` for a pipe the caller writes through `communicate`, a descriptor the child reads, or None for this process's own. With `env`, the child runs with that environment instead of this process's. `pass_fds` are the descriptors the child inherits at their own numbers (`_InheritedPipes`); `subprocess` closes every other descriptor in the child, so a child spawned beside another call's never holds that call's pipes. Raises `KernelRunError` for a missing binary."""
     try:
         return ams_program.spawn(arguments, stdin=stdin, env=env, pass_fds=pass_fds)
     except FileNotFoundError:
@@ -114,11 +68,6 @@ def _no_answer(arguments: list[str], verb: str, timeout: float) -> KernelRunErro
     return KernelRunError(
         f"the kernel gave no answer within {timeout:.0f} seconds on {verb} ({' '.join(arguments)})"
     )
-
-
-def _allocator_environment() -> dict[str, str] | None:
-    """The environment a run whose tables grow through doublings is started with (`KERNEL_ALLOCATOR_ENVIRONMENT`): on macOS this process's environment and those variables, elsewhere None, which leaves the child this process's own."""
-    return {**os.environ, **KERNEL_ALLOCATOR_ENVIRONMENT} if sys.platform == "darwin" else None
 
 
 def _write_all(descriptor: int, view: memoryview) -> None:
@@ -318,138 +267,6 @@ def _evict_spec_dumps() -> None:
             evicted_scratch.cleanup()
 
 
-_STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
-
-
-@contextlib.contextmanager
-def _stop_signals_interrupt() -> Iterator[None]:
-    """Make SIGINT, SIGTERM and SIGHUP raise `KeyboardInterrupt` in the main thread for the length of the block, where each would otherwise end the process at once or raise it there anyway. A caller that waits on a program it started needs that (`build_exec`): a stop that reaches only this process, such as the SIGTERM the artifact cycle's driver sends a step's `uv run`, which passes it on, would otherwise end it with no cleanup and leave that program running. Only a signal at its default action or at Python's own SIGINT handler is taken over: one that is ignored stays ignored, as under `nohup`, and a handler a caller installed, such as `cycle_stop.stop_signals`', keeps doing what it does. Only the first of them raises and later ones are dropped until the block ends, because a stop sent to the process group arrives again as `uv run` forwards it and must not cut short the cleanup the first started. Only the main thread can install handlers, so on any other thread this installs none. The previous handlers are restored on exit."""
-    if threading.current_thread() is not threading.main_thread():
-        yield
-        return
-    caught: list[int] = []
-
-    def stop(signum: int, _frame: object) -> None:
-        if caught:
-            return
-        caught.append(signum)
-        raise KeyboardInterrupt(signal.Signals(signum).name)
-
-    previous = {}
-    for signum in _STOP_SIGNALS:
-        handler = signal.getsignal(signum)
-        if handler in (signal.SIG_DFL, signal.default_int_handler):
-            previous[signum] = handler
-            signal.signal(signum, stop)
-    try:
-        yield
-    finally:
-        for signum, handler in previous.items():
-            signal.signal(signum, handler)
-
-
-class ReplayDisagreement(KernelRunError):
-    """`replay-strings` found a window its rules and its engine settle differently, or one the engine refuses. The message is the kernel's, naming the configuration, the window and the text it was reached in. A separate class lets the deep replay tell this finding from a kernel interface failure."""
-
-
-def replay_strings(
-    spec: ResolvedSpec,
-    out_dir: Path,
-    configs: Sequence[str],
-    *,
-    max_length: int,
-    families: Sequence[str] | None,
-    threads: int,
-    memo_windows: int | None = None,
-    last: str | None = None,
-) -> dict[str, dict[str, int]]:
-    """Replay the table's persisted rules under `out_dir` under each named combination of the settlement sets (`configs`, each `default` or set names joined by `+`) over every text up to `max_length`, in one `replay-strings` process that runs `threads` walks at once, and return `{config: {texts, windows, skipped}}` on a clean walk. Each walk takes its texts a last symbol at a time and releases its memos after each (`engine/kernel-blood/replay.blood`). With `families`, only the texts naming one of those runes are walked. With `last`, one symbol of the spec's alphabet (`labels.spec_alphabet`), only the texts ending in it are walked, as in the deep replay's units (`deep_replay.walk_units`): the walks over every symbol partition the texts between them, and `skipped` counts only the texts ending in it that `families` leaves out. It reaches the subcommand as `--last=` and the symbol's code point, and a string that is not one character raises `ValueError` before anything is spawned. Rules apply first-match with the settled left fed forward, and each window is checked against the kernel's own settlement. `windows` counts window settles: each distinct window once on a walk with no ceiling, and again each time it is met after a ceiling release. The spec is the memoized dump (`_spec_dump`).
-
-    A walk under any combination but `default` takes only the texts in which each of its sets changes a letter, since any other text settles as it does under fewer sets, and `skipped` counts the rest.
-
-    A disagreement or a refused window raises `ReplayDisagreement` with the kernel's message. Every other failure the CLI contract distinguishes raises `KernelRunError`, as does a clean exit whose output names a different set of configurations from the one requested. An empty `families` raises `ValueError` before anything is spawned, because the subcommand treats it as a usage error and a caller with nothing to walk has nothing to ask.
-
-    The walk writes no file. The deep walk (`engine/tools/deep_replay.py`) passes `memo_windows`, which reaches the subcommand as `--memo-windows=`: the most windows a walk keeps memoized before it releases its memos and continues. A ceiling below one window raises `ValueError` before anything is spawned.
-
-    On macOS the process runs with this process's environment and `KERNEL_ALLOCATOR_ENVIRONMENT` (`_allocator_environment`), so the tables the trace memo and the walk memo outgrow go back to the system as they are freed.
-    """
-    if families is not None and not families:
-        raise ValueError("replay_strings takes a non-empty family list or None for every text")
-    if last is not None and len(last) != 1:
-        raise ValueError(f"replay_strings takes one symbol as the last, not {last!r}")
-    if memo_windows is not None and memo_windows < 1:
-        raise ValueError(f"replay_strings takes a memo ceiling of at least one window, not {memo_windows}")
-    spec_path = _spec_dump(spec)
-    ams_program.ensure_built()
-    arguments = [
-        *COMMAND,
-        "replay-strings",
-        str(spec_path),
-        str(out_dir),
-        f"--configs={','.join(configs)}",
-        f"--max-length={max_length}",
-        f"--threads={threads}",
-    ]
-    if families is not None:
-        arguments.append(f"--families={','.join(families)}")
-    if last is not None:
-        arguments.append(f"--last=U+{ord(last):04X}")
-    if memo_windows is not None:
-        arguments.append(f"--memo-windows={memo_windows}")
-    timeout = replay_timeout(
-        symbols=len(labels.spec_alphabet(spec)),
-        max_length=max_length,
-        configs=len(configs),
-        threads=threads,
-        last=last is not None,
-    )
-    finished, _peaks = _run_kernel_reaped(
-        arguments, "replay-strings", timeout=timeout, env=_allocator_environment()
-    )
-    return _replay_answer(finished, arguments, configs)
-
-
-def _replay_answer(
-    finished: subprocess.CompletedProcess,
-    arguments: list[str],
-    configs: Sequence[str],
-) -> dict[str, dict[str, int]]:
-    """Hold one `replay-strings` result to the CLI contract and return `{config: {texts, windows, skipped}}`. Exit 2 raises `KernelRunError` as a usage error, a disagreement or a refused window `ReplayDisagreement`, and any other failure, a clean exit that wrote to stderr, or one that answers for another set of configurations `KernelRunError`."""
-    errors = finished.stderr.decode(errors="replace").strip()
-    if finished.returncode == 2:
-        raise KernelRunError(
-            f"kernel does not support replay-strings yet, or rejected the invocation as a usage error: {errors} ({' '.join(arguments)})"
-        )
-    if finished.returncode != 0:
-        if "replay disagreement" in errors or "the engine refused the window" in errors:
-            raise ReplayDisagreement(errors)
-        raise KernelRunError(f"the kernel exited {finished.returncode} on replay-strings: {errors}")
-    if errors:
-        raise KernelRunError(
-            f"the kernel wrote to stderr on a clean replay-strings exit: {errors} ({' '.join(arguments)})"
-        )
-    try:
-        text = finished.stdout.decode().splitlines()
-    except UnicodeDecodeError as error:
-        raise KernelRunError(f"the kernel wrote non-UTF-8 replay-strings output: {error}") from None
-    answered: dict[str, dict[str, int]] = {}
-    for number, line in enumerate(text, 1):
-        try:
-            answer = json.loads(line)
-        except json.JSONDecodeError as error:
-            raise KernelRunError(f"replay-strings line {number} is not JSON: {error.msg}") from None
-        if not isinstance(answer, dict) or set(answer) != {"config", "texts", "windows", "skipped"}:
-            raise KernelRunError(
-                f"replay-strings line {number} is not a {{config, texts, windows, skipped}} answer"
-            )
-        answered[answer["config"]] = {key: int(answer[key]) for key in ("texts", "windows", "skipped")}
-    if sorted(answered) != sorted(configs):
-        raise KernelRunError(
-            f"replay-strings answered for {sorted(answered)} where {sorted(configs)} were asked for"
-        )
-    return answered
-
-
 KERN_BREAKS_KEYS = frozenset({"configs", "sets", "breaks"})
 """The keys of the breaks that open a `resolve-kern` answer: the configurations, the distinct configuration lists, and the breaks."""
 
@@ -493,7 +310,7 @@ def _kern_output(
     if build:
         ams_program.ensure_built()
     else:
-        ams_program.require_same_code()
+        ams_program.require_current()
     request: list[bytes] = []
 
     def write_request(descriptor: int) -> None:

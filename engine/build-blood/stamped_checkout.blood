@@ -1,0 +1,114 @@
+// What the commands that check a finished build have in common: a checkout with the stamps a build of it would carry ([`StampedCheckout`]), their flags ([`FlagWords`]), the settings the environment states, and how they say where a check stands.
+namespace ams_build
+
+/// The variable that narrows the alphabet to the runes it names, and the value of [`CYCLE_RUN_ENV`] by which the fault kit says that it set it.
+priv const RUNES_ENV: str = "AMS_RUNES"
+priv const FAULT_KIT_RUN: str = "fault-kit"
+
+/// A checkout as it is, loaded and stamped as a build of it by this program would be, with the lines of its build's shapes.
+pub struct StampedCheckout {
+    pub inputs: BuildInputs,
+    pub stamps: BuildStamps,
+    pub shapes: Option<Vec<NamedText>>,
+    /// The program whose record the stamps are from.
+    priv program: str,
+}
+
+/// The digests of a checkout's data.
+priv fn checkout_digests(root: str) -> ams_spec.DataDigests needs { std.sys.Fs } fails { BuildError } { ams_spec.data_digests(root) catch { ams_spec.PyErr { message, .. } => fail build_failure("the data of the checkout: $message") } }
+
+/// Loads and stamps a checkout. Data that is edited while it is read is refused, since what was loaded may then not be what the digests name.
+pub fn StampedCheckout.read(root: str, directory: Option<str>, runes: Option<str>, program: str) -> StampedCheckout needs { std.sys.Fs } fails { BuildError } {
+    let record = ProgramRecord.read(program)?
+    let digests = checkout_digests(root)?
+    let inputs = BuildInputs.load(Checkout.at(root, directory), runes)?
+    if data_value(checkout_digests(root)?) != data_value(digests) { fail build_failure("the data of the checkout changed while it was read; run it again") }
+    let stamps = BuildStamps.of(inputs, digests, record)
+    let shapes = shape_lines(inputs.checkout, digests, record, inputs.alphabet)
+    StampedCheckout { inputs, stamps, shapes, program: program.clone() }
+}
+
+/// The lines of the build's shapes as they are now.
+pub fn StampedCheckout.shapes_now(held: StampedCheckout) -> Option<Vec<NamedText>> needs { std.sys.Fs } {
+    let read = try { shape_lines(held.inputs.checkout, checkout_digests(held.inputs.checkout.root)?, ProgramRecord.read(held.program)?, held.inputs.alphabet) }
+    match move read {
+        .Ok(lines) => lines,
+        .Err(_) => .None,
+    }
+}
+
+/// Where the deep replay stands at a depth.
+pub fn StampedCheckout.replay_standing(held: StampedCheckout, max_length: u64) -> Standing needs { std.sys.Fs } { replay_standing(ReplayRecord.read(held.inputs.checkout.record(DEEP_REPLAY_GREEN)), held.stamps.walk, held.stamps.runes, max_length) }
+
+/// Whether the fault kit runs this command, in a tree of its own.
+pub fn by_fault_kit() -> bool needs { std.sys.Env } { std.sys.Env.var(CYCLE_RUN_ENV) == .Some(FAULT_KIT_RUN) }
+
+/// The names a command narrows the alphabet to: the ones its flag gives, or the ones the variable states. Only the fault kit may state them, in a tree of its own, so that a shell with a leaked setting takes no small alphabet to the checkout's own build.
+pub fn switched_alphabet(given: Option<str>, what: str) -> Option<str> needs { std.sys.Env } fails { BuildError } {
+    if given.is_some() { return given.clone() }
+    let .Some(named) = std.sys.Env.var(RUNES_ENV) else { return .None }
+    if by_fault_kit() { return .Some(named) }
+    fail build_failure("$what refuses: $RUNES_ENV is set (${ams_sweep.repr(named)}), which narrows the alphabet, and only the fault kit ($CYCLE_RUN_ENV=$FAULT_KIT_RUN) builds a small alphabet, in a tree of its own; unset $RUNES_ENV to run $what on the whole alphabet")
+}
+
+/// The count a variable states, or None where it is not set.
+priv fn stated_count(variable: str, what: str) -> Option<u64> needs { std.sys.Env } fails { BuildError } {
+    let .Some(stated) = std.sys.Env.var(variable) else { return .None }
+    let count = (try std.num.parse_u64(stated)).ok()
+    if count.is_none() { fail build_failure("$variable=${ams_sweep.repr(stated)} is no count of $what") }
+    count
+}
+
+/// How many processes a variable has run at once, one at least, or None where it is not set.
+pub fn stated_width(variable: str) -> Option<u64> needs { std.sys.Env } fails { BuildError } { if stated_count(variable, "processes to run at once")? is .Some(count) { .Some(std.num.max(count, 1)) } else { .None } }
+
+/// The ceiling of windows that a variable states, or `usual` where it is not set.
+pub fn stated_windows(variable: str, usual: u64) -> u64 needs { std.sys.Env } fails { BuildError } {
+    let count = stated_count(variable, "windows, one at least")? ?? usual
+    if count == 0 { fail build_failure("$variable='0' is no count of windows, one at least") }
+    count
+}
+
+/// Prints where a check stands, and answers the exit status that says whether it is current.
+pub fn told_standing(what: str, standing: Standing) -> u8 needs { std.sys.Stdio } fails { BuildError } {
+    write_answer("$what: ${standing.told}\n")?
+    if standing.current { 0 } else { 1 }
+}
+
+/// The arguments of a command, whose flags take a value after an equals sign or as the next argument.
+pub struct FlagWords {
+    words: Vec<str>,
+    at: u64,
+    /// What stood after the equals sign of the flag that was read last, until it is taken.
+    held: Option<str>,
+    flag: str,
+}
+
+pub fn FlagWords.of(words: [str]) -> FlagWords { FlagWords { words: words.to_vec(), at: 0, held: .None, flag: "" } }
+
+/// The next flag, or None after the last.
+pub fn FlagWords.next(mut words: FlagWords) -> Option<str> fails { BadUsage } {
+    if words.held is .Some(value) { fail unknown_flag("${words.flag}=$value") }
+    if words.at == words.words.len() { return .None }
+    let word = words.words[words.at].clone()
+    words.at += 1
+    if !word.starts_with("--") { fail unknown_flag(word) }
+    words.flag = word.clone()
+    if (try word.find("=")).ok() is .Some(at) {
+        words.flag = word[..at].clone()
+        words.held = .Some(word[at + 1..].clone())
+    }
+    .Some(words.flag.clone())
+}
+
+/// The value of the flag that was read last.
+pub fn FlagWords.value(mut words: FlagWords) -> str fails { BadUsage } {
+    if words.held is .Some(value) {
+        let taken = value.clone()
+        words.held = .None
+        return taken
+    }
+    if words.at == words.words.len() { fail BadUsage { line: .Some("${words.flag} takes a value") } }
+    words.at += 1
+    words.words[words.at - 1].clone()
+}

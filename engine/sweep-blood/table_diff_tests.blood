@@ -146,12 +146,12 @@ test "a certificates file holds one record for each rule, in rule order" {
 }
 
 test "a refusal is told with what mends it" {
-    let rebuilt = "; rebuild it with `uv run python -m engine.pipeline.run_build`"
+    let rebuilt = "; rebuild it with `make build`"
     assert remedied("home/b/joins.tsv: bad", .Some("home/s"), "home/b") == "home/b/joins.tsv: bad$rebuilt"
     assert remedied("home/s/joins.tsv.gz: bad", .Some("home/s"), "home/b") == "home/s/joins.tsv.gz: bad; take the snapshot again"
     assert remedied("home/b/s/x: bad", .Some("home/b/s"), "home/b") == "home/b/s/x: bad; take the snapshot again"
     assert remedied("spec.json: bad", .Some("home/s"), "home/b") == "spec.json: bad"
-    for mended in ["home/b/x: bad; run `uv run python -m engine.pipeline.run_build`", "home/s/x: bad; take the snapshot again"] { assert remedied(mended, .Some("home/s"), "home/b") == mended }
+    for mended in ["home/b/x: bad; run `make build`", "home/s/x: bad; take the snapshot again"] { assert remedied(mended, .Some("home/s"), "home/b") == mended }
 }
 
 /// A spec dump of ·Ah, ·Bay and their ligature.
@@ -354,7 +354,7 @@ test "a table that its windows head does not match is refused" {
         std.sys.Fs.remove("$at/new/${windows_head_file_name(ams_kernel.EVERY_SET)}")?
         assert change_said(at, spec).starts_with("the every-set windows head does not read (")
         std.sys.Fs.remove("$at/new/joins-every-set.tsv")?
-        assert change_said(at, spec) == "the build ${at}/new has no `every-set` table; rebuild it with `uv run python -m engine.pipeline.run_build`".replace("$at/", "")
+        assert change_said(at, spec) == "the build ${at}/new has no `every-set` table; rebuild it with `make build`".replace("$at/", "")
         write_sides(at, PLAIN_ROWS, PLAIN_JOINS, changed, PLAIN_JOINS)?
         std.sys.Fs.remove("$at/old/${joins_name(ams_kernel.EVERY_SET)}")?
         assert change_said(at, spec) == "old/joins-every-set.tsv.gz: No such file or directory (os error 2)"

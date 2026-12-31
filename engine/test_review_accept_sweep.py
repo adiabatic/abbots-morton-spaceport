@@ -18,8 +18,8 @@ from pathlib import Path
 
 import pytest
 
-from engine.fixtures import make_mini_spec, tree_copy
-from engine.pipeline import conform, fingerprint
+from engine.fixtures import make_mini_spec, spec_facts, tree_copy
+from engine.pipeline import fingerprint
 from engine.pipeline import table as table_module
 from engine.review import accept, accept_sweep, build, snapshot, snapshot_exec, status, sweep_record
 from engine.review.verdict_store import AUTOSAVE_NAME
@@ -37,7 +37,7 @@ CHANGED = ("default", "ss04", "ss05", "ss07")
 # The configurations a sweep of the edit scans, one letter under each: `CHANGED`, and each combination of the stylistic sets without ss03, since ·Tea's change holds only with ss03 off.
 SCANNED = (
     *CHANGED,
-    *(config for config in conform.combined_configs(SPEC) if "ss03" not in config.split("+")),
+    *(config for config in spec_facts.combined_configs(SPEC) if "ss03" not in config.split("+")),
 )
 STAMP = "2026-11-26T09:00:00Z"
 # The record of the whole sweep of the bare builds at a context of 0, with what depends on the fonts' and tables' bytes left out (`_golden_form`); `engine/review/fixtures/README.md` says how a rewrite is checked.
@@ -59,12 +59,6 @@ def _without_certificates(build: Path) -> Path:
     path.unlink()
     path.write_text(json.dumps(head, indent=1) + "\n")
     return build
-
-
-@pytest.fixture(autouse=True)
-def _patient_with_other_workers(monkeypatch):
-    """Let a dry run wait as long as it takes for the relink lock, where a user's gives up after two seconds: the first test of each worker that needs the binary builds it under that lock, and the workers take turns."""
-    monkeypatch.setattr(sweep_binary, "BUSY_WAIT_SECONDS", sweep_binary.TIMEOUT)
 
 
 @pytest.fixture(scope="module")

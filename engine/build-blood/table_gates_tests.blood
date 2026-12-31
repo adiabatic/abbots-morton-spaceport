@@ -214,7 +214,7 @@ priv fn combined_answer(longest: u64, moved: [str]) -> str needs { std.sys.Fs } 
         if !moved.is_empty() { groups.push(moved.to_vec()) }
         let listed: Vec<str> = []
         for runes in groups { listed.push(replay_group(symbols, runes)) }
-        let .Some(split) = symbols.split(longest, groups) else { fail build_failure("past counting") }
+        let .Some(split) = symbols.split(longest, groups, .None) else { fail build_failure("past counting") }
         answers.push(replay_answer(one.token, "${split.walked}", std.num.min(5, split.walked), split.skipped, "${symbols.count},\"groups\":[${std.text.join(listed, ",")}]"))
     }
     answers
@@ -500,7 +500,7 @@ test "a full replay with no text for a combination checks nothing of it" {
         let symbols = ReplaySymbols.of(gates_index()?)?
         // A combination whose groups no text of one symbol names all of.
         let idle = ""
-        for one in gate_combinations(gates_index()?)? { if idle.is_empty() && one.groups.len() > 1 && symbols.split(1, one.groups) is .Some(split) && split.walked == 0 { idle = one.token.clone() } }
+        for one in gate_combinations(gates_index()?)? { if idle.is_empty() && one.groups.len() > 1 && symbols.split(1, one.groups, .None) is .Some(split) && split.walked == 0 { idle = one.token.clone() } }
         if idle.is_empty() { return }
         let short = bench.but("\"max_length\":2", "\"max_length\":1")
         short.combine(1, [])?

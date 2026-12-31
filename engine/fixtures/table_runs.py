@@ -19,7 +19,9 @@ from engine.pipeline.table import UNNAMED_INPUTS, DecisionTable, JoinTable
 from engine.tools import ams_program, console, cycle_paths
 from engine.tools.cores import usable_cores
 
-# How long a run waits at most for the lock a build of the program holds, and for what is left of a run it has stopped, as every request that starts a kernel states them (`limits`).
+# The lock beside the program that a run takes to start a kernel (`relink_lock_of` in `engine/build-blood/build_command.blood`), which a request names.
+RELINK_LOCK = ams_program.BINARY.with_name(".ams-relink.lock")
+# How long a run waits at most for that lock while another program is put in place, and for what is left of a run it has stopped, as every request that starts a kernel states them (`limits`).
 RELINK_SECONDS = 1800.0
 GRACE_SECONDS = 20.0
 
@@ -41,15 +43,14 @@ def answer(
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "request.json"
         path.write_text(json.dumps(request))
-        ran = build_exec.follow(
-            [*arguments, str(path)],
-            say=say,
-            timeout=float(kernel_exec.TIMEOUT),
-            grace=2 * GRACE_SECONDS,
-            env=kernel_exec._allocator_environment(),
+        ran = build_exec.invoke([*arguments, str(path)], timeout=float(kernel_exec.TIMEOUT))
+    lines, _, message = f"\n{ran.stderr.decode()}".partition(f"\n{build_exec.ERROR_PREFIX}")
+    for line in lines.splitlines()[1:]:
+        say(line)
+    if ran.returncode != 0 or message:
+        raise ams_program.RunError(
+            f"the program exited {ran.returncode} on {arguments[0]}: {message.strip()}"
         )
-    if ran.status != 0 or ran.message:
-        raise ams_program.RunError(f"the program exited {ran.status} on {arguments[0]}: {ran.message}")
     return json.loads(ran.stdout)
 
 
@@ -65,7 +66,7 @@ def request_document(
     return {
         "format": "ams-table-build-request/2",
         "kernel": str(ams_program.BINARY),
-        "relink_lock": str(ams_program.LOCK_PATH),
+        "relink_lock": str(RELINK_LOCK),
         "spec": str(kernel_exec._spec_dump(spec)),
         "directory": str(directory),
         "claims": str(cycle_paths.CYCLE_VAR),

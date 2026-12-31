@@ -11,6 +11,7 @@ import io
 import json
 import os
 import platform
+import re
 import shutil
 import signal
 import subprocess
@@ -25,7 +26,7 @@ import pytest
 from fontTools.ttLib import TTFont
 
 from engine.fixtures import make_snapshot, snapshot_pointers, table_readings, table_runs, tree_copy
-from engine.pipeline import build_lock, fingerprint, fixtures, row_delta, run_build, spec_load
+from engine.pipeline import build_lock, fingerprint, fixtures, row_delta, spec_load
 from engine.pipeline import table as table_module
 from engine.review import accept, accept_sweep, snapshot, snapshot_exec, status
 from engine.review.store_lock import hold_flock, lock_path_for, store_lock
@@ -35,9 +36,6 @@ from engine.tools import artifact_cycle as ac
 from engine.tools import (
     ams_program,
     cycle_paths,
-    green_record,
-    harfbuzz_source,
-    skip_keys,
     store_guards,
     sweep_binary,
     write_meter,
@@ -52,12 +50,6 @@ NARROW = spec_load.narrowed(SPEC, ("qsTea", "qsMay", "qsIt"))
 STAMP = "2026-11-26T09:00:00Z"
 HUMAN = ["u-1AAAAAAAAAA", "u-1BBBBBBBBBB"]
 READY = ({"checks": {"corpus": {"level": "ok", "detail": "present"}}}, True)
-
-
-@pytest.fixture(autouse=True)
-def _patient_with_other_workers(monkeypatch):
-    """Let a dry run wait as long as it takes for the relink lock, where a user's gives up after two seconds: the first test of each worker that needs the binary builds it under that lock, and the workers take turns. The test of the short wait sets its own."""
-    monkeypatch.setattr(sweep_binary, "BUSY_WAIT_SECONDS", sweep_binary.TIMEOUT)
 
 
 @pytest.fixture(scope="module")
@@ -182,16 +174,13 @@ def test_the_accept_refuses_while_the_corpus_is_not_ready_or_not_this_build_or_a
 
 
 def test_the_accept_refuses_while_the_sweep_binary_cannot_answer_its_readiness(
-    repo, built, tmp_path, capsys, monkeypatch
+    repo, built, capsys, monkeypatch
 ):
-    """Readiness builds nothing, so with a binary older than its sources every row it computes fails as not checked, and the accept, dry run and `--apply` alike, refuses on them once, naming every blocking row with the one reason and the remedy, and writes nothing."""
+    """Readiness compiles nothing, so with a binary older than its sources every row it computes fails as not checked, and the accept, dry run and `--apply` alike, refuses on them once, naming every blocking row with the one reason and the remedy, and writes nothing."""
     from engine.tools import verdict_ready
 
     ams_program.ensure_built()
-    stale = tmp_path / "stale-stamp"
-    stale.write_text("0" * 64 + "\n", encoding="utf-8")
-    monkeypatch.setattr(ams_program, "record_path", lambda: stale)
-    monkeypatch.setattr(ams_program, "LOCK_PATH", tmp_path / "relink.lock")
+    monkeypatch.setattr(ams_program, "is_current", lambda: False)
     monkeypatch.setattr(ams_program, "build_binary", lambda **_: pytest.fail("the accept built a program"))
 
     def readiness():
@@ -208,7 +197,7 @@ def test_the_accept_refuses_while_the_sweep_binary_cannot_answer_its_readiness(
     refusal = (
         "`make verdict-ready`'s blocking checks fail, so the corpus may not show the build the accept would take: "
         f"{', '.join(status.BLOCKING)}: Not checked: the program at {ams_program.BINARY} is not the one its "
-        "sources build. (remedy: make ams)"
+        "sources make. (remedy: make ams)"
     )
     assert _run(repo, built, readiness=readiness) == 1
     out = capsys.readouterr().out
@@ -216,29 +205,6 @@ def test_the_accept_refuses_while_the_sweep_binary_cannot_answer_its_readiness(
     assert "ERROR: the dry run cannot read the store or list the writes" in out
     assert _run(repo, built, apply=True, readiness=readiness) == 1
     assert capsys.readouterr().out == f"ERROR: {refusal}. Nothing was written.\n"
-    _untouched(repo, before)
-
-
-def test_the_dry_run_waits_on_a_build_of_the_sweep_binary_only_briefly(
-    repo, built, tmp_path, capsys, monkeypatch
-):
-    """A dry run builds nothing, so while a build holds the relink lock it waits `sweep_binary.BUSY_WAIT_SECONDS`, as readiness does, then says it cannot read the store or list the writes until the build ends, exits 1 and writes nothing, rather than waiting on the build without limit."""
-    lock = tmp_path / "relink.lock"
-    monkeypatch.setattr(ams_program, "LOCK_PATH", lock)
-    monkeypatch.setattr(sweep_binary, "BUSY_WAIT_SECONDS", 0.3)
-    monkeypatch.setattr(ams_program, "build_binary", lambda **_: pytest.fail("the dry run built a program"))
-    before = (repo / AUTOSAVE_NAME).read_bytes()
-    with lock.open("w") as building:
-        fcntl.flock(building, fcntl.LOCK_EX)
-        started = time.monotonic()
-        assert _run(repo, built) == 1
-        assert time.monotonic() - started < 10
-    out = capsys.readouterr().out
-    assert "the program that reads the store and plans the writes is being built" in out
-    assert (
-        f"ERROR: the dry run cannot read the store or list the writes: a build of the program holds {lock}; "
-        "wait for it to end; a dry run builds nothing."
-    ) in out
     _untouched(repo, before)
 
 
@@ -338,54 +304,61 @@ def test_a_retake_refuses_a_build_that_changed_after_its_check(
 
 @pytest.fixture
 def green_build(monkeypatch, tmp_path, built):
-    """The build's own directory, holding `built`, under a green record and a Stage A record of the sources; what it returns edits the sources or the records."""
+    """The build's own directory, holding `built`, and what the program says of its Senior, nothing for one that is the sources'."""
     tables = tmp_path / "build"
     tree_copy.copytree(built, tables)
-    lines = {
-        "glyph_data/runes/qsTea.yaml": "t1",
-        f"glyph_data/runes/qsTea.yaml{fingerprint.KERN_LINE_SUFFIX}": "k1",
-    }
-    store = tmp_path / "build-green.json"
-    stage: dict[str, bool] = {"current": True}
-    green_record.record_green(store, "fp", files=dict(lines))
+    font = {"told": ""}
     monkeypatch.setattr(cycle_paths, "BUILD_OUT", tables)
-    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
-    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root: stage["current"])
-    monkeypatch.setattr(skip_keys, "run_build_skip_files", lambda root: dict(lines))
-    return tables, store, lines, stage
+    monkeypatch.setattr(ams_program, "status", lambda: {"font": font})
+    return tables, font
 
 
-UNSETTLED = {
-    "a red build": "did not pass over the sources on disk",
-    "a killed build": "no green build stands",
-    "no green": "no green build stands",
-    "a kern edit": "a kern line or the font's data moved",
-}
-
-
-def _unsettle(green_build, how: str) -> None:
-    _tables, store, lines, stage = green_build
-    if how == "a red build":
-        stage["current"] = False
-    elif how == "a killed build":
-        green_record.mark_artifacts_replaced(store)
-    elif how == "no green":
-        store.unlink()
-    else:
-        lines[f"glyph_data/runes/qsTea.yaml{fingerprint.KERN_LINE_SUFFIX}"] = "k2"
-
-
-@pytest.mark.parametrize("how", UNSETTLED)
-def test_a_retake_and_a_take_by_hand_refuse_a_build_no_green_run_left_whole(repo, green_build, capsys, how):
-    """The tables' stamp is the sources' in each case, over a font that may be another build's."""
-    tables, before = green_build[0], (repo / AUTOSAVE_NAME).read_bytes()
-    _unsettle(green_build, how)
+def test_a_retake_and_a_take_by_hand_refuse_a_build_that_is_not_the_sources(repo, green_build, capsys):
+    """The tables' stamp is the sources', over a font that may be another build's, as after a build that was red or killed or an edit to a kern line."""
+    (tables, font), before = green_build, (repo / AUTOSAVE_NAME).read_bytes()
+    font["told"] = "a run since the last green build has replaced its fonts"
+    refusal = (
+        f"{tables} is not the green build of these sources, since {font['told']}; {snapshot.BUILD_REMEDY}"
+    )
     assert _run(repo, tables, apply=True, retake=True, stamped=lambda _tables: True) == 1
-    assert UNSETTLED[how] in capsys.readouterr().out
+    assert refusal in capsys.readouterr().out
     _untouched(repo, before)
-    with pytest.raises(SystemExit, match=UNSETTLED[how]):
+    with pytest.raises(SystemExit, match=re.escape(refusal)):
         snapshot.main(["take", "--tables", str(tables), "--home", str(repo / "home")])
     assert snapshot.current(repo / "home") is None
+    # A build in any other directory has no records to be judged by.
+    assert snapshot.unsettled(repo) is None
+
+
+def test_a_dry_retake_asks_nothing_of_a_program_that_is_not_the_sources(
+    repo, green_build, monkeypatch, capsys
+):
+    """To ask would compile it, and a dry run compiles nothing."""
+    tables, _font = green_build
+
+    def stale():
+        raise ams_program.StaleError("the program is stale; run `make ams`")
+
+    monkeypatch.setattr(ams_program, "require_current", stale)
+    monkeypatch.setattr(ams_program, "status", lambda: pytest.fail("asked the program"))
+    assert _run(repo, tables, apply=False, retake=True, stamped=lambda _tables: True) == 1
+    assert "the program is stale; run `make ams`; a dry run compiles nothing" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_a_retake_says_that_the_program_failed(repo, green_build, monkeypatch, capsys, apply):
+    tables, _font = green_build
+
+    def fails():
+        raise ams_program.BuildError("the program did not compile")
+
+    monkeypatch.setattr(ams_program, "require_current", lambda: None)
+    monkeypatch.setattr(ams_program, "adopt_parent_build", lambda: None)
+    monkeypatch.setattr(ams_program, "status", fails)
+    assert _run(repo, tables, apply=apply, retake=True, stamped=lambda _tables: True) == 1
+    assert "ERROR: the program failed: the program did not compile. Nothing was written." in (
+        capsys.readouterr().out
+    )
 
 
 def _a_run_can_write(tables: Path) -> bool:
@@ -413,7 +386,7 @@ def test_a_retake_checks_the_build_while_no_run_can_write_it(repo, green_build, 
 
     monkeypatch.setattr(accept, "build_marks", noting("build_marks", accept.build_marks))
     monkeypatch.setattr(store_guards, "pass_lock", noting("pass_lock", store_guards.pass_lock))
-    stamped, settled = noting("stamped", lambda _tables: True), noting("settled", accept.unsettled)
+    stamped, settled = noting("stamped", lambda _tables: True), noting("settled", snapshot.unsettled)
     assert _run(repo, tables, apply=apply, retake=True, stamped=stamped, settled=settled) == 0
     checks = {"build_marks": False, "stamped": False, "settled": False}
     assert writable == checks | ({"pass_lock": True} if apply else {})
@@ -1176,9 +1149,9 @@ def test_a_build_the_sources_on_disk_do_not_stamp_or_no_green_run_left_is_not_ta
     install = functools.partial(
         accept.install_built, taken.digest, tables=built, home=home, spec=SPEC, work=tmp_path / "work"
     )
-    monkeypatch.setattr(accept, "unsettled", lambda _tables: "no green build stands")
+    monkeypatch.setattr(snapshot, "unsettled", lambda _tables: "no green build stands")
     assert install() == "no green build stands"
-    monkeypatch.setattr(accept, "unsettled", lambda _tables: None)
+    monkeypatch.setattr(snapshot, "unsettled", lambda _tables: None)
     monkeypatch.setattr(accept, "tables_current", lambda _tables: False)
     assert install() == f"the tables in {built} do not carry the stamp the sources on disk give"
 
@@ -1195,7 +1168,7 @@ def test_a_build_the_sources_on_disk_do_not_stamp_or_no_green_run_left_is_not_ta
 def test_the_route_waits_for_the_pass_s_build_only_where_the_tree_holds_the_accepted_commit_s_inputs(
     pointed, tmp_path, monkeypatch
 ):
-    """With no build on disk to take, a pass takes the snapshot of its own build once run_build is done when the working tree and the commit that accepted the snapshot agree on every file the tables' stamp and the font are built from: a file elsewhere, a Blood test among them, may differ, and a git-ignored one may stand among them. A tracked input changed, staged, deleted, or an input git does not track, sends the pass to the remake, and so does a home that already holds a directory under the snapshot's name, whatever the build on disk."""
+    """With no build on disk to take, a pass takes the snapshot of its own build once that is done when the working tree and the commit that accepted the snapshot agree on every file the tables' stamp and the font are built from: a file elsewhere, a Blood test among them, may differ, and a git-ignored one may stand among them. A tracked input changed, staged, deleted, or an input git does not track, sends the pass to the remake, and so does a home that already holds a directory under the snapshot's name, whatever the build on disk."""
     root, taken = pointed
     home = tmp_path / "home"
     monkeypatch.setattr(snapshot, "DEFAULT_HOME", home)
@@ -1262,7 +1235,7 @@ def test_a_pass_whose_tree_holds_the_accepted_inputs_leaves_the_install_for_afte
     for dry_run in (True, False):
         deferred = ac.install_accepted_snapshot(dry_run=dry_run)
         assert isinstance(deferred, ac.DeferredInstall) and deferred.digest == taken.digest
-        assert "installs the snapshot of its own build once run_build is done" in capsys.readouterr().out
+        assert "installs the snapshot of its own build when it is that one" in capsys.readouterr().out
     assert remakes == []
     for route in (ac.ROUTE_BUILT, ac.ROUTE_AFTER_BUILD, ac.ROUTE_REMAKE):
         monkeypatch.setattr(ac, "snapshot_route", lambda _digest, _commit, root=None, route=route: route)
@@ -1738,85 +1711,25 @@ def test_the_remake_environment_shares_this_checkouts_uv_cache_and_python_withou
     assert environment["UV_CACHE_DIR"] == str(tmp_path / ".uv-cache")
 
 
-def test_the_remake_seeds_the_trees_harfbuzz_source_from_this_checkouts_without_the_network(
-    tmp_path, monkeypatch
-):
-    """The exported tree builds its own program, which links a library compiled from the HarfBuzz source `uv.lock` pins. The tree build copies this checkout's stamped source to the store when the tree's lock pins the same sdist (`harfbuzz_source.seed_source`), so it fetches nothing; a tree pinning another sdist leaves its own build to fetch it, and one with a stamped source keeps it."""
-
-    def no_fetch(*_arguments):
-        pytest.fail("the remake fetched the HarfBuzz sdist")
-
-    monkeypatch.setattr(harfbuzz_source, "_fetch", no_fetch)
-    here = tmp_path / "here"
-    here.mkdir()
-    shutil.copyfile(REPO_ROOT / "uv.lock", here / "uv.lock")
-    pin = harfbuzz_source.locked_pin(here / "uv.lock")
-    source = harfbuzz_source.source_dir(here, pin)
-    (source / "sub").mkdir(parents=True)
-    (source / harfbuzz_source.AMALGAMATION).write_text("// the amalgamation\n", encoding="utf-8")
-    (source / "sub" / "hb.hh").write_text("// a header\n", encoding="utf-8")
-    (source.parent / harfbuzz_source.STAMP_NAME).write_text(pin.sha256 + "\n", encoding="utf-8")
-    tree = tmp_path / "tree"
-    tree.mkdir()
-    shutil.copyfile(here / "uv.lock", tree / "uv.lock")
-    with monkeypatch.context() as unbuilt:
-        unbuilt.setattr(subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0))
-        accept.build_in_tree(tree, tmp_path / "out", tmp_path / "home", {}, repo_root=here)
-    seeded = harfbuzz_source.source_dir(tree, pin)
-    assert (seeded.parent / harfbuzz_source.STAMP_NAME).read_text(encoding="utf-8").strip() == pin.sha256
-    assert (seeded / "sub" / "hb.hh").read_text(encoding="utf-8") == "// a header\n"
-    assert harfbuzz_source.ensure_source(tree) == seeded
-    (seeded / "sub" / "hb.hh").write_text("// kept\n", encoding="utf-8")
-    assert harfbuzz_source.seed_source(tree, here) == seeded
-    assert (seeded / "sub" / "hb.hh").read_text(encoding="utf-8") == "// kept\n"
-    bare = tmp_path / "bare"
-    bare.mkdir()
-    shutil.copyfile(here / "uv.lock", bare / "uv.lock")
-    assert harfbuzz_source.seed_source(bare, here) == harfbuzz_source.source_dir(bare, pin)
-    assert [path.name for path in (bare / "engine").iterdir()] == [harfbuzz_source.STORE.name]
-    other = tmp_path / "other"
-    other.mkdir()
-    (other / "uv.lock").write_text(
-        (here / "uv.lock").read_text(encoding="utf-8").replace(pin.sha256, "0" * 64), encoding="utf-8"
+def test_the_remakes_tree_is_lent_what_this_checkout_has_compiled_before_it_builds(tmp_path, monkeypatch):
+    """So the exported tree downloads and compiles only what its own sources make otherwise (`ams_program.lend`). A copy that fails, as on a full disk, is the remake's refusal on one line, and the tree builds nothing."""
+    ran: list[object] = []
+    monkeypatch.setattr(ams_program, "lend", lambda tree, source: ran.append((tree.name, source.name)))
+    monkeypatch.setattr(
+        subprocess, "run", lambda argv, **_: ran.append(argv[4:6]) or subprocess.CompletedProcess(argv, 0)
     )
-    assert harfbuzz_source.seed_source(other, here) is None
-    assert not (other / harfbuzz_source.STORE).exists()
+    places = (tmp_path / "tree", tmp_path / "out", tmp_path / "home", {})
+    accept.build_in_tree(*places, repo_root=tmp_path / "here")
+    assert ran == [("tree", "here"), ["engine.review.accept", "build"], ["engine.review.snapshot", "take"]]
+    ran.clear()
 
-
-def test_a_seed_that_fails_part_way_ends_the_remake_on_one_line_and_leaves_no_stamped_tree(
-    tmp_path, monkeypatch
-):
-    """A copy of the HarfBuzz source that fails part way, as on a full disk, is the remake's refusal on one line, not a traceback, and leaves no stamped tree, so the next remake copies it again."""
-    here = tmp_path / "here"
-    here.mkdir()
-    shutil.copyfile(REPO_ROOT / "uv.lock", here / "uv.lock")
-    pin = harfbuzz_source.locked_pin(here / "uv.lock")
-    source = harfbuzz_source.source_dir(here, pin)
-    source.mkdir(parents=True)
-    (source / harfbuzz_source.AMALGAMATION).write_text("// the amalgamation\n", encoding="utf-8")
-    (source.parent / harfbuzz_source.STAMP_NAME).write_text(pin.sha256 + "\n", encoding="utf-8")
-    tree = tmp_path / "tree"
-    tree.mkdir()
-    shutil.copyfile(here / "uv.lock", tree / "uv.lock")
-    copy = shutil.copytree
-
-    def full(source, destination, **arguments):
-        copy(source, destination, **arguments)
+    def full(_tree, _source):
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(harfbuzz_source.shutil, "copytree", full)
-    with monkeypatch.context() as unbuilt:
-        unbuilt.setattr(subprocess, "run", lambda argv, **_: pytest.fail("the tree built"))
-        with pytest.raises(accept.Refused) as refused:
-            accept.build_in_tree(tree, tmp_path / "out", tmp_path / "home", {}, repo_root=here)
-    assert "\n" not in str(refused.value) and "No space left on device" in str(refused.value)
-    seeded = harfbuzz_source.source_dir(tree, pin)
-    assert not (seeded.parent / harfbuzz_source.STAMP_NAME).exists()
-    assert not seeded.parent.exists() or not any(seeded.parent.iterdir())
-    leftovers = (
-        [path.name for path in seeded.parent.parent.iterdir()] if seeded.parent.parent.exists() else []
-    )
-    assert leftovers == [] or leftovers == [seeded.parent.name], leftovers
+    monkeypatch.setattr(ams_program, "lend", full)
+    with pytest.raises(accept.Refused) as refused:
+        accept.build_in_tree(*places, repo_root=tmp_path / "here")
+    assert "\n" not in str(refused.value) and "No space left on device" in str(refused.value) and ran == []
 
 
 # --- the accept that ends without its answer ---------------------------------------------
@@ -1825,9 +1738,8 @@ STOP_WAIT_SECONDS = 20.0
 
 
 def _run_binary(argv: list[str], *, timeout: float = 60, **options) -> subprocess.CompletedProcess:
-    """Run an `ams sweep` command to its end as `subprocess.run` does, spawned holding the relink lock shared, as every spawn of the program is (`ams_program.spawn_held`), so a build in another process never replaces it under the exec."""
-    with ams_program.spawn_held():
-        process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
+    """Run an `ams sweep` command to its end as `subprocess.run` does."""
+    process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
     try:
         out, err = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -1987,13 +1899,12 @@ def test_an_accept_that_ends_without_its_answer_is_read_from_disk(stop, accepted
     held = store_lock(places["store"], quiet=True) if stop == "before-the-take" else None
     if held is not None:
         held.__enter__()
-    with ams_program.spawn_held():
-        process = subprocess.Popen(
-            [*sweep_binary.COMMAND, "accept-apply", str(request), "--lifeline=/dev/stdin"],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
+    process = subprocess.Popen(
+        [*sweep_binary.COMMAND, "accept-apply", str(request), "--lifeline=/dev/stdin"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
     try:
         if stop in ("before-the-take", "during-the-take"):
             time.sleep(0.4)
@@ -2083,13 +1994,12 @@ def test_a_save_the_server_makes_meanwhile_is_not_taken_for_the_accept_s(finish,
     saved = ACCEPT_STORE.replace(b'"note": ""', b'"note": "edited"', 1)
     with store_lock(places["store"], quiet=True):
         places["store"].write_bytes(saved)
-        with ams_program.spawn_held():
-            process = subprocess.Popen(
-                [*sweep_binary.COMMAND, "accept-apply", str(request), "--lifeline=/dev/stdin"],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
+        process = subprocess.Popen(
+            [*sweep_binary.COMMAND, "accept-apply", str(request), "--lifeline=/dev/stdin"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
         assert process.stdin is not None
         time.sleep(0.4)
         if not finish:
@@ -2123,13 +2033,12 @@ def test_accept_apply_reads_a_lost_answer_from_disk(tmp_path, monkeypatch):
     def run_then(kind):
         def run(arguments, stdin, **_options):
             if kind != "nothing":
-                with ams_program.spawn_held():
-                    process = subprocess.Popen(
-                        [*sweep_binary.COMMAND, *arguments],
-                        stdin=subprocess.PIPE,
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                    )
+                process = subprocess.Popen(
+                    [*sweep_binary.COMMAND, *arguments],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
                 assert process.stdin is not None
                 process.stdin.write(stdin)
                 process.stdin.close()
@@ -2478,61 +2387,30 @@ def _no_compile(**_options) -> None:
     pytest.fail("the dry run built a program")
 
 
-def _require_current_recording(monkeypatch, held: list[bool]) -> None:
-    """Make `require_current` record whether this process holds the relink lock shared while it reads the stamp, then answer as it does. The lock's own enters and exits are counted, so no probe of the lock file disturbs a test running beside this one."""
-    holding: list[int] = []
-
-    class Counted(ams_program.RelinkLock):
-        def __enter__(self):
-            entered = super().__enter__()
-            holding.append(self._mode)
-            return entered
-
-        def __exit__(self, *exc) -> None:
-            holding.remove(self._mode)
-            super().__exit__(*exc)
-
-    real = ams_program.require_current
-
-    def recording() -> None:
-        held.append(fcntl.LOCK_SH in holding)
-        real()
-
-    monkeypatch.setattr(ams_program, "RelinkLock", Counted)
-    monkeypatch.setattr(ams_program, "require_current", recording)
-
-
 def test_the_dry_run_builds_nothing_and_with_a_stale_binary_says_so_after_the_refusals(
     repo, built, capsys, monkeypatch
 ):
-    """A dry run builds nothing, as a fresh process runs it (no build yet in the process). It reads the binary's stamp holding the relink lock shared, as the land does. With the binary current it reads the store and plans the writes in it and builds nothing. With the binary stale, the sources having moved since its build, it runs no binary and builds none: it lists no writes, gives the refusals before the store's in the base's order, a pass holding the pass lock among them, then says it cannot read the store or list the writes and names `make ams`, and exits 1, writing nothing."""
+    """A dry run compiles nothing, as a fresh process runs it (none compiled yet in the process). With the binary current it reads the store and plans the writes in it. With the binary stale it runs it for nothing: it lists no writes, gives the refusals before the store's in the base's order, a pass holding the pass lock among them, then says it cannot read the store or list the writes and names `make ams`, and exits 1, writing nothing."""
     monkeypatch.setattr(ams_program, "_BUILT", False)
     monkeypatch.setattr(ams_program, "build_binary", _no_compile)
     before = (repo / AUTOSAVE_NAME).read_bytes()
-    locked: list[bool] = []
-    _require_current_recording(monkeypatch, locked)
     assert _run(repo, built) == 0
     assert "--apply would:\n  run the accept's sweep" in capsys.readouterr().out
-    assert locked and all(locked)
-    locked.clear()
 
     monkeypatch.setattr(ams_program, "_BUILT", False)
-    monkeypatch.setattr(
-        ams_program, "sources_digest", lambda root=None: "the sources as edited since the build"
-    )
+    monkeypatch.setattr(ams_program, "is_current", lambda: False)
     monkeypatch.setattr(
         accept.snapshot_exec, "run", lambda *_arguments, **_options: pytest.fail("the dry run ran the binary")
     )
     with hold_flock(store_guards.pass_lock_path_for(repo / AUTOSAVE_NAME)):
         assert _run(repo, built) == 1
         held = store_guards.pass_refusal(repo / AUTOSAVE_NAME)
-    assert locked == [True]
     lines = capsys.readouterr().out.strip().splitlines()
     assert lines == [
         "--apply would:",
-        "  (not listed: the dry run builds nothing, and the program that reads the store and plans the writes is stale)",
+        "  (not listed: the dry run compiles nothing, and the program that reads the store and plans the writes is stale)",
         f"ERROR: --apply would refuse: {held}.",
-        f"ERROR: the dry run cannot read the store or list the writes: the program at {ams_program.BINARY} is not the one its sources build; run `make ams`; a dry run builds nothing.",
+        f"ERROR: the dry run cannot read the store or list the writes: the program at {ams_program.BINARY} is not the one its sources make; run `make ams`; a dry run compiles nothing.",
         "dry run: nothing written; `make review-accept ARGS=--apply` writes the accept",
     ]
     _untouched(repo, before)
@@ -2706,26 +2584,23 @@ def test_what_an_accept_wrote_is_judged_by_what_the_files_hold_and_no_advice_rew
 
 
 @pytest.mark.parametrize(
-    "red",
-    [
-        None,
-        run_build.Red("found", "pins", "Manual-pin gate failed"),
-        run_build.Red("found", "replay", "a text settles otherwise"),
-    ],
+    ("red", "summary"),
+    [(None, {}), ("Manual-pin gate failed", {}), ("a text settles otherwise", None)],
+    ids=["green", "red at a gate", "red at a stage"],
 )
-def test_the_remake_s_build_is_a_whole_build_into_the_directory_it_names(monkeypatch, tmp_path, red):
-    """A gate's red leaves every file a snapshot takes, so it stops nothing: the commit was accepted, and what a gate reads beside the build may have changed since. A stage's red ends the command with its message."""
+def test_the_remake_s_build_is_a_whole_build_into_the_directory_it_names(monkeypatch, tmp_path, red, summary):
+    """A gate's red leaves every file a snapshot takes, and a summary, so it stops nothing: the commit was accepted, and what a gate reads beside the build may have changed since. A stage's red ends the command with its message."""
     asked: list[list[str]] = []
-    monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
-    monkeypatch.setattr(
-        run_build,
-        "build",
-        lambda options: asked.append(options) or run_build.Answer(red, True, red is None, (), {}, None),
-    )
+
+    def answer(arguments):
+        asked.append(list(arguments))
+        return {"red": None if red is None else {"message": red}, "summary": summary}
+
+    monkeypatch.setattr(ams_program, "answer", answer)
     command = ["build", "--out", str(tmp_path / "out")]
-    if red is None or red.stage in run_build.GATE_STAGES:
+    if summary is not None:
         assert accept.main(command) == 0
     else:
         with pytest.raises(SystemExit, match="settles otherwise"):
             accept.main(command)
-    assert asked == [[f"--directory={tmp_path / 'out'}"]]
+    assert asked == [["build", f"--root={REPO_ROOT}", f"--directory={tmp_path / 'out'}", "--answer"]]

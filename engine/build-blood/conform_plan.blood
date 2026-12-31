@@ -1,0 +1,233 @@
+// What a sweep shapes under each configuration ([`sweep_texts`]), worked out from the spec before a unit starts.
+//
+// **The configurations** ([`swept_configs`]), in the order the results come:
+//
+// - Each settlement configuration, to the length asked for.
+// - The isolated overlay, under which nothing settles, to [`OVERLAY_MAX_LENGTH`]: single letters show that each maps to its copy, and pairs that none forms or joins and that each moves by exactly its kern.
+// - The cosmetic configurations, and each cosmetic set beside every settlement set, to [`COSMETIC_MAX_LENGTH`]. A cosmetic set redraws unjoined letters after settlement, so every state of a redrawn letter comes by that length.
+// - Each combination of the settlement sets that no settlement configuration names, to the length asked for or [`COMBINED_MAX_LENGTH`], over the texts that hold a letter of each of its trigger groups.
+//
+// **Trigger groups** ([`combined_groups`]). A text without a letter that a set renames settles and shapes as it does with the set off, and a smaller combination compares it. So each set of a combination gives a group, the letters it renames, and two sets that rename the same letters share one. A set gives none where one of its records is not confined to those letters ([`loose_records`]), and the texts without them stay in the combination's sweep.
+//
+// **What a deep sweep leaves out.** A deep sweep takes a settlement configuration other than `default` only over the texts that name a rune its sets rename, by the same argument: a text that names none reaches the font's settlement lookup with the glyphs `default` gives it, and no record gated on one of the sets fires on a window of it, so `default`'s units compare it. That holds only where every record gated on one of the sets is confined to the letters that set renames. A configuration with a record that is not, or that renames nothing, sweeps every text, and the plan's line says which and why ([`triggers_told`]). gate:conform's own sweep leaves nothing out of a settlement configuration.
+namespace ams_build
+
+/// The most symbols in a text of the overlay's, of a cosmetic configuration's and of a combination's, however deep the sweep goes. One unit walks a combination whole, and at one more its texts would be tens of times as many.
+pub const OVERLAY_MAX_LENGTH: u64 = 2
+pub const COSMETIC_MAX_LENGTH: u64 = 3
+pub const COMBINED_MAX_LENGTH: u64 = 5
+
+/// Which texts a configuration's units shape.
+pub struct ConfigTexts {
+    /// The groups of runes, by their sorted names, that a text names one of each of. None is for every text.
+    pub runes: Vec<Vec<str>>,
+    /// The code points of each group.
+    pub letters: Vec<Vec<u32>>,
+    /// Where a deep sweep takes a settlement configuration over every text because of them, the records that are not confined to the letters its sets rename.
+    pub unconfined: Vec<str>,
+}
+
+/// The registry's features that `overlay` draws, in order.
+priv fn overlay_sets(index: ams_kernel.Index, overlay: str) -> Vec<str> {
+    let out = pool_texts(index.spec.symbols, overlay_features(index, overlay))
+    out.sort()
+    out
+}
+
+/// Every configuration the sweep covers, as the driver takes them.
+pub fn swept_configs(index: ams_kernel.Index) -> Vec<ams_sweep.SweepConfig> {
+    let out: Vec<ams_sweep.SweepConfig> = []
+    for config in SETTLEMENT_CONFIGS { out.push(swept_config(index, config, .Settlement)) }
+    out.push(swept_config(index, OVERLAY_CONFIG, .Overlay))
+    for config in COSMETIC_CONFIGS { out.push(swept_config(index, config, .Cosmetic)) }
+    let every = ams_kernel.texts_of(index, ams_kernel.sets_of(index))
+    for set in overlay_sets(index, "cosmetic") {
+        let sets = every.clone()
+        sets.push(set.clone())
+        sets.sort()
+        sets.dedup()
+        let config = std.text.join(sets, "+")
+        if !names_one(COSMETIC_CONFIGS, config) { out.push(swept_config(index, config, .Cosmetic)) }
+    }
+    for combination in ams_kernel.combinations(index) { if !names_one(SETTLEMENT_CONFIGS, combination.token) { out.push(swept_config(index, combination.token, .Combined)) } }
+    out
+}
+
+/// A configuration by its name. The walk settles under its features less the cosmetic ones and any that the registry lacks.
+priv fn swept_config(index: ams_kernel.Index, name: str, roster: ams_sweep.Roster) -> ams_sweep.SweepConfig {
+    let features = config_sets(name)
+    features.sort()
+    let cosmetic = overlay_sets(index, "cosmetic")
+    let isolated = overlay_sets(index, "isolated")
+    let known = pool_texts(index.spec.symbols, registered_features(index))
+    let settle: Vec<str> = []
+    let overlaid = false
+    for feature in features {
+        if known.contains(feature) && !cosmetic.contains(feature) { settle.push(feature.clone()) }
+        overlaid = overlaid || isolated.contains(feature)
+    }
+    let redraws = settle != features
+    ams_sweep.SweepConfig { name: name.clone(), roster, features, settle_features: settle, cosmetic: redraws, overlay: overlaid }
+}
+
+/// The texts of each of `configs`. `skips` is for a deep sweep, which leaves the texts that `default` answers for out of the other settlement configurations.
+pub fn sweep_texts(index: ams_kernel.Index, configs: [ams_sweep.SweepConfig], skips: bool) -> Vec<ConfigTexts> {
+    let out: Vec<ConfigTexts> = []
+    for config in configs {
+        let unconfined: Vec<str> = []
+        let groups: Vec<Vec<ams_kernel.Sym>> = []
+        if config.roster == .Combined { groups = combined_groups(index, config.features) }
+        if config.roster == .Settlement && skips {
+            let renamed: Vec<ams_kernel.Sym> = []
+            for feature in config.features {
+                let runes = renamed_runes(index, feature)
+                if index.sym_of(feature) is .Some(set) { unconfined.append_move(loose_records(index, set, runes)) }
+                for rune in runes { if !renamed.contains(rune) { renamed.push(rune) } }
+            }
+            if unconfined.is_empty() && !renamed.is_empty() { groups.push(renamed) }
+        }
+        let runes: Vec<Vec<str>> = []
+        let letters: Vec<Vec<u32>> = []
+        for group in groups {
+            runes.push(sorted_texts(ams_kernel.texts_of(index, group)))
+            letters.push(trigger_letters(index, group))
+        }
+        out.push(ConfigTexts { runes, letters, unconfined })
+    }
+    out
+}
+
+/// The runes a set renames: those with a copy for it.
+priv fn renamed_runes(index: ams_kernel.Index, feature: str) -> Vec<ams_kernel.Sym> {
+    let out: Vec<ams_kernel.Sym> = []
+    let .Some(set) = index.sym_of(feature) else { return out }
+    for marker in ams_kernel.marker_features(index) { if marker.sets.contains(set) { out.push(marker.rune) } }
+    out
+}
+
+/// The runes a text must name one of, for each of some sets that gives a group, a group that two of them give coming once.
+pub fn combined_groups(index: ams_kernel.Index, features: [str]) -> Vec<Vec<ams_kernel.Sym>> {
+    let out: Vec<Vec<ams_kernel.Sym>> = []
+    for feature in features {
+        let .Some(set) = index.sym_of(feature) else { continue }
+        let renamed = renamed_runes(index, feature)
+        if !renamed.is_empty() && loose_records(index, set, renamed).is_empty() && !out.contains(renamed) { out.push(renamed) }
+    }
+    out
+}
+
+/// The policy records gated on a set that do not need one of the runes the set renames in the text, each by where it is written. A record needs one when it is such a rune's own, or when its `right:` names families that are all such runes, since the right slot holds the letter that follows.
+///
+/// A prefer's `right:` does not count. Where settlement looks ahead it settles a deeper letter whose right slot is not known yet, and a prefer fires on a condition that is undecided. A `left:` confines no record: one gated on a set its letter is not renamed by has to name the renamed letter on its right. A class or a `then:` does not count either, since a class takes its members from the registry or from a rune's group, and a hop past a boundary is met by anything. An unlock needs no check, since a rune with one for a set is renamed by it.
+priv fn loose_records(index: ams_kernel.Index, set: ams_kernel.Sym, renamed: Vec<ams_kernel.Sym>) -> Vec<str> {
+    let out: Vec<str> = []
+    for entry in index.spec.root.runes {
+        if renamed.contains(entry.0) { continue }
+        for kind in ams_kernel.RECORD_KINDS {
+            for record in entry.1.policy.list(kind) {
+                if record.when.feature != .Some(set) { continue }
+                let held = false
+                if kind != .Prefer && record.when.right is .Some(right) {
+                    held = !right.family.is_empty()
+                    for family in right.family { held = held && renamed.contains(family) }
+                }
+                if held { continue }
+                out.push(if record.provenance is .Some(place) { index.place_text(place) } else { "a record of ${index.resolve(entry.0)}" })
+            }
+        }
+    }
+    out
+}
+
+/// The code points a text holds one of to name one of some runes, sorted: a rune's own, and those of a ligature's letters, since a text forms the ligature only where it spells them.
+priv fn trigger_letters(index: ams_kernel.Index, runes: [ams_kernel.Sym]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for name in runes {
+        let .Some(rune) = index.rune(name) else { continue }
+        let members = rune.sequence ?? []
+        if members.is_empty() { members = [name] }
+        for member in members { if index.rune(member) is .Some(letter) && letter.codepoint is .Some(codepoint) { out.push(codepoint.to_u32()) } }
+    }
+    out.sort()
+    out.dedup()
+    out
+}
+
+/// The symbols a text is made of, by the spec: the runes with a code point and the boundary tokens.
+pub fn spec_alphabet(index: ams_kernel.Index) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for entry in index.spec.root.runes { if entry.1.codepoint is .Some(codepoint) { out.push(codepoint.to_u32()) } }
+    for entry in index.spec.root.registry.boundary_tokens { out.push(entry.1.codepoint.to_u32()) }
+    out.sort()
+    out.dedup()
+    out
+}
+
+/// How many texts of `length` symbols hold a letter of each group: every text, less those that hold no letter of one, plus those that hold none of two, and so on over every subset of the groups. A sum on the way may pass 64 bits and wrap, and the count is right wherever it fits them.
+priv fn texts_holding_each(alphabet: [u32], groups: [Vec<u32>], length: u64) -> u64 {
+    let count: u64 = 0
+    for subset in 0..1u64 << groups.len() {
+        let symbols: u64 = 0
+        let odd = false
+        for at in 0..groups.len() { if subset >> at & 1 == 1 { odd = !odd } }
+        for symbol in alphabet {
+            let left_out = false
+            for at in 0..groups.len() { left_out = left_out || subset >> at & 1 == 1 && groups[at].contains(symbol) }
+            if !left_out { symbols += 1 }
+        }
+        let texts: u64 = 1
+        for _ in 0..length { texts = texts.wrapping_mul(symbols) }
+        count = if odd { count.wrapping_sub(texts) } else { count.wrapping_add(texts) }
+    }
+    count
+}
+
+/// Names in a row: `a`, `a and b`, `a, b and c`.
+pub fn series(names: [str]) -> str {
+    if names.is_empty() { return "" }
+    let last = names.len() - 1
+    if last == 0 { names[0].clone() } else { "${std.text.join(names[..last].to_vec(), ", ")} and ${names[last]}" }
+}
+
+/// The texts that name a rune of each group: `the texts that name qsIt and one of qsOwe and qsTea`.
+pub fn texts_naming(groups: [Vec<str>]) -> str {
+    let names: Vec<str> = []
+    for runes in groups { names.push(if runes.len() == 1 { runes[0].clone() } else { "one of ${series(runes)}" }) }
+    "the texts that name ${series(names)}"
+}
+
+/// Which texts a deep sweep shapes under each settlement configuration, and why under each that shapes them all for a record's sake, and then under each combination.
+pub fn triggers_told(configs: [ams_sweep.SweepConfig], texts: [ConfigTexts]) -> str {
+    let whole: Vec<str> = []
+    let shared: Vec<(str, Vec<str>)> = []
+    let kept: Vec<str> = []
+    let combined: Vec<str> = []
+    for at in 0..configs.len() {
+        let name = configs[at].name
+        let held = texts[at]
+        if configs[at].roster == .Combined { combined.push("$name ${if held.runes.is_empty() { "every text" } else { "only ${texts_naming(held.runes)}" }}") }
+        if configs[at].roster != .Settlement { continue }
+        if !held.unconfined.is_empty() {
+            kept.push("; $name shapes every text because ${series(held.unconfined)} ${if held.unconfined.len() == 1 { "is" } else { "are" }} not confined to the runes its feature renames")
+        } else if held.runes.is_empty() {
+            whole.push(name.clone())
+        } else {
+            let runes = series(held.runes[0])
+            let known = false
+            for one in mut shared {
+                if one.0 != runes { continue }
+                known = true
+                one.1.push(name.clone())
+            }
+            if !known { shared.push((runes, [name.clone()])) }
+        }
+    }
+    let parts: Vec<str> = []
+    if !whole.is_empty() { parts.push("${series(whole)} ${if whole.len() == 1 { "shapes" } else { "shape" }} every text") }
+    for one in shared { parts.push("${series(one.1)} only the texts that name ${one.0}") }
+    let told = "settlement configurations: ${std.text.join(parts, "; ")}"
+    if !shared.is_empty() { told.push(", since every record gated on their features restricts a slot of its window to a rune they rename") }
+    for clause in kept { told.push(clause) }
+    if !combined.is_empty() { told.push("; combined configurations, one unit each: ${std.text.join(combined, "; ")}") }
+    told
+}

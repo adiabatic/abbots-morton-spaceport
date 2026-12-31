@@ -404,7 +404,7 @@ pub fn not_the_builds(what: str) -> str { "the table files are not the ones the 
 
 priv fn unread_tables(error: str) -> str { "the table files did not read — table-reuse record not written: $error" }
 
-/// Why a settle writes no record, in the words that follow `run_build: `; or None where the record may be written.
+/// Why a settle writes no record, in the words that follow `build: `; or None where the record may be written.
 pub fn settle_refusal(directory: str, pending: PendingRecord, current: [NamedText]) -> Option<str> needs { ams_sweep.Posix, std.sys.Fs } {
     for line in pending.lines { if line.name != "spec" && named_text(current, line.name) != line.value { return .Some("the table build's code moved while it ran — table-reuse record not written") } }
     let on_disk = reuse_files(directory) catch { BuildError { message } => { return .Some(unread_tables(message)) } }

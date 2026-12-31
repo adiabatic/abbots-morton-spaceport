@@ -23,7 +23,7 @@ from engine.fixtures import (
     settlement,
     table_runs,
 )
-from engine.pipeline import conform, fingerprint, fixtures, kern, spec_load
+from engine.pipeline import fingerprint, fixtures, kern, labels, spec_load
 from engine.pipeline.model import (
     Condition,
     KernBlock,
@@ -38,6 +38,7 @@ from engine.review import kern_routes
 from engine.test_glyph_chain_exec import kernable_spec
 from engine.test_program_runs_readback import read_back_undispatched  # noqa: F401 (a fixture)
 from engine.test_shaper import Shaper
+from engine.tools import ams_program
 
 # The configurations the boundary test shapes the font under.
 CONFIGS = ("default", "ss03")
@@ -312,7 +313,7 @@ def test_the_font_tells_apart_the_boundaries_a_record_tells_apart(tmp_path):
     ]
     shaper = Shaper(build.font)
     for config in CONFIGS:
-        features = conform.features_for_config(config)
+        features = labels.features_for_config(config)
         settled = kernel_runs.settle_sequences(spec, [(tokens, features) for tokens in formed])
         for text, tokens, traces in zip(texts, formed, settled, strict=True):
             shaped = [slot["name"] for slot in shaper.shape("".join(map(chr, text)), features)]
@@ -398,8 +399,8 @@ class TestTheKernLookup:
         _bare, _copies, ss10_copies = drawn_glyphs.mint_raw_glyphs(spec)
         resolution = kern.resolve(spec, built, glyphs, ss10_copies)
         preview = tmp_path / "Preview.otf"
-        with fixtures.build_binary_held():
-            preview.write_bytes(kern_routes.with_live_kern(kerned.kerned.read_bytes(), resolution, glyphs))
+        ams_program.ensure_built()
+        preview.write_bytes(kern_routes.with_live_kern(kerned.kerned.read_bytes(), resolution, glyphs))
         rebuilt = compiled(spec, tmp_path, "Rebuilt.otf").font
         with TTFont(kerned.kerned) as source, TTFont(preview) as live, TTFont(rebuilt) as wanted:
             assert live.getTableData("GPOS") == wanted.getTableData("GPOS") != source.getTableData("GPOS")

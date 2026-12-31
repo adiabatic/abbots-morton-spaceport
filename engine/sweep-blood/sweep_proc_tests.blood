@@ -72,6 +72,13 @@ test "the machine's memory is told, and a peak never falls" {
         // Linux counts in what the process held as a copy of the one that started it, which may be more than this test takes.
         assert first > 100000 && second >= (if std.os.linux() { first } else { first + (30 << 20) }) && second > (30 << 20) && held[(32 << 20) - 1] == 1
         assert resident_peak_bytes() > 1000000 && swap_used().is_some()
+        // A child's peak counts once it has been waited for, and so does what the child waited for.
+        assert largest_resident_peak_bytes() >= resident_peak_bytes()
+        let unit = start_unit("sh", ["-c", "head -c 90000000 /dev/zero | tail -c 80000000 >/dev/null"], false)?
+        assert drain_pipe(unit.stdout)? == "" && drain_pipe(unit.stderr)? == ""
+        wait_exit(unit.pid)?
+        let _ = reap(unit.pid)?
+        assert largest_resident_peak_bytes() > 80000000
     }
 }
 

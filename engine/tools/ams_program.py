@@ -1,8 +1,8 @@
-"""Build and start `ams`, the one program every tool here runs, from the Blood packages under engine/ (`blood_build`), and say whether the binary on disk is the one its sources build. `engine/ams-blood/main.blood` gives its commands: `ams kernel`, `ams spec` and `ams sweep` each run a command of one package, and any other `ams <command>` is the font builder's.
+"""Start `ams`, the one program every tool here runs, and have it compiled first where the one on disk is not what its sources make. `engine/bootstrap.sh` compiles it, and `engine/ams-blood/main.blood` gives its commands: `ams kernel`, `ams spec` and `ams sweep` each run a command of one package, and any other `ams <command>` is the font builder's.
 
-A module for each group of commands starts them with its own arguments, limits and errors: `engine/pipeline/spec_exec.py`, `engine/pipeline/kernel_exec.py`, `engine/pipeline/build_exec.py` and `engine/tools/sweep_binary.py`. Each takes the binary, the lock and the build from here, and puts its group's word first on the command line (`blood_build.GROUPS`).
+A module for each group of commands starts them with its own arguments, limits and errors: `engine/pipeline/spec_exec.py`, `engine/pipeline/kernel_exec.py`, `engine/pipeline/build_exec.py` and `engine/tools/sweep_binary.py`. Each puts its group's word first on the command line (`command`). A caller that wants a command run to its end, a build or the fonts, uses `run`.
 
-The build is a release build through `blood_build.build`, which takes no source's modification time for its content; nothing in the repository runs any other. A machine without the compiler gets a `BuildError` that says how to install it. `ensure_built` builds once a process, and every thread and caller in the process shares that build.
+What of a checkout is current, the program says (`status`): the stamp of the tables its sources make, what a build of it would do, whether its Senior may be published and where its checks stand. It says of itself what it was compiled from (`record`). No Python works out any of it. `lend` gives another checkout what the script has made in this one.
 
 The module imports only the standard library and leaves of `engine/tools`, so the root conftest can import the modules that use it.
 """
@@ -11,35 +11,66 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import functools
+import json
+import os
+import re
+import shutil
 import subprocess
+import sys
 import threading
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from engine.tools import blood_build, build_record
+from engine.tools import closure_record
+from engine.tools.cycle_stop import stop_signals
 
-REPO_ROOT = blood_build.REPO_ROOT
-BINARY = blood_build.binary()
-# A build replaces the binary whenever it compiles. So a build in one process can make another process's exec miss the file for an instant, and can end the first-exec scan of the file it removes: syspolicyd holds a new file's first run until its scan ends, and a scan that finds the path gone ends in a Gatekeeper termination of every process waiting on it, each an exit of -9 with empty stderr. This lock orders them: a build holds it exclusively for the whole compile and the new binary's first run (`_finish_first_exec_scan`), so no scan is in flight when the next build starts, and a start holds it shared for the spawn only, never for the run. `build_binary` is how every build in the repository goes, `make ams` among them; a bare `blood build` takes no lock and undoes this.
-LOCK_PATH = blood_build.relink_lock()
-# How long a build, or the first run after it, is waited for before it is killed: a limit that stops a hung process, not one that bounds a slow one.
-TIMEOUT = 1800
-# How many lines of a failed build's stderr the exception includes: the compiler reports the error in its last few lines.
+REPO_ROOT = Path(__file__).resolve().parents[2]
+# Where a compile puts the program, by a renaming, so one that starts it meanwhile gets the old one or the new one whole.
+TARGET = Path("engine") / "blood-target"
+BINARY = REPO_ROOT / TARGET / "ams"
+BOOTSTRAP = Path("engine") / "bootstrap.sh"
+# What the script leaves in a checkout: the source of HarfBuzz it downloads, by its hash, the library it compiles from that, and the program.
+MADE = (Path("engine") / "harfbuzz", Path("engine") / "sweep-blood" / "harfbuzz", TARGET)
+# The file beside the library that says what it was made from, and so that it is whole.
+LIBRARY_MADE = MADE[1] / "made"
+# The lock of the workspace's packages, which says which release of Blood compiles them (`pinned_blood`).
+PACKAGE_LOCK = Path("engine") / "package.lock"
+# How many lines of a failed compile the exception includes: the compiler reports the error in its last few lines.
 BUILD_TAIL_LINES = 20
+# The start of the line a failed run ends its stderr with.
+ERROR_PREFIX = "ams: "
+# How long a run that is told to stop is given to end before it is killed. It ends its own kernels, and takes back what no longer describes the files it was replacing.
+STOP_SECONDS = 30.0
+STATUS_FORMAT = "ams-status/1"
+RECORD_FORMAT = "ams-record/1"
+# Every file `ams status` may read of a checkout, and more, as patterns under its root: the data, the reviewed ledgers, the records and what a build left.
+STATUS_FILES = (
+    "*.yaml",
+    "glyph_data/*.yaml",
+    "glyph_data/runes/*.yaml",
+    "engine/*.yaml",
+    "engine/schema/*.json",
+    "engine/out/*-green.json",
+    "engine/out/build/*",
+)
+# How old a file's last change has to be before its times tell it from a later content of the same size, in nanoseconds: more than a step of the clock the system stamps files with.
+SETTLED_AGE = 20_000_000
 
 _BUILT = False
 _BUILT_LOCK = threading.Lock()
+_COMPILES = True
 
 
 def command(group: str) -> tuple[str, ...]:
-    """What starts a command of `group`, a name of `blood_build.GROUPS`: the binary, and the word that names the group where it has one."""
+    """What starts a command of `group`, one of `kernel`, `spec`, `sweep` and `build`: the binary, and the word that names the group where it has one."""
     return (str(BINARY),) if group == "build" else (str(BINARY), group)
 
 
 class BuildError(RuntimeError):
-    """The compiler is absent or the program did not build. Distinct from a run failure, which is a binary that exists and answered badly."""
+    """The program did not compile. Distinct from a run failure, which is a binary that exists and answered badly."""
 
 
 class RunError(RuntimeError):
@@ -51,152 +82,58 @@ class MissingError(RunError):
 
 
 class StaleError(RunError):
-    """The binary is missing, or is not the one its sources build (`require_current`, `require_same_code`)."""
+    """The binary is missing, or is not the one its sources make (`require_current`)."""
 
 
-class BusyError(RunError):
-    """A build held the relink lock longer than the caller waits."""
+def is_current(binary: Path | None = None, root: Path | None = None) -> bool:
+    """Whether `binary` is the one the sources of the checkout `root` make, which it says itself: by default this checkout's program and its sources. An edit to a comment counts."""
+    try:
+        checked = subprocess.run(
+            [binary or BINARY, "record", f"--root={root or REPO_ROOT}", "--check"],
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+        )
+    except OSError:
+        return False
+    return checked.returncode == 0
 
 
-class RelinkLock:
-    """The relink lock, held in `mode` (`LOCK_PATH`'s comment). `timeout`, when given, is the longest the caller waits for it, after which `BusyError` is raised."""
-
-    def __init__(self, mode: int, timeout: float | None = None) -> None:
-        self._mode = mode
-        self._timeout = timeout
-        self._handle = None
-
-    def __enter__(self) -> RelinkLock:
-        LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
-        self._handle = LOCK_PATH.open("w")
-        if self._timeout is None:
-            fcntl.flock(self._handle, self._mode)
-            return self
-        deadline = time.monotonic() + self._timeout
-        while True:
-            try:
-                fcntl.flock(self._handle, self._mode | fcntl.LOCK_NB)
-                return self
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    self._handle.close()
-                    raise BusyError(
-                        f"the program is being built (a build holds {LOCK_PATH}); ask again once it ends"
-                    ) from None
-                time.sleep(0.05)
-
-    def __exit__(self, *_exc: object) -> None:
-        assert self._handle is not None
-        fcntl.flock(self._handle, fcntl.LOCK_UN)
-        self._handle.close()
-
-
-def sources_digest(root: Path = REPO_ROOT) -> str:
-    """The digest of what the binary is built from under `root` (`blood_build.sources_digest`)."""
-    return blood_build.sources_digest(root)
-
-
-def code_digest() -> str:
-    """`sources_digest` without the sources' whole-line comments, which the build keys leave out."""
-    return blood_build.code_digest(REPO_ROOT)
-
-
-def _watched_paths() -> list[Path]:
-    """The files a build watches for an edit while it compiles: the sources and `uv.lock`, which pins the HarfBuzz source."""
-    return [*blood_build.source_paths(REPO_ROOT), REPO_ROOT / "uv.lock"]
-
-
-def record_path() -> Path:
-    """The file beside the binary that a build writes its record into (`build_record`)."""
-    return build_record.record_path(BINARY)
-
-
-def is_current() -> bool:
-    """Whether the binary on disk is the one its sources build, comments included."""
-    return build_record.current(BINARY, record_path(), sources_digest())
-
-
-def runs_other_code() -> bool:
-    """Whether the binary is missing, or was built from sources that differ from the ones on disk in more than comments (`build_record.same_code`): what a caller that builds nothing refuses. An edit to comments alone moves no build key, so a pass over it builds nothing."""
-    return not (is_current() or build_record.same_code(BINARY, record_path(), code_digest()))
-
-
-def missing(binary: Path | str = BINARY) -> MissingError:
-    return MissingError(
-        f"no program at {binary} — run `make ams` first, or let the caller's ensure_built() build it"
-    )
+def missing(binary: Path | str | None = None) -> MissingError:
+    return MissingError(f"no program at {binary or BINARY}; run `make ams`")
 
 
 def require_current() -> None:
-    """Return when the binary is the one its sources build, and raise `StaleError`, naming `make ams`, when it is missing or its record names other sources or another binary. Runs no compiler, for a caller that must build nothing."""
+    """Return when the binary is the one its sources make, and raise `StaleError`, naming `make ams`, when it is missing or is not. It compiles nothing, for a caller that must not."""
     if not BINARY.is_file():
-        raise StaleError(f"no program at {BINARY}; run `make ams`")
+        raise StaleError(str(missing()))
     if not is_current():
-        raise StaleError(f"the program at {BINARY} is not the one its sources build; run `make ams`")
+        raise StaleError(f"the program at {BINARY} is not the one its sources make; run `make ams`")
 
 
-def require_same_code() -> None:
-    """Return when the binary runs the code on disk (`runs_other_code`), and raise `StaleError` when there is none or it runs other code, read with the relink lock held shared. Runs no compiler."""
-    with RelinkLock(fcntl.LOCK_SH):
-        if not BINARY.is_file():
-            found = f"no program at {BINARY}"
-        elif runs_other_code():
-            found = f"the program at {BINARY} is not the one its sources build"
-        else:
-            return
-    raise StaleError(
-        f"{found}; this caller runs the binary a build left and never builds one, so run `make ams` or a build"
-    )
-
-
-def _finish_first_exec_scan() -> None:
-    """Run the new binary with no arguments, to which it answers with its usage and exit 2, and wait for it to exit. The process cannot exit before the file's first-exec scan ends, so the caller, which holds the relink lock exclusively, keeps every other build from replacing the file during the scan (`LOCK_PATH`). Raises `RunError` for a missing binary, a run that has not answered within `TIMEOUT`, or any other exit."""
-    try:
-        finished = subprocess.run([str(BINARY)], capture_output=True, timeout=TIMEOUT)
-    except FileNotFoundError:
-        raise missing() from None
-    except subprocess.TimeoutExpired:
-        raise RunError(f"the program gave no answer within {TIMEOUT} seconds on its first run") from None
-    if finished.returncode != 2:
-        errors = finished.stderr.decode(errors="replace").strip()
-        raise RunError(f"the program exited {finished.returncode} on its first run: {errors}")
-
-
-def build_binary(*, capture: bool = True) -> None:
-    """Build the program in release mode, through `blood_build.build`, holding the relink lock exclusively through the build and the new binary's first run. A build that finds the binary current starts no compiler. With `capture` false, the compiler writes to this process's stdout and stderr as it runs. With `capture`, its output is held, so a line on stderr says when the program is out of date and the build may take a while."""
-    try:
-        with RelinkLock(fcntl.LOCK_EX):
-            finished = blood_build.build(
-                binary=BINARY,
-                record=record_path(),
-                sources=sources_digest,
-                paths=_watched_paths,
-                first_run=_finish_first_exec_scan,
-                capture=capture,
-                timeout=TIMEOUT,
-                facts=lambda: blood_build.record_facts(REPO_ROOT),
-            )
-    except (
-        blood_build.BloodError,
-        build_record.SourcesMovedError,
-        build_record.NoBinaryError,
-        FileNotFoundError,
-        PermissionError,
-    ) as error:
-        raise BuildError(f"the program did not build: {error}") from None
-    except subprocess.TimeoutExpired as error:
-        raise BuildError(f"blood gave no answer within {TIMEOUT} seconds on {' '.join(error.cmd)}") from None
-    if finished.returncode != 0:
-        if not capture:
-            raise BuildError(f"the program did not build (blood exited {finished.returncode})")
-        errors = finished.stderr.decode(errors="replace").strip().split("\n")
-        tail = "\n".join(errors[-BUILD_TAIL_LINES:])
-        raise BuildError(f"the program did not build (blood exited {finished.returncode}):\n{tail}")
+def build_binary() -> None:
+    """Have `engine/bootstrap.sh` compile the program, which does nothing when it is current. What the script and the compiler say goes to this process's standard error as they say it, and the exception for a program that does not compile has the last of it."""
+    said: list[str] = []
+    with subprocess.Popen(
+        [REPO_ROOT / BOOTSTRAP],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+    ) as process:
+        assert process.stdout is not None
+        for line in process.stdout:
+            said.append(line)
+            print(line, end="", file=sys.stderr, flush=True)
+    if process.returncode != 0:
+        raise BuildError(f"the program did not compile:\n{''.join(said[-BUILD_TAIL_LINES:]).rstrip()}")
 
 
 def ensure_built() -> None:
-    """Run `build_binary` once per process and do nothing on later calls. A build that finds the binary current still costs a fraction of a second, which a suite or a stage that starts the program hundreds of times would pay each time for a binary that cannot have changed. A thread that calls it while another builds waits for that build. A caller that wants the sources looked at again calls `build_binary`."""
+    """Run `build_binary` once per process and do nothing on later calls, which a suite or a stage that starts the program hundreds of times makes. A thread that calls it while another compiles waits for it. A caller that wants the sources looked at again calls `ensure_current`. In a process that compiles nothing (`compile_nothing`) each call is `require_current`."""
     global _BUILT
+    if not _COMPILES:
+        return require_current()
     if _BUILT:
         return
     with _BUILT_LOCK:
@@ -206,56 +143,160 @@ def ensure_built() -> None:
 
 
 def ensure_current() -> None:
-    """Build the program unless it is the one its sources build now, however early this process last looked (`ensure_built` looks once, and loading the runes calls it). A caller that records what the program makes under a key over its sources calls this once it has taken the key: an edit saved before the key is then in the program, and one saved after it moves the key by the time the record is settled."""
+    """Compile the program unless it is the one its sources make now, however early this process last looked. A caller that runs for minutes calls it before a step that has to run the sources as they stand, and so does one that takes a key over the program's code (`record`), which is that of the program on disk."""
     global _BUILT
+    if not _COMPILES:
+        return require_current()
     build_binary()
     _BUILT = True
 
 
+def compile_nothing() -> None:
+    """Have every call here that would compile the program refuse one that is not current instead, naming `make ams`: for the review server, which answers while it runs for days and would hold a request for as long as a compile takes."""
+    global _COMPILES
+    _COMPILES = False
+
+
+def lend(root: Path, source: Path = REPO_ROOT) -> None:
+    """Copy into the checkout `root` what the script has made in `source` (`MADE`), so that the script downloads and compiles there only what `source` lacks or its sources make otherwise. A checkout whose own program is current keeps what it has. The copy waits for a compile in `source` to end, by the script's lock. A copy that is cut off, by a kill among others, leaves nothing the script takes for whole: it holds the source to its hash and the program to its record, and what says that the library is whole is copied last (`LIBRARY_MADE`). Raises `OSError` for a copy that fails, `shutil.Error` among them."""
+    if is_current(root / TARGET / BINARY.name, root) or not (source / TARGET).is_dir():
+        return
+    with (source / TARGET / ".bootstrap.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        (root / LIBRARY_MADE).unlink(missing_ok=True)
+        for folder in MADE:
+            if (source / folder).is_dir():
+                last = [LIBRARY_MADE.name] if folder == LIBRARY_MADE.parent else []
+                left_out = shutil.ignore_patterns(".*", *last)
+                shutil.copytree(source / folder, root / folder, ignore=left_out, dirs_exist_ok=True)
+        if (source / LIBRARY_MADE).is_file():
+            shutil.copyfile(source / LIBRARY_MADE, root / LIBRARY_MADE)
+
+
+def pinned_blood(lock: str) -> str:
+    """The release of Blood that the text of an `engine/package.lock` takes Blood's own packages from, which is the one that compiles them (`engine/bootstrap.sh` reads it so). Raises `ValueError` when it names none, or several."""
+    entries = re.findall(r'url: "([^"]*)"[^}]*?ref: "refs/tags/v([^"]+)"', lock)
+    releases = {release for url, release in entries if url.endswith("/blood.git")}
+    if len(releases) != 1:
+        raise ValueError("the lock takes its packages from no one release of Blood")
+    return releases.pop()
+
+
 def adopt_parent_build() -> None:
-    """Make `ensure_built` do nothing in this process: for a process whose parent ran `ensure_built` before starting it, an xdist worker of the font suite (the root conftest's `pytest_configure`), so the workers do not each look at the sources under the relink lock, and for a caller that has found the binary current (`require_current`) and must build nothing, the accept's dry run (`accept.run`). A rebuild by another process after that still waits on a spawn's shared lock, as it does after a process's own `ensure_built`."""
+    """Make `ensure_built` do nothing in this process: for a process whose parent ran `ensure_built` before starting it, an xdist worker of the font suite (the root conftest's `pytest_configure`), and for a caller that has found the binary current (`require_current`) and must compile nothing, the accept's dry run (`accept.run`)."""
     global _BUILT
     _BUILT = True
-
-
-@contextlib.contextmanager
-def spawn_held(lock_timeout: float | None = None) -> Iterator[None]:
-    """Hold the relink lock shared for a spawn of the program: the caller starts the process inside, and the lock goes once it is started, so a build waits only for the fork and the exec and the process never holds it. `lock_timeout`, when given, is the longest the caller waits while a build holds it, after which `BusyError` is raised."""
-    with RelinkLock(fcntl.LOCK_SH, lock_timeout):
-        yield
 
 
 def spawn(
     command: Sequence[str],
     *,
     stdin: int | None,
-    stderr: int = subprocess.PIPE,
+    stderr: int | None = subprocess.PIPE,
     env: Mapping[str, str] | None = None,
     pass_fds: Sequence[int] = (),
-    lock_timeout: float | None = None,
-    same_code: bool = False,
 ) -> subprocess.Popen[Any]:
-    """Start `command`, the program and its arguments, with its stdout on a pipe, holding the relink lock shared for the spawn only (`spawn_held`), so a caller waits on the process without the lock and a long run never blocks a build elsewhere. `stdin` is the child's standard input as `subprocess.Popen` takes it. With `env`, the child runs with that environment instead of this process's. `pass_fds` are the descriptors the child inherits at their own numbers; `subprocess` closes every other one. With `same_code`, for a caller that builds nothing, a binary that runs other code than the code on disk (`runs_other_code`) is refused with `StaleError`. Raises `FileNotFoundError` for a missing binary, which each group's module turns into its own error."""
-    with spawn_held(lock_timeout):
-        if same_code and BINARY.is_file() and runs_other_code():
-            raise StaleError(f"the program at {BINARY} is not the one its sources build; run `make ams`")
-        return subprocess.Popen(
-            list(command),
-            stdin=stdin,
-            stdout=subprocess.PIPE,
-            stderr=stderr,
-            env=env,
-            pass_fds=tuple(pass_fds),
-        )
+    """Start `command`, the program and its arguments, with its stdout on a pipe. `stdin` is the child's standard input as `subprocess.Popen` takes it. With `env`, the child runs with that environment instead of this process's. `pass_fds` are the descriptors the child inherits at their own numbers; `subprocess` closes every other one. Raises `FileNotFoundError` for a missing binary, which each group's module turns into its own `MissingError`."""
+    return subprocess.Popen(
+        list(command),
+        stdin=stdin,
+        stdout=subprocess.PIPE,
+        stderr=stderr,
+        env=env,
+        pass_fds=tuple(pass_fds),
+    )
 
 
-def main() -> None:
-    """`make ams`: build the program with the compiler's own output on the terminal, and report a failed build in one line instead of a traceback."""
+def run(arguments: Sequence[str], *, stream: bool = False) -> subprocess.CompletedProcess[str]:
+    """Build the program unless this process has, run a command of the font builder's to its end, and return its exit status, its standard output and its standard error, whatever the status. With `stream`, what the run writes on standard error goes where this process's does as it comes, for a command a person follows, and the result holds none of it. A stop of this process is passed on: the run is told to end, and killed when it is still there `STOP_SECONDS` later. Raises `BuildError` for a program that does not compile and `MissingError` for one that is gone."""
+    ensure_built()
+    line = [str(BINARY), *arguments]
+    process: subprocess.Popen[bytes] | None = None
+    with stop_signals():
+        try:
+            process = spawn(line, stdin=subprocess.DEVNULL, stderr=None if stream else subprocess.PIPE)
+            output, errors = process.communicate()
+        except FileNotFoundError:
+            raise missing() from None
+        except BaseException:
+            if process is not None:
+                process.terminate()
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    process.communicate(timeout=STOP_SECONDS)
+                process.kill()
+                process.wait()
+            raise
+    return subprocess.CompletedProcess(
+        line, process.returncode, output.decode(errors="replace"), (errors or b"").decode(errors="replace")
+    )
+
+
+def failure(ran: subprocess.CompletedProcess[str]) -> str:
+    """What a run that failed wrote of it: its message, less the program's name, or all of its standard error where it names none."""
+    _, named, message = f"\n{ran.stderr}".partition(f"\n{ERROR_PREFIX}")
+    return (message if named else ran.stderr).strip() or f"{Path(ran.args[0]).name} exited {ran.returncode}"
+
+
+def answer(arguments: Sequence[str]) -> dict[str, Any]:
+    """Run a command that answers in JSON (`run`), its lines going where this process's do as they come, and return the object it answered, whatever the exit status: that of `ams build --answer`, which `engine/build-blood/build_command.blood` specifies, says why a build is red. Raises `RunError` for a run that answered nothing, which has written why."""
+    ran = run(arguments, stream=True)
     try:
-        build_binary(capture=False)
-    except (BuildError, RunError) as error:
-        raise SystemExit(str(error)) from None
+        document = json.loads(ran.stdout)
+    except ValueError:
+        document = None
+    if not isinstance(document, dict):
+        raise RunError(f"ams {arguments[0]} gave no answer (exit {ran.returncode})")
+    return document
 
 
-if __name__ == "__main__":
-    main()
+def files_key(paths: Iterable[Path]) -> object:
+    """What tells the files of `paths` that are there from a later content of theirs, by what `stat` says of each: the path, the inode, the size, and the times of the last change to the content and to the file. It is equal to no other key while one of them changed so recently that another change could leave its times as they are (`SETTLED_AGE`), so an answer kept under it is asked for again."""
+    now = time.time_ns()
+    states = []
+    for path in paths:
+        try:
+            found = path.stat()
+        except OSError:
+            continue
+        states.append((str(path), found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns))
+    settled = all(now - changed > SETTLED_AGE for *_rest, changed in states)
+    return tuple(states) if settled else (tuple(states), now)
+
+
+def _document(arguments: Sequence[str], form: str) -> dict[str, Any]:
+    ran = run(arguments)
+    if ran.returncode != 0:
+        raise RunError(failure(ran))
+    try:
+        document = json.loads(ran.stdout)
+    except ValueError:
+        document = None
+    if not isinstance(document, dict) or document.get("format") != form:
+        raise RunError(f"ams {arguments[0]} answered something other than an {form} document")
+    return document
+
+
+@functools.lru_cache(maxsize=8)
+def _status_document(root: Path, _alphabet: str | None, _files: object) -> dict[str, Any]:
+    return _document(["status", f"--root={root}", "--json"], STATUS_FORMAT)
+
+
+@functools.lru_cache(maxsize=1)
+def _record_document(_files: object) -> dict[str, Any]:
+    return _document(["record", f"--root={REPO_ROOT}"], RECORD_FORMAT)
+
+
+def record() -> dict[str, Any]:
+    """Return the program's record of what it was compiled from, once it is compiled (`engine/build-blood/program_record.blood` specifies it): `code`, the digest of all its code, and the digests of the parts that make the tables and the font. An edit to a comment moves none of them, so a key over the program's code holds the one it is about. It is this checkout's program that a key names, over whatever root its other lines are, since that is the program that runs over it; an edit to the sources moves the key once the program is compiled again."""
+    sys.audit(closure_record.PROGRAM_EVENT, "build")
+    ensure_built()
+    return _record_document(files_key([BINARY]))
+
+
+def status(root: Path = REPO_ROOT) -> dict[str, Any]:
+    """Return what `ams status --json` says of the checkout `root` (`engine/build-blood/status_command.blood` specifies it): `tables`, the stamp of the tables the sources on disk make; `build`, what `ams build` would do there and why; and `font`, whether the Senior on disk is what the sources make, and why not. It is by the program on disk, which this builds first unless this process has, so in a process that runs for days an edit to the program's sources shows once the program is built again. The answer is kept for as long as `stat` says the same of every file it is about, and no caller changes it."""
+    root = Path(os.path.abspath(root))
+    sys.audit(closure_record.PROGRAM_EVENT, "checkout")
+    ensure_built()
+    files = [path for pattern in STATUS_FILES for path in sorted(root.glob(pattern))]
+    return _status_document(root, os.environ.get("AMS_RUNES"), files_key([*files, BINARY]))

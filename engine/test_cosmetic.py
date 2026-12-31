@@ -86,7 +86,6 @@ class TestTheLoader:
         assert record.bitmap.rows == ("#", "#", " ", "#", "#", "#")
         assert record.provenance is not None and record.provenance.path == "cosmetic[0]"
         assert model.cosmetic_features(spec) == frozenset({"ss06"})
-        assert model.settlement_features(spec, {"ss04", "ss06"}) == frozenset({"ss04"})
 
     def test_only_a_cosmetic_set_can_redraw(self, tmp_path):
         assert "not a cosmetic set" in _error(tmp_path, RUNE + _cosmetic(feature="ss04"))

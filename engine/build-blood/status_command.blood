@@ -1,0 +1,110 @@
+// `ams status`: what in a checkout is current, for a person and, with `--json`, for the Python that plans a pass or shows the review app's status. It is the one place that says so: nothing else works out a stamp, a key or a record's worth. It builds and checks nothing, and changes no file.
+//
+//     ams status [--root=<checkout>] [--directory=<build directory>] [--runes=<names>] [--json]
+//
+// It prints a line for each section, and with `--json` one line of JSON, `{"format": "ams-status/1", …}`. It takes no lock, so it never waits for a build, and what it says of a build that is running may be of neither the old files nor the new. It exits 0 whatever stands, and 1 where it cannot say: for data that it cannot read, or an alphabet that is not the fault kit's to narrow.
+//
+// **The sections**, in the order they come:
+// - `tables`: the stamp of the tables that the sources on disk make, which tables on disk carry when they are theirs. No line tells a person.
+// - `build`: `{"needs", "told"}`: what `ams build` would do, `nothing`, `font` or `build`, and why ([`BuildState.need`]).
+// - `font`: `{"current", "told"}`: whether the Senior on disk is what these sources make, so that it may be published or a snapshot taken of it, and why not ([`BuildState.font_refusal`]).
+// - `conform`, `deep_sweep`, `targeted` and `deep_replay`: `{"current", "told"}`: where each check of the build stands, at the depth it has unless it is asked for more (`sweep_records.blood`, `replay_record.blood`). `told` begins with `current`, `due`, `never-run` or `unknown`, and says after a dash what the check covers or what makes it due, and which command makes it current. A checkout that does not load leaves each of them `unknown` with the reason.
+namespace ams_build
+
+priv const STATUS_FORMAT: str = "ams-status/1"
+
+/// The checks of a build: the name of each in the report, and what a reader sees for it.
+priv const STATUS_CHECKS: [(str, str); 4] = [("conform", "gate:conform"), ("deep_sweep", "deep sweep"), ("targeted", "deep sweep, targeted"), ("deep_replay", "deep replay")]
+
+priv struct StatusPlan {
+    root: Option<str> = .None,
+    directory: Option<str> = .None,
+    runes: Option<str> = .None,
+    json: bool = false,
+}
+
+priv fn plan_status(rest: [str]) -> StatusPlan fails { BadUsage } {
+    let plan = StatusPlan {}
+    let words = FlagWords.of(rest)
+    while words.next()? is .Some(flag) {
+        match flag {
+            "--root" => plan.root = .Some(words.value()?),
+            "--directory" => plan.directory = .Some(words.value()?),
+            "--runes" => plan.runes = .Some(words.value()?),
+            "--json" => plan.json = true,
+            _ => fail unknown_flag(flag),
+        }
+    }
+    plan
+}
+
+/// The report as it is written: the JSON object being filled, and the lines for a person.
+priv struct StatusReport {
+    pen: ams_sweep.JsonPen,
+    lines: Vec<str>,
+}
+
+priv fn StatusReport.section(mut report: StatusReport, name: str, key: str, value: str, told: str) {
+    report.pen.key(name)
+    report.pen.begin_map()
+    report.pen.key(key)
+    if value == "true" || value == "false" { report.pen.bool(value == "true") } else { report.pen.text(value) }
+    report.pen.key("told")
+    report.pen.text(told)
+    report.pen.end_map()
+}
+
+/// What a build would do, and what of the one on disk stands.
+priv fn StatusReport.tell_build(mut report: StatusReport, state: BuildState) needs { std.sys.Fs } {
+    report.pen.key("tables")
+    report.pen.text(state.stamp)
+    let (need, why) = state.need()
+    report.section("build", "needs", need.name(), why)
+    let what = match need {
+        .Nothing => "current",
+        .Font => "the font alone is to be made",
+        .Build => "everything is to be made",
+    }
+    report.lines.push("build: $what, since $why")
+    let refusal = state.font_refusal()
+    report.section("font", "current", if refusal.is_none() { "true" } else { "false" }, refusal ?? "")
+    report.lines.push(if refusal is .Some(told) { "font: not what these sources make: $told" } else { "font: what these sources make" })
+}
+
+/// Where each check of the build stands, in the order of [`STATUS_CHECKS`].
+priv fn StatusReport.tell_checks(mut report: StatusReport, root: str, directory: Option<str>, runes: Option<str>, program: str) needs { std.sys.Fs } {
+    let read = try StampedCheckout.read(root, directory, runes, program)
+    let stands: Vec<Standing> = []
+    match move read {
+        .Ok(held) => {
+            let checkout = held.inputs.checkout
+            stands = [gate_standing(checkout, held.shapes, REPLAY_MAX_LENGTH), deep_standing(checkout, held.shapes, DEEP_SWEEP_LENGTH), targeted_standing(checkout, held.shapes), held.replay_standing(DEEP_REPLAY_LENGTH)]
+        },
+        .Err(error) => { for _ in STATUS_CHECKS { stands.push(lapsed("unknown", error.message)) } },
+    }
+    for at in 0..stands.len() {
+        report.section(STATUS_CHECKS[at].0, "current", if stands[at].current { "true" } else { "false" }, stands[at].told)
+        report.lines.push("${STATUS_CHECKS[at].1}: ${stands[at].told}")
+    }
+}
+
+/// Runs `status` over the arguments after its name, and answers its exit status. `runs_by` is the program whose record the report is by, or None for this one.
+pub fn status_command(rest: [str], runs_by: Option<str>) -> u8 needs { std.sys.Host, ams_sweep.Posix } fails { BadUsage, BuildError } {
+    let plan = plan_status(rest)?
+    let program = running_program(runs_by)?
+    let root = checkout_of(plan.root, program)?
+    let runes = switched_alphabet(plan.runes, "status")?
+    let digests = ams_spec.data_digests(root) catch { ams_spec.PyErr { message, .. } => fail build_failure("the data of the checkout: $message") }
+    let alphabet: Option<str> = .None
+    if runes is .Some(named) { alphabet = .Some(alphabet_token(named)) }
+    let state = BuildState.of(Checkout.at(root, plan.directory), digests, ProgramRecord.read(program)?.code, alphabet)
+    let report = StatusReport { pen: ams_sweep.JsonPen.new(ams_sweep.COMPACT), lines: [] }
+    report.pen.begin_map()
+    report.pen.key("format")
+    report.pen.text(STATUS_FORMAT)
+    report.tell_build(state)
+    report.tell_checks(root, plan.directory, runes, program)
+    report.pen.end_map()
+    write_answer(if plan.json { "${report.pen.take()}\n" } else { "${std.text.join(report.lines, "\n")}\n" })?
+    0
+}

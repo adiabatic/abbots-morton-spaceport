@@ -1,4 +1,4 @@
-// `ams conform` over the small checkout ([`BuildBench`]) and a build of it: its flags, and what it answers for a build that passes, for one with divergences and for one it does not sweep.
+// `ams conform` over the small checkout ([`BuildBench`]) and a build of it: its flags, what it prints and records and files in each of its forms, and what it does over a build it does not sweep.
 namespace ams_build
 
 /// Why a command line of the sweep's is refused, or `taken`.
@@ -10,38 +10,53 @@ priv fn refused_sweep(arguments: [str]) -> str {
     }
 }
 
-test "a sweep's command line names the checkout, and each option once it is spelled whole" {
-    let plan = try plan_conform(["--root=/checkout", "--directory=/out", "--runes=qsPea", "--max-length=5", "--jobs=3"])
-    let .Ok(read) = move plan else { assert false }
-    assert read.root == .Some("/checkout") && read.directory == .Some("/out") && read.runes == .Some("qsPea") && read.max_length == 5 && read.jobs == .Some(3)
-    let bare = try plan_conform([])
-    assert bare is .Ok(own) && own.root == .None && own.max_length == REPLAY_MAX_LENGTH && own.jobs == .None && own.directory == .None
+test "a sweep's command line names the checkout, a form and what it asks of it, with each value after its flag" {
+    let read = plan_conform(["--root=/checkout", "--directory", "/out", "--runes=qsPea", "--max-length", "5", "--jobs=3", "--if-due"])?
+    assert read.named == .Some("/checkout") && read.directory == .Some("/out") && read.runes == .Some("qsPea") && read.length() == 5 && read.jobs == .Some(3) && read.if_due && !read.status
+    let bare = plan_conform([])?
+    assert bare.named == .None && bare.length() == REPLAY_MAX_LENGTH && !bare.is_deep() && bare.check() == "conform" && bare.jobs == .None && bare.directory == .None
+    // A sweep past the gate's length is the deep one, with the flag or without it.
+    assert read.is_deep() && read.check() == "conform-deep" && plan_conform(["--root=/c", "--deep"])?.length() == DEEP_SWEEP_LENGTH
+    let shallow = plan_conform(["--root=/c", "--deep", "--max-length=4"])?
+    assert shallow.is_deep() && shallow.length() == 4 && !plan_conform(["--root=/c", "--max-length=4"])?.is_deep()
+    let targeted = plan_conform(["--root=/c", "--deep", "--targeted", "--status"])?
+    assert targeted.targeted && !targeted.is_deep() && targeted.check() == "conform-deep-targeted" && targeted.status
     assert refused_sweep(["--root=/c", "--max-length=0"]) == "--max-length takes a count of at least one, not 0"
     assert refused_sweep(["--root=/c", "--jobs=many"]) == "--jobs takes a count of at least one, not many"
-    assert refused_sweep(["--root=/c", "--jobs"]) == "unknown flag --jobs"
+    assert refused_sweep(["--root=/c", "--jobs"]) == "--jobs takes a value"
     assert refused_sweep(["--root=/c", "--kern-only"]) == "unknown flag --kern-only"
+    assert refused_sweep(["--root=/c", "--if-due=yes", "--deep"]) == "unknown flag --if-due=yes" && refused_sweep(["--root=/c", "--deep=6"]) == "unknown flag --deep=6"
+    assert refused_sweep(["--root=/c", "6"]) == "unknown flag 6"
+    assert refused_sweep(["--root=/c", "--deep", "--max-length=3"]) == "--max-length 3 is shorter than the per-edit sweep's 4, which already covers that depth on every edit"
+    assert refused_sweep(["--root=/c", "--targeted", "--max-length=6"]) == "--targeted shapes the texts the settle:bk1-la4 rules give, not every text up to a maximum length; drop --max-length"
 }
 
-/// Why a sweep's answer says the build is none to sweep, or `-`.
-priv fn CommandEnd.refused(end: CommandEnd) -> str {
-    if end.answer.is_empty() { return "exit ${end.status}: ${end.errors}" }
-    assert end.status == 0
-    let doc = end.doc()
-    assert text_at(doc, doc.root, "format") == CONFORM_ANSWER_FORMAT
-    let refused = at_key(doc, doc.root, "refused")
-    let summary = at_key(doc, doc.root, "summary")
-    // One of the two is there, and only one.
-    assert (doc.kind(refused) == .Null) != (doc.kind(summary) == .Null)
-    if doc.kind(refused) == .Null { "-" } else { doc.text(refused).to_owned() }
+/// How a sweep ended: `-` for one that passed, or its status with what it wrote after its `ams: `.
+priv fn CommandEnd.red_line(end: CommandEnd) -> str {
+    let told: str = ""
+    for line in end.errors.lines() { if line.starts_with("ams: ") { told.push(line["ams: ".len()..]) } }
+    if end.status == 0 && told.is_empty() { "-" } else { "${end.status} $told" }
 }
 
-/// A value of the summary's in a sweep's answer, as compact JSON.
+/// What a sweep printed after its summary, a line each.
+priv fn CommandEnd.after_summary(end: CommandEnd) -> Vec<str> {
+    let at = end.answer.find("\n}\n") catch { NotFound => { return end.answer.lines() } }
+    end.answer[at + 3..].lines()
+}
+
+/// The summary a sweep printed.
 priv fn CommandEnd.swept(end: CommandEnd, key: str) -> str {
-    let doc = end.doc()
-    value_at(doc, at_key(doc, doc.root, "summary"), key)
+    let at = end.answer.find("{\n") ?? 0
+    let to = end.answer.find("\n}\n") ?? 0
+    let read = try ams_kernel.parse_json(end.answer[at..to + 2])
+    let .Ok(doc) = move read else { assert false }
+    value_at(doc, doc.root, key)
 }
 
-test "a sweep of a build that passes answers its summary, as far as its flags ask" {
+/// Whether what every message of the sweep's says about a build it does not sweep stands in `line`.
+priv fn is_stale(line: str, out: str) -> bool { line == "1 the stamped window enumerations under $out are missing, unreadable, or were built from other sources than the ones on disk — run `make build` first; the sweep reads the tables a build left and builds none itself" }
+
+test "a gate's sweep prints its summary, records its green and files its end, and is due again when what it is keyed on moves" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-conform-pass")?
@@ -50,15 +65,51 @@ test "a sweep of a build that passes answers its summary, as far as its flags as
         let _ = bench.pass([])?
         let before = bench.files()?
         let short = bench.run("conform", ["--max-length=2", "--jobs=2"])?
-        assert short.refused() == "-"
+        assert short.red_line() == "-" && short.after_summary() == ["gate:conform: green — recorded in conform-green.json"]
         assert short.swept("pass") == "true" && short.swept("divergences") == "0" && files_moved(before, bench.files()?) == "+$CONFORM_SUMMARY"
         let held = ams_kernel.parse_json(bench.built(CONFORM_SUMMARY))?
         for key in ["sequences", "shaping_runs", "divergences", "pass"] { assert value_at(held, held.root, key) == short.swept(key) }
         assert short.errors.contains("[t] load_tables 0.") && short.errors.contains("[progress] 1/")
         // Six letters and three boundary tokens, in texts of up to two symbols and then of up to four.
         assert short.swept("sequences") == "90"
-        let whole = bench.run("conform", [])?
-        assert whole.refused() == "-" && whole.swept("sequences") == "7380"
+        // A green at one length is no answer about another.
+        assert bench.run("conform", ["--if-due", "--max-length=2"])?.answer == "gate:conform: current — maximum length 2\n"
+        let whole = bench.run("conform", ["--if-due"])?
+        assert whole.red_line() == "-" && whole.swept("sequences") == "7380"
+        assert bench.run("conform", ["--status"])?.answer == "gate:conform: current — maximum length 4\n"
+        assert bench.journal() == ["conform green 0", "conform green 0"]
+        // An edit to a rune that brings no shape leaves the green standing, over tables that are another build's.
+        bench.edit("glyph_data/runes/qsPea.yaml", SMALL_KERN, "by: 2}")?
+        assert bench.run("conform", ["--if-due"])?.answer.starts_with("gate:conform: current")
+        bench.edit("glyph_data/runes/qsPea.yaml", "by: 2}", SMALL_KERN)?
+        for (name, from, to, label) in [("postscript_glyph_names.yaml", "qsNo: 0xE666", "qsNo: 0xE667", "postscript_glyph_names.yaml#font (changed)"), ("engine/out/build/behavior_classes.json", "\"classes\": [", "\"classes\": [\"another\", ", "class:another (new)")] {
+            bench.edit(name, from, to)?
+            let due = bench.run("conform", ["--status"])?
+            assert due.status == 1 && due.answer == "gate:conform: due — $label; run `make conform`\n"
+            bench.edit(name, to, from)?
+        }
+        bench.write("checkout/engine/out/build/behavior_classes.json", "{}")?
+        assert bench.run("conform", ["--status"])?.answer.starts_with("gate:conform: unknown — ")
+        let unkeyed = bench.run("conform", ["--if-due", "--max-length=1"])?
+        assert unkeyed.red_line() == "-" && unkeyed.errors.contains("[warn] gate:conform: green, but the build left nothing to key it on (behavior_classes.json is missing or does not read) — green not recorded\n") && unkeyed.after_summary().is_empty()
+    }
+}
+
+test "in a cycle a sweep says how it ended on a line of its own, and keeps its record all the same" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-conform-cycle")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let _ = bench.pass([])?
+        let green = bench.run_set(["AMS_CYCLE_RUN=20261231"], "conform", ["--max-length=1"])?
+        assert green.answer.ends_with("\ngate:conform: green — recorded in conform-green.json\n[check] {\"check\":\"conform\",\"outcome\":\"green\",\"status\":\"green\",\"failures\":[]}\n")
+        assert GreenRecord.read("${bench.root}/engine/out/$CONFORM_GREEN").is_some() && bench.journal().is_empty()
+        bench.edit("glyph_data/script.yaml", "draws no letter", "draws none")?
+        let refused = bench.run_set(["AMS_CYCLE_RUN=20261231"], "conform", ["--max-length=1"])?
+        assert is_stale(refused.red_line(), bench.out) && refused.answer.starts_with("[check] {\"check\":\"conform\",\"outcome\":\"red\",\"status\":\"REFUSED\",\"failures\":[\"the stamped window enumerations")
+        // Nothing was compared, so nothing contradicts the record.
+        assert GreenRecord.read("${bench.root}/engine/out/$CONFORM_GREEN").is_some()
     }
 }
 
@@ -68,23 +119,45 @@ test "a sweep refuses a build of other sources and fails over a checkout that do
         let dir = std.r#test.TempDir.with_prefix("ams-conform-refused")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let bench = BuildBench.new(dir.path())?
-        let refusal = "the stamped window enumerations under ${bench.out} are missing, unreadable, or were built from other sources than the ones on disk — run `uv run python -m engine.pipeline.run_build` (or a cycle pass) first; the sweep reads the tables a build left and builds none itself"
         let short = ["--max-length=1"]
-        assert bench.run("conform", short)?.refused() == refusal
-        let _ = bench.pass(["--runes=$SMALL_ALPHABET"])?
-        assert bench.run("conform", short)?.refused() == refusal && bench.run("conform", ["--max-length=1", "--runes=$SMALL_ALPHABET"])?.refused() == "-"
+        assert is_stale(bench.run("conform", short)?.red_line(), bench.out)
+        let _ = bench.pass_few()?
+        assert is_stale(bench.run("conform", short)?.red_line(), bench.out) && bench.run("conform", ["--max-length=1", "--runes=$SMALL_ALPHABET"])?.red_line() == "-"
+        // A green over a small alphabet is none over the whole one.
+        assert bench.run("conform", ["--max-length=1", "--status"])?.answer == "gate:conform: due — alphabet (gone); run `make conform`\n"
+        // Only the fault kit narrows the alphabet by the environment.
+        assert bench.run_set(["AMS_RUNES=$SMALL_ALPHABET", "AMS_CYCLE_RUN=fault-kit"], "conform", short)?.red_line() == "-"
+        assert bench.run_set(["AMS_RUNES=$SMALL_ALPHABET"], "conform", short)?.red_line().starts_with("1 font conformance failed: conform refuses: AMS_RUNES is set ('qsPea,")
         let _ = bench.pass([])?
         bench.edit("glyph_data/script.yaml", "draws no letter", "draws none")?
-        assert bench.run("conform", short)?.refused() == refusal
+        assert is_stale(bench.run("conform", short)?.red_line(), bench.out)
         bench.edit("glyph_data/script.yaml", "draws none", "draws no letter")?
         bench.write_record("other code")?
-        assert bench.run("conform", short)?.refused() == refusal
+        assert is_stale(bench.run("conform", short)?.red_line(), bench.out)
         bench.write_record("code of the tests")?
-        assert bench.run("conform", short)?.refused() == "-"
+        assert bench.run("conform", short)?.red_line() == "-"
         std.sys.Fs.remove("${bench.out}/kern-classes.json")?
-        assert bench.run("conform", short)?.refused().starts_with("${bench.out}/kern-classes.json is missing or does not read ([Errno 2] No such file or directory: ")
+        assert bench.run("conform", short)?.red_line().starts_with("1 ${bench.out}/kern-classes.json is missing or does not read ([Errno 2] No such file or directory: ")
         bench.edit("glyph_data/runes/qsPea.yaml", "motion: sole", "motion: none")?
-        assert bench.run("conform", short)?.refused().starts_with("exit 1: ams: the rune files do not load: glyph_data/runes/qsPea.yaml")
+        assert bench.run("conform", short)?.red_line().starts_with("1 font conformance failed: the rune files do not load: glyph_data/runes/qsPea.yaml")
+        assert bench.journal() == ["conform REFUSED 1", "conform REFUSED 1", "conform green 0", "conform FAILED 1", "conform REFUSED 1", "conform REFUSED 1", "conform green 0", "conform REFUSED 1", "conform FAILED 1"]
+    }
+}
+
+test "a rune that is edited while the checkout is read stops the sweep" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-conform-edited")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let _ = bench.pass([])?
+        // The digests are of the file as it was, and what is loaded after them is not.
+        let rune = "glyph_data/runes/qsNo.yaml"
+        let text = bench.hold_at(rune)?
+        let pid = bench.start("conform", ["--max-length=1"])?
+        bench.let_go_over(rune, text, text.replace("\"  #\"", "\" ##\""))?
+        let end = bench.ended(pid)
+        assert end.red_line() == "1 font conformance failed: the data of the checkout changed while it was read; run it again" && !bench.has(CONFORM_SUMMARY)
     }
 }
 
@@ -107,36 +180,204 @@ test "a sweep stops with its caller, and one whose program is built again fails"
         let end = bench.ended(pid)
         assert end.status == ams_sweep.LIFELINE_EXIT && end.answer == "" && !bench.has(CONFORM_SUMMARY)
         let _ = bench.ended(caller.pid)
-        bench.hook("sweep-font", "cp -p \"$$here/kernel.sh\" \"$$here/again.$$$$\"\nmv \"$$here/again.$$$$\" \"$$here/kernel.sh\"\n")?
+        bench.hook("sweep-font", "if mkdir \"$$here/again\" 2>/dev/null; then cp -p \"$$here/kernel.sh\" \"$$here/again/k\" && mv \"$$here/again/k\" \"$$here/kernel.sh\"; fi\n")?
         let again = bench.run("conform", ["--max-length=1"])?
-        assert again.status == 1 && again.answer == "" && again.errors.contains("ams: the program was built again while the sweep ran")
+        assert again.answer == "" && again.red_line() == "1 font conformance failed: the program was built again while the sweep ran, so its units may have run other code; run it again"
+        assert bench.kept(CONFORM_GREEN) == "" && bench.journal() == ["conform FAILED 1"]
+        // What it found is told all the same.
+        let classes = bench.built("kern-classes.json")
+        bench.edit("glyph_data/runes/qsPea.yaml", SMALL_KERN, "by: 2}")?
+        assert bench.run("build", ["--kern-only"])?.red() == "-"
+        std.sys.write_text("${bench.out}/kern-classes.json", classes)?
+        std.sys.Fs.remove_tree("${bench.home}/program/again")?
+        assert bench.run("conform", ["--max-length=1"])?.red_line().contains(" font-vs-settle divergence(s); see conform_summary.json") && std.sys.Fs.exists("${bench.home}/program/again")?
     }
 }
 
-test "divergences are an answer, and a unit that fails or a stop is none" {
+test "the units of a killed sweep end by their lifelines" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-conform-killed")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let _ = bench.pass([])?
+        // The sweep has no chance to kill its units, and each holds nothing that keeps another's lifeline open: a unit here reads its own to the end and does nothing else.
+        bench.hook("sweep-font", "for word; do case \"$$word\" in --lifeline=*) line=$${word#--lifeline=};; esac; done\necho $$$$ >>\"$$here/pids\"\nexec cat \"$$line\"\n")?
+        let pid = bench.start("conform", ["--max-length=2", "--jobs=3"])?
+        whole_until { => std.bytes.count_byte(bench.read("program/pids"), '\n') == 3 }
+        let units: Vec<i32> = []
+        for line in bench.read("program/pids").lines() { units.push(std.num.parse_i64(line)?.to_i32()) }
+        for unit in units { assert ams_sweep.Posix.kill(unit, 0) == 0 }
+        ams_sweep.kill_unit(pid)
+        assert bench.ended(pid).answer == "" && !bench.has(CONFORM_SUMMARY)
+        for unit in units { whole_until { => ams_sweep.Posix.kill(unit, 0) != 0 } }
+    }
+}
+
+test "no build goes in under a sweep, and a sweep waits for a build that runs" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-conform-lock")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let _ = bench.pass([])?
+        bench.hook("sweep-font", "while [ ! -e \"$$here/go\" ]; do sleep 0.01; done\n")?
+        let pid = bench.start("conform", ["--max-length=1"])?
+        whole_until { => bench.read("program/started").contains("sweep-font") }
+        let told: Vec<str> = []
+        let taken = scope {
+            let build = fork { try BuildLock.writing(bench.out, "a build") { line => bench_note(bench, line) } }
+            whole_until { => bench.read("waits").contains("waiting") }
+            let running = ams_sweep.has_exited(pid) ?? true
+            told.push("$running")
+            let _ = try bench.write("program/go", "")
+            std.tasks.Task.join_ok(move build)
+        }
+        assert told == ["false"] && bench.read("waits") == "waiting for the runs that read ${bench.out} to finish with it"
+        let end = bench.ended(pid)
+        assert end.red_line() == "-"
+        // The lock is this test's now, as a build's.
+        let next = bench.start("conform", ["--max-length=1", "--if-due"])?
+        whole_until { => bench.read("errors").contains("waiting for a build (process ") }
+        assert !ams_sweep.has_exited(next)?
+        taken?.release(bench.out)
+        assert bench.ended(next).answer == "gate:conform: current — maximum length 1\n"
+    }
+}
+
+priv fn bench_note(bench: BuildBench, line: str) needs { std.sys.Fs } { let _ = try bench.write("waits", line) }
+
+test "divergences are a red that takes back a green over the same key, and a unit that fails or a stop leaves no summary" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-conform-diverges")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let bench = BuildBench.new(dir.path())?
         let _ = bench.pass([])?
+        assert bench.run("conform", ["--max-length=2"])?.red_line() == "-"
         // The font of one kern beside the assignment of another.
         let classes = bench.built("kern-classes.json")
         bench.edit("glyph_data/runes/qsPea.yaml", SMALL_KERN, "by: 2}")?
         assert bench.run("build", ["--kern-only"])?.red() == "-"
         std.sys.write_text("${bench.out}/kern-classes.json", classes)?
+        // A red at another length says nothing of this one's record.
+        let other = bench.run("conform", ["--max-length=3"])?
+        assert other.status == 1 && bench.kept(CONFORM_GREEN) != ""
         let end = bench.run("conform", ["--max-length=2"])?
-        assert end.refused() == "-"
+        assert end.red_line() == "1 font conformance failed: ${end.swept("divergences")} font-vs-settle divergence(s); see conform_summary.json"
         assert end.swept("pass") == "false" && end.swept("divergences") != "0" && end.swept("divergence_exemplars").len() > 2 && bench.built(CONFORM_SUMMARY).contains("\"pass\": false")
+        assert bench.kept(CONFORM_GREEN) == "" && !end.after_summary().is_empty()
+        // What follows the summary names the configurations that diverge, with how many of their texts do by kind.
+        for line in end.after_summary() { assert line.starts_with("conform[") && line.contains("]: ") && line.contains(" divergences (") }
+        assert end.after_summary()[0].starts_with("conform[default]: ") && end.after_summary()[0].contains("kern ")
         std.sys.Fs.remove("${bench.out}/$CONFORM_SUMMARY")?
         bench.hook("sweep-font", "echo boom >&2\nexit 4\n")?
         let failed = bench.run("conform", ["--max-length=2"])?
-        assert failed.status == 1 && failed.answer == "" && failed.errors.contains("\nams: the conformance sweep failed: unit ") && failed.errors.contains(": boom\n")
+        assert failed.status == 1 && failed.answer == "" && failed.errors.contains("\nams: font conformance failed: the conformance sweep failed: unit ") && failed.errors.contains(": boom\n")
         bench.hook("sweep-font", "sleep 60\n")?
         let pid = bench.start("conform", ["--max-length=2"])?
         whole_until { => bench.read("program/started").contains("sweep-font") }
         bench.stop(pid)
         let stopped = bench.ended(pid)
         assert stopped.status == 143 && stopped.answer == "" && stopped.errors.contains("ams: the sweep was stopped, with every unit killed and nothing written\n") && !bench.has(CONFORM_SUMMARY)
+        // A stop is no end of the check's.
+        assert bench.journal() == ["conform green 0", "conform FAILED 1", "conform FAILED 1", "conform FAILED 1"]
+    }
+}
+
+/// Gives ·Pea a record that ss03 turns on and ·May one that ss04 does, so that each set changes a letter of its own and the two combine.
+pub fn BuildBench.gate_records(bench: BuildBench) needs { std.sys.Fs } fails { std.sys.IoError } {
+    bench.edit("glyph_data/runes/qsPea.yaml", "\nkern:\n", "\npolicy:\n  refuse:\n  - {when: {feature: ss03, right: {family: qsTea}}, exit: baseline}\nkern:\n")?
+    bench.write("checkout/glyph_data/runes/qsMay.yaml", "${bench.read("checkout/glyph_data/runes/qsMay.yaml")}policy:\n  refuse:\n  - {when: {feature: ss04, left: {family: qsPea}}, entry: y6}\n")?
+}
+
+/// The depth a record holds.
+priv fn depth_kept(bench: BuildBench, name: str) -> Option<u64> needs { std.sys.Fs } {
+    let .Some(record) = GreenRecord.read("${bench.root}/engine/out/$name") else { return .None }
+    record.depth
+}
+
+test "a deep sweep says what it takes, keeps the greatest depth over the same shapes, and answers for the gate and the deep replay" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-conform-deep")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        bench.gate_records()?
+        let _ = bench.pass([])?
+        assert bench.run("conform", ["--deep", "--status"])?.answer == "deep sweep: never-run — no deep sweep has been recorded; run `make conform-deep`\n"
+        let deep = bench.run_set(["AMS_DEEP_SWEEP_JOBS=5", "AMS_DEEP_SWEEP_MEMO_WINDOWS=1000000", "AMS_DEEP_SWEEP_REPORT_SECONDS=90"], "conform", ["--deep"])?
+        assert deep.red_line() == "-" && deep.errors.contains("deep sweep: maximum length 5 over every acceptance and combined configuration at 5 jobs stated by AMS_DEEP_SWEEP_JOBS, one ams sweep process per unit, ")
+        assert deep.errors.contains(" windows; settlement configurations: ") && deep.errors.contains("before they pass 1000000 windows; ") && deep.errors.contains("; a progress report every 1m30s\n")
+        // Nine symbols, in texts of up to five.
+        assert deep.swept("sequences") == "66429" && deep.swept("sequences_by_config").starts_with("{\"default\":66429,\"ss03\":")
+        let lines = deep.after_summary()
+        assert lines[0].starts_with("deep sweep[default]: 66,429 texts, highest unit peak footprint 0.")
+        assert lines[lines.len() - 3] == "deep sweep: green at maximum length 5 — recorded in deep-sweep-green.json"
+        assert lines[lines.len() - 2] == "deep replay: green too — every text up to length 5 was settled here, in `default` alone where a configuration settles it as `default` does; $DEEP_REPLAY_GREEN holds maximum length 5"
+        assert lines[lines.len() - 1].starts_with("gate:conform: green too — every per-edit sweep text up to length 4 was swept here")
+        assert bench.run("conform", ["--status"])?.status == 0 && bench.run("conform", ["--deep", "--status"])?.status == 0
+        assert bench.run("replay", ["--status"])?.answer == "deep replay: current — maximum length 5\n"
+        assert bench.run("conform", ["--max-length", "6", "--status"])?.answer == "deep sweep: due — the recorded deep sweep reached maximum length 5, shorter than 6; run `make conform-deep ARGS=--max-length=6`\n"
+        // A shallower sweep over the same shapes keeps the depth.
+        let shallow = bench.run("conform", ["--deep", "--max-length=4", "--jobs=2"])?
+        assert shallow.errors.contains(" configuration at 2 jobs stated by --jobs, ") && shallow.after_summary().contains("deep sweep: green at maximum length 4 — deep-sweep-green.json keeps maximum length 5 from an earlier green over the same shapes")
+        assert depth_kept(bench, DEEP_SWEEP_GREEN) == .Some(5) && depth_kept(bench, DEEP_REPLAY_GREEN) == .Some(5)
+        for (setting, message) in [("AMS_DEEP_SWEEP_JOBS=many", "AMS_DEEP_SWEEP_JOBS='many' is no count of processes to run at once"), ("AMS_DEEP_SWEEP_MEMO_WINDOWS=0", "AMS_DEEP_SWEEP_MEMO_WINDOWS='0' is no count of windows, one at least"), ("AMS_DEEP_SWEEP_REPORT_SECONDS=-1", "AMS_DEEP_SWEEP_REPORT_SECONDS='-1' is no positive number of seconds between two reports")] { assert bench.run_set([setting.clone()], "conform", ["--deep"])?.red_line() == "1 $message" }
+        // A red clears the gate's record too, whose texts are among its own, and a sweep whose unit fails clears none.
+        bench.hook("sweep-font", "exit 4\n")?
+        assert bench.run("conform", ["--deep"])?.red_line().starts_with("1 the deep sweep failed: unit ") && depth_kept(bench, DEEP_SWEEP_GREEN) == .Some(5)
+        bench.hook("sweep-font", "")?
+        let classes = bench.built("kern-classes.json")
+        bench.edit("glyph_data/runes/qsPea.yaml", SMALL_KERN, "by: 2}")?
+        assert bench.run("build", ["--kern-only"])?.red() == "-"
+        std.sys.write_text("${bench.out}/kern-classes.json", classes)?
+        let red = bench.run("conform", ["--deep", "--max-length=4"])?
+        assert red.red_line() == "1 ${red.swept("divergences")} font-vs-settle divergence(s) at maximum length 4; see deep_sweep_summary.json"
+        assert bench.kept(DEEP_SWEEP_GREEN) == "" && bench.kept(CONFORM_GREEN) == "" && depth_kept(bench, DEEP_REPLAY_GREEN) == .Some(5)
+        // And one of the gate's clears the deep sweep's.
+        let own = bench.built("kern-classes.json")
+        assert bench.run("build", ["--kern-only"])?.red() == "-" && bench.run("conform", ["--deep"])?.red_line() == "-" && depth_kept(bench, DEEP_SWEEP_GREEN) == .Some(5)
+        std.sys.write_text("${bench.out}/kern-classes.json", own)?
+        assert bench.run("conform", ["--max-length=1"])?.status == 1 && bench.kept(DEEP_SWEEP_GREEN) == "" && bench.kept(CONFORM_GREEN) == ""
+        assert bench.journal()[..2] == ["conform-deep green 0", "conform-deep green 0"]
+    }
+}
+
+test "a deep sweep past the combinations' depth leaves the deep replay two depths, and one whose inputs move leaves no record" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-conform-six")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let _ = bench.pass([])?
+        let held = StampedCheckout.read(bench.root, .None, .None, "${bench.home}/program/kernel.sh")?
+        assert replay_depths(4, true) == .None && replay_depths(5, true) == .Some((5, 5)) && replay_depths(6, true) == .Some((6, COMBINED_MAX_LENGTH)) && replay_depths(6, false) == .Some((6, 6))
+        let after = ReplayRecord.swept(.None, held.stamps.walk, held.stamps.runes, 6, COMBINED_MAX_LENGTH)
+        assert after.depths.told() == "maximum length 5; 6 in default, ss03, ss03+ss05, ss04, ss05, ss07" && after.runes.len() == held.stamps.runes.len()
+        // A name map that moves while the units run.
+        bench.hook("sweep-font", "echo 'qsMore: 0xE6FF' >>\"$$root/postscript_glyph_names.yaml\"\n")?
+        let end = bench.run("conform", ["--deep", "--max-length=4", "--jobs=1"])?
+        assert end.red_line() == "-" && end.errors.contains("[warn] deep sweep: green, but its inputs changed while it ran — green not recorded\n")
+        for name in [DEEP_SWEEP_GREEN, CONFORM_GREEN, DEEP_REPLAY_GREEN] { assert bench.kept(name) == "" }
+    }
+}
+
+test "a targeted sweep keeps a record of its own over the table's deepest rules" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-conform-targeted")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let _ = bench.pass([])?
+        assert bench.run("conform", ["--targeted", "--status"])?.answer == "deep sweep, targeted: never-run — no targeted sweep has been recorded; run `make conform-deep ARGS=--targeted`\n"
+        let end = bench.run("conform", ["--targeted"])?
+        assert end.red_line() == "-" && end.errors.contains("deep sweep: targeted at the settle:bk1-la4 rules, ") && end.after_summary().contains("deep sweep, targeted: green — recorded in targeted-sweep-green.json")
+        assert bench.has(TARGETED_SUMMARY) && bench.run("conform", ["--targeted", "--if-due"])?.answer == "deep sweep, targeted: current — every settle:bk1-la4 rule's certificate and contexts shaped\n"
+        // It answers for no other check.
+        assert bench.kept(DEEP_SWEEP_GREEN) == "" && bench.kept(CONFORM_GREEN) == "" && bench.kept(DEEP_REPLAY_GREEN) == ""
+        assert bench.journal() == ["conform-deep-targeted green 0"]
+        for entry in std.sys.Fs.list(bench.out)? { if entry.name.starts_with("windows-every-set.head") { std.sys.Fs.remove("${bench.out}/${entry.name}")? } }
+        assert bench.run("conform", ["--targeted", "--status"])?.answer.starts_with("deep sweep, targeted: unknown — ") && bench.run("conform", ["--targeted"])?.red_line().starts_with("1 the table's head does not read: ")
     }
 }

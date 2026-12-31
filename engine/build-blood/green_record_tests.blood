@@ -1,0 +1,42 @@
+namespace ams_build
+
+priv fn line_of(name: str, value: str) -> NamedText { NamedText { name: name.clone(), value: value.clone() } }
+
+test "a record reads back as it was written, and nothing else reads as one" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-green")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/out/build-green.json"
+        assert GreenRecord.read(path) is .None
+        GreenRecord { lines: [line_of("a", "1"), line_of("b", "2")], files: [line_of("Senior-Regular.otf", "f")], depth: .Some(5) }.write(path)?
+        let .Some(held) = GreenRecord.read(path) else { assert false }
+        assert held.lines.len() == 2 && held.lines[1].name == "b" && held.lines[1].value == "2" && held.files[0].value == "f" && held.depth == .Some(5)
+        for text in ["", "{", "[]", "{\"format\": \"ams-green/0\", \"lines\": {}, \"files\": {}}", "{\"format\": \"ams-green/1\", \"files\": {}}", "{\"format\": \"ams-green/1\", \"lines\": {\"a\": 1}, \"files\": {}}"] {
+            std.sys.write_text(path, text)?
+            assert GreenRecord.read(path) is .None
+        }
+    }
+}
+
+test "a red over other inputs leaves the record, and one over the same takes it away" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-green-red")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/build-green.json"
+        GreenRecord { lines: [line_of("a", "1")] }.write(path)?
+        drop_contradicted(path, [line_of("a", "2")])
+        assert GreenRecord.read(path).is_some()
+        drop_contradicted(path, [line_of("a", "1")])
+        assert GreenRecord.read(path) is .None
+    }
+}
+
+test "what moved is told by its label and how, and a long list is counted" {
+    let held = [line_of("same", "1"), line_of("b", "1"), line_of("a", "1"), line_of("left", "1")]
+    let moved = moved_since(held, [line_of("same", "1"), line_of("a", "2"), line_of("b", "2"), line_of("came", "1")])
+    assert moved_told(moved) == "a (changed), b (changed), came (new), left (gone)"
+    assert moved_since(held, held).is_empty() && moved_told([]) == ""
+    let many: Vec<NamedText> = []
+    for number in 0..11 { many.push(line_of("n$number", "")) }
+    assert moved_told(moved_since([], many)).ends_with(" and 3 more")
+}

@@ -1,0 +1,140 @@
+// What the build on disk is to the sources on disk ([`BuildState`]): what a build of the checkout has to do ([`BuildState.need`]), and whether the Senior it made may be published ([`BuildState.font_refusal`]). It reads the data's digests, the program's record and what the last build left, and no rune is loaded for it.
+//
+// **The inputs** ([`BuildState.lines`]), one line each: every rune file, the registry, the schemas and the glyph files by what the tables read of them; each rune's `kern` block and each file of the font's other glyphs by what the font alone reads (`#kern` and `#font` after the label); the reviewed defects and the ledger of omissions; the alphabet of a small one; and the program (`ams`), by its code. No Python is among them, since none decides what a build makes.
+//
+// **What a build has to do.** Nothing, when the last green build was over these inputs and its files are still there. The font alone, over the tables on disk, when only lines that the font alone reads have moved since, or only its fonts were replaced. Everything otherwise, which reuses the tables on disk all the same when nothing that decides them has moved (`BuildStamps.reuse_lines`).
+namespace ams_build
+
+/// The green record's name in `engine/out`.
+pub const BUILD_GREEN: str = "build-green.json"
+/// The fonts a build makes, by their names in its directory.
+pub const SENIOR_FONTS: [str; 2] = ["Senior-Regular.otf", "Senior-Bold.otf"]
+/// What a pass over the font alone makes, which a record holds the digests of: the fonts, and what is read beside them. The rest of a build's files stand while its Stage A record does.
+priv const FONT_FILES: [str; 7] = [SENIOR_FONTS[0], SENIOR_FONTS[1], "Senior.glyph-facts.json", "kern-classes.json", "kern-inventory.json", "kern.tsv", "behavior_classes.json"]
+/// What a build that has nothing to do must find in its directory, beside the tables' files and [`SENIOR_FONTS`].
+priv const BUILD_FILES: [str; 7] = ["pipeline_summary.json", "manual_pins_summary.json", "Senior.glyph-facts.json", "kern-classes.json", "kern-inventory.json", "behavior_classes.json", STAGE_A_RECORD]
+priv const KERN_SUFFIX: str = "#kern"
+priv const FONT_SUFFIX: str = "#font"
+priv const ALLOW_LABEL: str = "engine/contact-allow.yaml"
+priv const OMISSIONS_LABEL: str = "engine/ligature-omissions.yaml"
+/// The label of the program's own line.
+priv const PROGRAM_LABEL: str = "ams"
+
+/// Whether a label's input reaches the font alone.
+pub fn is_font_label(label: str) -> bool { label.ends_with(KERN_SUFFIX) || label.ends_with(FONT_SUFFIX) }
+
+/// Whether a label names a reviewed ledger, which a build is held to and makes nothing from.
+pub fn is_ledger_label(label: str) -> bool { label == ALLOW_LABEL || label == OMISSIONS_LABEL }
+
+/// What a build of the checkout has to do.
+@derive(Copy, Eq)
+pub enum BuildNeed { Nothing, Font, Build }
+
+pub fn BuildNeed.name(need: BuildNeed) -> str {
+    match need {
+        .Nothing => "nothing",
+        .Font => "font",
+        .Build => "build",
+    }
+}
+
+pub struct BuildState {
+    pub checkout: Checkout,
+    /// Every input's digest, by its label.
+    pub lines: Vec<NamedText>,
+    /// The stamp of the tables these sources make.
+    pub stamp: str,
+    /// The record of the last green build, or None.
+    pub green: Option<GreenRecord>,
+    /// Whether the Stage A record says that the build in the directory passed over these sources, but for what the font alone reads.
+    pub stands: bool,
+}
+
+/// The names an alphabet is narrowed to as a stamp holds them: each once, in order, with commas between.
+pub fn alphabet_token(named: str) -> str { std.text.join(ams_spec.switch_runes(named).all().to_vec(), ",") }
+
+/// The stamp of the tables made from data of these digests by a program of the code `code`, over a small alphabet where one is named.
+pub fn tables_stamp(digests: ams_spec.DataDigests, code: str, alphabet: Option<str>) -> str {
+    let lines = digest_lines(digests.data)
+    lines.push("code\t$code")
+    let stamp = lines_sha256(lines)
+    if alphabet is .Some(token) { "$stamp+alphabet=$token" } else { stamp }
+}
+
+/// Every input's line, in the order its file stands in.
+priv fn input_lines(digests: ams_spec.DataDigests, code: str, omissions: Option<str>, alphabet: Option<str>) -> Vec<NamedText> {
+    let lines: Vec<NamedText> = []
+    for list in [digests.data.view_of(), digests.kern.view_of(), digests.font.view_of()] { for one in list { lines.push(NamedText { name: one.label.clone(), value: one.digest.clone() }) } }
+    if digests.allow is .Some(one) { lines.push(NamedText { name: ALLOW_LABEL, value: one.digest.clone() }) }
+    if omissions is .Some(digest) { lines.push(NamedText { name: OMISSIONS_LABEL, value: digest.clone() }) }
+    if alphabet is .Some(token) { lines.push(NamedText { name: "alphabet", value: token.clone() }) }
+    lines.push(NamedText { name: PROGRAM_LABEL, value: code.clone() })
+    lines
+}
+
+priv fn omissions_digest(checkout: Checkout) -> Option<str> needs { std.sys.Fs } { (try ams_sweep.file_sha256(checkout.path(OMISSIONS_LABEL))).ok() }
+
+/// The state of a checkout whose data has the digests `digests`, for a program built from the code `code`. `alphabet` is a token ([`alphabet_token`]).
+pub fn BuildState.of(move checkout: Checkout, digests: ams_spec.DataDigests, code: str, alphabet: Option<str>) -> BuildState needs { std.sys.Fs } {
+    let stamp = tables_stamp(digests, code, alphabet)
+    let lines = input_lines(digests, code, omissions_digest(checkout), alphabet)
+    let green = GreenRecord.read(checkout.path("engine/out/$BUILD_GREEN"))
+    let stands = held_bytes(checkout.built(STAGE_A_RECORD)) == .Some(std.bytes.of_str(stage_a_text(stamp)))
+    BuildState { lines, stamp, green, stands, checkout }
+}
+
+/// Whether every input of the checkout still has the line it has in `held`, for the code and the alphabet of the program that read them. Data that cannot be read again counts as moved.
+pub fn inputs_stand(checkout: Checkout, code: str, alphabet: Option<str>, held: [NamedText]) -> bool needs { std.sys.Fs } {
+    let read = try ams_spec.data_digests(checkout.root)
+    read is .Ok(digests) && moved_since(held, input_lines(digests, code, omissions_digest(checkout), alphabet)).is_empty()
+}
+
+/// The digests of what a pass over the font alone makes ([`FONT_FILES`]), for the record.
+pub fn BuildState.files(state: BuildState) -> Vec<NamedText> needs { std.sys.Fs } {
+    let out: Vec<NamedText> = []
+    for name in FONT_FILES { out.push(NamedText { name: name.clone(), value: ams_sweep.file_sha256(state.checkout.built(name)) ?? "absent" }) }
+    out
+}
+
+/// Whether those files are the ones the record's build made.
+priv fn BuildState.files_stand(state: BuildState, green: GreenRecord) -> bool needs { std.sys.Fs } {
+    let held = state.files()
+    moved_since(green.files, held).is_empty()
+}
+
+priv fn BuildState.has_tables(state: BuildState) -> bool needs { std.sys.Fs } {
+    let paths = gate_table_paths(state.checkout.directory)
+    table_stands(paths, state.stamp) && stat_there(paths.joins).is_some()
+}
+
+/// What moved since the last green build, or nothing where there is none.
+pub fn BuildState.moved(state: BuildState) -> Vec<MovedLine> { if state.green is .Some(green) { moved_since(green.lines, state.lines) } else { [] } }
+
+/// What a build has to do, and why, as a clause.
+pub fn BuildState.need(state: BuildState) -> (BuildNeed, str) needs { std.sys.Fs } {
+    let .Some(green) = state.green else { return (.Build, "there is no green build on record") }
+    let moved = state.moved()
+    let files_stand = state.files_stand(green)
+    let has_files = BUILD_FILES.all({ name => stat_there(state.checkout.built(name)).is_some() })
+    if moved.is_empty() && files_stand && has_files && state.stands && state.has_tables() { return (.Nothing, "nothing has moved since the last green build") }
+    if moved.all({ one => is_font_label(one.label) }) && has_files && state.stands && state.has_tables() {
+        let why = if moved.is_empty() { "nothing has moved since the last green build, and its font or a file beside it has been replaced" } else { "only what the font alone reads has moved since the last green build: ${moved_told(moved)}" }
+        return (.Font, why)
+    }
+    if !moved.is_empty() { return (.Build, "inputs have moved since the last green build: ${moved_told(moved)}") }
+    (.Build, "nothing has moved since the last green build, and its files have been replaced or are missing")
+}
+
+/// Why the Senior in the build directory is not what these sources make, or None when it is. An edit to a reviewed ledger leaves the font as it is, so it is no reason.
+pub fn BuildState.font_refusal(state: BuildState) -> Option<str> needs { std.sys.Fs } {
+    let missing: Vec<str> = []
+    for name in [SENIOR_FONTS[0], SENIOR_FONTS[1], "Senior.glyph-facts.json"] { if stat_there(state.checkout.built(name)).is_none() { missing.push(name.clone()) } }
+    if !missing.is_empty() { return .Some("${std.text.join(missing, " and ")} ${if missing.len() == 1 { "is" } else { "are" }} missing") }
+    let .Some(green) = state.green else { return .Some("there is no green build on record") }
+    let moved: Vec<MovedLine> = []
+    for one in state.moved() { if !is_ledger_label(one.label) { moved.push(MovedLine { label: one.label.clone(), how: one.how.clone() }) } }
+    if !moved.is_empty() { return .Some("its inputs have moved since the last green build: ${moved_told(moved)}") }
+    if !state.stands { return .Some("no build of these sources has passed since something was last written there") }
+    if !state.files_stand(green) { return .Some("a run since the last green build has replaced its font or a file beside it") }
+    .None
+}

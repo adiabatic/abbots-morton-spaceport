@@ -119,7 +119,7 @@ pub fn TableChange.of(config: str, state: DiffState) -> TableChange { TableChang
 /// Refuses a build without the table `every-set`.
 pub fn check_build_tables(build: str) needs { std.sys.Fs } fails { SweepError } {
     let table = ams_kernel.EVERY_SET
-    if !is_file(path_in(build, "settlement-$table.tsv")) || !is_file(path_in(build, "joins-$table.tsv")) { fail sweep_failure("the build $build has no `$table` table; rebuild it with `uv run python -m engine.pipeline.run_build`") }
+    if !is_file(path_in(build, "settlement-$table.tsv")) || !is_file(path_in(build, "joins-$table.tsv")) { fail sweep_failure("the build $build has no `$table` table; rebuild it with `make build`") }
 }
 
 /// For each combination of `sets`, the number of the combination of a side's sets that it shapes as: those of its sets that the side has.
@@ -210,7 +210,7 @@ pub fn diff_every_set(snapshot: str, build: str, spec: Option<str>) -> TableChan
     let new_rules = unpacked(new_paths[0])?
     let new_joins = unpacked(new_paths[1])?
     let old_head = read_head_rules(table, path_in(windows, windows_head_name(table)), path_in(windows, windows_head_file_name(table))) catch { SweepError { message } => fail sweep_failure("the snapshot's $table windows head does not read ($message); take the snapshot again") }
-    let new_head = read_head_rules(table, path_in(build, windows_head_name(table)), path_in(build, windows_head_file_name(table))) catch { SweepError { message } => fail sweep_failure("the $table windows head does not read ($message); run `uv run python -m engine.pipeline.run_build`") }
+    let new_head = read_head_rules(table, path_in(build, windows_head_name(table)), path_in(build, windows_head_file_name(table))) catch { SweepError { message } => fail sweep_failure("the $table windows head does not read ($message); run `make build`") }
     if old_rules == new_rules && old_joins == new_joins && old_head.sets == new_head.sets && old_head.reach == new_head.reach { return TableChange.of(table, .Same) }
     let old = read_side(old_paths, utf8_text(old_paths[0], move old_rules)?, utf8_text(old_paths[1], move old_joins)?, move old_head)?
     let new = read_side(new_paths, utf8_text(new_paths[0], move new_rules)?, utf8_text(new_paths[1], move new_joins)?, move new_head)?
@@ -234,7 +234,7 @@ pub fn diff_every_set(snapshot: str, build: str, spec: Option<str>) -> TableChan
     change.joins = joins
     change.sets = sets
     let before = markers_of_table(old.rules.text_of()) catch { SweepError { message } => fail sweep_failure("${old_paths[0]}: $message; take the snapshot again") }
-    let after = markers_of_table(new.rules.text_of()) catch { SweepError { message } => fail sweep_failure("${new_paths[0]}: $message; run `uv run python -m engine.pipeline.run_build`") }
+    let after = markers_of_table(new.rules.text_of()) catch { SweepError { message } => fail sweep_failure("${new_paths[0]}: $message; run `make build`") }
     change.markers = [before, after]
     change.old = snapshot_certificates(path_in(snapshot, certificates_name(table)), old)?
     if spelling is .Some(held) { change.new = build_certificates(held, new)? }
@@ -244,11 +244,11 @@ pub fn diff_every_set(snapshot: str, build: str, spec: Option<str>) -> TableChan
 
 /// A refusal of the diff with what mends it, where its own message does not say: rebuilding for a file of the build, and taking the snapshot again for one of the snapshot. A message that names a file of neither stays as it is.
 pub fn remedied(message: str, snapshot: Option<str>, build: str) -> str {
-    let rebuild = "run `uv run python -m engine.pipeline.run_build`"
+    let rebuild = "run `make build`"
     let retake = "take the snapshot again"
     if message.contains(rebuild) || message.contains(retake) { return message.clone() }
     let of_build = message.contains("$build/")
-    let rebuilt = "$message; rebuild it with `uv run python -m engine.pipeline.run_build`"
+    let rebuilt = "$message; rebuild it with `make build`"
     if snapshot is .Some(directory) {
         // Where one directory lies in the other, the longer path is the file's own.
         if message.contains("$directory/") && (!of_build || directory.len() > build.len()) { return "$message; $retake" }

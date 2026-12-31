@@ -1,25 +1,25 @@
 namespace ams_build
 
-/// What a record of the text `text` beside a program says of it: its code, compiler, driver and kernel, or the refusal.
-priv fn record_told(home: str, text: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    let program = ams_sweep.path_in(home, "ams")
-    std.sys.write_text(program, "a program")?
-    std.sys.write_text(ams_sweep.path_in(home, ".ams.sources"), text)?
-    let read = try ProgramRecord.read(program)
-    match move read {
-        .Ok(held) => "${held.code} ${held.compiler} ${held.driver} ${held.kernel}",
-        .Err(error) => error.message,
-    }
-}
+/// The record of a program whose kernel has the digest `kernel` and the rest of it `code`.
+priv fn program_of(code: str, kernel: str) -> ProgramRecord { ProgramRecord { binary: code.clone(), code: code.clone(), compiler: code.clone(), driver: code.clone(), kernel: kernel.clone(), sweep: code.clone(), sources: code.clone() } }
 
-test "the program's record is read whole, and only as this program's" {
-    provide { std.sys.Host } {
-        let dir = std.r#test.TempDir.with_prefix("ams-record")?
+test "the deep replay's stamp moves with what crosses the runes and with the kernel, and with no rune and no other code" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-walk-stamp")?
         defer std.r#test.TempDir.close_quiet(move dir)
-        let home = dir.path()
-        let own = ams_kernel.sha256_hex(std.bytes.of_str("a program"))
-        assert record_told(home, "sources s\nbinary $own\ncode c\ndriver d\nkernel k\ncompiler l\n")? == "c l d k"
-        assert record_told(home, "sources s\nbinary $own\ncode c\nkernel k\ncompiler l\n")?.contains("names no driver")
-        assert record_told(home, "sources s\nbinary ffff\ncode c\ndriver d\nkernel k\ncompiler l\n")?.contains("the record of another build")
+        let bench = BuildBench.new(dir.path())?
+        let inputs = BuildInputs.load(Checkout.at(bench.root, .None), .None)?
+        let digests = ams_spec.data_digests(bench.root)?
+        let first = BuildStamps.of(inputs, digests, program_of("c1", "k1"))
+        assert BuildStamps.of(inputs, digests, program_of("c2", "k1")).walk == first.walk && BuildStamps.of(inputs, digests, program_of("c2", "k1")).replay != first.replay && BuildStamps.of(inputs, digests, program_of("c1", "k2")).walk != first.walk
+        let before = bench.stamps(.None)?
+        // What one rune draws crosses no other.
+        bench.edit("glyph_data/runes/qsNo.yaml", "\"###\"", "\" ##\"")?
+        let drawn = bench.stamps(.None)?
+        assert drawn.walk == before.walk && drawn.tables != before.tables && drawn.replay == before.replay
+        // The alphabet does, and so do the members of a class.
+        assert bench.stamps(.Some(SMALL_ALPHABET.clone()))?.walk != before.walk
+        bench.edit("glyph_data/script.yaml", "height_class: short", "height_class: tall")?
+        assert bench.stamps(.None)?.walk != before.walk
     }
 }

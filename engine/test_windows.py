@@ -1,4 +1,4 @@
-"""Tests for the window rows the build writes, which later steps load instead of recomputing the fixpoint: the table's head file (`windows-every-set.head.json.gz`) and its rows, held as a base and segments under a windows head (`windows-every-set.tsv.gz.head`, `table`'s module docstring). `run_build.serialized_tables` reads the head file through the one reader, `table.read_windows_head`, to give the conformance sweep its glyph inventory. The tests cover what the readers read back, the fingerprint guard that decides whether the files on disk can be loaded, the rows that differ written as segments and their materialized form against a from-scratch build's (#618's decision 48), the routes decisions 74 and 75 settle, among them the `first` route a table with no head takes whatever single file stands at its output's name, and the contract that every reader of a table's head goes through the one reader.
+"""Tests for the window rows the build writes, which later steps load instead of recomputing the fixpoint: the table's head file (`windows-every-set.head.json.gz`) and its rows, held as a base and segments under a windows head (`windows-every-set.tsv.gz.head`, `table`'s module docstring). The one Python reader of the head file is `table.read_windows_head`. The tests cover what the readers read back, the fingerprint guard that decides whether the files on disk can be loaded, the rows that differ written as segments and their materialized form against a from-scratch build's (#618's decision 48), the routes decisions 74 and 75 settle, among them the `first` route a table with no head takes whatever single file stands at its output's name, and the contract that every reader of a table's head goes through the one reader.
 
 Every fixture is a real build's artifact, because the kernel writes the payload (`write_windows` in `engine/kernel-blood/windows.blood`) and the font builder packs it. A fixture that needs a different stamp rewrites the build's head file and commits its head over it through `restamp`.
 """
@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from engine.fixtures import table_readings, table_runs
-from engine.pipeline import conform, fingerprint, fixtures, output_sink, row_delta, run_build, spec_load
+from engine.pipeline import fingerprint, fixtures, labels, output_sink, row_delta, spec_load
 from engine.pipeline import table as table_module
 from engine.tools import contracts_closure
 
@@ -229,6 +229,15 @@ class TestWindowsDigest:
         assert table_readings.windows_digest(moved) != table_readings.windows_digest(built)
 
 
+def _table_of(out_dir: Path, inputs: str) -> table_module.DecisionTable | None:
+    """The decision table a build left under `out_dir`, without its window rows, or None when it is missing, does not read, or carries another stamp than `inputs`, as every reader of `table.read_windows_head` takes it."""
+    try:
+        stamp, decision = table_module.read_windows_head(out_dir)
+    except OSError, ValueError:
+        return None
+    return decision if stamp == inputs else None
+
+
 class TestFingerprintGuard:
     @pytest.fixture
     def stamped(self, build_a, tmp_path):
@@ -242,28 +251,28 @@ class TestFingerprintGuard:
 
     def test_a_matching_table_loads(self, stamped):
         out_dir = stamped("fp-sources")
-        decision = run_build.serialized_tables(out_dir, "fp-sources")
+        decision = _table_of(out_dir, "fp-sources")
         assert decision is not None and decision.config == TABLE
 
     def test_a_table_written_from_other_sources_is_refused(self, stamped):
         out_dir = stamped("fp-moved")
-        assert run_build.serialized_tables(out_dir, "fp-sources") is None
+        assert _table_of(out_dir, "fp-sources") is None
 
     def test_a_missing_head_or_head_file_is_refused(self, stamped):
         out_dir = stamped("fp-sources")
         table_module.windows_head_path(out_dir).unlink()
-        assert run_build.serialized_tables(out_dir, "fp-sources") is None
+        assert _table_of(out_dir, "fp-sources") is None
         out_dir = stamped("fp-sources")
         table_module.windows_head_file(out_dir).unlink()
-        assert run_build.serialized_tables(out_dir, "fp-sources") is None
+        assert _table_of(out_dir, "fp-sources") is None
 
     def test_an_unreadable_head_or_head_file_is_refused(self, stamped):
         out_dir = stamped("fp-sources")
         table_module.windows_head_file(out_dir).write_bytes(b"not an enumeration")
-        assert run_build.serialized_tables(out_dir, "fp-sources") is None
+        assert _table_of(out_dir, "fp-sources") is None
         out_dir = stamped("fp-sources")
         table_module.windows_head_path(out_dir).write_bytes(b"not a head")
-        assert run_build.serialized_tables(out_dir, "fp-sources") is None
+        assert _table_of(out_dir, "fp-sources") is None
 
     def test_a_head_file_its_head_does_not_record_reads_as_a_missing_build(self, stamped):
         """A head file a build wrote and never committed a head over, here one stamped with the very inputs asked for, is not what its head records, so the reader refuses it, and the table reads as a missing build rather than as a current stamp over old rows."""
@@ -273,10 +282,10 @@ class TestFingerprintGuard:
         assert table_module.read_windows(head_file, windows=False)[0] == "fp-sources"
         with pytest.raises(ValueError, match="never committed"):
             table_module.read_windows_head(out_dir)
-        assert run_build.serialized_tables(out_dir, "fp-sources") is None
+        assert _table_of(out_dir, "fp-sources") is None
 
     def test_an_empty_directory_rejects_rather_than_raises(self, tmp_path):
-        assert run_build.serialized_tables(tmp_path, "fp-sources") is None
+        assert _table_of(tmp_path, "fp-sources") is None
 
 
 class TestBuildStageHandoff:
@@ -293,9 +302,7 @@ class TestBuildStageHandoff:
         assert loaded.transitions
         assert _head(out_dir).stamps[table_module.TABLE_DIGEST_STAMP] == digest
 
-    @pytest.mark.parametrize(
-        "other", [conform.OVERLAY_CONFIGS[0], conform.SETTLEMENT_CONFIGS[0], "ss02+ss03"]
-    )
+    @pytest.mark.parametrize("other", [labels.OVERLAY_CONFIGS[0], labels.SETTLEMENT_CONFIGS[0], "ss02+ss03"])
     def test_files_named_for_another_table_are_swept(self, build_a, tmp_path, other):
         """The build makes one table, so it removes every file an earlier build left under the name of another, an overlay's, a configuration's or one no configuration is: its tables, its windows head and head file, its parts, and the staging files a killed build left of its head file and its parts, so a snapshot or table diff of the directory never picks them up."""
         out_dir, _tables, _digest = build_a
@@ -396,22 +403,21 @@ class TestTheSegments:
         assert (head.generation, head.segments) == (0, ())
         assert (out_dir / head.base.name).stat().st_ino != kept[1]
         assert _materialized(out_dir) == _materialized(whole)
-        assert run_build.serialized_tables(out_dir, "fp-sources") is not None
+        assert _table_of(out_dir, "fp-sources") is not None
 
 
-# The functions outside engine/pipeline/table.py, the one Python reader of the table's head (`table.read_windows_head`), allowed to name `read_windows`, `windows_head_file` or `_head_file_bytes`, each with what it reads or names them for. None of them reads the table's head from the disk in Python: that is `read_windows_head`'s, which checks the head file against the windows head. The sweep package reads a build's head file in a reader of its own (`engine/sweep-blood/table_diff.blood`), which makes the same checks and names its own paths, so no Python names the head file to it; its package's own tests hold it to those checks, and `engine/test_review_snapshot.py` holds the snapshot take's refusals to `read_windows_head`'s. `sweep_facts_exec.table_field` names it to the program's sweep facts, whose reader (`engine/build-blood/tables.blood`) makes those checks too and is held to them by that package's tests.
+# The functions outside engine/pipeline/table.py, the one Python reader of the table's head (`table.read_windows_head`), allowed to name `read_windows`, `windows_head_file` or `_head_file_bytes`, each with what it reads or names them for. None of them reads the table's head from the disk in Python: that is `read_windows_head`'s, which checks the head file against the windows head. The sweep package reads a build's head file in a reader of its own (`engine/sweep-blood/table_diff.blood`), which makes the same checks and names its own paths, so no Python names the head file to it; its package's own tests hold it to those checks, and `engine/test_review_snapshot.py` holds the snapshot take's refusals to `read_windows_head`'s. `sweep_facts.table_field` names it to the program's sweep facts, whose reader (`engine/build-blood/tables.blood`) makes those checks too and is held to them by that package's tests.
 HEAD_NAME_READERS = {
     (
         "engine/fixtures/table_runs.py",
         "_read_whole",
     ): "the plain payloads of a build into its own scratch directory",
-    ("engine/tools/artifact_cycle.py", "table_head_names"): "the head file whose existence it checks",
     (
         "engine/review/kern_routes.py",
         "KernRoutes._table_paths",
     ): "the head file whose signature says whether to read the tables again",
     (
-        "engine/tools/sweep_facts_exec.py",
+        "engine/fixtures/sweep_facts.py",
         "table_field",
     ): "the head file it names to the program's sweep facts and glyph chain, which check it against its head's stamps as `_head_file_bytes` does",
     (
@@ -464,6 +470,6 @@ def test_every_reader_of_a_tables_head_goes_through_the_one_reader():
         and Path(relative).name != "conftest.py"
         and relative != "engine/pipeline/table.py"
     ]
-    assert "engine/pipeline/run_build.py" in modules, "the sweep reached nothing; the closure moved"
+    assert "engine/pipeline/row_delta.py" in modules, "the sweep reached nothing; the closure moved"
     found = {(relative, scope) for relative in modules for scope in _head_reader_uses(REPO_ROOT / relative)}
     assert found == set(HEAD_NAME_READERS)

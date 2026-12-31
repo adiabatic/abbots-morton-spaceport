@@ -1,4 +1,4 @@
-// What the tests of `ams build` and `ams conform` run over ([`BuildBench`]): a small checkout of a few letters that a build takes milliseconds over, and the commands on it, each in a process of its own.
+// What the tests of `ams build` and of the checks of what it left (`ams conform`, `ams replay` and `ams status`) run over ([`BuildBench`]): a small checkout of a few letters that a build takes milliseconds over, and the commands on it, each in a process of its own.
 //
 // The kernels are real. A test starts the tests' binary again for itself with a command line in its environment, and [`be_the_bench`] at the test's beginning is then the command. The program that the command stamps its build by and starts its kernels from is a script of the bench's with a record beside it, and the script becomes that binary too, as the kernel or a sweep's unit. A script `at.<verb>` beside it runs before the kernel of that verb, or before each unit for `sweep-font`, so a test can have something happen at a known point of a build, or answer in the kernel's place.
 namespace ams_build
@@ -54,7 +54,7 @@ priv const SMALL_PINS: str = "<p><span data-expect=\"·Pea ~b~ ·Tea\">\u{e650}\
 priv const SMALL_KERN: str = "by: 1}"
 priv const CLASHING_KERN: str = "by: -1}"
 /// Every rune of the small checkout but ·No, which joins none, as `--runes` takes them.
-priv const SMALL_ALPHABET: str = "qsPea,qsTea,qsTea_qsOy,qsMay,qsIt,qsOy"
+pub const SMALL_ALPHABET: str = "qsPea,qsTea,qsTea_qsOy,qsMay,qsIt,qsOy"
 
 /// A rune file of one stance whose bitmap is `rows`, with `more` after it.
 pub fn small_rune(name: str, codepoint: str, rows: [str], more: str) -> str {
@@ -84,7 +84,15 @@ priv fn be_the_bench() needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, a
     std.sys.Process.ignore_sigpipe()
     let words = line.split("\n")
     let program = std.sys.Env.var(BENCH_PROGRAM_VARIABLE)
-    let ran = try { if words[0] == "build" { build_command(words[1..], program)? } else { conform_command(words[1..], program, program)? } } catch {
+    let ran = try {
+        match words[0] {
+            "build" => build_command(words[1..], program)?,
+            "fonts" => fonts_command(words[1..], program)?,
+            "replay" => replay_command(words[1..], program)?,
+            "status" => status_command(words[1..], program)?,
+            _ => conform_command(words[1..], program, program)?,
+        }
+    } catch {
         BadUsage { line: told } => {
             ams_sweep.write_err("ams: ${told ?? ""}\n")
             2
@@ -141,7 +149,8 @@ pub fn BuildBench.new(home: str) -> BuildBench needs { std.sys.Host, ams_sweep.P
 pub fn BuildBench.write_record(bench: BuildBench, code: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let digest = ams_kernel.sha256_hex(std.bytes.of_str(code))
     let binary = ams_kernel.sha256_hex(std.bytes.of_str(bench.read("program/kernel.sh")))
-    bench.write("program/.kernel.sh.sources", "sources $digest\nbinary $binary\ncode $digest\ndriver driver\nkernel kernel\ncompiler compiler\n")?
+    let record = ProgramRecord { sources: digest.clone(), binary: binary.clone(), compiler: "compiler", code: digest, driver: "driver", kernel: "kernel", sweep: "sweep" }
+    std.sys.write_text(record_path("${bench.home}/program/kernel.sh", binary), record.text())?
 }
 
 pub fn BuildBench.write(bench: BuildBench, name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { put_text("${bench.home}/$name", text)? }
@@ -193,12 +202,18 @@ pub fn files_moved(before: [NamedText], after: [NamedText]) -> str {
     std.text.join(told, " ")
 }
 
-/// Starts a command over the checkout with these words after it, with nothing left of what the last one and its kernels wrote.
-pub fn BuildBench.start(bench: BuildBench, command: str, more: [str]) -> i32 needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } {
+/// Starts a command over the checkout with these words after it, with nothing left of what the last one and its kernels wrote. `build` builds whatever the last build left, and `make` is the same command deciding for itself.
+pub fn BuildBench.start(bench: BuildBench, command: str, more: [str]) -> i32 needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } { bench.start_set([], command, more)? }
+
+/// The same with settings of the environment, each `NAME=value`.
+pub fn BuildBench.start_set(bench: BuildBench, settings: [str], command: str, more: [str]) -> i32 needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } {
     for name in ["program/started", "said", "errors"] { bench.write(name, "")? }
-    let line = words([command.clone(), "--root=${bench.root}"], more)
-    let script = "cd \"$$1\"\nexec env -u AMS_CYCLE_RUN -u AMS_OUTPUT_COUNTS \"$BENCH_COMMAND_VARIABLE=$$4\" \"$BENCH_PROGRAM_VARIABLE=$$1/program/kernel.sh\" \"$$2\" \"$$3\" >>said 2>>errors"
-    let started = start_kernel("/bin/sh", ["-c", script, "sh", bench.home.clone(), ams_sweep.own_program()?, std.sys.Env.arg(0) ?? "", std.text.join(line, "\n")], -1, [], false, -1)?
+    let name = if command == "make" { "build" } else { command.clone() }
+    let line = words([name.clone(), "--root=${bench.root}"], more)
+    if command == "build" { line.push("--answer") }
+    if command == "build" && !names_one(more, "--kern-only") { line.push("--fresh") }
+    let script = "home=$$1 own=$$2 named=$$3 line=$$4\nshift 4\ncd \"$$home\"\nexec env -u AMS_CYCLE_RUN -u AMS_OUTPUT_COUNTS -u AMS_RUNES \"$$@\" \"$BENCH_COMMAND_VARIABLE=$$line\" \"$BENCH_PROGRAM_VARIABLE=$$home/program/kernel.sh\" \"$$own\" \"$$named\" >>said 2>>errors"
+    let started = start_kernel("/bin/sh", words(["-c", script, "sh", bench.home.clone(), ams_sweep.own_program()?, std.sys.Env.arg(0) ?? "", std.text.join(line, "\n")], settings), -1, [], false, -1)?
     close_file(started.stdout)
     close_file(started.stderr)
     started.pid
@@ -217,10 +232,35 @@ pub fn BuildBench.ended(bench: BuildBench, pid: i32) -> CommandEnd needs { std.s
 /// Runs a command over the checkout to its end.
 pub fn BuildBench.run(bench: BuildBench, command: str, more: [str]) -> CommandEnd needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } { bench.ended(bench.start(command, more)?) }
 
+/// The same with settings of the environment.
+pub fn BuildBench.run_set(bench: BuildBench, settings: [str], command: str, more: [str]) -> CommandEnd needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } { bench.ended(bench.start_set(settings, command, more)?) }
+
+/// The text of a file beside the build's directory, where the checks' records and the journal are, empty where there is none.
+pub fn BuildBench.kept(bench: BuildBench, name: str) -> str needs { std.sys.Fs } { bench.read("checkout/engine/out/$name") }
+
+/// The timings journal's lines but those of builds, each as its check, its status and how many failures it lists.
+pub fn BuildBench.journal(bench: BuildBench) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for line in bench.kept("cycle-timings.ndjson").lines() {
+        let read = try ams_kernel.parse_json(line)
+        let .Ok(doc) = move read else { assert false }
+        if text_at(doc, doc.root, "check") == "build" { continue }
+        out.push("${text_at(doc, doc.root, "check")} ${text_at(doc, doc.root, "status")} ${doc.len(at_key(doc, doc.root, "failures"))}")
+    }
+    out
+}
+
 /// Builds, and holds that the build passed and left its records.
 pub fn BuildBench.pass(bench: BuildBench, more: [str]) -> CommandEnd needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } {
     let end = bench.run("build", more)?
     assert end.red() == "-" && end.settled() && bench.has(STAGE_A_RECORD) && bench.has(REUSE_FILENAME)
+    end
+}
+
+/// The same of the runes of [`SMALL_ALPHABET`] alone, as the fault kit builds them.
+pub fn BuildBench.pass_few(bench: BuildBench) -> CommandEnd needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } {
+    let end = bench.run_set(["AMS_CYCLE_RUN=fault-kit"], "make", ["--fresh", "--runes=$SMALL_ALPHABET"])?
+    assert end.status == 0 && bench.has(STAGE_A_RECORD) && bench.has(REUSE_FILENAME)
     end
 }
 
@@ -248,10 +288,14 @@ pub fn BuildBench.hold_at(bench: BuildBench, name: str) -> str needs { std.sys.H
 }
 
 /// Writes `text` to the pipe in the place of a file, once a reader is there, and puts the file back.
-pub fn BuildBench.let_go(bench: BuildBench, name: str, text: str) needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, BuildError } {
-    bench.write("held.txt", text)?
+pub fn BuildBench.let_go(bench: BuildBench, name: str, text: str) needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, BuildError } { bench.let_go_over(name, text, text)? }
+
+/// Writes `given` to the pipe in the place of a file, once a reader is there, and puts a file that holds `after` there.
+pub fn BuildBench.let_go_over(bench: BuildBench, name: str, given: str, after: str) needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, BuildError } {
+    bench.write("given.txt", given)?
+    bench.write("held.txt", after)?
     // The file stands under its own name again before the reader goes on, which may read it once more.
-    let made = shell_says("exec 3>'${bench.root}/$name' && mv '${bench.home}/held.txt' '${bench.home}/given.txt' && cp '${bench.home}/given.txt' '${bench.home}/held.txt' && mv '${bench.home}/held.txt' '${bench.root}/$name' && cat '${bench.home}/given.txt' >&3", -1, [], false)?
+    let made = shell_says("exec 3>'${bench.root}/$name' && mv '${bench.home}/held.txt' '${bench.root}/$name' && cat '${bench.home}/given.txt' >&3", -1, [], false)?
     assert made.2 == 0
 }
 
@@ -269,24 +313,14 @@ pub fn CommandEnd.doc(end: CommandEnd) -> ams_kernel.Json {
 /// A build's red as its kind, its stage and its message, `-` for none, or how a command ended that gave no answer.
 pub fn CommandEnd.red(end: CommandEnd) -> str {
     if end.answer.is_empty() { return "exit ${end.status}: ${end.errors}" }
-    assert end.status == 0
-    end.answered_red()
-}
-
-/// The same of a build of candidates, which exits 1 by its red and tells the message on standard error.
-pub fn CommandEnd.candidates_red(end: CommandEnd) -> str {
-    if end.answer.is_empty() { return "exit ${end.status}: ${end.errors}" }
-    let red = end.answered_red()
-    let message: view str = red[red.find(": ") ?? 0..]
-    assert if red == "-" { end.status == 0 && !end.errors.contains("ams: ") } else { end.status == 1 && end.errors.ends_with("\nams$message\n") }
-    red
-}
-
-priv fn CommandEnd.answered_red(end: CommandEnd) -> str {
     let doc = end.doc()
     assert text_at(doc, doc.root, "format") == BUILD_ANSWER_FORMAT
     let red = at_key(doc, doc.root, "red")
-    if doc.kind(red) == .Null { return "-" }
+    if doc.kind(red) == .Null {
+        assert end.status == 0
+        return "-"
+    }
+    assert end.status == 1
     "${text_at(doc, red, "kind")} ${text_at(doc, red, "stage")}: ${text_at(doc, red, "message")}"
 }
 

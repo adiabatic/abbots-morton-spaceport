@@ -17,10 +17,10 @@ import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
-from engine.tools import blood_build, blood_harfbuzz, harfbuzz_source
+from engine.tools import ams_program
 
-ROOT = blood_build.REPO_ROOT
-PACKAGE = blood_build.WORKSPACE / "spec-blood"
+ROOT = ams_program.REPO_ROOT
+PACKAGE = Path("engine") / "spec-blood"
 CASES = PACKAGE / "fixtures" / "cases"
 TEST = "the answers of the named cases are written"
 VARIABLE = "AMS_SPEC_WRITE_CASES"
@@ -81,20 +81,16 @@ def _answers(root: Path, names: Sequence[str]) -> dict[str, bytes | None]:
 
 def _run_writer(root: Path, names: Sequence[str]) -> None:
     """Run the test that writes the answers of `names`. Raises `CaseError` with what the compiler or the test said when it fails."""
-    command = blood_build.find_compiler(root)
-    environment = blood_build.build_environment(os.environ, blood_build.pinned_version(root))
-    with blood_build.store_lock(root):
-        blood_build._ensure_packages(command, root)
-        blood_harfbuzz.ensure_package_source(root)
-        ran = subprocess.run(
-            [command, "test", "--exact", "-k", TEST],
-            cwd=root / PACKAGE,
-            env={**environment, VARIABLE: "\n".join(names)},
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            encoding="utf-8",
-            errors="replace",
-        )
+    ran = subprocess.run(
+        [str(root / ams_program.BOOTSTRAP), "blood", "test", "--exact", "-k", TEST],
+        cwd=root / PACKAGE,
+        env={**os.environ, VARIABLE: "\n".join(names)},
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        encoding="utf-8",
+        errors="replace",
+    )
     if ran.returncode != 0:
         outcome = (
             "the writing test did not run: nothing is written"
@@ -126,7 +122,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("cases", nargs="*", metavar="CASE", help="a case's folder name (default: every case)")
     try:
         print("\n".join(write(ROOT, parser.parse_args(argv).cases)))
-    except (CaseError, blood_build.BloodError, harfbuzz_source.HarfBuzzSourceError) as error:
+    except CaseError as error:
         raise SystemExit(f"spec-cases: {error}") from None
     return 0
 

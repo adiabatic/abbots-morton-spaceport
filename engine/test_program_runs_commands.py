@@ -8,7 +8,7 @@ Each case is run in order, a run that goes on in the folder of the run before it
 - `wrote`, the files it writes or changes, and `gone`, the files it deletes, each a list of `fnmatch` patterns of paths from the run's folder that has to match those files and no others (none, where it is left out);
 - `files`, members of JSON files the run's folder holds after it, by path and then as `answer`'s; `units`, the units of a shard of the review corpus there (a JSON list of units), by an `fnmatch` pattern of their `row_key`, where every unit has to match a pattern and every pattern a unit, and each pattern holds members that every unit it matches has, as `answer`'s, `@count`, how many units it matches, and `@phrases`, by a path, phrases the text there holds in every unit it matches; `texts`, phrases of text files there; `contents`, the whole text of a text file there, where `@LENGTH:<path>@` stands for the length in bytes of the file at `<path>` in the run's folder after the run; `same`, files whose bytes after the run are those of another file before it.
 
-The session builds are made once a run (`build_once`): `sweep-mini` (`engine/fixtures/sweep_cases.py`), `sweep-commands` and `sweep-corpora` (`engine/fixtures/sweep_corpora.py`). A case's runs depend on each other, so each case is one test. Tests below the case runs state what the cases' answers hold beyond `expect`, by computing it apart from the binary: that the candidate scan of `corpus-letters/` shapes more texts with two texts of context than with one, that a glyph of `corpus-rules/` moved only up or down does not draw alike, that the outline numbers `check-texts` gives in `checks/` are shared exactly by glyphs that draw alike, a snapshot's digest from its record, the texts `shape` gives against uharfbuzz over the same font, the plans `sweep-run --plan` gives of the mini build's sweeps (`sweep_commands.plan_runs`) against the texts each configuration has, and what the case `combinations/` finds and reviews against how uharfbuzz shapes its two builds' fonts, which then goes on to the review's state and the accept, whose verdicts name the units its corpus holds.
+The session builds are made once a run (`build_once`): `sweep-mini` (`engine/fixtures/sweep_cases.py`), `sweep-commands` and `sweep-corpora` (`engine/fixtures/sweep_corpora.py`). A case's runs depend on each other, so each case is one test. Tests below the case runs state what the cases' answers hold beyond `expect`, by computing it apart from the binary: that the candidate scan of `corpus-letters/` shapes more texts with two texts of context than with one, that a glyph of `corpus-rules/` moved only up or down does not draw alike, that the outline numbers `check-texts` gives in `checks/` are shared exactly by glyphs that draw alike, a snapshot's digest from its record, the texts `shape` gives against uharfbuzz over the same font, and what the case `combinations/` finds and reviews against how uharfbuzz shapes its two builds' fonts, which then goes on to the review's state and the accept, whose verdicts name the units its corpus holds.
 """
 
 from __future__ import annotations
@@ -531,71 +531,3 @@ def test_a_change_that_only_two_sets_together_show_is_swept_reviewed_and_accepte
         },
     )
     execute(accept, at, binary)
-
-
-@pytest.mark.parametrize("mode", list(sweep_cases.MODES))
-def test_the_plan_of_a_sweep_over_the_mini_build_is_the_units_it_counts(builds, binary, tmp_path, mode):
-    """`sweep-run --plan` over the request of a sweep of the mini build as built (`sweep_cases.runs`, its run `<mode>-built`) writes nothing and answers the plan: as wide as the request's jobs, each configuration's text count as `sweep_run_exec.expected_texts` counts it apart from the driver (in the targeted mode, the counts its answer's `targeted` gives, each with the `settle:bk1-la4` rules of the head as `deep_sweep.targeted_rule` counts them), and units that each run `sweep-font` over the request's spec, facts and font under the unit's configuration and whose texts add up to its configuration's count. A unit's `last` is the symbol its `--last=` argument names, where it has one: in the exhaustive modes the units of each settlement configuration end in each symbol of the facts' alphabet once, and every other unit has none. A unit's `triggers` are the groups the request's texts give its configuration (in the deep mode ·Tea alone for ss03), none in the targeted mode, each group one `--triggers=` argument."""
-    from engine.pipeline import table
-    from engine.test_sweep_boundary import build_mini_spec
-    from engine.tools import deep_sweep, sweep_run_exec
-
-    (run,) = [
-        run for run in sweep_commands.plan_runs(builds) if run.name == f"{sweep_cases.NAME}/{mode}-built-plan"
-    ]
-    program_runs.lay(run, tmp_path, sweep_cases.made_by(builds))
-    before = _tree(tmp_path)
-    finished = subprocess.run(
-        [
-            str(binary),
-            run.program,
-            *(argument.replace(program_runs.AT, str(tmp_path)) for argument in run.arguments),
-        ],
-        capture_output=True,
-        timeout=300,
-    )
-    assert finished.returncode == 0, finished.stderr
-    assert _tree(tmp_path) == before
-    plan = json.loads(finished.stdout)
-    request = json.loads((tmp_path / "request.json").read_text())
-    assert plan["format"] == sweep_run_exec.PLAN_FORMAT and plan["width"] == request["jobs"]
-    if mode == "targeted":
-        _stamp, decision = table.read_windows_head(tmp_path / "heads")
-        rules = sum(deep_sweep.targeted_rule(rule) for rule in decision.rules)
-        assert plan["targeted"] == {
-            config: {"rules": rules, "texts": texts} for config, texts in plan["config_texts"].items()
-        }
-        assert plan["config_texts"]["default"] > 0
-    else:
-        triggers = {"ss03": (frozenset(sweep_cases.TEA),)} if mode == "deep" else None
-        with sweep_cases.swept(mode):
-            assert plan["config_texts"] == sweep_run_exec.expected_texts(build_mini_spec(), 3, triggers)
-        assert plan["targeted"] is None
-    summed: dict[str, int] = {}
-    triggers = request["texts"].get("triggers", {}) if request["texts"]["kind"] == "exhaustive" else {}
-    if mode == "deep":
-        assert triggers == {"ss03": [[ord(sweep_cases.TEA)]]}
-    lasts: dict[str, list[int]] = {}
-    for unit in plan["units"]:
-        assert unit["arguments"][:4] == ["sweep-font", request["spec"], request["facts"], request["font"]]
-        assert f"--config={unit['config']}" in unit["arguments"]
-        summed[unit["config"]] = summed.get(unit["config"], 0) + unit["texts"]
-        named = [argument for argument in unit["arguments"] if argument.startswith("--last=")]
-        assert named == ([] if unit["last"] is None else [f"--last=U+{unit['last']:04X}"]), unit
-        if unit["last"] is not None:
-            lasts.setdefault(unit["config"], []).append(unit["last"])
-        groups = triggers.get(unit["config"], [])
-        assert unit["triggers"] == groups, unit
-        assert [argument for argument in unit["arguments"] if argument.startswith("--triggers=")] == [
-            "--triggers=" + ",".join(f"U+{point:04X}" for point in group) for group in groups
-        ], unit
-    assert {config: texts for config, texts in plan["config_texts"].items() if texts} == summed
-    if mode == "targeted":
-        assert lasts == {}
-    else:
-        alphabet = sorted(json.loads(Path(request["facts"]).read_text())["alphabet"])
-        settling = [config["name"] for config in request["configs"] if config["roster"] == "settlement"]
-        assert settling
-        assert {config: sorted(points) for config, points in lasts.items()} == dict.fromkeys(
-            settling, alphabet
-        )

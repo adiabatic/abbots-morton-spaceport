@@ -306,8 +306,9 @@ def run(cycle_args: Sequence[str]) -> int:
     except SystemExit as exc:
         status = _exit_code(exc.code)
         raise
-    except KeyboardInterrupt:
-        status = 130
+    except KeyboardInterrupt as stop:
+        # A run of the program that the pass waited for while it planned catches the stop (`ams_program.run`).
+        status = 128 + getattr(stop, "signum", signal.SIGINT)
         raise
     finally:
         _write_json(detached_status(), {"pid": os.getpid(), "status": status, "ended": _now()})

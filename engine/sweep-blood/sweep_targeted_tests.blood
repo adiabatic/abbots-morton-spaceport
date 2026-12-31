@@ -63,7 +63,7 @@ test "a context without a letter of a configuration's set is shaped only after t
 
 /// What a head line is refused with, or its rules that count: each slot's labels, and the certificate.
 priv fn rules_text(line: str) -> str {
-    let rules = TargetedRules { names: [], name_ids: Map.new(), counts: [], labels: [], slot_ends: [], tokens: [], ends: [], config: "", inputs: "" }
+    let rules = TargetedRules { names: [], name_ids: Map.new(), counts: [], labels: [], slot_ends: [], outcomes: [], tokens: [], ends: [], config: "", inputs: "" }
     let read = try rules.read_line(line)
     if read is .Err(error) { return error.message }
     let out: Vec<str> = []
@@ -87,6 +87,26 @@ test "a head line gives the rules that read one letter back and four ahead, with
     assert rules_text("{\"rules\": [[\"a\", null]]}") == "invalid length 2, expected a rule's nine fields at line 1 column 21"
     assert rules_text("{\"config\": \"a\", \"config\": \"b\"}") == "holds \"config\" twice at line 1 column 24"
     assert rules_text("{\"rules\": [[\"a\", 5]]}") == "expected a sequence, found a number at line 1 column 18"
+}
+
+/// The digest of a head's rules that count, after how many there are.
+priv fn digest_text(rules: str, certificates: str) -> str fails { SweepError } {
+    let read = TargetedRules { names: [], name_ids: Map.new(), counts: [], labels: [], slot_ends: [], outcomes: [], tokens: [], ends: [], config: "", inputs: "" }
+    let _ = read.read_line("{\"rules\": $rules, \"certificates\": $certificates}")?
+    let told = read.told()
+    "${told.rules} ${told.digest}"
+}
+
+test "the digest of the deepest rules moves with what decides their texts and their outcomes, and with nothing else" {
+    let deep = "[\"a\", [\"x\", \"y\"], [\"b\"], null, [\"c\"], [\"d\"], \"o\", [\"p\"], false]"
+    let shallow = "[\"a\", [\"x\"], [\"b\"], [\"b\"], [\"c\"], null, \"o\", [], false]"
+    let own = digest_text("[$deep, $shallow]", "[[\"r\", \"s\"], []]")?
+    assert own.starts_with("1 ")
+    // Another provenance, another joint flag, another rule of a shallower kind and its certificate.
+    assert digest_text("[${deep.replace("[\"p\"], false", "[\"q\", \"p\"], true")}, $shallow]", "[[\"r\", \"s\"], []]")? == own
+    assert digest_text("[$deep, ${shallow.replace("\"o\"", "\"other\"")}, $shallow]", "[[\"r\", \"s\"], [\"t\"], []]")? == own
+    for (from, to) in [("\"a\"", "\"e\""), ("\"x\", \"y\"", "\"x\""), ("null", "[\"c\"]"), ("\"o\"", "\"u\""), ("[\"d\"]", "[\"d\", \"e\"]")] { assert digest_text("[${deep.replace(from, to)}, $shallow]", "[[\"r\", \"s\"], []]")? != own }
+    assert digest_text("[$deep, $shallow]", "[[\"r\"], []]")? != own && digest_text("[$deep, $deep]", "[[\"r\", \"s\"], [\"r\", \"s\"]]")?.starts_with("2 ")
 }
 
 test "a table with a certificate too few or too many for its rules is refused" {

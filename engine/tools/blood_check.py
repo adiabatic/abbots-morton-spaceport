@@ -1,6 +1,6 @@
-"""The gate of the Blood packages (`blood_build.PACKAGES`), `make blood-check`.
+"""The gate of the Blood packages under engine/, `make blood-check`.
 
-It runs, and stops at the first that fails: `blood pkg fetch`, `blood check`, `blood lint`, every test of the packages once, a release build of the program, and the pytest modules that run it over readable cases and read what it writes through fontTools and HarfBuzz (`PYTEST_MODULES`). The program is built where `blood_build` keeps it, in `engine/blood-target`, through `ams_program.ensure_built`, so the pytest step runs the binary the build step made and a local run relinks the binary the cycle and the review server run; a binary that is the one its sources build is not built again. The pytest step runs from the repository root, without `goldens.VARIABLE`, in as many workers as a compile runs (`BLOOD_JOBS`, two unless the environment states a number); a glob of `PYTEST_MODULES` that matches no file is named in a line, and the step passes when none matches. The compiler is the one that `engine/package.lock` pins (`blood_build.find_compiler`), its workers are capped as a build's are unless the environment states a number (`blood_build.build_environment`), and the HarfBuzz source and the library that the program links are put in place first (`blood_harfbuzz.ensure_package_source`).
+It runs, and stops at the first that fails: `blood check`, `blood lint`, every test of the packages once, a release build of the program, and the pytest modules that run it over readable cases and read what it writes through fontTools and HarfBuzz (`PYTEST_MODULES`). The program is compiled where the make targets run it, in `engine/blood-target`, through `ams_program.ensure_built`, so the pytest step runs the binary the build step made and a local run replaces the binary the cycle and the review server run; a binary that is the one its sources make is not compiled again. The pytest step runs from the repository root, without `goldens.VARIABLE`, in as many workers as a compile runs (`BLOOD_JOBS`, two unless the environment states a number); a glob of `PYTEST_MODULES` that matches no file is named in a line, and the step passes when none matches. `blood` runs through `engine/bootstrap.sh`, which has the compiler that `engine/package.lock` pins, the packages that lock pins and the HarfBuzz library that the program links in place first, and caps the workers as a compile's are unless the environment states a number.
 
 A lint warning does not fail the gate, since a new Blood release can bring new rules: the warnings are counted by rule, and only a finding of a higher severity fails it.
 
@@ -8,7 +8,7 @@ Every command runs in `HOME`, because the tests name their fixtures relative to 
 
 The gate first deletes the scratch that killed Blood runs left in `$TMPDIR` more than a day ago (`blood_scratch.clear_stale`). On Darwin every step then runs with `TMPDIR` on a RAM disk of the gate's own (`blood_scratch.BLOOD_CHECK`), which it ejects when it ends, and a failed pytest step's directories are copied to `blood_scratch.KEPT_PYTEST` first; `engine/tools/blood_scratch.py`'s module docstring says how. A SIGTERM or a SIGINT there ends the gate once the disk is ejected, a SIGTERM by that signal (`main`).
 
-Each run records a kind:"check" line under `CHECK` in the cycle-timings journal (`cycle_timings.record_check`): green when every step passed and red, with the failure as its one failure, when one failed or the compiler or the HarfBuzz library is missing, with its seconds, the larger of this process's peak RSS and the largest peak among the children it reaped (`peak_rss.process_peak_rss_bytes`), and what this process and the children it reaped wrote over the run (`write_meter.Tally`), which on Darwin counts the writes to the RAM disk too. A run stopped by a signal or by any other exception records nothing.
+Each run records a kind:"check" line under `CHECK` in the cycle-timings journal (`cycle_timings.record_check`): green when every step passed and red, with the failure as its one failure, when one failed, as the first does where the compiler is missing, with its seconds, the larger of this process's peak RSS and the largest peak among the children it reaped (`peak_rss.process_peak_rss_bytes`), and what this process and the children it reaped wrote over the run (`write_meter.Tally`), which on Darwin counts the writes to the RAM disk too. A run stopped by a signal or by any other exception records nothing.
 
 Run as: uv run python -m engine.tools.blood_check
 """
@@ -27,18 +27,15 @@ from pathlib import Path
 
 from engine.tools import (
     ams_program,
-    blood_build,
-    blood_harfbuzz,
     blood_scratch,
     goldens,
-    harfbuzz_source,
     peak_rss,
     write_meter,
 )
 from engine.tools.cycle_timings import CheckResult, record_check
 
-ROOT = blood_build.REPO_ROOT
-HOME = ROOT / blood_build.WORKSPACE / "build-blood"
+ROOT = ams_program.REPO_ROOT
+HOME = ROOT / "engine" / "build-blood"
 # The name of the gate's check lines in the cycle-timings journal.
 CHECK = "blood-check"
 # Set to 1, it makes `blood test` run every test instead of answering some from the passes it remembers; the passes are still recorded. On Linux Blood remembers none for sweep-blood and build-blood, since it cannot tell whether the system libraries they link have changed (`engine/sweep-blood/package.blood`); on macOS it can, so the gate sets this there. Whether the gate may use remembered passes for those two packages is #715.
@@ -54,23 +51,23 @@ class CheckError(RuntimeError):
     """A step of the gate failed. The message says which."""
 
 
-def _run(command: str, *arguments: str, capture: bool = False) -> subprocess.CompletedProcess[str]:
+def _run(*arguments: str, capture: bool = False) -> subprocess.CompletedProcess[str]:
     """Run `blood` with `arguments` in `HOME`, its output on the terminal, or its stdout in the result when `capture`. Under `goldens.VARIABLE` the tests would compare nothing with a golden, so it is taken out of the environment. On Darwin `NO_VERDICT_CACHE` is set, whatever the environment says."""
     print(f"blood {' '.join(arguments)}", flush=True)
     environment = {key: value for key, value in os.environ.items() if key != goldens.VARIABLE}
     if sys.platform == "darwin":
         environment[NO_VERDICT_CACHE] = "1"
     return subprocess.run(
-        [command, *arguments],
+        [str(ROOT / ams_program.BOOTSTRAP), "blood", *arguments],
         cwd=HOME,
-        env=blood_build.build_environment(environment, blood_build.pinned_version(ROOT)),
+        env=environment,
         stdout=subprocess.PIPE if capture else None,
         encoding="utf-8",
     )
 
 
-def _step(command: str, *arguments: str) -> None:
-    status = _run(command, *arguments).returncode
+def _step(*arguments: str) -> None:
+    status = _run(*arguments).returncode
     if status != 0:
         raise CheckError(f"blood {arguments[0]} ended with status {status}")
 
@@ -95,16 +92,16 @@ def lint_summary(answer: str) -> tuple[str, list[str]]:
     )
 
 
-def _lint(command: str) -> None:
-    summary, failing = lint_summary(_run(command, "--json", "lint", capture=True).stdout)
+def _lint() -> None:
+    summary, failing = lint_summary(_run("--json", "lint", capture=True).stdout)
     print("\n".join([*failing, summary]), flush=True)
     if failing:
         raise CheckError("blood lint found errors")
 
 
 def _build_program() -> None:
-    """Build the program in `engine/blood-target` when its binary is not the one its sources build."""
-    print(f"building {blood_build.PROGRAM} in {blood_build.TARGET}", flush=True)
+    """Compile the program in `engine/blood-target` when its binary is not the one its sources make."""
+    print(f"compiling ams in {ams_program.TARGET}", flush=True)
     try:
         ams_program.ensure_built()
     except ams_program.BuildError as error:
@@ -122,10 +119,10 @@ def pytest_files() -> tuple[list[str], list[str]]:
 
 
 def pytest_command(files: list[str], environ: dict[str, str]) -> list[str]:
-    """The pytest command of the last step over `files`, in the compile's workers: `BLOOD_JOBS` of `environ` when it states a number, `blood_build.BUILD_WORKERS` otherwise."""
-    workers = blood_build.build_environment(environ)["BLOOD_JOBS"]
+    """The pytest command of the last step over `files`, in as many workers as a compile runs (`engine/bootstrap.sh`): `BLOOD_JOBS` of `environ` when it states a number, two otherwise."""
+    workers = environ.get("BLOOD_JOBS", "")
     if not workers.isdigit() or int(workers) < 1:
-        workers = str(blood_build.BUILD_WORKERS)
+        workers = "2"
     return [sys.executable, "-m", "pytest", "-q", "-n", workers, *files]
 
 
@@ -146,8 +143,7 @@ def _pytest() -> None:
 
 
 def check() -> None:
-    """Run the whole gate. Raises `CheckError` at the first step that fails, `BloodError` when the pinned compiler is not here and `HarfBuzzSourceError` when the HarfBuzz library cannot be had."""
-    command = blood_build.find_compiler(ROOT)
+    """Run the whole gate. Raises `CheckError` at the first step that fails."""
     cleared = blood_scratch.clear_stale(Path(tempfile.gettempdir()))
     if cleared:
         print(
@@ -156,13 +152,10 @@ def check() -> None:
         )
     say = blood_scratch.printer(CHECK)
     with blood_scratch.ram_disk(blood_scratch.BLOOD_CHECK, say) as disk:
-        with blood_build.store_lock(ROOT):
-            blood_harfbuzz.ensure_package_source(ROOT)
-        _step(command, "pkg", "fetch")
-        _step(command, "check")
-        _lint(command)
+        _step("check")
+        _lint()
         # The flag lifts Blood's limit on how many tests one command may run.
-        _step(command, "test", "--all-reaching")
+        _step("test", "--all-reaching")
         _build_program()
         try:
             _pytest()
@@ -194,7 +187,7 @@ def main() -> int:
     tally = write_meter.Tally()
     try:
         check()
-    except (CheckError, blood_build.BloodError, harfbuzz_source.HarfBuzzSourceError) as error:
+    except CheckError as error:
         _record(f"blood-check: {error}", started, tally)
         raise SystemExit(f"blood-check: {error}") from None
     except blood_scratch.Terminated:

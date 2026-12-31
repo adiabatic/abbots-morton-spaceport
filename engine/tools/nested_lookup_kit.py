@@ -568,7 +568,7 @@ def write_kit(
     """Write the kit for the font at `font_path` into `out_dir`, replacing a kit already there, and return `out_dir`. The module docstring lists what the directory holds. The kit is written in a temporary directory beside `out_dir` and renamed into place, so a run that fails leaves `out_dir` as it found it."""
     if not font_path.is_file():
         raise KitError(
-            f"no font at {font_path}; the kit copies a built font and builds none (uv run python -m engine.pipeline.run_build)"
+            f"no font at {font_path}; the kit copies a built font and builds none; run `make build`"
         )
     _refuse_foreign(out_dir)
     out_dir.parent.mkdir(parents=True, exist_ok=True)

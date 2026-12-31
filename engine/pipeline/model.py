@@ -462,13 +462,8 @@ COSMETIC_OVERLAY = "cosmetic"
 
 
 def cosmetic_features(spec: ResolvedSpec) -> frozenset[str]:
-    """Return the stylistic sets the registry marks `overlay: cosmetic`. Such a set redraws unjoined shapes after settlement (`CosmeticRecord`) and settles nothing of its own, so a configuration that holds one settles as the configuration without it does (`settlement_features`)."""
+    """Return the stylistic sets the registry marks `overlay: cosmetic`. Such a set redraws unjoined shapes after settlement (`CosmeticRecord`) and settles nothing of its own, so a configuration that holds one settles as the configuration without it does."""
     return frozenset(tag for tag, info in spec.registry.features.items() if info.overlay == COSMETIC_OVERLAY)
-
-
-def settlement_features(spec: ResolvedSpec, features: Collection[str]) -> frozenset[str]:
-    """Return `features` less its cosmetic sets: the features a configuration settles under."""
-    return frozenset(features) - cosmetic_features(spec)
 
 
 def cosmetic_copy_name(glyph_name: str, feature: str) -> str:

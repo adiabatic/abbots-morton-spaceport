@@ -2,7 +2,7 @@
 
 A process that writes, a take, an install or a sweep, gets the read end of a pipe as its lifeline (`--lifeline`), whose write end this process holds until the binary is reaped and passes to no other child, so however this process ends, by any signal, SIGKILL among them, the kernel closes it and the binary stops: a take or an install leaves the home as it was or with the snapshot wholly installed, and a sweep writes no record. The binary takes SIGINT, SIGTERM and SIGHUP as its lifeline closing too, so a terminal's Ctrl-C, which reaches it beside this process, or a closed terminal window stops it the same way. An exception that ends this process's wait, a `KeyboardInterrupt` among them, closes the lifeline first and gives the binary `STOP_GRACE_SECONDS` to clean up and exit before it is killed, since SIGKILL is the one signal that leaves a take's staging directory behind (a later take removes it); a binary that says it was stopped after its commit and finishes what follows it (`FINISHING_PREFIX`, the accept's pointer and store after its take) is waited for up to `FINISH_WAIT_SECONDS` instead, and this process says so on the terminal. The binary's refusal, an exit of 1, raises `Refused` with its message, which the caller raises as its own error (`snapshot.SnapshotError`, `accept_sweep.SweepError`). An answer of another form, a usage error and any other failure of the binary raise `SnapshotAnswerError`, a `ams_program.RunError`; a binary that does not build raises `ams_program.BuildError`.
 
-A caller that must build nothing passes `build=False`: the binary must then be the one its sources build (`ams_program.require_current`, read holding the relink lock shared, so a build in another process is never caught between replacing the binary and stamping it), and a build that holds that lock is waited for only `sweep_binary.BUSY_WAIT_SECONDS`. `code_moved` says whether the Python this process loaded has changed on disk since, which a long-lived process that meets an answer it does not read names as the reason to restart.
+A caller that must compile nothing passes `build=False`: the binary must then be the one its sources make (`ams_program.require_current`). `code_moved` says whether the Python this process loaded has changed on disk since, which a long-lived process that meets an answer it does not read names as the reason to restart.
 
 `write_spec` writes the spec's dump a take and a sweep read: the caller's spec, or this checkout's store as the loader dumps it (`spec_load.default_dump`), or another checkout's, loaded with its warnings suppressed. A store that does not load raises `Refused` with the loader's message on one line.
 """
@@ -89,12 +89,11 @@ def run(
     say: Callable[[str], None] | None = None,
     build: bool = True,
 ) -> Ran:
-    """Run one process of the binary over `arguments`, `stdin` on its standard input, with a lifeline when `lifeline` is set (the module docstring says what it does), and return its stdout and the lines it wrote to stderr. The binary is built first unless `build` is unset, when it must be current already and a build holding its lock is waited for only briefly (the module docstring). Each stderr line that is not the binary's error (`ERROR_PREFIX`) goes to `say` as it arrives when `say` is given. Raises `Refused` with the binary's message for an exit of 1, and `SnapshotAnswerError` for any other failure."""
+    """Run one process of the binary over `arguments`, `stdin` on its standard input, with a lifeline when `lifeline` is set (the module docstring says what it does), and return its stdout and the lines it wrote to stderr. The binary is compiled first where it is not current, or with `build` unset refused (`ams_program.StaleError`). Each stderr line that is not the binary's error (`ERROR_PREFIX`) goes to `say` as it arrives when `say` is given. Raises `Refused` with the binary's message for an exit of 1, and `SnapshotAnswerError` for any other failure."""
     if build:
         ams_program.ensure_built()
     else:
-        with ams_program.spawn_held(sweep_binary.BUSY_WAIT_SECONDS):
-            ams_program.require_current()
+        ams_program.require_current()
     read_end, held = os.pipe() if lifeline else (None, None)
     arguments = [*arguments, *([f"--lifeline=/dev/fd/{read_end}"] if lifeline else [])]
     try:
@@ -102,7 +101,6 @@ def run(
             arguments,
             stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
             pass_fds=(read_end,) if read_end is not None else (),
-            lock_timeout=None if build else sweep_binary.BUSY_WAIT_SECONDS,
         )
     except BaseException:
         if held is not None:

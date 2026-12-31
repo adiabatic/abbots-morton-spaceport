@@ -32,6 +32,13 @@ pub fn resident_peak_bytes() -> u64 needs { Posix } {
     resident_bytes(usage)
 }
 
+/// The most that this process, or any that it started and has waited for, has held resident, or 0 where the system does not tell.
+pub fn largest_resident_peak_bytes() -> u64 needs { Posix } {
+    let usage: [i64; 18] = [0; 18]
+    let started = if Posix.getrusage(-1, mut usage) == 0 { resident_bytes(usage) } else { 0 }
+    std.num.max(resident_peak_bytes(), started)
+}
+
 /// The most this process has cost the machine: its footprint where the system tells that, and its resident peak elsewhere.
 pub fn footprint_bytes() -> u64 needs { Posix, std.sys.Process } {
     process_word(std.sys.Process.pid().to_i32(), PEAK_FOOTPRINT_WORD) ?? resident_peak_bytes()

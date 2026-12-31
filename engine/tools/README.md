@@ -7,8 +7,6 @@ Start here:
 - `artifact_cycle.py` (`make artifact-cycle`; `make review-cycle`)
 - `verdict_ready.py` (`make verdict-ready`)
 - `cycle_timings.py` (`make cycle-timings`)
-- `deep_sweep.py` (`make conform-deep`)
-- `build_fonts.py` (`make all`)
 - `release_fonts.py` (`make draft-release`)
 - `fault_kit.py`
 - `nested_lookup_kit.py`

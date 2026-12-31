@@ -2,7 +2,7 @@
 
 Everything written here is append-only: no color, ANSI escapes, spinners, or carriage returns. A redirect and a terminal get the same bytes, and `tail -f` never shows a line rewritten. Progress is a counter line, printed at most once per heartbeat window (60 seconds by default), instead of a progress bar. Counts carry thousand separators (`fmt_count`), durations use minutes and hours past a minute (`fmt_duration`), peak memory is in decimal gigabytes, the unit `peak_rss` uses, and bytes written are in the decimal unit that keeps them under a thousand (`fmt_bytes`).
 
-The protocol is four line prefixes. `[phase] <name>` opens a stretch of work and `[t] <label> <secs>s` closes it, optionally followed by a space or tab and a tail. `[progress] <k>/<n> <unit>` is a counter, with `?` for an unknown total. `[warn] <text>` always reaches the terminal. `[check] <json>` (`CHECK`) is defined here too, on which a run_build child prints the check result it leaves to the cycle to record, and which the cycle reads back from the step's output (`artifact_cycle._reported_red`); the console logs it as it logs any line that is not an event. `INNER_LINE` is the one pattern for the `[t]` line; `cycle_timings` parses the journal with it, and `timing()` writes a line it matches.
+The protocol is four line prefixes. `[phase] <name>` opens a stretch of work and `[t] <label> <secs>s` closes it, optionally followed by a space or tab and a tail. `[progress] <k>/<n> <unit>` is a counter, with `?` for an unknown total. `[warn] <text>` always reaches the terminal. `[check] <json>` (`CHECK`) is defined here too, on which the cycle's build and its gate:conform print the check result they leave to the cycle to record, and which the cycle reads back from the step's output (`artifact_cycle._reported_red`); the console logs it as it logs any line that is not an event. `INNER_LINE` is the one pattern for the `[t]` line; `cycle_timings` parses the journal with it, and `timing()` writes a line it matches.
 
 A `[phase]` line is surfaced when it arrives. A `[t]` line whose label matches an open phase closes it, and the surfaced line carries the child's measured duration and the tail. A `[t]` line with no open phase of that label, such as the kernel's enumerate and re-settle lines, goes to the log only. This keeps a step that prints many timings from flooding the terminal without any producer knowing which of its timings the console shows.
 
@@ -272,7 +272,7 @@ def node_test_events(line: str) -> Event | None:
 
 
 def warning_events(line: str) -> Warn | None:
-    """Return a `Warn` for the two warning shapes code in this repo prints, which is why every step gets this adapter: a line starting with `warning:` in any case after leading whitespace, and Python's `warnings.warn` format, which run_build's spec load writes to stderr."""
+    """Return a `Warn` for the two warning shapes code in this repo prints, which is why every step gets this adapter: a line starting with `warning:` in any case after leading whitespace, and Python's `warnings.warn` format, which the spec loader's callers write to stderr."""
     text = line.strip()
     if text.lower().startswith("warning:"):
         return Warn(text)
@@ -300,7 +300,7 @@ def skip_reason(note: str) -> str:
 
 
 def counts_line(rows: Sequence[PlanRow]) -> str:
-    """Return the plan block's summary line: how many steps there are, how many will run, and how many are skipped. When a step is undecided (gate:conform can still be skipped after run_build shows its inputs unchanged), the run count is a range."""
+    """Return the plan block's summary line: how many steps there are, how many will run, and how many are skipped. When a step is undecided (gate:conform can still be skipped once the build shows its inputs unchanged), the run count is a range."""
     will_run = sum(1 for row in rows if row.status == STATUS_RUN)
     maybe = sum(1 for row in rows if row.status == STATUS_MAYBE)
     skipped = sum(1 for row in rows if row.status == STATUS_SKIP)

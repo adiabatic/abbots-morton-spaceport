@@ -36,7 +36,7 @@ test "an inventory that is missing, is none or is of other tables fails, and so 
         let path = "$at/kern-inventory.json"
         let font = "$at/Senior-Regular.otf"
         let inputs = gate_inputs(at, "$at/unread", [("qsPea", 0xE650)])
-        let none = "no kern inventory at $path to check against the font, which the build writes over these tables; run `uv run python -m engine.pipeline.run_build`"
+        let none = "no kern inventory at $path to check against the font, which the build writes over these tables; run `make build`"
         assert inventory_failure(inputs, at, "stamp") == .Some(none.clone())
         let whole = one_letter_inventory(["default"], 0)
         for text in ["", "[]", "{", whole.replace(ams_kernel.INVENTORY_FORMAT, "ams-kern-inventory/0"), whole.replace("\"stamp\":{\"tables\":\"stamp\",\"manual\":\"m\"}", "\"stamp\":\"stamp\""), whole.replace("\"texts\":[", "\"texts\":{},\"others\":[")] {
@@ -44,10 +44,10 @@ test "an inventory that is missing, is none or is of other tables fails, and so 
             assert inventory_failure(inputs, at, "stamp") == .Some(none.clone())
         }
         put_text(path, whole)?
-        assert inventory_failure(inputs, at, "stamp") == .Some("no compiled font at $font to check the kern inventory against; run `uv run python -m engine.pipeline.run_build`")
+        assert inventory_failure(inputs, at, "stamp") == .Some("no compiled font at $font to check the kern inventory against; run `make build`")
         for (text, stamp) in [(whole.clone(), "other"), (whole.replace("\"tables\":\"stamp\",", ""), "stamp")] {
             put_text(path, text)?
-            assert inventory_failure(inputs, at, stamp) == .Some("the kern inventory at $path is stamped for other tables than the ones on disk, so it was not checked against the font; run `uv run python -m engine.pipeline.run_build`")
+            assert inventory_failure(inputs, at, stamp) == .Some("the kern inventory at $path is stamped for other tables than the ones on disk, so it was not checked against the font; run `make build`")
         }
         put_text(path, whole)?
         put_text(font, "no font")?

@@ -1,0 +1,106 @@
+// The timings journal, `engine/out/cycle-timings.ndjson`: one line of JSON for each check that ran, with what it decided and what it cost, which `make cycle-timings` reads (`engine/tools/cycle_timings.py` says what every field is for). A check that the artifact cycle started writes no line, since the cycle records its children's ([`CheckEnd.tell`]): it prints what it came to for the cycle to read.
+namespace ams_build
+
+priv const JOURNAL_FORMAT: str = "ams-cycle-timings/2"
+priv const JOURNAL_PROGRAMS: str = "blood"
+/// What starts the line that a cycle reads a check's end from (`console.CHECK`).
+priv const CHECK_MARK: str = "[check] "
+/// How long the command that tells the machine's power mode is waited for.
+priv const POWER_WAIT_NS: u64 = 10_000_000_000
+
+/// How a check ended.
+pub struct CheckEnd {
+    pub check: str,
+    /// `green`, or what kind of red it is: `FAILED`, `REFUSED` for one that never began, `OVERTAKEN` for one whose inputs moved under it.
+    pub status: str,
+    pub failures: Vec<str>,
+    /// The most that any process of the check held resident, in bytes, where that is not this one.
+    pub peak: Option<u64> = .None,
+}
+
+pub fn CheckEnd.passed(end: CheckEnd) -> bool { end.status == "green" }
+
+priv fn CheckEnd.pen(end: CheckEnd, mut pen: ams_sweep.JsonPen) {
+    pen.key("check")
+    pen.text(end.check)
+    pen.key("outcome")
+    pen.text(if end.passed() { "green" } else { "red" })
+    pen.key("status")
+    pen.text(end.status)
+    pen.key("failures")
+    pen.texts(end.failures)
+}
+
+/// Whether the artifact cycle started this process.
+pub fn in_cycle() -> bool needs { std.sys.Env } { std.sys.Env.var_non_empty(CYCLE_RUN_ENV).is_some() }
+
+/// The machine's power mode, as a Mac's `pmset -g` and a Linux machine's power profile say it: 0 for the usual one, 1 for the one that saves power and 2 for the fast one; or None where nothing tells.
+priv fn power_mode() -> Option<u64> needs { std.sys.Process } {
+    let command = std.sys.command(if std.os.linux() { "powerprofilesctl" } else { "/usr/bin/pmset" })
+    command.args.push(if std.os.linux() { "get" } else { "-g" })
+    command.timeout_ns = POWER_WAIT_NS
+    let ran: Option<std.sys.Output> = try std.sys.Process.run(command)
+    let .Some(output) = move ran else { return .None }
+    for line in output.stdout.lines() {
+        let words = line.trim()
+        match words {
+            "balanced" => { return .Some(0) },
+            "power-saver" => { return .Some(1) },
+            "performance" => { return .Some(2) },
+            _ => { if words.starts_with("powermode") { return (try std.num.parse_u64(words["powermode".len()..].trim())).ok() } },
+        }
+    }
+    .None
+}
+
+/// Files how a check ended: a line of the journal under `root`, or, in a cycle, a line on standard output for it to read. `lines` are the check's `[t]` lines, which the journal's reader takes the figures from, and `took` is in nanoseconds. A journal that cannot be written costs the line and a warning.
+pub fn CheckEnd.tell(end: CheckEnd, root: str, command: str, arguments: [str], took: u64, lines: [str]) needs { ams_sweep.Posix, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_map()
+    if in_cycle() {
+        end.pen(mut pen)
+        pen.end_map()
+        let _ = try std.sys.Stdio.write_out("$CHECK_MARK${pen.take()}\n")
+        return
+    }
+    pen.key("format")
+    pen.text(JOURNAL_FORMAT)
+    pen.key("kind")
+    pen.text("check")
+    end.pen(mut pen)
+    pen.key("failed_ids")
+    pen.texts([])
+    pen.key("host")
+    pen.text(std.sys.Env.hostname() ?? "")
+    pen.key("cpu_count")
+    pen.count(std.tasks.Tasks.width())
+    pen.key("power_mode")
+    push_opt_count(mut pen, power_mode())
+    pen.key("finished_at")
+    pen.text(utc_stamp())
+    pen.key("argv")
+    let argv: Vec<str> = ["ams", command.clone()]
+    for word in arguments { argv.push(word.clone()) }
+    pen.texts(argv)
+    pen.key("elapsed_s")
+    pen.raw(std.text.fmt_f64_fixed_ties_even(took.to_f64() / 1e9, 1))
+    pen.key("peak_rss_bytes")
+    let peak = end.peak ?? ams_sweep.largest_resident_peak_bytes()
+    push_opt_count(mut pen, if peak == 0 { .None } else { .Some(peak) })
+    pen.key("lines")
+    pen.texts(lines)
+    pen.key("programs")
+    pen.text(JOURNAL_PROGRAMS)
+    pen.end_map()
+    let path = ams_sweep.path_in(root, "engine/out/cycle-timings.ndjson")
+    let opened = try ams_sweep.open_file(path, std.os.O_WRONLY | std.os.O_APPEND | std.os.O_CREAT, 0o644)
+    let wrote: Result<(), std.os.Errno> = match opened {
+        .Ok(fd) => {
+            let done = try ams_sweep.write_whole(fd, std.bytes.of_str("${pen.take()}\n"))
+            let _ = ams_sweep.Posix.close(fd)
+            done
+        },
+        .Err(error) => .Err(error),
+    }
+    if wrote is .Err(error) { ams_sweep.write_err("[warn] $path: ${ams_sweep.errno_text(error)}\n") }
+}

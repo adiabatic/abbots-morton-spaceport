@@ -9,16 +9,16 @@
 //
 // **Junior's kerning** ([`junior_kern`]) resolves the spec's kern records, as narrowed since most are for the joined forms and ligatures Junior lacks, over a table with no join row that lists every Junior letter beside every boundary, so every two of them meet at a break. No letter joins in Junior, so each stands as Senior sets its unjoined copy under ss10. A cosmetic copy is kerned as its letter, and a glyph that only a variation selector picks leads on a side of its own, so it is kerned before the word space alone, as in Senior. Where two records match the same pairs of Junior's and neither is written as the narrower, the first listed decides, which could be another than Senior's choice; test/test_latin_letter_spacing.py holds Junior's spacing to Senior's.
 //
-// **The command.** `ams fonts [--root=<checkout>] --out=<directory> [--only=mono,junior]` loads the checkout, the one the program stands in unless `--root` names another (`build_inputs.blood`), and makes Mono, Junior or, with no `--only=`, both, each in Regular and Bold, under their shipped file names ([`Variant.file_name`]) in the directory, which it makes where there is none. It reads the glyph files, the schemas, the ledger of ligature omissions and the glyph-name map, and for Mono Departure Mono, whose glyphs Mono bundles and whose layout tables it takes (`departure.blood`). Junior compiles its Latin features and then its Quikscript code (`junior.blood`) from the glyphs and the kerning above. While the alphabet switch, `AMS_RUNES`, is set, the command refuses, since the shipped fonts hold every rune.
+// **The command.** `ams fonts [--root=<checkout>] --out=<directory> [--only=senior,mono,junior]` puts the fonts named, or all three, each in Regular and Bold, into the directory under their shipped file names ([`Variant.file_name`]), and makes the directory where there is none. The Senior is a build's (`build_command.blood`): the command copies it, and refuses one that is not what the sources on disk make ([`BuildState.font_refusal`]). Mono and Junior it makes from the checkout. It reads the glyph files, the schemas, the ledger of ligature omissions and the glyph-name map, and for Mono Departure Mono, whose glyphs Mono bundles and whose layout tables it takes (`departure.blood`). Junior compiles its Latin features and then its Quikscript code (`junior.blood`) from the glyphs and the kerning above. While the alphabet switch, `AMS_RUNES`, is set, the command refuses, since the shipped fonts hold every rune.
 //
-// Every font is made before a file is written, and the fonts are replaced all together or not at all (`write_files`). The answer is a compile's (`compile.blood`), Mono's fonts first. Each warning the loader gives is a `[warn]` line on standard error. Everything this file or the loader refuses ends the run with exit status 1, a checkout that does not load with each of its issues on a line of its own.
+// Every font is made before a file is written, and the fonts are replaced all together or not at all (`write_files`). A line on standard output names each file. Each warning the loader gives is a `[warn]` line on standard error. Everything this file or the loader refuses ends the run with exit status 1, a checkout that does not load with each of its issues on a line of its own.
 namespace ams_build
 
 /// How many columns wide Mono draws every glyph.
 pub const MONO_COLUMNS: u64 = 5
 
 /// The fonts the command makes, in the order it makes them, by the names `--only=` takes ([`Variant.label`]).
-priv const FAMILY_FONTS: [Variant; 2] = [.Mono, .Junior]
+priv const SHIPPED_FONTS: [Variant; 3] = [.Senior, .Mono, .Junior]
 
 /// Mono's and Junior's Quikscript glyphs: the records in the order the fonts take them; the letter each Junior glyph draws, a bare letter naming itself; each cosmetic set's substitutions from letter to copy; each font's variation sequences, Mono's and then Junior's; Junior's letters' drawn cells; and the drawn cell each letter and each cosmetic copy is kerned as, by its index there.
 pub struct FamilyGlyphs {
@@ -239,7 +239,7 @@ priv fn junior_code(inputs: BuildInputs, index: ams_kernel.Index, mut pool: ams_
 priv struct FontsLine { root: Option<str>, out: str, fonts: Vec<Variant> }
 
 priv fn fonts_line(rest: [str]) -> FontsLine fails { BadUsage } {
-    let line = FontsLine { root: .None, out: "", fonts: FAMILY_FONTS.to_vec() }
+    let line = FontsLine { root: .None, out: "", fonts: SHIPPED_FONTS.to_vec() }
     for argument in rest {
         if argument.starts_with("--root=") {
             line.root = .Some(argument["--root=".len()..].clone())
@@ -260,19 +260,54 @@ priv fn fonts_line(rest: [str]) -> FontsLine fails { BadUsage } {
 /// The fonts a list names, in the order the command makes them.
 priv fn named_fonts(list: str) -> Vec<Variant> fails { BadUsage } {
     let names = list.split(",")
-    for name in names { if !FAMILY_FONTS.any({ font => font.label() == name }) { fail BadUsage { line: .Some("--only= takes mono, junior or both with a comma between them, not ${ams_kernel.debug_str(name)}") } } }
-    FAMILY_FONTS.to_vec().filter { font => names.contains(font.label()) }
+    for name in names { if !SHIPPED_FONTS.any({ font => font.label() == name }) { fail BadUsage { line: .Some("--only= takes senior, mono and junior with commas between them, not ${ams_kernel.debug_str(name)}") } } }
+    SHIPPED_FONTS.to_vec().filter { font => names.contains(font.label()) }
 }
 
-/// The command: loads a checkout, makes the fonts, writes them and answers.
-pub fn fonts_command(rest: [str]) -> u8 needs { std.sys.Host, ams_sweep.Posix } fails { BuildError, BadUsage } {
+/// Refuses a Senior that is not what the sources on disk make.
+priv fn check_senior(root: str, program: str) -> BuildState needs { ams_sweep.Posix, std.sys.Fs } fails { BuildError } {
+    let digests = ams_spec.data_digests(root) catch { ams_spec.PyErr { message, .. } => fail build_failure("the data of the checkout: $message") }
+    let state = BuildState.of(Checkout.at(root, .None), digests, ProgramRecord.read(program)?.code, .None)
+    if state.font_refusal() is .Some(why) { fail build_failure("the build's Senior is not what these sources make: $why; run `make build`") }
+    state
+}
+
+/// The command: makes and copies the fonts, and names each file it leaves. The Senior is looked at before anything is made, so a stale one costs nothing, and again under the build directory's lock as it is read, since a build may have begun meanwhile.
+pub fn fonts_command(rest: [str], runs_by: Option<str>) -> u8 needs { std.sys.Host, ams_sweep.Posix } fails { BuildError, BadUsage } {
     let line = fonts_line(rest)?
     if std.sys.Env.var(ams_spec.RUNES_ENV).is_some() { fail build_failure("the alphabet switch (${ams_spec.RUNES_ENV}) narrows the spec, and the shipped fonts hold every rune") }
-    let inputs = BuildInputs.load(Checkout.at(checkout_of(line.root, running_program(.None)?)?, .None), .None)?
-    for warning in inputs.warnings { ams_sweep.write_err("[warn] $warning\n") }
-    let made = family_fonts(inputs, line.fonts, line.out)?
+    let program = running_program(runs_by)?
+    let root = checkout_of(line.root, program)?
+    let senior = line.fonts.contains(.Senior)
+    let before: Vec<NamedText> = []
+    if senior { before = check_senior(root, program)?.lines }
+    let family = line.fonts.filter { font => font != .Senior }
+    let made: Vec<OutputFile> = []
+    if !family.is_empty() {
+        let inputs = BuildInputs.load(Checkout.at(root, .None), .None)?
+        for warning in inputs.warnings { ams_sweep.write_err("[warn] $warning\n") }
+        made = family_fonts(inputs, family, line.out)?.files
+    }
+    if senior { for file in senior_files(root, program, before, line.out)? { made.push(OutputFile { path: file.path.clone(), bytes: file.bytes.clone() }) } }
     std.sys.Fs.make_dir_all(line.out) catch { std.sys.IoError { kind, .. } => fail build_failure("${line.out}: ${ams_kernel.io_text(kind)}") }
-    write_files(made.files)?
-    write_answer(compile_answer(made.fonts))?
+    let told: Vec<str> = []
+    for file in made { told.push("${if compile_holds(file) { "unchanged" } else { "wrote" }} ${file.path}\n") }
+    write_files(made)?
+    for line in told { let _ = try std.sys.Stdio.write_out(line) }
     0
+}
+
+/// The Senior, Regular and Bold, for its shipped file names in a directory, read under the lock of the build's, once the inputs are found to be those the other fonts were made from.
+priv fn senior_files(root: str, program: str, before: [NamedText], out: str) -> Vec<OutputFile> needs { std.sys.Host, ams_sweep.Posix } fails { BuildError } {
+    let directory = Checkout.at(root, .None).directory
+    let lock = BuildLock.reading(directory, { line => ams_sweep.write_err("[warn] $line\n") })?
+    let read = try {
+        let state = check_senior(root, program)?
+        if !moved_since(before, state.lines).is_empty() { fail build_failure("the sources changed while the fonts were made; run it again") }
+        let files: Vec<OutputFile> = []
+        for (name, style) in [(SENIOR_FONTS[0].clone(), "Regular"), (SENIOR_FONTS[1].clone(), "Bold")] { files.push(OutputFile { path: ams_sweep.path_in(out, (Variant.Senior).file_name(style)), bytes: read_regular(state.checkout.built(name))? }) }
+        files
+    }
+    lock.release(directory)
+    read?
 }

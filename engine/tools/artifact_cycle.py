@@ -10,46 +10,46 @@ A pass started on the command line in the foreground of an agent harness's shell
 
 A pass, a dry run included, refuses as it takes the pass lock while var/kern/unfinished.json records a kern answer the review server was killed while writing (`unfinished_kern_refusal`), since some of the rune files may hold it and others not.
 
-run_build's exit status is the build's own answer, but this driver evaluates the two summary JSONs the build writes, so a build that died before it answered is reported by what it left behind. They hold the defect gate's errors and the Manual-pin gate (including its scope, so a gate that replayed nothing cannot pass); what else can stop a build, the kern inventory's position check among it, is told by the red the child reports.
+The build is a command of the program, `ams build` (`engine/build-blood/build_command.blood`). It decides what there is to do, holds the build directory's lock, records its own green and says how it ended, so this driver asks the program before the pass what a build would do and why (`ams_program.status`), which the plan prints, and reads the child's exit status and the `[check]` line it prints, and nothing else it leaves.
 
 The pass reads the write meter (`engine.tools.write_meter`) as it starts, once `_preflight` has settled the review server, at each child's spawn and reap, and after every step has joined, with the review server's pid named when the server is this checkout's (`review_server_pid`). `cycle_timings.CycleTimings` puts each child's window on its step line and the pass's total, its basis and its write class on the run line; the summary table shows each window and the summary one line for the pass, with a warning when the pass wrote more than its class's ceiling (`cycle_timings.PASS_WRITE_CEILING_BYTES`). A reading never fails the pass. The driver also names a counts file for the pass in the environment (`cycle_timings.OUTPUT_COUNTS_ENV`), which every child inherits, so each write through `output_sink`'s helper counts what it wrote or left in place, and the run line's `written` block carries the sum as `outputs`; the file is removed as the pass ends, or by the next pass when the driver was killed outright (`sweep_run_dirs`).
 
-This process, not its children, records each check's result in the timings journal. Every evaluated check (run_build, conform, engine-contracts, make-test, js) appends one kind:"check" line tagged with this run, carrying the evaluator's outcome, not the process's exit code; `make cycle-timings ARGS='--by-outcome'` reads them. run_build and make_test_gate record their own line when run by hand, so this driver sets its run id in the environment as AMS_CYCLE_RUN (cycle_timings.CYCLE_RUN_ENV), and those children record nothing when they inherit it. run_build prints the result on a `[check]` line instead (`console.CHECK`), which this driver files when the summaries a run_build or gate:conform child left do not say why it stopped (`_reported_red`). Each check invocation gets one line.
+This process, not its children, records each check's result in the timings journal. Every evaluated check (build, conform, engine-contracts, make-test, js) appends one kind:"check" line tagged with this run, carrying the evaluator's outcome, not the process's exit code; `make cycle-timings ARGS='--by-outcome'` reads them. `ams build`, `ams conform` and make_test_gate record their own line when run by hand, so this driver sets its run id in the environment as AMS_CYCLE_RUN (cycle_timings.CYCLE_RUN_ENV), and those children record nothing when they inherit it. The first two print the result on a `[check]` line instead (`console.CHECK`), which this driver reads (`_reported`) and files as theirs. Each check invocation gets one line.
 
-gate:js depends on no build artifact, so it starts at t=0 in a small thread pool while the build steps run in sequence in the main thread. gate:make-test checks the fonts its session publishes into site/, the Senior among them copied from the build run_build leaves (engine/tools/build_fonts.py), so it is submitted to that pool once the build gate passes, and not run when the gate fails. gate:conform (the exhaustive font-versus-settlement sweep at the per-edit maximum length, `run_build --conform-only`) starts after the build gate passes too, beside make-test under the default overlap policy, and behind it under the queue policy and on a pass with no build lane (`gates_queue`). Its deeper form, `make conform-deep`, never runs in the cycle; the summary has one line saying whether the emitted lookup has a shape the last deep run did not shape. gate:engine-contracts runs every test under engine/, and none of them reads a live build artifact (engine/conftest.py's audit hook enforces this). A hand run uses every core. Under a cycle the suite is submitted with the conform lane, right after the build gate passes, and runs at `contracts_pool_width`, set on that one child as PYTEST_XDIST_AUTO_NUM_WORKERS: the cores less the corpus build's one process, and, under the overlap policy on a pass that runs gate:make-test beside the build lane, less that gate's pool. It starts beside the corpus build. The conformance sweep's core cap (`_conform_core_cap`) makes the same subtraction, floored at the acceptance-configuration count, and neither width subtracts the other, so under the overlap policy the sweep and the suite share the cores those processes leave while both run. The suite reads nothing the build lane writes, so it waits for no build output. A suite that is not queued starts at t=0 on a pass where every upstream stage skips. On macOS the suite runs with `TMPDIR` on a 4 GiB RAM disk that the pass attaches for it, so that its scratch does not reach the SSD (`_gate_contracts_task`, engine/tools/blood_scratch.py).
+gate:js depends on no build artifact, so it starts at t=0 in a small thread pool while the build steps run in sequence in the main thread. gate:make-test checks the fonts its session publishes into site/, the Senior among them copied from the build this pass leaves (`ams fonts`), so it is submitted to that pool once the build gate passes, and not run when the gate fails. gate:conform (the exhaustive font-versus-settlement sweep at the per-edit maximum length, `ams conform`) starts after the build gate passes too, beside make-test under the default overlap policy, and behind it under the queue policy and on a pass with no build lane (`gates_queue`). Its deeper form, `make conform-deep`, never runs in the cycle; the summary has one line saying whether the emitted lookup has a shape the last deep run did not shape. gate:engine-contracts runs every test under engine/, and none of them reads a live build artifact (engine/conftest.py's audit hook enforces this). A hand run uses every core. Under a cycle the suite is submitted with the conform lane, right after the build gate passes, and runs at `contracts_pool_width`, set on that one child as PYTEST_XDIST_AUTO_NUM_WORKERS: the cores less the corpus build's one process, and, under the overlap policy on a pass that runs gate:make-test beside the build lane, less that gate's pool. It starts beside the corpus build. The conformance sweep's core cap (`_conform_core_cap`) makes the same subtraction, floored at the acceptance-configuration count, and neither width subtracts the other, so under the overlap policy the sweep and the suite share the cores those processes leave while both run. The suite reads nothing the build lane writes, so it waits for no build output. A suite that is not queued starts at t=0 on a pass where every upstream stage skips. On macOS the suite runs with `TMPDIR` on a 4 GiB RAM disk that the pass attaches for it, so that its scratch does not reach the SSD (`_gate_contracts_task`, engine/tools/blood_scratch.py).
 
-While a gated pass's build lane runs (run_build, then the corpus build, then the land), the cycle splits the usable cores between that lane and the gate lane (`cores.split_cores`, which gives the build lane the odd core), and gate:make-test's pool takes the gate lane's share (`make_test_pool_width`). gate:make-test starts once the build gate has passed, so the build lane beside it holds the corpus build, one Python process and the one `ams sweep` process it runs, which diffs the tables, scans the candidates and writes the corpus, and then the land, and gate:conform's sweep and gate:engine-contracts' pool take the cores the build's one booked core and gate:make-test's pool leave (`_contracts_pool_terms`), beside which the build scans at one thread (`corpus_scan_threads`). A pass that runs neither run_build nor the corpus build gives gate:make-test's pool every core, and when it runs that gate it runs the heavy gates one at a time under either policy (`gates_queue`).
+While a gated pass's build lane runs (the build, then the corpus build, then the land), the cycle splits the usable cores between that lane and the gate lane (`cores.split_cores`, which gives the build lane the odd core), and gate:make-test's pool takes the gate lane's share (`make_test_pool_width`). gate:make-test starts once the build gate has passed, so the build lane beside it holds the corpus build, one Python process and the one `ams sweep` process it runs, which diffs the tables, scans the candidates and writes the corpus, and then the land, and gate:conform's sweep and gate:engine-contracts' pool take the cores the build's one booked core and gate:make-test's pool leave (`_contracts_pool_terms`), beside which the build scans at one thread (`corpus_scan_threads`). A pass that runs neither the build nor the corpus build gives gate:make-test's pool every core, and when it runs that gate it runs the heavy gates one at a time under either policy (`gates_queue`).
 
-`--pool-policy` sets how the heavy gate pools share the machine. Under the default overlap policy, gate:conform and gate:engine-contracts start as soon as the build gate passes and run beside gate:make-test's pool, each other, and the build lane. Under the queue policy the gates run make-test, then conform, then engine-contracts, so only one heavy gate pool runs at a time, and the build steps run beside whichever one it is. A pass that runs gate:make-test and neither run_build nor the corpus build queues them so under either policy (`gates_queue`). Each pool's width comes from its own function: the conformance sweep (`conform_job_budget`) runs its units (each settlement configuration once per final symbol, and the ss10 overlay, each cosmetic configuration and each combination of stylistic sets whole) one process each, as many at once as the cores the corpus build leaves and never fewer than the acceptance configurations; and the corpus build is one Python process and the `ams sweep` process it runs, which the sweep's and the suite's core counts book at one core, its scan running at one thread beside them (`corpus_scan_threads`). Under the overlap policy, on a pass that runs gate:make-test beside the build lane, the conformance sweep's width and the engine suite's also subtract that gate's pool, which holds the gate lane, so the suite and the sweep share the build lane's share less the corpus build's process, the sweep floored at one process per acceptance configuration. When the gates queue, neither subtracts gate:make-test's pool, which has finished by the time they start. Neither of those two widths subtracts the other's pool. `--dry-run` prints every width with its reason.
+`--pool-policy` sets how the heavy gate pools share the machine. Under the default overlap policy, gate:conform and gate:engine-contracts start as soon as the build gate passes and run beside gate:make-test's pool, each other, and the build lane. Under the queue policy the gates run make-test, then conform, then engine-contracts, so only one heavy gate pool runs at a time, and the build steps run beside whichever one it is. A pass that runs gate:make-test and neither the build nor the corpus build queues them so under either policy (`gates_queue`). Each pool's width comes from its own function: the conformance sweep (`conform_job_budget`) runs its units (each settlement configuration once per final symbol, and the ss10 overlay, each cosmetic configuration and each combination of stylistic sets whole) one process each, as many at once as the cores the corpus build leaves and never fewer than the acceptance configurations; and the corpus build is one Python process and the `ams sweep` process it runs, which the sweep's and the suite's core counts book at one core, its scan running at one thread beside them (`corpus_scan_threads`). Under the overlap policy, on a pass that runs gate:make-test beside the build lane, the conformance sweep's width and the engine suite's also subtract that gate's pool, which holds the gate lane, so the suite and the sweep share the build lane's share less the corpus build's process, the sweep floored at one process per acceptance configuration. When the gates queue, neither subtracts gate:make-test's pool, which has finished by the time they start. Neither of those two widths subtracts the other's pool. `--dry-run` prints every width with its reason.
 
-The overlap policy is the default because of whole-pass timings of `--fresh` passes under both policies on the 18-core 48 GiB machine, which bare `make cycle-timings` on that machine lists step by step. Those passes ran gate:make-test from t=0, beside run_build, and it finished before run_build did, so under either policy the conformance sweep and the engine suite started beside the corpus build and finished before the build lane, and the build lane ended the pass. gate:make-test starts after the build gate, beside the corpus build and the other two heavy gates, so those timings predate the schedule they argue for, and the comparison is due again. The overlap policy's pass is no slower than the queue policy's, so the timings give no reason to switch. Timed by hand there with no corpus build or gate:make-test running, a narrowed conformance sweep and the full-width engine suite also finished sooner side by side than one after the other (issue #468 records the runs). Under the overlap policy the sweep and the suite subtract gate:make-test's pool even so, because the plan cannot tell whether it will be running when they start, which leaves the suite one worker; that time is off the critical path on those passes. The signal to time both policies again is an overlap-policy pass with gate:make-test's pool at the gate lane's share (its run line's `plan.make_test_workers`) that a `gate:` step ends. `make cycle-timings ARGS='--critical-path'` counts the passes each step ends, but its row for a pass shape also counts passes run at other gate:make-test widths, so such a pass shows there as growth in a `gate:` step's count.
+The overlap policy is the default because of whole-pass timings of `--fresh` passes under both policies on the 18-core 48 GiB machine, which bare `make cycle-timings` on that machine lists step by step. Those passes ran gate:make-test from t=0, beside the build, and it finished before the build did, so under either policy the conformance sweep and the engine suite started beside the corpus build and finished before the build lane, and the build lane ended the pass. gate:make-test starts after the build gate, beside the corpus build and the other two heavy gates, so those timings predate the schedule they argue for, and the comparison is due again. The overlap policy's pass is no slower than the queue policy's, so the timings give no reason to switch. Timed by hand there with no corpus build or gate:make-test running, a narrowed conformance sweep and the full-width engine suite also finished sooner side by side than one after the other (issue #468 records the runs). Under the overlap policy the sweep and the suite subtract gate:make-test's pool even so, because the plan cannot tell whether it will be running when they start, which leaves the suite one worker; that time is off the critical path on those passes. The signal to time both policies again is an overlap-policy pass with gate:make-test's pool at the gate lane's share (its run line's `plan.make_test_workers`) that a `gate:` step ends. `make cycle-timings ARGS='--critical-path'` counts the passes each step ends, but its row for a pass shape also counts passes run at other gate:make-test widths, so such a pass shows there as growth in a `gate:` step's count.
 
 The comparison behind the default covers `--fresh` passes on the 18-core machine only; `make cycle-timings` shows which machines and which kinds of pass each policy has run on. On the twelve-core machine the same pools share fewer cores. On a pass that runs the corpus build and skips gate:make-test (which skips when its input closure is unchanged since its last green run, as after an edit to the review app alone, which leaves the fonts' inputs and the rest of its closure as they were), the two policies give every pool the same width, and under the overlap policy the sweep and the suite share the gate lane's cores while both run.
 
 gate:conform checks settlement empirically: it shapes the compiled font through HarfBuzz and compares the result, window by window, with a re-settlement of every swept text by the kernel's code inside the sweep's own process, with the memo keyed on the raw window so the sweep does not depend on the kernel's enumeration and fold. `make blood-check` is the Blood packages' own gate, to run around a change to one of them. A green pass names it and the other gates the cycle never runs when the working tree changes a path that calls for them (`engine.tools.owed_gates`), as the plan records them before the pass (`Plan.owed`). The spec-ingest parity check is a contracts test (engine/test_kernel_io.py) and runs in gate:engine-contracts on every cycle.
 
-gate:make-test is skipped when its input closure is unchanged since its last green run. The closure is every tracked or untracked-unignored file that `make_test_key.make_test_exempt` does not exempt; that function's docstring argues each exemption from what the gate runs (pyright over tools/ test/ conftest.py, and pytest test/ site/, whose session publishes the fonts it checks into site/). The Makefile itself is represented by what `make -n test` prints, and the published fonts by what they are published from (`make_test_key.make_test_font_lines`), so a pass whose run_build writes the Senior decides the skip only after run_build (`Plan.make_test_undecided`). Re-running the gate over an unchanged closure would repeat the whole font suite (`make cycle-timings ARGS='--by-step'` reports what a run costs) and check nothing. The last green fingerprint is in engine/out/make-test-green.json, written by engine.tools.make_test_gate (the `make test` entry point) on every green run, so interactive and cycle greens share one record and `make test` skips on the same test. cycle_summary.json also records the fingerprint the cycle ran or skipped against, for display only. The skip reads only the shared green record, so a green that make_test_gate deleted after a red run cannot come back from an older summary. The fingerprint covers file content only, so a system toolchain change does not move it (pyright and pytest are pinned in uv.lock, which is in the closure). --force-make-test and --fresh spawn `make test FORCE=1` (`make_test_gate_argv`), because the wrapper decides its own skip with the predicate the plan uses (`make_test_key.make_test_skippable`), and a plain `make test` would skip on the closure the flag forced. The plan reserves the gate's cores and memory beside the corpus build only when that predicate says the gate runs.
+gate:make-test is skipped when its input closure is unchanged since its last green run. The closure is every tracked or untracked-unignored file that `make_test_key.make_test_exempt` does not exempt; that function's docstring argues each exemption from what the gate runs (pyright over tools/ test/ conftest.py, and pytest test/ site/, whose session publishes the fonts it checks into site/). The Makefile itself is represented by what `make -n test` prints, and the published fonts by what they are published from (`make_test_key.make_test_font_lines`), so a pass whose build writes the Senior decides the skip only after the build (`Plan.make_test_undecided`). Re-running the gate over an unchanged closure would repeat the whole font suite (`make cycle-timings ARGS='--by-step'` reports what a run costs) and check nothing. The last green fingerprint is in engine/out/make-test-green.json, written by engine.tools.make_test_gate (the `make test` entry point) on every green run, so interactive and cycle greens share one record and `make test` skips on the same test. cycle_summary.json also records the fingerprint the cycle ran or skipped against, for display only. The skip reads only the shared green record, so a green that make_test_gate deleted after a red run cannot come back from an older summary. The fingerprint covers file content only, so a system toolchain change does not move it (pyright and pytest are pinned in uv.lock, which is in the closure). --force-make-test and --fresh spawn `make test FORCE=1` (`make_test_gate_argv`), because the wrapper decides its own skip with the predicate the plan uses (`make_test_key.make_test_skippable`), and a plain `make test` would skip on the closure the flag forced. The plan reserves the gate's cores and memory beside the corpus build only when that predicate says the gate runs.
 
-Every other heavy stage skips on the same principle: a content fingerprint over the stage's input closure, and a green record written only after that content passed. The keys and the reads of their records are outside this driver, so run_build and the gate wrappers compute them without importing it: run_build's, gate:conform's and the deep sweep's in `engine.tools.skip_keys`, gate:make-test's in `engine.tools.make_test_key`, and the engine suite's in `engine.tools.contracts_closure`.
+Every other heavy stage skips on the same principle: a content fingerprint over the stage's input closure, and a green record written only after that content passed. The keys and the reads of their records are outside this driver, so the gates' own commands compute them without importing it: the build's, gate:conform's and the deep sweep's in the program, gate:make-test's in `engine.tools.make_test_key`, and the engine suite's in `engine.tools.contracts_closure`.
 
-- run_build skips on engine/out/build-green.json (the data files, each rune's kern line, the font data, the two reviewed ledgers and the program's sources: `skip_keys.run_build_skip_lines`) while the Stage A record beside its artifacts matches the sources on disk (`skip_keys.stage_a_current`), and its gate is evaluated again from the summary JSONs on disk. No Python is in that key, since none decides what a build makes, so an edit to Python alone builds nothing.
-- gate:conform skips on conform-green.json, keyed on what the conformance sweep tests for, not on run_build's closure: the emitted lookup's behavior classes, the glyph-name map, the Blood code that makes the font and sweeps it (what `skip_keys.SWEEP_BLOOD_ENTRIES` reach, with the kernel's packages and the HarfBuzz the program links), and the sweep's maximum length (`skip_keys.conform_skip_fingerprint`). A rune edit that creates no new rule shape leaves that key unchanged, because the kernel's string replay inside run_build has already checked the new tables against the engine over every string.
-- The engine suite skips on engine-contracts-green.json, keyed by `contracts_closure.contracts_closure` over its closure: the repo files under engine/ and glyph_data/, the harness files in ENGINE_GATE_HARNESS_PATHS, conftest.py, pyproject.toml and uv.lock by its dependency pins. The closure contains no build artifact, so the suite can skip whether or not run_build rebuilt: a rebuild writes only under engine/out, which the closure does not include. The record also stores each test's input closure, so a pass whose inputs changed runs only the tests the diff reaches and those it cannot rule out, and a skip also requires the extra paths the recorded closures name to keep their bytes (`contracts_closure.prepare_run`); engine.tools.contracts_closure owns that selection and the run lifecycle. engine.tools.engine_gate (`make test-engine`) writes the same record, so interactive and cycle greens share it.
+- the build skips when the program says that a build has nothing to do: the last green one was over the data, the reviewed ledgers and the program as they are, and its files are still there (`BuildState.need` in `engine/build-blood/build_state.blood`). No Python is among its inputs, since none decides what a build makes, so an edit to Python alone builds nothing.
+- gate:conform skips while `ams status` says it is current: its record, conform-green.json, is keyed on what the conformance sweep tests for, not on the build's inputs, and `ams conform` keeps it (`engine/build-blood/sweep_records.blood`). A rune edit that creates no new rule shape leaves that key unchanged, because the kernel's string replay inside run_build has already checked the new tables against the engine over every string.
+- The engine suite skips on engine-contracts-green.json, keyed by `contracts_closure.contracts_closure` over its closure: the repo files under engine/ and glyph_data/, the harness files in ENGINE_GATE_HARNESS_PATHS, conftest.py, pyproject.toml and uv.lock by its dependency pins. The closure contains no build artifact, so the suite can skip whether or not the build rebuilt: a rebuild writes only under engine/out, which the closure does not include. The record also stores each test's input closure, so a pass whose inputs changed runs only the tests the diff reaches and those it cannot rule out, and a skip also requires the extra paths the recorded closures name to keep their bytes (`contracts_closure.prepare_run`); engine.tools.contracts_closure owns that selection and the run lifecycle. engine.tools.engine_gate (`make test-engine`) writes the same record, so interactive and cycle greens share it.
 - corpus-build skips when the served corpus is a table-diff corpus whose recorded inputs fingerprint equals the one a build would stamp now and whose after font is engine/out/build/Senior-Regular.otf byte for byte (`corpus_build_skippable`). A rebuild would then reproduce its content byte for byte, but `generated_at` begins with the latest input mtime, floored, so a rebuild after an mtime-only change (a checkout, a touch) could restamp it; skipping keeps the stamp, so the store stays aligned.
 
-The corpus skip applies only on passes where run_build skipped. A kern-only rebuild writes a new Senior-Regular.otf and kern.tsv, which the corpus's after font and kerning units show, so it always rebuilds the corpus.
+The corpus skip applies only on passes where the build skipped. A kern-only rebuild writes a new Senior-Regular.otf and kern.tsv, which the corpus's after font and kerning units show, so it always rebuilds the corpus.
 
-Conform's skip is decided after run_build finishes, from the key the artifacts it left carry. A mode that leaves the emitted lookup's shapes, the compile code and the shaper at the last green key skips the sweep, whether run_build skipped or rebuilt, and the skip is recorded as proved because a matching green covers this exact content. Computing the key only after run_build has finished also means a rebuild cannot invalidate it during the cycle. The preflight can decide it before the pass only in the mode where run_build skipped, so nothing will change; that is the mode --dry-run can predict. On a rebuild the printed plan shows the conform lane as undecided (`run?`), because only a finished run_build knows what the artifacts are, so a plan that shows the sweep may end in a pass that skips it.
+Conform's skip is decided after the build finishes, by asking where it stands over the artifacts it left. A mode that leaves the emitted lookup's shapes, the compile code and the shaper at the last green key skips the sweep, whether the build was skipped or ran, and the skip is recorded as proved because a matching green covers this exact content. Asking only after the build has finished also means a rebuild cannot invalidate it during the cycle. The preflight can decide it before the pass only in the mode where the build is skipped, so nothing will change; that is the mode --dry-run can predict. On a rebuild the printed plan shows the conform lane as undecided (`run?`), because only a finished build knows what the artifacts are, so a plan that shows the sweep may end in a pass that skips it.
 
-Green records are written only when the key still matches after the work ran, and a red result whose key matches its record deletes the record, run_build's only while the inputs still give that key (`green_record.settle_build_red`). --fresh runs everything regardless.
+Green records are written only when the key still matches after the work ran, and a red result whose key matches its record deletes the record. --fresh runs everything regardless.
 
-Between the run_build skip and a full build there is one mode more, the kern-only rebuild. When the diff against the run_build green is confined to runes' kern lines and the font's non-Quikscript data (`skip_keys.font_only_label`: a rune's `kern` block is in the run_build skip key through `fingerprint.kern_lines` and in no other key, and the Latin, Shavian and symbol glyphs, the metadata, the Latin kern rules, the glyph-name map and which glyphs of glyph_data/punctuation.yaml share a bitmap through `fingerprint.font_data_lines`), engine/out/build holds the build that pass stands on (`build_fonts.kern_only_base_present`), and its Stage A record matches the sources on disk (`skip_keys.stage_a_current`), the cycle spawns `run_build --kern-only`. That makes the font again over the tables on disk (**`--kern-only`** in the opening comment of `engine/build-blood/build_command.blood`): the kern stage, the defect gates at the kerned offsets, the GSUB and GPOS emission, the compile and read-back, and the kern inventory, kept unless an edit to the glyph-name map or a Manual page calls for another, with its position check. The string replay, the witness stage, the shipped-order walk and the Manual-pin gate read nothing a kern block or a Latin glyph feeds, so their summaries stand, and the pass records a green over the new inputs, so the next cycle skips run_build (`skip_keys.kern_only_rebuild`). The matching Stage A record is what shows those summaries are a passing run's over these inputs, so without it the cycle rebuilds. The child carries that record forward and publishes its files only once read-back and the inventory's position check pass, so a child that fails before then leaves the prior build, its summaries and the record in place, and the next pass plans a kern-only rebuild again. A kern edit the defect gates reject is published with its red, so whoever is kerning can look at the font, as a full build leaves the font its gates reject.
+Between a build that is skipped and a full one there is one mode more: when only what the font alone reads has moved, the runes' `kern` blocks, the Latin, Shavian and symbol glyphs, the metadata, the Latin kern rules and the glyph-name map, or only the build's fonts were replaced, the program makes the font again over the tables on disk (**`--kern-only`** in the opening comment of `engine/build-blood/build_command.blood`). The plan calls that a kern-only rebuild. A kern edit the defect gates reject is published with its red, so whoever is kerning can look at the font, and once it is reverted the next pass puts the green build's font back.
 
-A full build whose per-file diff against the run_build green is confined to gate-side inputs (the contact allow-list and the ligature-omission ledger, both outside the tables' stamp; `skip_keys.gate_side_label` argues each) runs no kernel table build: nothing the table-reuse record is keyed on has moved (`BuildStamps.reuse_lines` in `engine/build-blood/build_stamps.blood`), so the build re-stamps the tables on disk and runs its checks and gates over them and over the font it compiles again. When one of its gates goes red, the record stands for the fix (`run_build.full_run`).
+A full build after an edit to a reviewed ledger alone (the contact allow-list, the ligature-omission ledger) runs no kernel table build: nothing the table-reuse record is keyed on has moved (`BuildStamps.reuse_lines` in `engine/build-blood/build_stamps.blood`), so the build re-stamps the tables on disk and runs its checks and gates over them and over the font it compiles again.
 
-A green vouches for the files on disk as well as for the inputs. No two runs that write there overlap (engine/pipeline/build_lock.py). A full build and a kern-only pass each mark the green record before they replace a file under engine/out/build (`green_record.mark_artifacts_replaced`), in a cycle's child as in a hand run, and only the next green lifts the mark, but for a full build that goes red over the green's own build-side inputs, whose files are the green build's again (`run_build.full_run`). The record also holds the digests of the two fonts, and fonts with other bytes, whatever wrote them, count as replaced (`green_record.artifacts_replaced`). No pass skips run_build over a record whose files were replaced. After a rejected kern edit is reverted, nothing has moved since the last green build and the font is still the rejected one, so the pass is a kern-only rebuild, which puts the green build's font back.
+What a pass checks is one build. From the end of the build step, or from there when the build is skipped, the driver holds the build directory's lock as a reader (engine/pipeline/build_lock.py) until everything in the pass that reads the build has ended: the snapshot install, the gates, the corpus build and the land. So a build started meanwhile waits. Once it holds the lock the driver asks the program whether a build would leave everything as it is (`_hold_build`), since another run may have come between the child's end and the lock, and an input may have moved while the build ran; when it is not, the build step is red as overtaken and nothing is checked.
 
-The review server keeps running through every pass. Two things a cycle writes belong to the running app: the corpus it serves (a rebuild rewrites the shards a tab loads and restamps the manifest the tab's saves are keyed on) and the verdict store it saves into. So no pass writes the corpus in place. A corpus-changing pass builds the table-diff corpus at engine/out/review.next, which it empties first, and the land (`ams sweep land`, whose command line `landing.land_argv` writes) then swaps the corpus in and, when the stamp moves, carries the store onto it by unit id in one short section under the store's lock: a verdict whose unit the new corpus still has, its content unchanged and so its id, stays, a skip is dropped, and the rest go to var/verdict-orphans/, which no pass refuses over. The store is small and the review server writes it whole on every save, so the land reads every save made before it takes the lock, and a save made while it holds the lock gets a retryable 503. The land runs as a child in its own session that a stop signal does not reach and the driver waits for (`_ChildRegistry`), spawned under the relink lock, the program rebuilt first when what it is built from moved (`_do_land`). A land killed between its swap and its store write leaves a store on the old stamp, which the next save stamped for the served corpus, or the next pass's land, carries onto the new one. After the land the pass sends `ams:corpus/<generated_at>` through livereload's /forcereload, and the open tabs save, wait while the reader types, and reload onto the new corpus. Only the first run builds in place, since no server can serve a corpus that does not exist yet.
+The review server keeps running through every pass. Two things a cycle writes belong to the running app: the corpus it serves (a rebuild rewrites the shards a tab loads and restamps the manifest the tab's saves are keyed on) and the verdict store it saves into. So no pass writes the corpus in place. A corpus-changing pass builds the table-diff corpus at engine/out/review.next, which it empties first, and the land (`ams sweep land`, whose command line `landing.land_argv` writes) then swaps the corpus in and, when the stamp moves, carries the store onto it by unit id in one short section under the store's lock: a verdict whose unit the new corpus still has, its content unchanged and so its id, stays, a skip is dropped, and the rest go to var/verdict-orphans/, which no pass refuses over. The store is small and the review server writes it whole on every save, so the land reads every save made before it takes the lock, and a save made while it holds the lock gets a retryable 503. The land runs as a child in its own session that a stop signal does not reach and the driver waits for (`_ChildRegistry`), once the program is compiled again where its sources have moved (`_do_land`). A land killed between its swap and its store write leaves a store on the old stamp, which the next save stamped for the served corpus, or the next pass's land, carries onto the new one. After the land the pass sends `ams:corpus/<generated_at>` through livereload's /forcereload, and the open tabs save, wait while the reader types, and reload onto the new corpus. Only the first run builds in place, since no server can serve a corpus that does not exist yet.
 
 The cycle asks a listening server's /capabilities what it is (`probe_server`). A server from this checkout on the working tree's land-protocol and freshness code (`landing.code_digest`) keeps running; one from this checkout on other code is restarted on the tree's code first (`restart_review_server`) when the pass writes the corpus or the store under it, and keeps running through a pass that writes neither; and one serving another checkout is left alone and sent no reload. A listener that gives no usable /capabilities answer, such as a server stalled on a long request or a process that is not a review server, is never stopped: a pass that writes neither the corpus nor the store runs beside it, and any other pass refuses. --recipe-serves, which `make review-cycle` passes, says the recipe serves the corpus after the pass, so the readiness checklist leaves the server row to it.
 
@@ -79,7 +79,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -87,29 +87,19 @@ from typing import TYPE_CHECKING
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from engine.pipeline import run_build  # noqa: E402
+from engine.pipeline import build_lock  # noqa: E402
 from engine.review import accept, landing, review_corpus, shards, snapshot, status, store_lock  # noqa: E402
 from engine.tools import (  # noqa: E402
-    blood_build,
     blood_scratch,
-    build_fonts,
     console,
     cycle_paths,
     make_test_key,
-    skip_keys,
     verdict_ready,
     write_meter,
 )
 from engine.tools import contracts_closure as contracts  # noqa:E402
 from engine.tools import ams_program  # noqa:E402
 from engine.tools.cycle_stop import CycleStopped, stop_signals  # noqa: E402
-from engine.tools.green_record import (  # noqa: E402
-    artifacts_replaced,
-    mark_artifacts_replaced,
-    read_green_record,
-    settle_build_red,
-    settle_green,
-)
 from engine.tools.cycle_timings import (  # noqa: E402
     CYCLE_RUN_ENV,
     OUTPUT_COUNTS_ENV,
@@ -134,9 +124,11 @@ JSTEST_DIR = ROOT / "engine" / "review" / "jstests"
 
 POOL_POLICIES = ("queue", "overlap")
 POOL_POLICY_DEFAULT = "overlap"
+# The longest text gate:conform sweeps unless the pass is asked for another length (`REPLAY_MAX_LENGTH` in engine/build-blood/build_inputs.blood).
+CONFORM_MAX_LENGTH_DEFAULT = 4
 CONFORM_SKIP_NOTE = "no new rule shape, compile code or shaper since its last green sweep; --fresh overrides"
-CONFORM_MAYBE_NOTE = "runs unless run_build leaves the emitted lookup's behavior classes, the compile code and the shaper under the key of its last green sweep, in which case it is re-skipped after run_build"
-MAKE_TEST_MAYBE_NOTE = "runs after run_build unless the built Senior it checks the pins against comes out, with the rest of its closure, under the key of its last green run, in which case its wrapper skips itself"
+CONFORM_MAYBE_NOTE = "runs unless the build leaves the emitted lookup's behavior classes, the compile code and the shaper under the key of its last green sweep, in which case it is re-skipped after the build"
+MAKE_TEST_MAYBE_NOTE = "runs after the build unless the built Senior it checks the pins against comes out, with the rest of its closure, under the key of its last green run, in which case its wrapper skips itself"
 UNDECIDED_UNTIL_BUILD = {
     "gate:conform": CONFORM_MAYBE_NOTE,
     "gate:make-test": MAKE_TEST_MAYBE_NOTE,
@@ -191,40 +183,6 @@ def contracts_argv() -> list[str]:
 def make_test_gate_argv(*, force: bool) -> list[str]:
     """Return gate:make-test's argv: `make test`, with FORCE=1 on a forced pass (--fresh or --force-make-test). The wrapper reads the green record itself and would otherwise skip on the closure the flag forced. FORCE=1 reaches it as --force and also forces the type check inside it, as `make test FORCE=1` does by hand."""
     return ["make", "test", "FORCE=1"] if force else ["make", "test"]
-
-
-BUILD_ARTIFACT_NAMES = (
-    "Senior-Regular.otf",
-    "Senior-Bold.otf",
-    "Senior.glyph-facts.json",
-    "kern-classes.json",
-    "kern-inventory.json",
-    "behavior_classes.json",
-    "inputs_fingerprint.json",
-)
-
-
-def table_head_names() -> list[str]:
-    """The windows head and head file of the table a build makes (`table.windows_head_path`, `table.windows_head_file`), which `build_artifacts_present` requires beside `BUILD_ARTIFACT_NAMES`, so a table whose head is missing reads as a missing build."""
-    from engine.pipeline import table as table_module
-
-    return [table_module.windows_head_path(Path()).name, table_module.windows_head_file(Path()).name]
-
-
-def build_artifacts_present(root: Path = ROOT) -> bool:
-    """Return whether engine/out/build still holds everything a skipped run_build must leave: the two gate summaries the skip re-evaluates the gate from, the artifacts the corpus build reads, the kern assignment gate:conform checks the font against (`kern-classes.json`), the review app's kern inventory (`kern-inventory.json`, without which a build directory is rebuilt rather than skipped), the behavior classes the sweeps' keys are computed from (`behavior_classes.json`, which a build and a `--kern-only` pass write, and without which gate:conform would run on every pass and record no green), and the table's windows head and head file (`table_head_names`). It is the plain skip's predicate only; a kern-only rebuild is planned on what it reads (`build_fonts.kern_only_base_present`). A build deletes the Stage A record immediately before its first write here and writes it back only once its gates pass, so after one that wrote here and then stopped or failed this is False, the plain skip is refused, and the pass builds."""
-    build_out = root / "engine" / "out" / "build"
-    names = [
-        *(path.name for path in cycle_paths.BUILD_SUMMARY_FILES.values()),
-        *BUILD_ARTIFACT_NAMES,
-        *table_head_names(),
-    ]
-    return all((build_out / name).exists() for name in names)
-
-
-def tables_stamped() -> bool:
-    """Return whether the serialized window enumerations under engine/out/build were built from the sources on disk: `run_build.serialized_tables` against `run_build.tables_inputs`, the stamp the sweep and a kern-only pass check. It checks the artifacts themselves, not a record of a past run. The stamp shows which sources those tables came from, not which build wrote the Senior-Regular.otf beside them, so a match is a necessary condition for a kern-only green and not a sufficient one; that green also needs a prior green over the same inputs but kern lines and font data (`skip_keys.kern_only_rebuild`). `_do_run_build` checks it before and after a kern-only child to decide whether that child's green may be recorded, and the plan checks the stamp through `build_fonts.kern_only_base_present`. It takes no root parameter, like `deep_sweep.tables_stamped`, because the stamp is computed over the live repo, and a caller naming another tree would compare that tree's tables against this one's sources."""
-    return run_build.serialized_tables(run_build.OUT_DIR, run_build.tables_inputs()) is not None
 
 
 def corpus_build_skippable(
@@ -322,11 +280,10 @@ def recover_superseded_corpus(live: Path | None = None, *, delete: bool = True) 
     return f"Put {superseded} back as the live corpus; the land it stepped aside for did not finish."
 
 
-def conform_gate_argv(jobs: int, max_length: int = skip_keys.CONFORM_MAX_LENGTH_DEFAULT) -> list[str]:
-    argv = ["uv", "run", "python", "-m", "engine.pipeline.run_build", "--conform-only", "--jobs", str(jobs)]
-    if max_length != skip_keys.CONFORM_MAX_LENGTH_DEFAULT:
-        argv += ["--conform-max-length", str(max_length)]
-    return argv
+def conform_gate_argv(jobs: int, max_length: int = CONFORM_MAX_LENGTH_DEFAULT) -> list[str]:
+    """The command line of gate:conform, `ams conform` over this checkout. The program ends by itself with a stop signal, and its units with it."""
+    argv = [*ams_program.command("build"), "conform", f"--root={ROOT}", f"--jobs={jobs}"]
+    return argv if max_length == CONFORM_MAX_LENGTH_DEFAULT else [*argv, f"--max-length={max_length}"]
 
 
 STEP_DESCRIPTIONS = {
@@ -337,7 +294,7 @@ STEP_DESCRIPTIONS = {
     "land": "Moves the new corpus into place and carries the verdict store onto it by unit id, under the verdict store's lock, in one child that a stop signal does not interrupt: a verdict whose unit the new corpus still has stays, a skip is dropped, the rest go to var/verdict-orphans/, and the corpus is swapped in with one rename. The open tabs then move onto it.",
     "gates": "The four post-build gates, skipped together under --skip-gates.",
     "gate:js": "Runs the review app's node test suite over its JavaScript. Fast, and independent of every build artifact.",
-    "gate:conform": "Shapes the compiled font with HarfBuzz over the swept texts, up to the pass's maximum length (`skip_keys.CONFORM_MAX_LENGTH_DEFAULT` unless `--conform-max-length` sets it), and checks it against a fresh re-settlement window by window, the split-buffer check included; the ss10 overlay runs its own short-text case (`conform.OVERLAY_MAX_LENGTH`) against the bare rendering. The check that HarfBuzz does what the tables say over every rule shape the lookup emits; that the tables are complete over the same texts is run_build's string replay, on every build.",
+    "gate:conform": "Shapes the compiled font with HarfBuzz over the swept texts, up to the pass's maximum length (`CONFORM_MAX_LENGTH_DEFAULT` unless `--conform-max-length` sets it), and checks it against a fresh re-settlement window by window, the split-buffer check included; the ss10 overlay runs its own short-text case (`OVERLAY_MAX_LENGTH` in engine/build-blood/conform_plan.blood) against the bare rendering. The check that HarfBuzz does what the tables say over every rule shape the lookup emits; that the tables are complete over the same texts is run_build's string replay, on every build.",
     "gate:engine-contracts": "Runs the engine suite: every test whose subject is the code, over checked-in fixtures and the hermetic mini bundle, with pyright beside it when gate:make-test skips or may skip. Reads no live build artifact.",
     "gate:make-test": "Runs `make lint`, the main font suite and pyright over the whole tree, the same make test you run by hand, once the build gate has passed: its session publishes the six fonts into site/, the Senior that build leaves among them, and checks them. Skips when its input closure, the fonts' inputs among it, is unchanged since its last green run.",
     "retention": f"Prunes the build logs a green cycle leaves behind beyond the last {cycle_paths.BUILD_LOGS_KEEP}.",
@@ -363,7 +320,7 @@ class Step:
 
 @dataclass
 class Plan:
-    """The resolved pass. `next_corpus` is the tree the corpus build writes and the land swaps in for the served one, `review.next`, or None when the corpus does not move or, on a first run, is built in place. `land` says whether the pass lands a corpus, carrying the verdict store onto it (`landing.land_argv`), with its scratch files under `scratch_dir`, and `broadcast` whether it tells the listening review server's tabs what moved, which it does not for a server serving another checkout. `snapshot_install` is the accepted snapshot's install that waits for run_build (`install_accepted_snapshot`), None on a pass without one."""
+    """The resolved pass. `next_corpus` is the tree the corpus build writes and the land swaps in for the served one, `review.next`, or None when the corpus does not move or, on a first run, is built in place. `land` says whether the pass lands a corpus, carrying the verdict store onto it (`landing.land_argv`), with its scratch files under `scratch_dir`, and `broadcast` whether it tells the listening review server's tabs what moved, which it does not for a server serving another checkout. `snapshot_install` is the accepted snapshot's install that waits for the build (`install_accepted_snapshot`), None on a pass without one."""
 
     short_id: str
     first_run: bool
@@ -375,7 +332,6 @@ class Plan:
     skip_run_build: bool = False
     rerun_kern_only: bool = False
     run_build_note: str = ""
-    run_build_fingerprint: str | None = None
     fresh: bool = False
     skip_corpus: bool = False
     refresh_assets: bool = False
@@ -387,10 +343,6 @@ class Plan:
     conform_proven: bool = False
     record_greens: bool = False
     pool_policy: str = POOL_POLICY_DEFAULT
-    kernel_threads: int = 1
-    kernel_reason: str = ""
-    replay_threads: int = 1
-    replay_reason: str = ""
     make_test_workers: int = 1
     make_test_reason: str = ""
     contracts_workers: int = 1
@@ -399,7 +351,7 @@ class Plan:
     conform_reason: str = ""
     corpus_scan_threads: int = 0
     corpus_scan_reason: str = ""
-    conform_max_length: int = skip_keys.CONFORM_MAX_LENGTH_DEFAULT
+    conform_max_length: int = CONFORM_MAX_LENGTH_DEFAULT
     next_corpus: Path | None = None
     land: bool = False
     broadcast: bool = True
@@ -414,7 +366,7 @@ class Plan:
 
     @property
     def gates_queue(self) -> bool:
-        """Return whether this pass runs its heavy gate pools one at a time (`gates_queue`), which a pass running gate:make-test and neither run_build nor the corpus build does under either policy."""
+        """Return whether this pass runs its heavy gate pools one at a time (`gates_queue`), which a pass running gate:make-test and neither the build nor the corpus build does under either policy."""
         return gates_queue(
             self.pool_policy,
             make_test_runs=not (self.skip_gates or self.skip_make_test),
@@ -441,11 +393,11 @@ class Plan:
         return any(step.name == name and step.argv is not None for step in self.steps)
 
     def conform_undecided(self) -> bool:
-        """Return whether gate:conform is decided only after run_build, the pass `plan_rows` shows as `run?`."""
+        """Return whether gate:conform is decided only after the build, the pass `plan_rows` shows as `run?`."""
         return not (self.skip_gates or self.skip_conform or self.skip_run_build or self.fresh)
 
     def make_test_undecided(self) -> bool:
-        """Return whether gate:make-test is decided only after run_build, by its wrapper: a pass whose run_build rewrites the built Senior (a full or kern-only build), which `plan_rows` shows as `run?`. A forced pass runs the gate whatever run_build leaves."""
+        """Return whether gate:make-test is decided only after the build, by its wrapper: a pass whose build rewrites the built Senior (a full or kern-only build), which `plan_rows` shows as `run?`. A forced pass runs the gate whatever the build leaves."""
         step = self.step("gate:make-test")
         forced = step is not None and step.argv == make_test_gate_argv(force=True)
         return not (self.skip_gates or self.skip_make_test or self.skip_run_build or forced)
@@ -471,7 +423,7 @@ def jstest_argv() -> list[str]:
 
 
 def make_test_pool_width(*, build_lane_runs: bool = True, ncores: int | None = None) -> int:
-    """Return the width of gate:make-test's pytest pool under a cycle. The cycle passes this number to the child. Without it the pool would be `-n auto`, which the root conftest.py resolves to every core, while the builds beside it are sized to leave room for it. On a pass whose build lane runs (run_build or the corpus build), the width is the gate lane's share of `cores.usable_cores()`, the count the root hook uses, as `cores.split_cores` divides it, and the build lane's share is left to the corpus build's one process and, beside it, to gate:conform's sweep and gate:engine-contracts' pool (`_contracts_pool_terms`). On a pass that runs neither, the pool takes every core, and the heavy gates run one at a time under either policy (`gates_queue`), so the engine suite and the conformance sweep start after it and subtract nothing for it. PYTEST_XDIST_AUTO_NUM_WORKERS overrides both, because the child inherits this environment and will run at that width. It is parsed as the root hook parses it, so an unparseable value raises here, while the plan resolves, instead of inside the gate after the rest of the cycle has run."""
+    """Return the width of gate:make-test's pytest pool under a cycle. The cycle passes this number to the child. Without it the pool would be `-n auto`, which the root conftest.py resolves to every core, while the builds beside it are sized to leave room for it. On a pass whose build lane runs (the build or the corpus build), the width is the gate lane's share of `cores.usable_cores()`, the count the root hook uses, as `cores.split_cores` divides it, and the build lane's share is left to the corpus build's one process and, beside it, to gate:conform's sweep and gate:engine-contracts' pool (`_contracts_pool_terms`). On a pass that runs neither, the pool takes every core, and the heavy gates run one at a time under either policy (`gates_queue`), so the engine suite and the conformance sweep start after it and subtract nothing for it. PYTEST_XDIST_AUTO_NUM_WORKERS overrides both, because the child inherits this environment and will run at that width. It is parsed as the root hook parses it, so an unparseable value raises here, while the plan resolves, instead of inside the gate after the rest of the cycle has run."""
     from engine.tools.cores import split_cores, usable_cores
 
     stated = os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS")
@@ -491,28 +443,12 @@ def make_test_pool_derivation(*, build_lane_runs: bool = True, ncores: int | Non
     cores = ncores or usable_cores()
     if build_lane_runs:
         return f"the gate lane's {split_cores(cores)[1]} of {cores} cores (cores.split_cores), beside the build lane"
-    return f"all {cores} cores, since neither run_build nor the corpus build runs this pass"
+    return f"all {cores} cores, since neither the build nor the corpus build runs this pass"
 
 
 def gates_queue(pool_policy: str, *, make_test_runs: bool = True, build_lane_runs: bool = True) -> bool:
-    """Return whether the heavy gate pools run one at a time on this pass, gate:make-test, then gate:conform, then gate:engine-contracts, so that no gate's width subtracts another gate's pool. The queue policy always runs them so. The overlap policy does too on a pass that runs gate:make-test and neither run_build nor the corpus build, such as a version bump's. There gate:make-test's pool holds every core (`make_test_pool_width`) and the gates end the pass, so the suite or the sweep beside that pool would either book its cores twice or fall to its floor on the pass's critical path. That reason does not hold on a pass with no build lane that skips gate:make-test, so there the overlap policy runs the sweep and the suite side by side, as it does elsewhere: neither width subtracts the other, and the module docstring gives the measurements behind that default."""
+    """Return whether the heavy gate pools run one at a time on this pass, gate:make-test, then gate:conform, then gate:engine-contracts, so that no gate's width subtracts another gate's pool. The queue policy always runs them so. The overlap policy does too on a pass that runs gate:make-test and neither the build nor the corpus build, such as a version bump's. There gate:make-test's pool holds every core (`make_test_pool_width`) and the gates end the pass, so the suite or the sweep beside that pool would either book its cores twice or fall to its floor on the pass's critical path. That reason does not hold on a pass with no build lane that skips gate:make-test, so there the overlap policy runs the sweep and the suite side by side, as it does elsewhere: neither width subtracts the other, and the module docstring gives the measurements behind that default."""
     return pool_policy == "queue" or (make_test_runs and not build_lane_runs)
-
-
-def kernel_threads_budget(*, ncores: int | None = None) -> int:
-    """Return the table build's width for this cycle, the `--kernel-threads` the plan passes run_build: `kernel_exec.kernel_threads_default`, which `AMS_KERNEL_THREADS` states, capped at the usable cores, the bound the build applies, so the plan line, the argv and `cycle_summary.json`'s `plan.kernel_threads` show the width the build takes. `ncores` is a keyword so a test can compute the width for an invented machine."""
-    from engine.pipeline.kernel_exec import kernel_threads_default
-    from engine.tools.cores import usable_cores
-
-    return max(1, min(kernel_threads_default(), ncores or usable_cores()))
-
-
-def replay_threads_budget(*, ncores: int | None = None) -> int:
-    """Return the string replay's width for this cycle, the `--replay-threads` the plan passes run_build: `kernel_exec.replay_threads_default`, which `AMS_REPLAY_THREADS` states, capped at the usable cores, as the build caps it."""
-    from engine.pipeline.kernel_exec import replay_threads_default
-    from engine.tools.cores import usable_cores
-
-    return max(1, min(replay_threads_default(), ncores or usable_cores()))
 
 
 def _contracts_pool_terms(
@@ -552,7 +488,7 @@ def contracts_pool_width(
 
     Beside the corpus build under the overlap policy, on a pass that runs gate:make-test, the arithmetic leaves the suite the build lane's share less the build's process. Under the queue policy, and on a pass that skips gate:make-test, the suite takes every core less the build's process.
 
-    A pass that runs gate:make-test and neither run_build nor the corpus build, such as a version bump's, queues the heavy gates under either policy (`gates_queue`, which is why this function takes `build_lane_runs`), so the suite starts once gate:make-test has finished and takes every core. Under the overlap policy the suite would start beside that gate's pool at t=0, and that pool holds every core there (`make_test_pool_width`), so the subtraction would floor the suite at one worker. A version bump edits pyproject.toml and uv.lock, which are global labels (`contracts_closure.GLOBAL_LABELS`), so it reruns the suite's whole lane. On the 18-core machine a version-bump pass with the suite beside gate:make-test at one worker ran the suite well past that gate's end, and the same edit with the gates queued ran it green at every core once that gate had finished; `make cycle-timings` on that machine records both passes.
+    A pass that runs gate:make-test and neither the build nor the corpus build, such as a version bump's, queues the heavy gates under either policy (`gates_queue`, which is why this function takes `build_lane_runs`), so the suite starts once gate:make-test has finished and takes every core. Under the overlap policy the suite would start beside that gate's pool at t=0, and that pool holds every core there (`make_test_pool_width`), so the subtraction would floor the suite at one worker. A version bump edits pyproject.toml and uv.lock, which are global labels (`contracts_closure.GLOBAL_LABELS`), so it reruns the suite's whole lane. On the 18-core machine a version-bump pass with the suite beside gate:make-test at one worker ran the suite well past that gate's end, and the same edit with the gates queued ran it green at every core once that gate had finished; `make cycle-timings` on that machine records both passes.
 
     PYTEST_XDIST_AUTO_NUM_WORKERS overrides all of this, because the child inherits this environment and will run at that width, as in `make_test_pool_width`. `ncores` is a keyword so a test can compute the width for an invented machine.
     """
@@ -626,7 +562,7 @@ def _conform_core_cap(
     ncores: int | None,
 ) -> tuple[int, str]:
     """Return the conformance sweep's width and a clause saying what set it. The width is the usable cores less the corpus build's one process when the pass runs the build, and less gate:make-test's pool on a pass that runs that gate while the heavy gates overlap (`_contracts_pool_terms`, `gates_queue`). These are the two subtractions the engine suite's width makes, and each leaves its cores to the pool that holds them: the corpus build keeps its core, and gate:make-test's pool, which may still hold the gate lane when the sweep starts, keeps its own width. The engine suite's pool is not subtracted, and the suite's width does not subtract the sweep, because each is off the critical path on the `--fresh` passes behind the default (the module docstring); under that policy the two share the cores left while both run. `contracts_pool_width` gives these reasons in full for both widths. The width is floored at the acceptance-configuration count, or at the cores where there are fewer, which is the width one process per configuration gives, so a cycle never runs the sweep narrower than that; where the floor binds beside gate:make-test's pool, the sweep and that pool oversubscribe the cores while they overlap. A hand run (`skip_gates=True, skip_corpus=True`) subtracts nothing and gets every core."""
-    from engine.pipeline.conform import ACCEPTANCE_CONFIGS
+    from engine.pipeline.labels import ACCEPTANCE_CONFIGS
 
     cores, corpus, make_test = _contracts_pool_terms(
         skip_gates=skip_gates,
@@ -664,7 +600,7 @@ def conform_job_budget(
     build_lane_runs: bool = True,
     ncores: int | None = None,
 ) -> int:
-    """Return the `--jobs` the cycle passes gate:conform: how many conformance-sweep units run at once, one `ams sweep` process each (`run_build.conform_run`, whose driver cuts them: `sweep_units` in engine/sweep-blood/sweep_request.blood). `_conform_core_cap` gives the count, and `run_build.conform_run` caps it at the unit count at run time. The idle case (`skip_gates=True, skip_corpus=True`) gives every usable core, which a hand `run_build --conform-only` takes (`run_build.main`). `ncores` is a keyword so a test can compute the width for an invented machine."""
+    """Return the `--jobs` the cycle passes gate:conform: how many conformance-sweep units run at once, one `ams sweep` process each (`sweep_units` in engine/sweep-blood/sweep_request.blood cuts them), which the sweep caps at the unit count. The idle case (`skip_gates=True, skip_corpus=True`) gives every usable core, which a hand `make conform` takes. `ncores` is a keyword so a test can compute the width for an invented machine."""
     return _conform_core_cap(
         skip_gates=skip_gates,
         skip_make_test=skip_make_test,
@@ -788,13 +724,12 @@ def build_plan(
     make_test_note: str = "",
     make_test_fingerprint: str | None = None,
     force_make_test: bool = False,
-    conform_max_length: int = skip_keys.CONFORM_MAX_LENGTH_DEFAULT,
+    conform_max_length: int = CONFORM_MAX_LENGTH_DEFAULT,
     pool_policy: str = POOL_POLICY_DEFAULT,
     ncores: int | None = None,
     skip_run_build: bool = False,
     rerun_kern_only: bool = False,
     run_build_note: str = "",
-    run_build_fingerprint: str | None = None,
     fresh: bool = False,
     skip_corpus: bool = False,
     refresh_assets: bool = False,
@@ -809,7 +744,7 @@ def build_plan(
     recipe_serves: bool = False,
     scratch_dir: Path | None = None,
 ) -> Plan:
-    """Resolve the pass's plan: run_build as a skip, a full build or a kern-only rebuild, the table-diff corpus build into `review.next` beside the served corpus (in place on a first run), the land that swaps it in and carries the verdict store onto it by unit id, the four gates and retention."""
+    """Resolve the pass's plan: the build as a skip, a full build or a kern-only rebuild, the table-diff corpus build into `review.next` beside the served corpus (in place on a first run), the land that swaps it in and carries the verdict store onto it by unit id, the four gates and retention."""
     build_lane_runs = not (skip_run_build and skip_corpus)
     make_test_workers = make_test_pool_width(build_lane_runs=build_lane_runs, ncores=ncores)
     make_test_reason = make_test_pool_derivation(build_lane_runs=build_lane_runs, ncores=ncores)
@@ -856,13 +791,6 @@ def build_plan(
     }
     corpus_scan = corpus_scan_threads(**scan_terms)
     corpus_scan_reason = corpus_scan_derivation(**scan_terms) if corpus_scan else ""
-    # gate:make-test starts once the build gate has passed (`_run_cycle`), so no pytest pool runs beside the table build or the string replay, and their widths subtract none.
-    kernel_threads = kernel_threads_budget(ncores=ncores)
-    kernel_reason = (
-        "AMS_KERNEL_THREADS where set, else the cores, the re-settle's workers; capped at the cores"
-    )
-    replay_threads = replay_threads_budget(ncores=ncores)
-    replay_reason = "AMS_REPLAY_THREADS where set, else the cores; capped at the cores, and the replay itself at the combinations of the settlement sets"
     do_retention = not keep_history and not first_run
     next_corpus = None if first_run or skip_corpus else next_corpus_dir()
     land_dir = scratch_dir if scratch_dir is not None else cycle_paths.CYCLE_VAR / short_id
@@ -880,7 +808,6 @@ def build_plan(
         skip_run_build=skip_run_build,
         rerun_kern_only=rerun_kern_only and not skip_run_build,
         run_build_note=run_build_note,
-        run_build_fingerprint=run_build_fingerprint,
         fresh=fresh,
         skip_corpus=skip_corpus,
         refresh_assets=refresh_assets,
@@ -894,10 +821,6 @@ def build_plan(
         retention=do_retention,
         recipe_serves=recipe_serves,
         pool_policy=pool_policy,
-        kernel_threads=kernel_threads,
-        kernel_reason=kernel_reason,
-        replay_threads=replay_threads,
-        replay_reason=replay_reason,
         make_test_workers=make_test_workers,
         make_test_reason=make_test_reason,
         contracts_workers=contracts_workers,
@@ -912,37 +835,23 @@ def build_plan(
         scratch_dir=scratch_dir,
     )
 
+    build_argv = [str(ams_program.BINARY), "build", f"--root={ROOT}"]
     if skip_run_build:
-        plan.steps.append(
-            Step(
-                "build",
-                None,
-                f"SKIPPED ({run_build_note}); gate re-evaluated from the recorded summaries",
-                lane="build",
-                skipped=True,
-            )
-        )
+        plan.steps.append(Step("build", None, f"SKIPPED ({run_build_note})", lane="build", skipped=True))
     elif plan.rerun_kern_only:
         plan.steps.append(
             Step(
                 "build",
-                ["uv", "run", "python", "-m", "engine.pipeline.run_build", "--kern-only"],
+                build_argv,
                 run_build_note,
                 lane="build",
                 describe=step_description(BUILD_KERN_ONLY_STEP),
             )
         )
     else:
-        run_build_argv = ["uv", "run", "python", "-m", "engine.pipeline.run_build"]
-        run_build_argv += [
-            "--kernel-threads",
-            str(kernel_threads),
-            "--replay-threads",
-            str(replay_threads),
-        ]
         if fresh:
-            run_build_argv += ["--fresh-tables"]
-        plan.steps.append(Step("build", run_build_argv, run_build_note, lane="build"))
+            build_argv += ["--fresh", "--fresh-tables"]
+        plan.steps.append(Step("build", build_argv, run_build_note, lane="build"))
 
     if skip_corpus:
         plan.steps.append(Step("corpus-build", None, f"SKIPPED ({corpus_note})", lane="build", skipped=True))
@@ -1168,11 +1077,6 @@ def _overlap_note(pools: list[str]) -> str:
     return f"CO-RESIDENT with {' and '.join(pools)} (overlap policy)"
 
 
-def _no_fanout(plan: Plan) -> str:
-    """The note that stands in for the table build's and the string replay's widths on a pass whose run_build enumerates and replays nothing, or the empty string."""
-    return "not passed (kern-only rebuild)" if plan.rerun_kern_only else ""
-
-
 def _render_concurrency(plan: Plan) -> list[str]:
     scan_line = (
         [f"    corpus-build --scan-threads         : {plan.corpus_scan_threads}  ({plan.corpus_scan_reason})"]
@@ -1183,13 +1087,13 @@ def _render_concurrency(plan: Plan) -> list[str]:
         return [
             "",
             "  Concurrency (--skip-gates):",
-            f"    Lane build only; no gates; run_build at --kernel-threads {_no_fanout(plan) or plan.kernel_threads} and --replay-threads {_no_fanout(plan) or plan.replay_threads}",
+            "    Lane build only; no gates",
             *scan_line,
         ]
     make_test_lane = (
         f"SKIPPED ({plan.make_test_note})"
         if plan.skip_make_test
-        else f"starts when run_build's two JSONs pass, since its session checks the pins against the built Senior run_build leaves; -n {plan.make_test_workers} ({plan.make_test_reason})"
+        else f"starts when the build passes, since its session checks the pins against the Senior it leaves; -n {plan.make_test_workers} ({plan.make_test_reason})"
     )
     lines = [
         "",
@@ -1214,15 +1118,15 @@ def _render_concurrency(plan: Plan) -> list[str]:
             ]
         )
         lines.append(
-            f"    Lane conform                     : starts when run_build's two JSONs pass; {beside} (--jobs {plan.conform_jobs}; {plan.conform_reason})"
+            f"    Lane conform                     : starts when the build passes; {beside} (--jobs {plan.conform_jobs}; {plan.conform_reason})"
         )
     elif not plan.skip_make_test:
         lines.append(
-            f"    Lane conform                     : starts when run_build's two JSONs pass; QUEUED behind gate:make-test ({_queue_reason(plan)} — one heavy pool at a time) (--jobs {plan.conform_jobs}; {plan.conform_reason})"
+            f"    Lane conform                     : starts when the build passes; QUEUED behind gate:make-test ({_queue_reason(plan)} — one heavy pool at a time) (--jobs {plan.conform_jobs}; {plan.conform_reason})"
         )
     else:
         lines.append(
-            f"    Lane conform                     : starts when run_build's two JSONs pass; gate:make-test not running, so no queueing (--jobs {plan.conform_jobs}; {plan.conform_reason})"
+            f"    Lane conform                     : starts when the build passes; gate:make-test not running, so no queueing (--jobs {plan.conform_jobs}; {plan.conform_reason})"
         )
     if plan.skip_contracts:
         lines.append(
@@ -1254,29 +1158,13 @@ def _render_concurrency(plan: Plan) -> list[str]:
             )
         else:
             lines.append("                                       no other heavy pool running, so no queueing")
-    if plan.rerun_kern_only:
-        lines.append(
-            "    run_build --kernel-threads          : not passed (a kern-only rebuild enumerates nothing, so there is no fan-out to size)"
-        )
-    else:
-        lines.append(
-            f"    run_build --kernel-threads          : {plan.kernel_threads}  ({plan.kernel_reason})"
-        )
-    if plan.rerun_kern_only:
-        lines.append(
-            "    run_build --replay-threads          : not passed (a kern-only rebuild replays nothing, so there is no wave to size)"
-        )
-    else:
-        lines.append(
-            f"    run_build --replay-threads          : {plan.replay_threads}  ({plan.replay_reason})"
-        )
     return lines + scan_line
 
 
 def plan_rows(plan: Plan) -> list[console.PlanRow]:
-    """Return the plan's steps as the console's rows. Only gate:conform and gate:make-test can show `run?`, which makes the counts line a range: each skip key covers artifacts run_build writes, so a pass that plans the gate may still skip it once the build finishes (`Plan.conform_undecided`, `Plan.make_test_undecided`). That row's note comes from `UNDECIDED_UNTIL_BUILD` and states the condition.
+    """Return the plan's steps as the console's rows. Only gate:conform and gate:make-test can show `run?`, which makes the counts line a range: each skip key covers artifacts the build writes, so a pass that plans the gate may still skip it once the build finishes (`Plan.conform_undecided`, `Plan.make_test_undecided`). That row's note comes from `UNDECIDED_UNTIL_BUILD` and states the condition.
 
-    A pass that skips run_build shows `run` instead, because nothing is rebuilt and `main` has already compared the same key and found no matching green record. A `--fresh` pass also shows `run`, because it reads no green record.
+    A pass that skips the build shows `run` instead, because nothing is rebuilt and `main` has already asked where the gate stands and found it due. A `--fresh` pass also shows `run`, because it reads no green record.
     """
     rows: list[console.PlanRow] = []
     for step in plan.steps:
@@ -1319,7 +1207,7 @@ def render_plan(plan: Plan) -> list[str]:
 class CycleReport:
     """The pass's running record. The `*_status` strings are prose for the summary. The gate strings (`gate_js` and the others) are prose too, but `_step_outcome` reads their leading words (`not run`, `skipped`, `self-skipped`, `green`) to fill the table's outcome column. Decisions read the booleans (`gate_*_green`), which are set when each outcome is decided. A gate that was never joined, because it was skipped or never submitted, leaves its boolean None, which is neither green nor red.
 
-    `step_seconds` and `step_returncodes` fill the summary table's time and outcome columns, and `step_written` its written column: the write meter's figure over the step's window and whether another step's window overlapped it. They come from the same `_StepResult` the timings journal records, so the table and the journal agree, and they are keyed through STEP_ALIASES, so the kern-only child fills the run_build row. `written` is what the meter read over the whole pass (`cycle_timings.PassWrites`), set as the run line is written, for the summary's written line. `run_build_failed` records the cycle's own evaluation of the build gate from the two summary JSONs, which `_step_outcome` reads before the return code. `retention_outcome` is how `_finish`'s retention attempt ended (`ok` or `FAILED`, empty until the attempt ends), so the table reports it even when a stop signal lands after retention.
+    `step_seconds` and `step_returncodes` fill the summary table's time and outcome columns, and `step_written` its written column: the write meter's figure over the step's window and whether another step's window overlapped it. They come from the same `_StepResult` the timings journal records, so the table and the journal agree, and they are keyed through STEP_ALIASES, so the kern-only child fills the build's row. `written` is what the meter read over the whole pass (`cycle_timings.PassWrites`), set as the run line is written, for the summary's written line. `build_failed` says that the build gate is red, a skipped build's too, which `_step_outcome` reads before the return code. `retention_outcome` is how `_finish`'s retention attempt ended (`ok` or `FAILED`, empty until the attempt ends), so the table reports it even when a stop signal lands after retention.
     """
 
     pins_pass: bool | None = None
@@ -1341,7 +1229,7 @@ class CycleReport:
     contracts_proven: bool = False
     conform_proven: bool = False
     interrupted: bool = False
-    run_build_failed: bool = False
+    build_failed: bool = False
     retention_detail: str = ""
     retention_outcome: str = ""
     step_seconds: dict[str, float] = field(default_factory=dict)
@@ -1443,30 +1331,28 @@ def _run_step(
     stream: bool,
     env: dict[str, str] | None = None,
     uninterruptible: bool = False,
-    spawn_lock: Callable[[], contextlib.AbstractContextManager] | None = None,
 ) -> _StepResult:
     """Run one child to completion, passing every line of both pipes to the console, which logs each line and shows the ones that matter. This opens the step's banner but does not close it: the caller closes it with `_close_step` once it has read the step's detail from the files the child wrote. `env`, when given, is overlaid on this process's environment for this child only. The one `os.wait4` that reaps the child gives the result's `peak_rss_bytes` and, on Linux, its `own_written_bytes`, what the child and the descendants it reaped wrote (`write_meter.reaped_bytes`).
 
     `stream` also sends the child's unparsed lines to the terminal, which no step of the cycle asks for: child output reaches the terminal only as console events, and every line reaches the log, so a failed step's full output is replayed under its banner.
 
-    When the registry has been torn down, a stop signal has already arrived, so the child is not started (or is terminated at once), no banner opens, and the result's return code is 130. The child stays in the cycle's process group, so a signal sent to that group reaches it and everything it spawns. An `uninterruptible` child (the land) starts its own session instead, so neither a Ctrl-C at the terminal nor a signal to the group reaches it, and the registry waits for it rather than signaling it. It also inherits the pass lock's descriptor when this process holds the lock (`pass_lock`), so a driver that dies while its land runs does not let the next pass start before the land has finished. `spawn_lock`, when given, is held around the spawn alone, as the relink lock is held for the program's spawns (`ams_program.spawn_held`); a spawn that fails raises `StepNotStarted`, an `OSError` with the spawn's own error number, message and file, before any banner opens.
+    When the registry has been torn down, a stop signal has already arrived, so the child is not started (or is terminated at once), no banner opens, and the result's return code is 130. The child stays in the cycle's process group, so a signal sent to that group reaches it and everything it spawns. An `uninterruptible` child (the land) starts its own session instead, so neither a Ctrl-C at the terminal nor a signal to the group reaches it, and the registry waits for it rather than signaling it. It also inherits the pass lock's descriptor when this process holds the lock (`pass_lock`), so a driver that dies while its land runs does not let the next pass start before the land has finished. A spawn that fails raises `StepNotStarted`, an `OSError` with the spawn's own error number, message and file, before any banner opens.
     """
     if registry.closed:
         return _StepResult(name, 130, "", "", 0.0)
     start = time.perf_counter()
     try:
-        with spawn_lock() if spawn_lock is not None else contextlib.nullcontext():
-            proc = subprocess.Popen(
-                argv,
-                cwd=ROOT,
-                env=None if env is None else {**os.environ, **env},
-                text=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                bufsize=1,
-                start_new_session=uninterruptible,
-                pass_fds=tuple(_held_pass_lock) if uninterruptible else (),
-            )
+        proc = subprocess.Popen(
+            argv,
+            cwd=ROOT,
+            env=None if env is None else {**os.environ, **env},
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            bufsize=1,
+            start_new_session=uninterruptible,
+            pass_fds=tuple(_held_pass_lock) if uninterruptible else (),
+        )
     except OSError as error:
         if error.errno is None:
             raise StepNotStarted(*error.args) from error
@@ -1539,35 +1425,13 @@ def classify_engine_suite_output(stdout: str, returncode: int, check: str) -> Ch
     )
 
 
-# The failure reason for a run_build that left a summary missing, except a child that reported its red (`_reported_red`). The cycle's failure list and the timings journal's check line both use it, so the two record the same text.
-_NO_SUMMARIES_REASONS = ("run_build did not write both summary files",)
-
 BUILD_KERN_ONLY_STEP = "build:kern-only"
 
 STEP_ALIASES = {BUILD_KERN_ONLY_STEP: "build"}
 
 
-def _summary_object(path: Path) -> dict | None:
-    try:
-        summary = json.loads(path.read_text())
-    except OSError, ValueError:
-        return None
-    return summary if isinstance(summary, dict) else None
-
-
-def _unreadable_summary_red(check: str, paths: list[Path]) -> CheckResult:
-    """Return the red of a `check` whose summaries at `paths` exist but do not parse to an object (`_summary_object`), as a child killed while it wrote one or a full disk leaves them, naming each file."""
-    return CheckResult(
-        check=check,
-        outcome="red",
-        status="FAILED (unreadable summary)",
-        failures=[f"{check} gate: {path} is unreadable or not a JSON object" for path in paths],
-        failed_ids=[],
-    )
-
-
-def _reported_red(stdout: str, check: str) -> CheckResult | None:
-    """Return the red a `check` child reported on the last `console.CHECK` line of `stdout` (`run_build._record_check` prints one under `CYCLE_RUN_ENV`), or None when it printed none, as a child killed before it reported does, or when that line is not a red of `check` with its status and at least one failure."""
+def _reported(stdout: str, check: str) -> CheckResult | None:
+    """Return what a `check` child reported on the last `console.CHECK` line of `stdout`, which `ams build` and `ams conform` print under `CYCLE_RUN_ENV` (`CheckEnd.tell` in engine/build-blood/journal.blood), or None when it printed none, as a child killed before it reported does, or when that line is not `check`'s with its outcome, its status and its failures, one at least in a red."""
     lines = [line for line in stdout.splitlines() if line.startswith(console.CHECK)]
     if not lines:
         return None
@@ -1575,175 +1439,103 @@ def _reported_red(stdout: str, check: str) -> CheckResult | None:
         reported = json.loads(lines[-1][len(console.CHECK) :])
     except ValueError:
         return None
-    if not isinstance(reported, dict) or reported.get("check") != check or reported.get("outcome") != "red":
+    if not isinstance(reported, dict) or reported.get("check") != check:
         return None
-    status = reported.get("status")
-    failures = reported.get("failures")
-    if not isinstance(status, str) or not isinstance(failures, list) or not failures:
+    outcome, status, failures = (reported.get(name) for name in ("outcome", "status", "failures"))
+    if outcome not in ("green", "red") or not isinstance(status, str) or not isinstance(failures, list):
         return None
-    if not all(isinstance(failure, str) for failure in failures):
+    if (outcome == "red") != bool(failures) or not all(isinstance(failure, str) for failure in failures):
         return None
-    return CheckResult(check=check, outcome="red", status=status, failures=list(failures), failed_ids=[])
+    return CheckResult(check=check, outcome=outcome, status=status, failures=list(failures), failed_ids=[])
 
 
-def _do_run_build(
+def _reported_red(stdout: str, check: str) -> CheckResult | None:
+    """Return the red a `check` child reported (`_reported`), or None when it reported none."""
+    reported = _reported(stdout, check)
+    return reported if reported is not None and not reported.ok else None
+
+
+# How the red of the build's Manual-pin gate begins (`PinGate.failure` in `engine/build-blood/pin_gate.blood`).
+PIN_RED = "Manual-pin gate"
+
+
+def _red(status: str, failure: str) -> CheckResult:
+    return CheckResult(check="build", outcome="red", status=status, failures=[failure], failed_ids=[])
+
+
+def _build_red(result: _StepResult) -> CheckResult:
+    """Return why the build's child ended nonzero: the red it reported on its `[check]` line, or, for one that reported none, the message it ended with, as over a checkout without rune files, or its exit status alone, as one killed outright has."""
+    reported = _reported_red(result.stdout, "build")
+    if reported is not None:
+        return reported
+    messages = [line for line in result.stderr.splitlines() if line.startswith(ams_program.ERROR_PREFIX)]
+    told = messages[-1].removeprefix(ams_program.ERROR_PREFIX) if messages else "it ended without saying why"
+    return _red(f"FAILED (exit {result.returncode})", f"the build exited {result.returncode}: {told}")
+
+
+def _hold_build(holding: contextlib.ExitStack) -> CheckResult | None:
+    """Take the build directory's lock as a reader, until `holding` closes, and return the red of a build that the program would not leave as it is once it is held, or None for one that is current. Between the build's end, or the plan that skipped it, and this lock another run may have replaced the build's files, and an input may have moved while the build ran, which then vouches for nothing; from here on no build begins until everything in the pass that reads this one has ended."""
+    holding.enter_context(build_lock.reading(cycle_paths.BUILD_OUT))
+    try:
+        build = ams_program.status(ROOT)["build"]
+    except (ams_program.BuildError, ams_program.RunError) as error:
+        told = str(error)
+    else:
+        if build["needs"] == "nothing":
+            return None
+        told = build["told"]
+    return _red(
+        OVERTAKEN_STATUS,
+        f"the build on disk is not what the sources make, so nothing is checked against it: {told}; run the cycle again",
+    )
+
+
+def _do_build(
     report: CycleReport,
     *,
     spawn,
     emit: console.CycleConsole,
     registry: _ChildRegistry,
-    argv: list[str] | None = None,
-    skip: bool = False,
-    skip_note: str = "",
-    kern_only: bool = False,
-    record: bool = False,
-    fingerprint: str | None = None,
+    plan: Plan,
+    holding: contextlib.ExitStack,
     timings: CycleTimings | None = None,
-) -> CheckResult | None:
-    """Run the build, or reuse it when `skip` is set, and evaluate its gate from the two summary JSONs. The skip path leaves engine/out/build untouched and re-evaluates the summaries on disk, which is sound because run_build's outputs are deterministic and carry no timestamps; it reads them as one of the build directory's readers (`build_lock.reading`), so a build started by hand deletes none of them meanwhile. A live green is recorded only if the fingerprint still matches after the run, because an input edited mid-run means the tested content is no longer on disk, and only while no other run has taken the build directory since the child let it go (`build_lock.after`, held from before the summaries are read until the green is written): such a run has marked the record and may have replaced files, so the record is its own to settle. When it has deleted a summary of a child that passed, the pass is filed as overtaken (`OVERTAKEN_STATUS`). A live red whose fingerprint matches the green record deletes the record while the inputs still give that fingerprint (`green_record.settle_build_red`). The cycle alone records and clears a green for its children, and a nonzero exit overrides passing summaries; a child only marks the record before it replaces the files it vouches for (`green_record.mark_artifacts_replaced`).
+) -> CheckResult:
+    """Run the build, or stand on the one on disk when the plan skips it, and return its gate. The program decides, locks, records and settles for itself (`engine/build-blood/build_command.blood`), so this reads the child's exit status and its `[check]` line alone. The program is compiled first when its sources have moved since the plan asked it what a build would do. After a build that passed, and one that was skipped, the pass holds the build directory's lock as a reader through `holding`, and a build that is not the sources' by then is red (`_hold_build`).
 
-    With `kern_only`, the child is `run_build --kern-only`, which recompiles the font over the tables on disk after an edit that moved only runes' kern blocks. No summary is deleted before the spawn: the child runs its glyph chain beside engine/out/build and replaces the font, the kern files and `pipeline_summary.json` only once read-back and the kern inventory's position check have passed, deleting that summary first and writing it last (`BuildWork.publish` in `engine/build-blood/build_command.blood`), and it keeps the Manual-pin summary, whose inputs the edit did not move. So a child that fails before it publishes leaves the prior font beside the summaries that describe it, and its nonzero exit files a red whatever those summaries say, while the next pass can plan a kern-only rebuild again; a child whose edit the defect gates reject has published the rejected font beside a summary that says so, over a marked green, and the pass after a fix or a revert is a kern-only rebuild; a child overtaken before it publishes (`OVERTAKEN_STATUS`) is filed under the red it reported, not under what the summaries say of an earlier build, and leaves the green record as it was; a child killed while it publishes leaves no pipeline summary, which is filed as a missing summary and makes the next pass rebuild. Its green rests on a prior green build with only kern lines moved since (`skip_keys.kern_only_rebuild`), tables stamped before and after the child runs (`tables_stamped`), and a Stage A record matching the sources before and after it (`skip_keys.stage_a_current`). It spawns as `BUILD_KERN_ONLY_STEP`, not `build`, because `make cycle-timings ARGS='--by-step'` groups rows by step name and host, and a rebuild of a few seconds recorded as `build` would distort the figures for a full build.
-
-    Every path, the skip included, records a check line in the timings journal, because a skip is an evaluation of this build's summaries. The child records none of its own, because it inherits CYCLE_RUN_ENV; it prints the result it would have recorded on a `console.CHECK` line instead. Any child that left a summary missing, or exited nonzero despite passing summaries, is recorded with the red it reported (`_reported_red`): for a full build whose stages did not all pass, the first red in their order (`run_build.Red`), whichever summaries the run removed; for one stopped at a gate, that gate's failure; for one whose run gave no answer, what ended it; and for any child, a refusal before any gate. One that reported none, as a child killed outright does, is recorded with `_NO_SUMMARIES_REASONS` or its exit code. When every summary is present, one that does not parse to an object is recorded red naming the file (`_unreadable_summary_red`), on the skip path too. A run that left a summary missing is filed as above even when another summary does not parse. The cycle's failure list gets the same text in every case.
+    A build that makes the font alone spawns as `BUILD_KERN_ONLY_STEP`, not `build`, because `make cycle-timings ARGS='--by-step'` groups rows by step name and host, and a build of a few seconds recorded as `build` would distort the figures for a full one. A build that ran, and a skipped one that is red, records a check line in the timings journal. The Manual's pins hold in every green build; a red one says that they do not only when they are what it stopped on, and otherwise leaves them unknown.
     """
-    from engine.pipeline import build_lock
-
-    step = BUILD_KERN_ONLY_STEP if kern_only else "build"
+    step = BUILD_KERN_ONLY_STEP if plan.rerun_kern_only else "build"
     result: _StepResult | None = None
-    kern_only_eligible = False
-    if skip:
-        emit.step_skipped("build", f"{skip_note}; evaluating the gate from the recorded summaries")
+    red: CheckResult | None = None
+    if plan.skip_run_build:
+        emit.step_skipped("build", plan.run_build_note)
     else:
-        if kern_only and record and fingerprint is not None:
-            prior = read_green_record(cycle_paths.BUILD_GREEN)
-            kern_only_eligible = (
-                skip_keys.kern_only_rebuild(prior, skip_keys.run_build_skip_files(ROOT)) is not None
-                and tables_stamped()
-                and skip_keys.stage_a_current(ROOT)
-            )
-        if not kern_only:
-            for path in cycle_paths.BUILD_SUMMARY_FILES.values():
-                path.unlink(missing_ok=True)
-        result = spawn(step, argv, emit=emit, registry=registry, stream=False)
-    with contextlib.ExitStack() as holding:
-        # From before the summaries are read: another run may begin at any moment after the child ends, and deletes them.
-        own = True
-        if result is None:
-            holding.enter_context(build_lock.reading(cycle_paths.BUILD_OUT))
+        argv = plan.argv("build")
+        try:
+            ams_program.ensure_current()
+            ran: _StepResult = spawn(step, argv, emit=emit, registry=registry, stream=False)
+        except (ams_program.BuildError, ams_program.RunError, StepNotStarted) as error:
+            emit.step_start(step, argv, step_description(step))
+            red = _red("FAILED", f"the build did not start: {error}")
         else:
-            own = holding.enter_context(
-                build_lock.after(cycle_paths.BUILD_OUT, os.environ.get(CYCLE_RUN_ENV))
-            )
-        reported = _reported_red(result.stdout, "build") if result is not None else None
-        overtaken = reported is not None and reported.status == OVERTAKEN_STATUS
-        missing = [name for name, path in cycle_paths.BUILD_SUMMARY_FILES.items() if not path.exists()]
-        summaries = (
-            {}
-            if missing
-            else {name: _summary_object(path) for name, path in cycle_paths.BUILD_SUMMARY_FILES.items()}
-        )
-        unreadable = [
-            cycle_paths.BUILD_SUMMARY_FILES[name] for name, summary in summaries.items() if summary is None
-        ]
-        if missing or unreadable:
-            stopped: CheckResult | None = None
-            if unreadable:
-                stopped = _unreadable_summary_red("build", unreadable)
-            elif result is not None:
-                stopped = reported
-            if stopped is None and not own and result is not None and result.returncode == 0:
-                overtaken = True
-                stopped = CheckResult(
-                    check="build",
-                    outcome="red",
-                    status=OVERTAKEN_STATUS,
-                    failures=[
-                        "another run took engine/out/build before this pass read its build's summaries; run the cycle again"
-                    ],
-                    failed_ids=[],
-                )
-            if stopped is None:
-                for name in missing:
-                    emit.note(
-                        "build",
-                        f"build gate failure: missing {name} summary ({cycle_paths.BUILD_SUMMARY_FILES[name]}) — run_build did not complete",
-                    )
-            if result is not None:
-                _close_step(
-                    emit, report, step, result, "FAILED (no summaries)" if stopped is None else "FAILED"
-                )
-            if record and fingerprint is not None and not overtaken:
-                settle_build_red(
-                    cycle_paths.BUILD_GREEN, fingerprint, lambda: skip_keys.run_build_skip_fingerprint(ROOT)
-                )
-            if timings is not None:
-                timings.record_check(
-                    stopped
-                    if stopped is not None
-                    else CheckResult(
-                        check="build",
-                        outcome="red",
-                        status="FAILED (no summaries)",
-                        failures=list(_NO_SUMMARIES_REASONS),
-                        failed_ids=[],
-                    )
-                )
-            return stopped
-        loaded = {name: summary for name, summary in summaries.items() if summary is not None}
-        gate = run_build.evaluate_run_build_gate(loaded["pipeline"], loaded["manual_pins"])
-        if overtaken and reported is not None:
-            gate = reported
-        elif result is not None and result.returncode != 0 and gate.ok:
-            gate = reported or CheckResult(
-                check="build",
-                outcome="red",
-                status=f"FAILED (exit {result.returncode})",
-                failures=[f"build gate: exited {result.returncode} despite passing summaries"],
-                failed_ids=[],
-            )
-        if timings is not None:
-            timings.record_check(gate)
-        report.pins_pass = bool(loaded["manual_pins"].get("pass"))
-        if result is not None:
-            _close_step(emit, report, step, result, "ok" if gate.ok else "FAILED")
-        if record and fingerprint is not None and not overtaken:
-            if not gate.ok:
-                settle_build_red(
-                    cycle_paths.BUILD_GREEN, fingerprint, lambda: skip_keys.run_build_skip_fingerprint(ROOT)
-                )
-            elif not skip:
-                if not own:
-                    emit.note(
-                        "build",
-                        "run_build green, but another run has taken engine/out/build since — green not recorded",
-                    )
-                elif kern_only and not (
-                    kern_only_eligible and tables_stamped() and skip_keys.stage_a_current(ROOT)
-                ):
-                    emit.note(
-                        "build",
-                        "run_build kern-only green, but the prior build or tables stamp does not permit reusing these artifacts — green not recorded",
-                    )
-                elif not settle_green(
-                    cycle_paths.BUILD_GREEN,
-                    fingerprint,
-                    True,
-                    run_build.key_that_stands,
-                    files_of=lambda: skip_keys.run_build_skip_files(ROOT),
-                    fonts=cycle_paths.BUILD_FONTS,
-                ):
-                    mark_artifacts_replaced(cycle_paths.BUILD_GREEN)
-                    emit.note(
-                        "build",
-                        "run_build green, but its inputs changed while it ran, or its program was built again — green not recorded",
-                    )
-        return gate
-
-
-def _run_build_reasons(gate: CheckResult | None) -> list[str]:
-    if gate is None:
-        return list(_NO_SUMMARIES_REASONS)
-    return list(gate.failures)
+            result = ran
+            red = _build_red(ran) if ran.returncode != 0 else None
+    if red is None:
+        red = _hold_build(holding)
+    gate = red or CheckResult(check="build", outcome="green", status="green", failures=[], failed_ids=[])
+    if timings is not None and (red is not None or result is not None):
+        timings.record_check(gate)
+    if gate.ok:
+        report.pins_pass = True
+    elif any(failure.startswith(PIN_RED) for failure in gate.failures):
+        report.pins_pass = False
+    if red is not None:
+        report.build_failed = True
+        if result is None or result.returncode == 0:
+            emit.note("build", gate.failures[0])
+    if not plan.skip_run_build:
+        _close_step(emit, report, step, result, "ok" if gate.ok else "FAILED")
+    return gate
 
 
 def _read_corpus_totals(report: CycleReport, corpus_dir: Path) -> bool:
@@ -1835,17 +1627,6 @@ def land_detail(data: dict) -> str:
     return ", ".join(parts)
 
 
-def land_binary_stale() -> str | None:
-    """Why the binary on disk is not the one its sources build (`ams_program.require_current`, whose refusal names `make ams`), or None. It is read holding the relink lock shared (`ams_program.spawn_held`): a build in another process unlinks the binary, copies the new one in and then rewrites its stamp, and a read between those would call a current binary stale. A live pass has built the binary by the land, in the driver when it first loads the accepted snapshot (`install_accepted_snapshot`) and in the corpus build's process when that runs, so it is stale here only when what it is built from changed after that build, an edit made while the pass ran."""
-
-    with ams_program.spawn_held():
-        try:
-            ams_program.require_current()
-        except ams_program.StaleError as error:
-            return str(error)
-    return None
-
-
 def _land_not_run(
     emit: console.CycleConsole, report: CycleReport, plan: Plan, started: float, status: str, lines: list[str]
 ) -> None:
@@ -1868,37 +1649,25 @@ class StepNotStarted(OSError):
 def _do_land(
     report: CycleReport, *, spawn, emit: console.CycleConsole, registry: _ChildRegistry, plan: Plan
 ) -> dict | None:
-    """Run the land as its own child (`ams sweep land`, with the arguments `landing.land_argv` writes), which neither a Ctrl-C nor a signal to the cycle's group reaches, and which the registry waits for rather than signals. It is spawned holding the relink lock shared, as every spawn of the program is (`ams_program.spawn_held`), so no build replaces the binary under the exec, and the lock goes once the land has started. A binary that is not the one its sources build (`land_binary_stale`) is rebuilt once first, saying so; one that does not build, or is still stale after the build, and a spawn that fails (`StepNotStarted`), fail the land step with the reason, nothing moved and no land started. Returns the report the land wrote when it landed, and None when it aborted or failed."""
+    """Run the land as its own child (`ams sweep land`, with the arguments `landing.land_argv` writes), which neither a Ctrl-C nor a signal to the cycle's group reaches, and which the registry waits for rather than signals. A binary that is not the one its sources make, which an edit made while the pass ran leaves, is compiled again first, saying so; one that does not compile, and a spawn that fails (`StepNotStarted`), fail the land step with the reason, nothing moved and no land started. Returns the report the land wrote when it landed, and None when it aborted or failed."""
 
     started = time.monotonic()
     unmoved = "nothing moved; the next pass builds the corpus again and lands it"
-    stale = land_binary_stale()
-    if stale is not None:
-        emit.note("land", "the program is not the one its sources build; rebuilding it before the land")
-        # A build here is rare: the binary is stale at the land only when what it is built from changed after the pass built it, an edit made while the pass ran (`land_binary_stale`). It is `build_binary` itself, since `ensure_built` does nothing in a driver that has built once. The compile runs `blood_build.BUILD_WORKERS` workers beside gate:conform's sweep, which slows the sweep and changes none of its results.
-        try:
-            ams_program.build_binary()
-        except (ams_program.BuildError, ams_program.RunError) as error:
-            _land_not_run(
-                emit,
-                report,
-                plan,
-                started,
-                "the program did not build",
-                [*(str(error).splitlines() or [type(error).__name__]), unmoved],
-            )
-            return None
-        stale = land_binary_stale()
-        if stale is not None:
-            _land_not_run(
-                emit,
-                report,
-                plan,
-                started,
-                "the program is not the one its sources build",
-                [stale, unmoved],
-            )
-            return None
+    if not ams_program.is_current():
+        emit.note("land", "the program is not the one its sources make; compiling it before the land")
+    # A compile here is rare: a sweep that runs beside it is slowed and finds what it would have.
+    try:
+        ams_program.ensure_current()
+    except (ams_program.BuildError, ams_program.RunError) as error:
+        _land_not_run(
+            emit,
+            report,
+            plan,
+            started,
+            "the program did not compile",
+            [*(str(error).splitlines() or [type(error).__name__]), unmoved],
+        )
+        return None
     report.land_started = time.monotonic()
     try:
         result = spawn(
@@ -1908,7 +1677,6 @@ def _do_land(
             registry=registry,
             stream=False,
             uninterruptible=True,
-            spawn_lock=ams_program.spawn_held,
         )
     except StepNotStarted as error:
         report.land_started = None
@@ -2022,7 +1790,7 @@ def _gate_make_test_task(
 
 
 def _spawn_with_env(spawn, env: dict[str, str]):
-    """Return a spawn callable that overlays `env` on one child's environment. Setting the variables in os.environ would pass them to every child this process spawns (run_build, the corpus build, the engine suite), so one gate's pytest width would also apply to the others' `-n auto` pools. The wrapper changes only the environment, never the argv, so the plan stays the only source of each child's command, and it passes any other keyword through. An `env` given to the callable it returns is laid over `env`, as gate:engine-contracts gives its RAM disk's `TMPDIR` (`_contracts_disk`)."""
+    """Return a spawn callable that overlays `env` on one child's environment. Setting the variables in os.environ would pass them to every child this process spawns (the build, the corpus build, the engine suite), so one gate's pytest width would also apply to the others' `-n auto` pools. The wrapper changes only the environment, never the argv, so the plan stays the only source of each child's command, and it passes any other keyword through. An `env` given to the callable it returns is laid over `env`, as gate:engine-contracts gives its RAM disk's `TMPDIR` (`_contracts_disk`)."""
 
     def spawn_with_env(name, argv, *, emit, registry, stream, **passthrough):
         overlay = {**env, **(passthrough.pop("env", None) or {})}
@@ -2039,30 +1807,20 @@ def _gate_conform_task(
     registry: _ChildRegistry,
     argv: list[str],
 ) -> CheckResult:
-    """Run gate:conform, the exhaustive font-versus-settlement sweep over the fresh Senior-Regular.otf (`run_build --conform-only`), and return its result. Under the default overlap policy it starts as soon as it is submitted, once the build gate has passed, and runs beside whichever of gate:make-test and the engine suite the pass runs. When the heavy gates queue (`queue`: the queue policy, or a pass that runs gate:make-test with no build lane, `gates_queue`), it waits for gate:make-test, and the engine suite waits for it, so only one heavy pool runs at a time. The module docstring gives the reason the overlap policy is the default. The previous conform_summary.json is deleted just before the sweep starts, so the result can only come from this pass's sweep. A child that exited nonzero, or left no summary that parses to an object, is filed under the red it reported (`_reported_red`), such as its refusal of tables stamped from other sources, or of an answer whose summary, which the driver writes before it answers, says `pass`. One that reported none is filed red naming the file when it left one that does not parse (`_unreadable_summary_red`), and under `run_build.evaluate_conform_gate`'s missing-summary red when it left none. A skipped gate never runs this task and leaves the file alone."""
-    cycle_paths.CONFORM_SUMMARY.unlink(missing_ok=True)
+    """Run gate:conform, the exhaustive font-versus-settlement sweep over the fresh Senior-Regular.otf (`ams conform`), and return its result, the one it reports (`_reported`). It keeps its own record. Under the default overlap policy it starts as soon as it is submitted, once the build gate has passed, and runs beside whichever of gate:make-test and the engine suite the pass runs. When the heavy gates queue (`queue`: the queue policy, or a pass that runs gate:make-test with no build lane, `gates_queue`), it waits for gate:make-test, and the engine suite waits for it, so only one heavy pool runs at a time. The module docstring gives the reason the overlap policy is the default. A child that reported nothing, as one that was killed, or whose exit contradicts what it reported is filed red with its exit status."""
     if queue:
         _await_gate_futures(make_fut)
     result = spawn("gate:conform", argv, emit=emit, registry=registry, stream=False)
-    summary = _summary_object(cycle_paths.CONFORM_SUMMARY)
-    reported = _reported_red(result.stdout, "conform") if summary is None or result.returncode != 0 else None
-    if reported is not None:
-        gate = reported
-    elif summary is not None:
-        gate = run_build.evaluate_conform_gate(summary)
+    reported = _reported(result.stdout, "conform") or _reported(result.stdout, "conform-deep")
+    if reported is not None and reported.ok == (result.returncode == 0):
+        gate = replace(reported, check="conform")
     else:
-        gate = (
-            _unreadable_summary_red("conform", [cycle_paths.CONFORM_SUMMARY])
-            if cycle_paths.CONFORM_SUMMARY.exists()
-            else run_build.evaluate_conform_gate(None)
-        )
-    if result.returncode != 0 and not gate.failures:
-        # A sweep whose summary passed but whose process exited nonzero stopped somewhere the summary does not describe, so the exit code overrides the summary's outcome.
+        said = "reported nothing" if reported is None else f"reported {reported.status}"
         gate = CheckResult(
             check="conform",
             outcome="red",
             status=f"FAILED (exit {result.returncode})",
-            failures=[f"conform gate: exited {result.returncode} despite a passing summary"],
+            failures=[f"conform gate: `ams conform` exited {result.returncode} and {said}"],
             failed_ids=[],
         )
     _close_gate(emit, "gate:conform", result, gate)
@@ -2245,29 +2003,8 @@ def _join_gates(
                 timings.record_check(gate)
 
 
-def _record_conform_green(
-    report: CycleReport, plan: Plan, key: str | None, emit: console.CycleConsole
-) -> None:
-    """Publish the joined conformance result against the key captured after run_build. A passing sweep records only while its key still matches, and a failure clears only a record for that key. Over a build whose behavior-class sidecar does not read, `key` is None (`skip_keys.conform_skip_fingerprint`): a passing sweep then records nothing, and a failure clears whatever green is there (`green_record.settle_green`). The contracts task finalizes its own input snapshot through the shared contracts lifecycle."""
-    if plan.record_greens and report.gate_conform_green is not None:
-        settled = settle_green(
-            cycle_paths.CONFORM_GREEN,
-            key,
-            report.gate_conform_green,
-            lambda: skip_keys.conform_skip_fingerprint(ROOT, plan.conform_max_length),
-            files_of=lambda: skip_keys.conform_skip_files(ROOT, plan.conform_max_length),
-        )
-        if report.gate_conform_green and not settled:
-            why = (
-                f"the build left no {skip_keys.BEHAVIOR_CLASSES.name} that reads to key it on"
-                if key is None
-                else "its inputs changed while the cycle ran"
-            )
-            emit.note("gate:conform", f"gate:conform green, but {why} — green not recorded")
-
-
 def _timed_spawn(spawn, report: CycleReport):
-    """Wrap `spawn` so each child's wall-clock time, exit status and write-meter window (`written_bytes`, which `CycleTimings.wrap_spawn` sets, and whether another step's window overlapped it) are recorded on the report under its plan step, for the summary table's time, outcome and written columns. The name goes through STEP_ALIASES, so `run_build --kern-only` fills the build's row. It is a wrapper, not part of `_run_step`, because the tests drive the cycle with their own spawn callables and the table must be filled for them too."""
+    """Wrap `spawn` so each child's wall-clock time, exit status and write-meter window (`written_bytes`, which `CycleTimings.wrap_spawn` sets, and whether another step's window overlapped it) are recorded on the report under its plan step, for the summary table's time, outcome and written columns. The name goes through STEP_ALIASES, so a build of the font alone fills the build's row. It is a wrapper, not part of `_run_step`, because the tests drive the cycle with their own spawn callables and the table must be filled for them too."""
 
     def recorded(name: str, argv, *, emit, registry, stream, **passthrough):
         result = spawn(name, argv, emit=emit, registry=registry, stream=stream, **passthrough)
@@ -2296,6 +2033,7 @@ def _run_cycle(
     pool = ThreadPoolExecutor(max_workers=_GATE_POOL_WORKERS)
     failures: list[str] = []
     served_before: str | None = None
+    holding = contextlib.ExitStack()
     try:
         js_fut = (
             None
@@ -2305,7 +2043,6 @@ def _run_cycle(
         make_fut: Future | None = None
         contracts_fut: Future | None = None
         conform_fut: Future | None = None
-        conform_key: str | None = None
         if plan.skip_gates:
             emit.step_skipped("gates", "--skip-gates")
         if not plan.skip_gates and plan.skip_conform:
@@ -2318,20 +2055,16 @@ def _run_cycle(
             report.gate_make_test = f"skipped ({plan.make_test_note})"
             emit.step_skipped("gate:make-test", plan.make_test_note)
 
-        gate = _do_run_build(
+        gate = _do_build(
             report,
             spawn=spawn,
             emit=emit,
             registry=registry,
-            argv=None if plan.skip_run_build else plan.argv("build"),
-            skip=plan.skip_run_build,
-            skip_note=plan.run_build_note,
-            kern_only=plan.rerun_kern_only,
-            record=plan.record_greens,
-            fingerprint=plan.run_build_fingerprint,
+            plan=plan,
+            holding=holding,
             timings=timings,
         )
-        # The snapshot of the build run_build has just left, before any gate but gate:js and the corpus build start (`install_accepted_snapshot`). A red build is refused before any take (`accept.built_refusal`), and the pass remakes the snapshot here instead. A pass that remakes here, or whose install or remake raises, leaves its writes out of every write class (`CycleTimings.unclass_writes`), since the remake's would be most of them. Such an exception is noted, and the pass goes on against whatever snapshot is current, which the readiness checklist reports.
+        # The snapshot of the build just made, before any gate but gate:js and the corpus build start (`install_accepted_snapshot`). A red build is refused before any take (`accept.built_refusal`), and the pass remakes the snapshot here instead. A pass that remakes here, or whose install or remake raises, leaves its writes out of every write class (`CycleTimings.unclass_writes`), since the remake's would be most of them. Such an exception is noted, and the pass goes on against whatever snapshot is current, which the readiness checklist reports.
         if plan.snapshot_install is not None:
             try:
                 remade = install_built_snapshot(
@@ -2347,9 +2080,8 @@ def _run_cycle(
                 )
             if remade and timings is not None:
                 timings.unclass_writes()
-        if gate is None or not gate.ok:
-            failures.extend(_run_build_reasons(gate))
-            report.run_build_failed = True
+        if not gate.ok:
+            failures.extend(gate.failures)
             if plan.skip_gates or not plan.skip_contracts:
                 report.gate_contracts = "not run (build gate failed)"
                 emit.step_not_run("gate:engine-contracts", "build gate failed")
@@ -2362,7 +2094,7 @@ def _run_cycle(
             _join_gates(report, failures, js_fut, None, None, None, emit, timings)
             return _finish(report, failures, plan, timings, emit)
 
-        # The font suite checks the data-expect pins against the built Senior, which its session copies from the build run_build has just left, so it starts here and not at t=0.
+        # The font suite checks the data-expect pins against the built Senior, which its session copies from the build just made, so it starts here and not at t=0.
         if not (plan.skip_gates or plan.skip_make_test):
             make_fut = pool.submit(
                 _gate_make_test_task,
@@ -2373,18 +2105,14 @@ def _run_cycle(
             )
 
         if not plan.skip_gates and not plan.skip_conform:
-            current_conform_key = skip_keys.conform_skip_fingerprint(ROOT, plan.conform_max_length)
-            green = None if plan.fresh else read_green_record(cycle_paths.CONFORM_GREEN)
-            if green is not None and green["fingerprint"] == current_conform_key:
+            if not plan.fresh and conform_current(plan.conform_max_length):
                 report.conform_proven = True
                 report.gate_conform = f"skipped ({CONFORM_SKIP_NOTE})"
                 emit.step_skipped(
                     "gate:conform",
-                    f"SKIPPED after run_build — {CONFORM_SKIP_NOTE}. The lookup this pass emits asks HarfBuzz for no shape its last green sweep did not shape, and run_build's string replay has held the tables to the engine over every swept text.",
+                    f"SKIPPED after the build — {CONFORM_SKIP_NOTE}. The lookup this pass emits asks HarfBuzz for no shape its last green sweep did not shape, and the build's string replay has held the tables to the engine over every swept text.",
                 )
             else:
-                if plan.record_greens:
-                    conform_key = current_conform_key
                 conform_fut = pool.submit(
                     _gate_conform_task,
                     plan.gates_queue,
@@ -2419,7 +2147,6 @@ def _run_cycle(
         def stop_here(failure: str) -> int:
             failures.append(failure)
             _join_gates(report, failures, js_fut, contracts_fut, conform_fut, make_fut, emit, timings)
-            _record_conform_green(report, plan, conform_key, emit)
             return _finish(report, failures, plan, timings, emit)
 
         served_before = _served_generated_at()
@@ -2455,7 +2182,6 @@ def _run_cycle(
         _delete_discard(landed)
 
         _join_gates(report, failures, js_fut, contracts_fut, conform_fut, make_fut, emit, timings)
-        _record_conform_green(report, plan, conform_key, emit)
         return _finish(report, failures, plan, timings, emit)
     except KeyboardInterrupt as stop:
         if registry.waits_for_uninterruptible():
@@ -2473,22 +2199,21 @@ def _run_cycle(
         )
     finally:
         pool.shutdown(wait=True)
+        holding.close()
 
 
-def _deep_sweep_report(root: Path = ROOT) -> tuple[str, str]:
-    """Return `skip_keys.deep_sweep_status`, or `unknown` with the error when its record cannot be read. The deep sweep runs outside the cycle, which only reports it, so a read error must not fail the pass."""
+def _standing(section: str) -> tuple[bool, str]:
+    """Return where a check of the program's stands, whether it is current and the words for it (`ams_program.status`), or that it is unknown with the error. The cycle only reports it where it asks this, so an error must not fail the pass."""
     try:
-        return skip_keys.deep_sweep_status(root)
+        found = ams_program.status(ROOT)[section]
+        return found["current"], found["told"]
     except Exception as exc:
-        return "unknown", f"could not be read ({exc!r})"
+        return False, f"unknown — could not be read ({exc!r})"
 
 
-def _deep_replay_report(root: Path | None = None) -> tuple[str, str]:
-    """Return `skip_keys.deep_replay_status`, or `unknown` with the error, as `_deep_sweep_report` does."""
-    try:
-        return skip_keys.deep_replay_status(root)
-    except Exception as exc:
-        return "unknown", f"could not be read ({exc!r})"
+def conform_current(max_length: int) -> bool:
+    """Return whether gate:conform's record stands over what engine/out/build holds, for a pass that sweeps the default length. The program says where the sweep stands at that length alone, so a pass that asks for another one sweeps."""
+    return max_length == CONFORM_MAX_LENGTH_DEFAULT and _standing("conform")[0]
 
 
 _GATE_STATUS_FIELDS = {
@@ -2552,7 +2277,7 @@ def _close_step(
     result: _StepResult | None,
     outcome: str | None = None,
 ) -> None:
-    """Print a spawned step's closing line with its detail. `outcome` defaults to one derived from the child's exit status; callers that decide it otherwise pass their own (run_build decides from its summaries)."""
+    """Print a spawned step's closing line with its detail. `outcome` defaults to one derived from the child's exit status; callers that decide it otherwise pass their own (the build's is its gate's)."""
     if outcome is None:
         outcome = "ok" if result is None or result.returncode == 0 else f"FAILED (exit {result.returncode})"
     detail = step_detail(report, STEP_ALIASES.get(name, name))
@@ -2575,7 +2300,7 @@ def _close_gate(
 def _step_outcome(report: CycleReport, plan: Plan, step: Step, *, retention_ran: bool) -> str:
     """Return the table's outcome for one step: `ok`, `FAILED`, `skipped`, or `not run`. The detail column carries anything more, and the plan block says why a step did not run.
 
-    A gate's outcome comes from its status string. Any other step that ran takes its outcome from run_build's failure flag or the child's exit code, since having a recorded time only shows that it ran.
+    A gate's outcome comes from its status string. Any other step that ran takes its outcome from the build's failure flag or the child's exit code, since having a recorded time only shows that it ran.
 
     Retention runs inside `_finish`, so it reads `not run` when an upstream failure ended the pass before retention, or a stop signal ended it before retention finished. It reads `FAILED` when retention raised, which `_finish` records in `retention_outcome`; the pass verdict stays green. A stop signal that lands after retention finished leaves the row reading as retention ended (`ok` or `FAILED`), because `_finish_interrupted` reads the same field. It reads `skipped` only when the plan ruled it out (`--keep-history` or a first run).
     """
@@ -2595,10 +2320,10 @@ def _step_outcome(report: CycleReport, plan: Plan, step: Step, *, retention_ran:
         if report.retention_outcome == "FAILED":
             return "FAILED"
         return "skipped" if step.skipped else "not run"
+    if step.name == "build" and report.build_failed:
+        return "FAILED"
     if step.skipped:
         return "skipped"
-    if step.name == "build" and report.run_build_failed:
-        return "FAILED"
     returncode = report.step_returncodes.get(step.name)
     if returncode:
         return "FAILED"
@@ -2606,7 +2331,7 @@ def _step_outcome(report: CycleReport, plan: Plan, step: Step, *, retention_ran:
 
 
 def summary_rows(report: CycleReport, plan: Plan, *, retention_ran: bool) -> list[console.SummaryRow]:
-    """Return one summary-table row per planned step. A step that did not run gets no detail, because the report can still hold the previous build's counts for it (a skipped run_build's pin outcome, a skipped corpus build's totals)."""
+    """Return one summary-table row per planned step. A step that did not run gets no detail, because the report can still hold the previous build's counts for it (a skipped build's pin outcome, a skipped corpus build's totals)."""
     rows: list[console.SummaryRow] = []
     for step in plan.steps:
         outcome = _step_outcome(report, plan, step, retention_ran=retention_ran)
@@ -2630,18 +2355,19 @@ def summary_cycle_lines(
     report: CycleReport, plan: Plan, retention_lines: list[str], diff_line: str | None = None
 ) -> list[str]:
     """Return the summary lines below the table: the table-diff corpus's unaccepted changes (`diff_line`, `verdict_ready.diff_summary_line`, which a green pass's `readiness_block` gives), what the pass wrote, the deep sweep and deep replay status, the output paths, and what retention pruned."""
-    deep_status, deep_note = _deep_sweep_report()
-    replay_status, replay_note = _deep_replay_report()
     lines = []
     if diff_line is not None:
         lines.append(f"  review diff      : {diff_line.removeprefix('review diff: ')}")
     lines += [
         *written_lines(report.written),
-        f"  deep sweep       : {deep_status} ({deep_note})",
-        f"  deep replay      : {replay_status} ({replay_note})",
-        "  run_build summaries :",
-        *(f"      {path}" for path in cycle_paths.BUILD_SUMMARY_FILES.values()),
-        f"      {cycle_paths.CONFORM_SUMMARY}",
+        f"  deep sweep       : {_standing('deep_sweep')[1]}",
+        f"  deep replay      : {_standing('deep_replay')[1]}",
+        "  build summaries  :",
+        *(
+            f"      {path}"
+            for path in (*cycle_paths.BUILD_SUMMARY_FILES, cycle_paths.CONFORM_SUMMARY)
+            if path.is_file()
+        ),
     ]
     if plan.log_dir is not None:
         lines.append(f"  logs             : {plan.log_dir}")
@@ -2728,8 +2454,7 @@ def _corpus_block(corpus_dir: Path) -> dict:
 
 
 def cycle_summary_payload(report: CycleReport, failures: list[str], plan: Plan, exit_kind: str) -> dict:
-    deep_status, deep_note = _deep_sweep_report()
-    replay_status, replay_note = _deep_replay_report()
+    deep = {section: _standing(section) for section in ("deep_sweep", "deep_replay")}
     return {
         "format": "ams-cycle-summary/1",
         "finished_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
@@ -2756,8 +2481,7 @@ def cycle_summary_payload(report: CycleReport, failures: list[str], plan: Plan, 
                 _skip_kind(proved=plan.skip_make_test),
             ),
         },
-        "deep_sweep": {"status": deep_status, "note": deep_note},
-        "deep_replay": {"status": replay_status, "note": replay_note},
+        **{section: {"current": current, "told": told} for section, (current, told) in deep.items()},
         "make_test_fingerprint": (
             plan.make_test_fingerprint if report.gate_make_test_green is True or plan.skip_make_test else None
         ),
@@ -2772,8 +2496,6 @@ def cycle_summary_payload(report: CycleReport, failures: list[str], plan: Plan, 
         "interrupted": report.interrupted,
         "plan": {
             "conform_max_length": plan.conform_max_length,
-            "kernel_threads": None if _no_fanout(plan) else plan.kernel_threads,
-            "replay_threads": None if _no_fanout(plan) else plan.replay_threads,
             "make_test_workers": plan.make_test_workers if plan.runs("gate:make-test") else None,
             "contracts_workers": (
                 plan.contracts_workers
@@ -2881,12 +2603,12 @@ def _preflight(*, can_keep_running: bool = False, probe: ServerProbe | None = No
     return False
 
 
-# The plan steps that can each run for minutes, a full run_build among them but not a kern-only rebuild, which takes seconds (`make cycle-timings ARGS='--by-step'` reports each step's cost on each machine).
+# The plan steps that can each run for minutes, a full build among them but not a kern-only rebuild, which takes seconds (`make cycle-timings ARGS='--by-step'` reports each step's cost on each machine).
 HEAVY_STEPS = ("build", "corpus-build", "gate:make-test", "gate:conform", "gate:engine-contracts")
 
 
 def heavy_stages(plan: Plan | None) -> list[str]:
-    """Return the stages of a pass that can each run for minutes: the plan's `HEAVY_STEPS` that it runs or decides only after run_build, with the accepted snapshot's install after run_build when the plan holds one (`Plan.snapshot_install`), or, before a plan is resolved, the accepted snapshot's install when the pass lacks that snapshot (`install_accepted_snapshot`), named by the route it takes (`ROUTE_STAGES`, `snapshot_route`), since every route can end in the remake, a whole table build. Whether the pass lacks the snapshot is judged from the current snapshot's record, without starting the program, and the answer is none when the snapshot home's `current` names nothing, which stops the pass at once; naming the route fingerprints the sources, which runs the spec loader and builds the program first when it is stale."""
+    """Return the stages of a pass that can each run for minutes: the plan's `HEAVY_STEPS` that it runs or decides only after the build, with the accepted snapshot's install after the build when the plan holds one (`Plan.snapshot_install`), or, before a plan is resolved, the accepted snapshot's install when the pass lacks that snapshot (`install_accepted_snapshot`), named by the route it takes (`ROUTE_STAGES`, `snapshot_route`), since every route can end in the remake, a whole table build. Whether the pass lacks the snapshot is judged from the current snapshot's record, without starting the program, and the answer is none when the snapshot home's `current` names nothing, which stops the pass at once; naming the route fingerprints the sources, which runs the spec loader and builds the program first when it is stale."""
     if plan is None:
         try:
             missing = missing_accepted_snapshot(load=False) if cycle_paths.SNAPSHOT_INSTALL_ENABLED else None
@@ -2896,7 +2618,7 @@ def heavy_stages(plan: Plan | None) -> list[str]:
     stages: list[str] = []
     for name in HEAVY_STEPS:
         if name == "build" and not plan.rerun_kern_only and plan.runs(name):
-            stages.append("run_build")
+            stages.append("the build")
         elif name != "build" and plan.runs(name):
             stages.append(name)
         if name == "build" and plan.snapshot_install is not None:
@@ -3061,7 +2783,7 @@ def main(argv: list[str] | None = None, *, guard_foreground: bool = False) -> in
     if refusal is not None:
         raise SystemExit(refusal)
     parser = argparse.ArgumentParser(
-        description="Drive the commit-time artifact cycle: run_build, the table-diff corpus build and its land, gates."
+        description="Drive the commit-time artifact cycle: the build, the table-diff corpus build and its land, gates."
     )
     parser.add_argument(
         "--skip-gates",
@@ -3071,7 +2793,7 @@ def main(argv: list[str] | None = None, *, guard_foreground: bool = False) -> in
     parser.add_argument(
         "--skip-conform",
         action="store_true",
-        help="skip gate:conform (the exhaustive font-vs-settle sweep) while keeping the other gates",
+        help="skip gate:conform (the font-vs-settle sweep) while keeping the other gates",
     )
     parser.add_argument(
         "--force-make-test",
@@ -3081,19 +2803,19 @@ def main(argv: list[str] | None = None, *, guard_foreground: bool = False) -> in
     parser.add_argument(
         "--fresh",
         action="store_true",
-        help="run every stage and gate even when a green record shows its inputs unchanged since the last green run (disables all auto-skips, gate:make-test's included, and has run_build run the kernel's table build rather than reuse the tables on disk, through its --fresh-tables)",
+        help="run every stage and gate even when a green record shows its inputs unchanged since the last green run (disables all auto-skips, gate:make-test's included, and has the build run the kernel's table build rather than reuse the tables on disk)",
     )
     parser.add_argument(
         "--conform-max-length",
         type=int,
-        default=skip_keys.CONFORM_MAX_LENGTH_DEFAULT,
-        help=f"exhaustive sweep length for gate:conform, passed through to run_build --conform-only (default {skip_keys.CONFORM_MAX_LENGTH_DEFAULT}, the per-edit sweep); going deeper here is `make conform-deep`'s job, which runs out of band and keys its own green on the emitted lookup's behavior classes",
+        default=CONFORM_MAX_LENGTH_DEFAULT,
+        help=f"maximum length of the texts gate:conform sweeps, passed through to `ams conform` (default {CONFORM_MAX_LENGTH_DEFAULT}, the per-edit sweep, which takes every text; a greater one makes it the deep sweep); going deeper here is `make conform-deep`'s job, which runs out of band and keeps its own record",
     )
     parser.add_argument(
         "--pool-policy",
         choices=POOL_POLICIES,
         default=POOL_POLICY_DEFAULT,
-        help="how the heavy gates share cores: 'overlap' (default; conform and the engine suite start once run_build's gate passes and run beside make-test and each other, and when make-test runs their widths also leave it its pool) or 'queue' (one pool at a time — make-test, then conform, then the engine suite, as a pass that runs make-test and neither run_build nor the corpus build does under either policy)",
+        help="how the heavy gates share cores: 'overlap' (default; conform and the engine suite start once the build's gate passes and run beside make-test and each other, and when make-test runs their widths also leave it its pool) or 'queue' (one pool at a time — make-test, then conform, then the engine suite, as a pass that runs make-test and neither the build nor the corpus build does under either policy)",
     )
     parser.add_argument(
         "--keep-history",
@@ -3195,17 +2917,17 @@ def missing_accepted_snapshot(
     return (digest, commit) if committed.get("digest") == digest else None
 
 
-# The ways a pass that lacks the accepted snapshot installs it (`snapshot_route`): from the snapshot of engine/out/build before it plans, from the snapshot of its own build once run_build is done, or by the remake.
+# The ways a pass that lacks the accepted snapshot installs it (`snapshot_route`): from the snapshot of engine/out/build before it plans, from the snapshot of its own build once that is done, or by the remake.
 ROUTE_BUILT = "built"
 ROUTE_AFTER_BUILD = "after-build"
 ROUTE_REMAKE = "remake"
 # Each route as `heavy_stages` names it: every route can end in the remake, a whole table build.
 ROUTE_STAGES = {
     ROUTE_BUILT: "the accepted snapshot's install from engine/out/build, or its remake",
-    ROUTE_AFTER_BUILD: "the accepted snapshot's install after run_build, or its remake",
+    ROUTE_AFTER_BUILD: "the accepted snapshot's install after the build, or its remake",
     ROUTE_REMAKE: "the accepted snapshot's remake",
 }
-# The files a pass compares with the commit that accepted the snapshot before it takes `ROUTE_AFTER_BUILD` (`snapshot_inputs_moved`), as git pathspecs over the checkout: the data under glyph_data and engine/schema, the glyph names the font compile reads (`font_sources.font_data_paths`), the Blood workspace's files and its packages' sources and manifests, tests aside, the HarfBuzz pin in uv.lock, and the module whose commands the HarfBuzz line hashes (`blood_harfbuzz.recipe_digest`). They are meant to hold every file the tables' stamp hashes (`run_build.tables_inputs`) and the Regular font and the kern table are built from; a file they miss sends the pass to a take whose digest is not the pointer's and then to the remake, never to a wrong install, since `accept.install_built` checks the digest and the rows.
+# The files a pass compares with the commit that accepted the snapshot before it takes `ROUTE_AFTER_BUILD` (`snapshot_inputs_moved`), as git pathspecs over the checkout: the data under glyph_data and engine/schema, the glyph names the font compile reads (`font_sources.font_data_paths`), the Blood workspace's files and its packages' sources and manifests, tests aside, the HarfBuzz pin in uv.lock, and the script that has the flags HarfBuzz is compiled with. They are meant to hold every file the tables' stamp hashes (`BuildStamps` in `engine/build-blood/build_stamps.blood`) and the Regular font and the kern table are built from; a file they miss sends the pass to a take whose digest is not the pointer's and then to the remake, never to a wrong install, since `accept.install_built` checks the digest and the rows.
 SNAPSHOT_INPUT_PATHSPECS = (
     "glyph_data",
     "postscript_glyph_names.yaml",
@@ -3214,14 +2936,14 @@ SNAPSHOT_INPUT_PATHSPECS = (
     "engine/package.lock",
     ":(glob)engine/*-blood/**/*.blood",
     ":(exclude,glob)engine/*-blood/**/*_tests.blood",
-    "engine/tools/blood_harfbuzz.py",
+    "engine/bootstrap.sh",
     "uv.lock",
 )
 
 
 @dataclass(frozen=True)
 class DeferredInstall:
-    """The accepted snapshot's install that waits for the pass's run_build (`ROUTE_AFTER_BUILD`): the snapshot's digest and the commit whose build remakes it."""
+    """The accepted snapshot's install that waits for the pass's build (`ROUTE_AFTER_BUILD`): the snapshot's digest and the commit whose build remakes it."""
 
     digest: str
     commit: str
@@ -3244,7 +2966,7 @@ def snapshot_inputs_moved(commit: str, root: Path | None = None) -> str | None:
 
 
 def snapshot_route(digest: str, commit: str, root: Path | None = None) -> str:
-    """Which way a pass that lacks the accepted snapshot with `digest`, which `commit` accepted, installs it. `ROUTE_REMAKE` when the snapshot home already holds a directory under the digest's name (`accept.held_refusal`), which the remake makes current with no build when it loads as that snapshot. Otherwise `ROUTE_BUILT` when engine/out/build is a build whose snapshot `accept.install_built` takes (`accept.built_refusal`): the pass takes it before it plans, as `install_accepted_snapshot` says. Otherwise `ROUTE_AFTER_BUILD` when the working tree under `root` and `commit` agree on every file under `SNAPSHOT_INPUT_PATHSPECS` (`snapshot_inputs_moved`), so the pass's own build stamps its tables as that commit's build does, and the pass takes the snapshot of its own build once run_build is done. Otherwise `ROUTE_REMAKE`. A file that differs does not prove the snapshots differ; such a pass remakes the snapshot, as on `ROUTE_REMAKE`. Asking `accept.built_refusal` fingerprints the sources, which runs the spec loader and builds the program first when it is stale."""
+    """Which way a pass that lacks the accepted snapshot with `digest`, which `commit` accepted, installs it. `ROUTE_REMAKE` when the snapshot home already holds a directory under the digest's name (`accept.held_refusal`), which the remake makes current with no build when it loads as that snapshot. Otherwise `ROUTE_BUILT` when engine/out/build is a build whose snapshot `accept.install_built` takes (`accept.built_refusal`): the pass takes it before it plans, as `install_accepted_snapshot` says. Otherwise `ROUTE_AFTER_BUILD` when the working tree under `root` and `commit` agree on every file under `SNAPSHOT_INPUT_PATHSPECS` (`snapshot_inputs_moved`), so the pass's own build stamps its tables as that commit's build does, and the pass takes the snapshot of its own build once that is done. Otherwise `ROUTE_REMAKE`. A file that differs does not prove the snapshots differ; such a pass remakes the snapshot, as on `ROUTE_REMAKE`. Asking `accept.built_refusal` fingerprints the sources, which runs the spec loader and builds the program first when it is stale."""
     if accept.held_refusal(digest, snapshot.DEFAULT_HOME) is not None:
         return ROUTE_REMAKE
     if accept.built_refusal(cycle_paths.BUILD_OUT) is None:
@@ -3275,13 +2997,13 @@ def install_built_snapshot(digest: str, commit: str, say: Callable[[str], None] 
 
 
 def install_accepted_snapshot(*, dry_run: bool = False) -> str | DeferredInstall | None:
-    """Install the accepted snapshot on a machine that lacks it (`missing_accepted_snapshot`), as a pass's first act once its recovery is done or, on one route, once its run_build is done, so the pass builds its corpus against the snapshot and can end ready on a fresh clone and after a pull that brings another machine's accept. Which way it goes is `snapshot_route`'s answer. Each of the first two ways installs only a snapshot whose digest is the pointer's and whose windows rows give its table digest from the parts on disk, into a home that holds no directory under its name (`accept.install_built`), and remakes the snapshot otherwise:
+    """Install the accepted snapshot on a machine that lacks it (`missing_accepted_snapshot`), as a pass's first act once its recovery is done or, on one route, once its build is done, so the pass builds its corpus against the snapshot and can end ready on a fresh clone and after a pull that brings another machine's accept. Which way it goes is `snapshot_route`'s answer. Each of the first two ways installs only a snapshot whose digest is the pointer's and whose windows rows give its table digest from the parts on disk, into a home that holds no directory under its name (`accept.install_built`), and remakes the snapshot otherwise:
 
     - `ROUTE_BUILT`: before the pass plans anything, it takes a snapshot of engine/out/build and installs it when it is the accepted one (`install_built_snapshot`);
-    - `ROUTE_AFTER_BUILD`: it returns a `DeferredInstall`, and the pass takes the snapshot of its own build once run_build is done, before it starts a gate but gate:js or builds its corpus (`_run_cycle`). A pass whose run_build is skipped remakes the snapshot instead before it decides whether to skip its corpus (`_run_pass`), so that no such decision reads the snapshot current before run_build; a pass that runs run_build makes no such decision;
+    - `ROUTE_AFTER_BUILD`: it returns a `DeferredInstall`, and the pass takes the snapshot of its own build once that is done, before it starts a gate but gate:js or builds its corpus (`_run_cycle`). A pass whose build is skipped remakes the snapshot instead before it decides whether to skip its corpus (`_run_pass`), so that no such decision reads the snapshot current before the build; a pass that runs the build makes no such decision;
     - `ROUTE_REMAKE`: it runs the remake (`remake_accepted_snapshot`), the build of the commit that accepted the snapshot, a whole table build, alone, before the pass plans anything or starts a gate.
 
-    A remake that refuses prints why, and the pass goes on against whatever snapshot is current, which the readiness checklist reports with its remedy. The remake records its own `snapshot-remake` check line in the timings journal (`accept.record_remake`), and the install its `snapshot-install` line (`accept.record_install`). Before the plan they run before the pass's `CycleTimings` begins, so their seconds and writes are on those lines and in neither the pass's run line nor its write class; after run_build they run inside them, outside any step, so their seconds and writes are in the pass's run line too, and a pass that remakes there, or whose install there raises, has no write class (`CycleTimings.unclass_writes`). A dry run prints what a pass would do and builds no tables: it answers from the current snapshot's record (`missing_accepted_snapshot`'s `load`), though naming the route fingerprints the sources, which runs the spec loader and builds the program first when it is stale (`snapshot_route`), and returns the `DeferredInstall` too, for `_run_pass` to say what the plan makes of it. Returns the pass's refusal when the snapshot home's `current` names nothing (`snapshot.read_current`), before any build, the `DeferredInstall` of `ROUTE_AFTER_BUILD`, and None otherwise. The engine suite switches it off (`cycle_paths.SNAPSHOT_INSTALL_ENABLED`).
+    A remake that refuses prints why, and the pass goes on against whatever snapshot is current, which the readiness checklist reports with its remedy. The remake records its own `snapshot-remake` check line in the timings journal (`accept.record_remake`), and the install its `snapshot-install` line (`accept.record_install`). Before the plan they run before the pass's `CycleTimings` begins, so their seconds and writes are on those lines and in neither the pass's run line nor its write class; after the build they run inside them, outside any step, so their seconds and writes are in the pass's run line too, and a pass that remakes there, or whose install there raises, has no write class (`CycleTimings.unclass_writes`). A dry run prints what a pass would do and builds no tables: it answers from the current snapshot's record (`missing_accepted_snapshot`'s `load`), though naming the route fingerprints the sources, which runs the spec loader and builds the program first when it is stale (`snapshot_route`), and returns the `DeferredInstall` too, for `_run_pass` to say what the plan makes of it. Returns the pass's refusal when the snapshot home's `current` names nothing (`snapshot.read_current`), before any build, the `DeferredInstall` of `ROUTE_AFTER_BUILD`, and None otherwise. The engine suite switches it off (`cycle_paths.SNAPSHOT_INSTALL_ENABLED`).
     """
     if not cycle_paths.SNAPSHOT_INSTALL_ENABLED:
         return None
@@ -3297,7 +3019,7 @@ def install_accepted_snapshot(*, dry_run: bool = False) -> str | DeferredInstall
     route = snapshot_route(digest, commit)
     if route == ROUTE_AFTER_BUILD:
         print(
-            f"{lacks}; {'a pass' if dry_run else 'this pass'} installs the snapshot of its own build once run_build is done when it is that one, and otherwise remakes it {accepted}.",
+            f"{lacks}; {'a pass' if dry_run else 'this pass'} installs the snapshot of its own build when it is that one, and otherwise remakes it {accepted}.",
             flush=True,
         )
         return DeferredInstall(digest, commit)
@@ -3322,7 +3044,7 @@ def install_accepted_snapshot(*, dry_run: bool = False) -> str | DeferredInstall
 
 
 def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
-    """Resolve the plan for the parsed arguments and run it, or print it on a dry run. `main` runs it under the pass lock (`pass_lock`), except a dry run that found the lock held, which passes `recover=False` and leaves what earlier passes left to the pass that holds it. A pass that holds the lock refuses first while a kern answer is half written (`unfinished_kern_refusal`). Recovery runs next, in order: a `.superseded` tree (`recover_superseded_corpus`), then the run directories and counts files (`sweep_run_dirs`), then a `review.next` that did not land (`clear_next_corpus`). The pass then installs the accepted snapshot when the machine lacks it (`install_accepted_snapshot`), before anything is planned, or leaves the install for after its run_build in the plan (`Plan.snapshot_install`), which a pass that skips run_build turns into the remake before it decides on its corpus."""
+    """Resolve the plan for the parsed arguments and run it, or print it on a dry run. `main` runs it under the pass lock (`pass_lock`), except a dry run that found the lock held, which passes `recover=False` and leaves what earlier passes left to the pass that holds it. A pass that holds the lock refuses first while a kern answer is half written (`unfinished_kern_refusal`). Recovery runs next, in order: a `.superseded` tree (`recover_superseded_corpus`), then the run directories and counts files (`sweep_run_dirs`), then a `review.next` that did not land (`clear_next_corpus`). The pass then installs the accepted snapshot when the machine lacks it (`install_accepted_snapshot`), before anything is planned, or leaves the install for after its build in the plan (`Plan.snapshot_install`), which a pass that skips the build turns into the remake before it decides on its corpus."""
     if recover and (refusal := unfinished_kern_refusal()) is not None:
         print(refusal)
         return 2
@@ -3347,14 +3069,15 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
     make_test_fp: str | None = None
 
     try:
-        # The first key reads the runes through the program.
-        run_build_fp = skip_keys.run_build_skip_fingerprint(ROOT)
+        needs, told = (ams_program.status(ROOT)["build"][key] for key in ("needs", "told"))
     except (ams_program.BuildError, ams_program.RunError) as error:
         print(f"ERROR: nothing ran: {error}")
         return 2
-    skip_run_build = False
-    rerun_kern_only = False
-    run_build_note = ""
+    if args.fresh:
+        needs, told = "build", "--fresh asks for everything"
+    skip_run_build = needs == "nothing"
+    rerun_kern_only = needs == "font"
+    run_build_note = f"needs {needs}: {told}" + ("" if needs == "build" else "; --fresh overrides")
     skip_corpus = False
     refresh_assets = False
     corpus_note = ""
@@ -3370,51 +3093,14 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
             contracts_note = "input closure unchanged since its last green run; --fresh overrides"
         else:
             contracts_note = contracts_run.selection.describe()
-    if not args.fresh:
-        green = read_green_record(cycle_paths.BUILD_GREEN)
-        if (
-            green is not None
-            and green["fingerprint"] == run_build_fp
-            and not artifacts_replaced(green)
-            and build_artifacts_present(ROOT)
-            and skip_keys.stage_a_current(ROOT)
-        ):
-            skip_run_build = True
-            run_build_note = "build inputs unchanged since the last green build; --fresh overrides"
-        elif green is not None:
-            current = skip_keys.run_build_skip_files(ROOT)
-            kerned = skip_keys.kern_only_rebuild(green, current)
-            if (
-                kerned is not None
-                and build_fonts.kern_only_base_present()
-                and skip_keys.stage_a_current(ROOT)
-            ):
-                rerun_kern_only = True
-                why = (
-                    f"only kern blocks or font data moved since the last green build ({skip_keys.capped_labels(kerned)})"
-                    if kerned
-                    else "nothing moved since the last green build, but a later run replaced its font"
-                )
-                run_build_note = (
-                    f"{why}; "
-                    "the font is recompiled over the tables on disk, and every other gate's green stands; --fresh overrides"
-                )
-            else:
-                note = skip_keys.moved_inputs_note(green, current)
-                if note is not None:
-                    run_build_note = f"inputs moved since its last green: {note}"
-                elif artifacts_replaced(green):
-                    run_build_note = (
-                        "nothing moved since its last green, but a later run replaced that build's files"
-                    )
-    # A pass that skips run_build can skip its corpus below against the snapshot current before run_build, so it remakes the accepted snapshot here, before those decisions read it (`install_accepted_snapshot`).
+    # A pass that skips the build can skip its corpus below against the snapshot current before the build, so it remakes the accepted snapshot here, before those decisions read it (`install_accepted_snapshot`).
     if deferred is not None and skip_run_build:
-        said = f"This pass skips run_build, so it {'would first remake' if args.dry_run else 'first remakes'} the accepted snapshot from a build of {deferred.commit[:12]}, the commit that accepted it, before it decides on its corpus."
+        said = f"This pass skips the build, so it {'would first remake' if args.dry_run else 'first remakes'} the accepted snapshot from a build of {deferred.commit[:12]}, the commit that accepted it, before it decides on its corpus."
         print(said, flush=True)
         if not args.dry_run:
             remake_accepted_snapshot(deferred.commit, functools.partial(print, flush=True))
         deferred = None
-    # gate:make-test's key covers the built Senior (`make_test_key.make_test_font_lines`), which a full or kern-only build rewrites, so the plan can skip the gate only on a pass that skips run_build; on any other the wrapper decides once run_build has finished.
+    # gate:make-test's key covers the built Senior (`make_test_key.make_test_font_lines`), which a full or kern-only build rewrites, so the plan can skip the gate only on a pass that skips the build; on any other the wrapper decides once the build has finished.
     if not args.skip_gates:
         make_test_fp = make_test_key.make_test_closure_fingerprint(ROOT)
         if skip_run_build and make_test_key.make_test_skippable(
@@ -3423,7 +3109,7 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
             skip_make_test = True
             make_test_note = "closure unchanged since its last green run; --force-make-test overrides"
 
-    # A build, a kern-only rebuild included, rewrites Senior-Regular.otf and kern.tsv, which the table-diff corpus's after font and kerning units show, so only a pass that skips run_build may skip the corpus build.
+    # A build, a kern-only rebuild included, rewrites Senior-Regular.otf and kern.tsv, which the table-diff corpus's after font and kerning units show, so only a pass that skips the build may skip the corpus build.
     if skip_run_build and not first_run:
         if corpus_build_skippable(ROOT):
             skip_corpus = True
@@ -3436,10 +3122,7 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
             corpus_note = ASSETS_REFRESH_NOTE
     if skip_run_build:
         if not args.skip_gates and not args.skip_conform:
-            green = read_green_record(cycle_paths.CONFORM_GREEN)
-            if green is not None and green["fingerprint"] == skip_keys.conform_skip_fingerprint(
-                ROOT, args.conform_max_length
-            ):
+            if conform_current(args.conform_max_length):
                 auto_skip_conform = True
                 conform_note = CONFORM_SKIP_NOTE
 
@@ -3470,7 +3153,6 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
         skip_run_build=skip_run_build,
         rerun_kern_only=rerun_kern_only,
         run_build_note=run_build_note,
-        run_build_fingerprint=run_build_fp,
         fresh=args.fresh,
         skip_corpus=skip_corpus,
         refresh_assets=refresh_assets,
@@ -3528,7 +3210,7 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
             meter=functools.partial(write_meter.read, named=server_pid),
             alphabet=ALPHABET,
         )
-        # run_build's CLI and the make_test_gate wrapper skip writing their own check line to the timings journal when this is set, because the cycle records it. It goes in the environment because the wrapper runs as a grandchild, under the `make test` recipe, where an argv flag would not reach it.
+        # `ams build`, gate:conform's command and the make_test_gate wrapper write no check line of their own to the timings journal when this is set, because the cycle records it. It goes in the environment because the wrapper runs as a grandchild, under the `make test` recipe, where an argv flag would not reach it.
         os.environ[CYCLE_RUN_ENV] = timings.run_id
         os.environ[OUTPUT_COUNTS_ENV] = str(timings.open_output_counts(cycle_paths.CYCLE_VAR))
 

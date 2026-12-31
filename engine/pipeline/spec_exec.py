@@ -1,4 +1,4 @@
-"""Run the spec loader, `ams spec`, through which the Python here loads the rune store (`spec_load.load_spec`): the Blood package `engine/spec-blood`. The opening comment of `engine/spec-blood/main.blood` gives the subcommands, their arguments and their exit statuses. `engine/tools/ams_program.py` builds the program and holds the lock its starts take.
+"""Run the spec loader, `ams spec`, through which the Python here loads the rune store (`spec_load.load_spec`): the Blood package `engine/spec-blood`. The opening comment of `engine/spec-blood/main.blood` gives the subcommands, their arguments and their exit statuses. `engine/tools/ams_program.py` has the program compiled and starts it.
 
 No build key holds this module, since a build loads its spec in its own process. `spec_load` turns the loader's inputs into its command line and reads its answers.
 """
@@ -11,7 +11,7 @@ from typing import NamedTuple
 
 from engine.tools import ams_program
 
-# The word that names the loader's commands (`blood_build.GROUPS`).
+# The word that names the loader's commands (`ams_program.command`).
 GROUP = "spec"
 # How a command of the loader starts. A test puts a stand-in here.
 COMMAND = ams_program.command(GROUP)
@@ -32,7 +32,7 @@ class Answer(NamedTuple):
 
 
 def run(arguments: Sequence[str], *, stdin: bytes | None = None) -> Answer:
-    """Run a command of the loader with `arguments`, holding the relink lock shared for the spawn only, and wait for it. With `stdin`, the child's standard input carries those bytes and is then closed."""
+    """Run a command of the loader with `arguments` and wait for it. With `stdin`, the child's standard input carries those bytes and is then closed."""
     try:
         process = ams_program.spawn(
             [*COMMAND, *arguments],

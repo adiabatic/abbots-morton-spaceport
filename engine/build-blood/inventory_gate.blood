@@ -14,11 +14,11 @@ pub fn inventory_failure(inputs: BuildInputs, directory: str, stamp: str) -> Opt
     let path = ams_sweep.path_in(directory, INVENTORY_FILE)
     let font = ams_sweep.path_in(directory, "Senior-Regular.otf")
     let read = try ams_sweep.read_named_json(path)
-    let missing = "no kern inventory at $path to check against the font, which the build writes over these tables; run `uv run python -m engine.pipeline.run_build`"
+    let missing = "no kern inventory at $path to check against the font, which the build writes over these tables; run `make build`"
     let .Ok(doc) = move read else { return .Some(missing) }
     let .Some(tables) = inventory_stamp(doc) else { return .Some(missing) }
-    if tables != stamp { return .Some("the kern inventory at $path is stamped for other tables than the ones on disk, so it was not checked against the font; run `uv run python -m engine.pipeline.run_build`") }
-    if !is_regular(font) { return .Some("no compiled font at $font to check the kern inventory against; run `uv run python -m engine.pipeline.run_build`") }
+    if tables != stamp { return .Some("the kern inventory at $path is stamped for other tables than the ones on disk, so it was not checked against the font; run `make build`") }
+    if !is_regular(font) { return .Some("no compiled font at $font to check the kern inventory against; run `make build`") }
     let checked = try ams_sweep.check_positions(move doc, path, letter_copies(inputs.spec), overlay_configs(inputs.spec), font)
     match checked {
         .Err(error) => .Some("the kern inventory's position check failed: ${error.message}"),

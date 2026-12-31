@@ -1,153 +1,150 @@
-"""Tests for the reader of the program's runs, `engine/fixtures/program_runs.py`: a case folder's named edits of its base, the files a run lays and where, what it makes through its caller, the case folders read as runs, and the refusals of a case that cannot be read."""
+"""Tests for how Python runs a command of `ams` to its end and reads what it says (`ams_program.run`, `failure`, `answer`) and for what it keeps of `ams status` (`ams_program.status`). A script stands in for the program. What the commands do is their own tests' (`engine/build-blood`)."""
 
-import json
-import os
+from __future__ import annotations
+
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 
-from engine.fixtures import program_runs
+from engine.tools import ams_program, cycle_stop
+
+Program = Callable[[str], None]
 
 
-def write_case(folder, runs, base):
-    for name, text in base.items():
-        (folder / "base" / name).parent.mkdir(parents=True, exist_ok=True)
-        (folder / "base" / name).write_text(text, encoding="utf-8")
-    (folder / "runs.json").write_text(json.dumps(runs), encoding="utf-8")
+@pytest.fixture
+def program(monkeypatch, tmp_path) -> Program:
+    """Puts a Python script in the program's place, whose text each call gives."""
+    path = tmp_path / "bin" / "ams"
+    path.parent.mkdir()
+    monkeypatch.setattr(ams_program, "BINARY", path)
+    monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
+    ams_program._status_document.cache_clear()
 
+    def put(script: str) -> None:
+        path.write_text(f"#!{sys.executable}\nimport json, os, signal, sys, time\n{script}\n")
+        path.chmod(0o755)
 
-BASE = {
-    "request.json": json.dumps({"format": 2, "out": "@AT@/out.otf", "keep": [1, 2]}),
-    "letters.yaml": "advance: 5\nheight: 7\n",
-    "tool": "#!/bin/sh\nexit 0\n",
-}
-
-
-def test_a_case_lays_its_base_with_each_runs_named_edits(tmp_path):
-    case = tmp_path / "rules"
-    write_case(
-        case,
-        [
-            {
-                "name": "a format of 3 is refused",
-                "program": "build",
-                "set": [
-                    {"file": "request.json", "path": ["format"], "value": 3},
-                    {"file": "request.json", "path": ["keep", 0]},
-                ],
-                "replace": [{"file": "letters.yaml", "old": "advance: 5", "new": "advance: 5.5"}],
-                "files": {"extra.yaml": "at @AT@\n"},
-                "made": {"base.otf": "compile:gold/R.otf"},
-                "arguments": ["compile", "@AT@/request.json"],
-                "expect": {"status": 1, "refused": "its format is 3"},
-            },
-            {
-                "name": "and again",
-                "program": "build",
-                "goes_on": True,
-                "replace": [{"file": "letters.yaml", "old": "height: 7", "new": "height: 8"}],
-            },
-        ],
-        BASE,
-    )
-    first, second = program_runs.read_case(case)
-    assert first.name == "rules/a format of 3 is refused" and first.case == "rules"
-    assert first.program == "build"
-    assert first.arguments == ("compile", "@AT@/request.json")
-    assert (first.input, first.goes_on) == ("", False)
-    assert json.loads(first.files["request.json"]) == {"format": 3, "out": "@AT@/out.otf", "keep": [2]}
-    assert first.files["letters.yaml"] == b"advance: 5.5\nheight: 7\n"
-    assert first.files["extra.yaml"] == b"at @AT@\n"
-    assert first.made == {"base.otf": "compile:gold/R.otf"}
-    assert first.expect == {"status": 1, "refused": "its format is 3"}
-    assert first.executable == {"tool"}
-    assert second.goes_on
-    assert second.files == {"letters.yaml": b"advance: 5\nheight: 8\n"}
-
-    at = tmp_path / "at"
-    asked = []
-    program_runs.lay(first, at, lambda made: asked.append(made) or b"font")
-    assert asked == ["compile:gold/R.otf"]
-    assert (at / "extra.yaml").read_text() == f"at {at}\n"
-    assert json.loads((at / "request.json").read_text())["out"] == f"{at}/out.otf"
-    assert (at / "base.otf").read_bytes() == b"font"
-    assert os.access(at / "tool", os.X_OK) and not os.access(at / "letters.yaml", os.X_OK)
-    assert {(at / name).stat().st_mtime for name in ("tool", "base.otf")} == {program_runs.TIME}
-    unplaced = tmp_path / "unplaced"
-    program_runs.lay(first, unplaced, lambda _made: b"", place=program_runs.AT)
-    assert (unplaced / "extra.yaml").read_text() == "at @AT@\n"
-
-
-def test_a_case_folder_under_a_package_runs_its_program(tmp_path, monkeypatch):
-    home = tmp_path / "sweep-blood" / "fixtures" / "runs"
-    monkeypatch.setattr(program_runs, "ENGINE", tmp_path)
-    monkeypatch.setattr(program_runs, "CASES", {home: "sweep"})
-    monkeypatch.setattr(program_runs, "LAID_HERE", (home,))
-    write_case(home / "land", [{"name": "carry", "arguments": ["land"]}], {"a.txt": "a"})
-    (run,) = program_runs.program_runs(tmp_path / "scratch")
-    assert (run.name, run.program, run.files) == (
-        "sweep-blood/fixtures/runs/land/carry",
-        "sweep",
-        {"a.txt": b"a"},
-    )
+    return put
 
 
 @pytest.mark.parametrize(
-    ("runs", "said"),
+    ("script", "failure"),
     [
-        (
-            [{"name": "x", "program": "p", "replace": [{"file": "letters.yaml", "old": "9", "new": "6"}]}],
-            "occurs 0 times",
-        ),
-        (
-            [{"name": "x", "program": "p", "replace": [{"file": "letters.yaml", "old": "h", "new": "6"}]}],
-            "occurs 2 times",
-        ),
-        (
-            [
-                {
-                    "name": "x",
-                    "program": "p",
-                    "set": [{"file": "request.json", "path": ["no", "such"], "value": 1}],
-                }
-            ],
-            "names nothing",
-        ),
-        (
-            [{"name": "x", "program": "p", "files": {}, "set": [{"file": "gone.json", "path": ["a"]}]}],
-            "base/ has no gone.json",
-        ),
-        ([{"name": "x", "program": "p"}, {"name": "x", "program": "p"}], "a run needs a name of its own"),
-        ([{"name": "a/b", "program": "p"}], "a run needs a name of its own"),
-        ([{"name": "x"}], "names no program"),
-        ([{"name": "x", "program": "p", "goes_on": True}], "the first run cannot go on"),
+        ("sys.exit('[t] load 0.1s\\nams: no such directory\\nand more')", "no such directory\nand more"),
+        ("sys.exit('something else')", "something else"),
+        ("sys.exit(3)", "ams exited 3"),
+        ("os.kill(os.getpid(), signal.SIGKILL)", "ams exited -9"),
     ],
+    ids=["a message", "other words", "a status alone", "killed"],
 )
-def test_a_case_that_cannot_be_read_is_refused(runs, said, tmp_path):
-    write_case(tmp_path / "bad", runs, {"letters.yaml": "height: 5\n", "request.json": "{}"})
-    with pytest.raises(program_runs.CaseError, match=said):
-        program_runs.read_case(tmp_path / "bad")
+def test_a_run_that_fails_is_told_by_its_own_message(program, script, failure):
+    program(script)
+    ran = ams_program.run(["fonts"])
+    assert ran.returncode != 0 and ams_program.failure(ran) == failure
+    with pytest.raises(ams_program.RunError, match=r"^ams build gave no answer \(exit "):
+        ams_program.answer(["build"])
 
 
-def test_an_edit_is_registered_once():
-    @program_runs.register_edit("test-reversed")
-    def reversed_bytes(data: bytes) -> bytes:
-        return data[::-1]
-
-    try:
-        assert program_runs.EDITS["test-reversed"](b"ab") == b"ba"
-        program_runs.register_edit("test-reversed")(reversed_bytes)
-        with pytest.raises(ValueError, match="two edits are registered as test-reversed"):
-            program_runs.register_edit("test-reversed")(lambda data: data)
-    finally:
-        del program_runs.EDITS["test-reversed"]
+def test_a_run_whose_program_is_gone_says_so(program):
+    with pytest.raises(ams_program.MissingError):
+        ams_program.run(["fonts"])
 
 
-def test_the_case_folders_are_read():
-    runs = program_runs.program_runs(program_runs.ENGINE)
-    cases = {run.case for run in runs}
-    for home in program_runs.LAID_HERE:
-        folders = list(home.glob("*/runs.json"))
-        assert folders
-        for folder in folders:
-            assert program_runs._case_name(folder.parent) in cases
-    assert len({run.name for run in runs}) == len(runs)
+def test_an_answer_is_read_whatever_the_exit_status_and_the_lines_beside_it_go_on(program, capfd):
+    """A red build answers too, and what a run says as it goes is for whoever follows it."""
+    program(
+        "print('[phase] load', file=sys.stderr); print(json.dumps(sys.argv[1:] and {'red': sys.argv[1]})); sys.exit(1)"
+    )
+    assert ams_program.answer(["build"]) == {"red": "build"}
+    assert capfd.readouterr().err == "[phase] load\n"
+    ran = ams_program.run(["build"])
+    assert (ran.returncode, ran.stdout, ran.stderr) == (1, '{"red": "build"}\n', "[phase] load\n")
+    assert capfd.readouterr().err == ""
+
+
+@pytest.mark.parametrize("obeys", [True, False])
+def test_a_stop_is_passed_on_and_waits_for_the_run_to_end(
+    program, monkeypatch, tmp_path, stop_dispositions, obeys
+):
+    """The run takes back what it was writing, so it is given time to, and killed only once that is up. Either way the caller sees its own stop."""
+    monkeypatch.setattr(ams_program, "STOP_SECONDS", 60.0 if obeys else 0.3)
+    ended = tmp_path / "ended"
+    handler = f"open({str(ended)!r}, 'w').close(); os._exit(143)" if obeys else "pass"
+    program(
+        f"signal.signal(signal.SIGTERM, lambda *_: exec({handler!r}))\nprint('x' * 200_000, flush=True)\nos.kill(os.getppid(), signal.SIGTERM)\nwhile True: time.sleep(1)"
+    )
+    began = time.monotonic()
+    with pytest.raises(cycle_stop.CycleStopped):
+        ams_program.run(["build"])
+    assert ended.exists() is obeys and time.monotonic() - began < 30
+
+
+def _counting(asked: Path) -> str:
+    return f"open({str(asked)!r}, 'a').write('x'); print(json.dumps({{'format': 'ams-status/1', 'tables': os.environ.get('AMS_RUNES', 'all')}}))"
+
+
+def test_the_status_is_asked_for_again_once_a_file_it_is_about_has_changed(program, monkeypatch, tmp_path):
+    """The keys, the gates and the review server ask for it many times over. A changed file is another state, and so are another program and another alphabet, but not a file it says nothing about."""
+    monkeypatch.setattr(ams_program, "SETTLED_AGE", 0)
+    monkeypatch.delenv("AMS_RUNES", raising=False)
+    root, asked = tmp_path / "checkout", tmp_path / "asked"
+    rune = root / "glyph_data" / "runes" / "qsPea.yaml"
+    rune.parent.mkdir(parents=True)
+    rune.write_text("rune: qsPea\n")
+    (root / "engine" / "out" / "build").mkdir(parents=True)
+    program(_counting(asked))
+
+    def times() -> int:
+        ams_program.status(root)
+        assert ams_program.status(root) == ams_program.status(root)
+        return len(asked.read_text())
+
+    assert times() == 1
+    (root / "README.md").write_text("words\n")
+    assert times() == 1
+    rune.write_text("rune: qsTea\n")
+    assert times() == 2
+    (root / "engine" / "out" / "build-green.json").write_text("{}\n")
+    assert times() == 3
+    (root / "engine" / "out" / "build" / "Senior-Regular.otf").write_text("font\n")
+    assert times() == 4
+    program(_counting(asked) + " # another")
+    assert times() == 5
+    monkeypatch.setenv("AMS_RUNES", "qsPea")
+    assert ams_program.status(root)["tables"] == "qsPea" and times() == 6
+
+
+def test_a_status_over_files_changed_a_moment_ago_is_not_kept(program, monkeypatch, tmp_path):
+    """Two contents of one size written within one step of the clock that stamps files can have the same times."""
+    monkeypatch.setattr(ams_program, "SETTLED_AGE", 3600 * 10**9)
+    asked = tmp_path / "asked"
+    program(_counting(asked))
+    ams_program.status(tmp_path)
+    ams_program.status(tmp_path)
+    assert asked.read_text() == "xx"
+
+
+@pytest.mark.parametrize(
+    "script", ["print('[]')", "print(json.dumps({'format': 'ams-status/0'}))", "sys.exit('ams: no')"]
+)
+def test_a_status_that_is_no_answer_is_an_error(program, tmp_path, script):
+    program(script)
+    with pytest.raises(ams_program.RunError):
+        ams_program.status(tmp_path)
+
+
+def test_the_program_says_what_is_current_of_a_checkout_that_holds_nothing(tmp_path):
+    """The program itself, over the least there is to read: it builds nothing, and answers in the form `status` reads. A flag it does not know is a usage mistake."""
+    ams_program._status_document.cache_clear()
+    ams_program.ensure_built()
+    (tmp_path / "glyph_data" / "runes").mkdir(parents=True)
+    told = ams_program.status(tmp_path)
+    assert told["build"] == {"needs": "build", "told": "there is no green build on record"}
+    assert told["font"]["current"] is False and "Senior-Regular.otf" in told["font"]["told"]
+    assert [path.name for path in tmp_path.iterdir()] == ["glyph_data"]
+    unknown = [str(ams_program.BINARY), "status", f"--root={tmp_path}", "--none"]
+    assert subprocess.run(unknown, capture_output=True).returncode == 2

@@ -6,11 +6,14 @@ priv const ANSWERER: str = "config=default; n=2\nfor a; do case \"$$a\" in --con
 /// A stand-in that records its process id and sleeps.
 priv const SLEEPER: str = "echo $$$$ >> \"$${0%/*}/pids\"\nexec sleep 60\n"
 
-/// Writes the request of a run over the symbols a and b, whose every unit is the shell script `body`.
-priv fn write_run(directory: str, body: str, jobs: u64) -> str needs { std.sys.Host, Posix } fails { SweepError } {
+/// The request of a run over the symbols a and b, whose every unit is the shell script `body`.
+priv fn write_run(directory: str, body: str, jobs: u64) -> RunRequest needs { std.sys.Host, Posix } fails { SweepError } {
     write_script("$directory/unit", "#!/bin/sh\n$body")?
     write_script("$directory/facts.json", "{\"format\": \"ams-sweep-facts/2\", \"alphabet\": [97, 98]}")?
-    "{\"format\": \"ams-sweep-run-request/3\", \"driver\": \"conform\", \"spec\": \"unread.json\", \"facts\": \"$directory/facts.json\", \"font\": \"f.otf\", \"summary\": \"$directory/summary.json\", \"jobs\": $jobs, \"memo_windows\": null, \"report_seconds\": null, \"relink_lock\": \"$directory/relink.lock\", \"unit_program\": \"$directory/unit\", \"configs\": ${configs_text("")}, \"overlay_max_length\": 1, \"cosmetic_max_length\": 1, \"combined_max_length\": 5, \"texts\": ${exhaustive_text(1, "")}}"
+    RunRequest {
+        driver: .Conform, spec: "unread.json", facts: "$directory/facts.json", font: "f.otf", summary: "$directory/summary.json", jobs, memo_windows: .None, report_seconds: .None, relink_lock: "$directory/relink.lock", unit_program: .Some("$directory/unit"),
+        configs: configs_of([]), overlay_max_length: 1, cosmetic_max_length: 1, combined_max_length: 5, texts: .Exhaustive { max_length: 1, triggers: [] },
+    }
 }
 
 /// Whether a file is there.
@@ -38,35 +41,60 @@ priv fn write_script(path: str, text: str) needs { std.sys.Host, Posix } fails {
     let _ = reap(marked.pid)?
 }
 
-/// Runs a request to its answer. `lifeline` is the caller's, if it has one.
-priv fn ending_of(source: str, lifeline: Option<str>) -> str needs { std.sys.Host, Posix } fails { SweepError } {
-    let watch = StopWatch.open(lifeline)?
-    let ran = try run_watched(source, mut watch)
-    watch.close()
-    match ran {
-        .Ok(answer) => answer,
-        .Err(RunEnd.Failed { message }) => message,
-        .Err(RunEnd.Stopped { cause }) => stop_line(cause, false),
+/// Runs a request to its end, and tells what it came to: the summary of a whole run as [`SweepSummary.write`] writes it, after how many units ran and at what width. `lifeline` is the caller's, if it has one.
+priv fn ending_of(request: RunRequest, lifeline: Option<str>) -> str needs { std.sys.Host, Posix } fails { SweepError } {
+    match swept_run(request, lifeline)? {
+        .Ok(run) => told_run(request, run)?,
+        .Err(.Failed { message }) => message,
+        .Err(.Stopped { cause }) => "stopped: ${stop_status(cause)}",
     }
 }
 
-priv fn run_watched(source: str, mut watch: StopWatch) -> str needs { std.sys.Host, Posix } fails { RunEnd } {
-    let request = parse_run_request(source) catch { SweepError { message } => fail RunEnd.Failed { message } }
-    let work = cut_request(request) catch { SweepError { message } => fail RunEnd.Failed { message } }
-    answer_line(request, work, run_and_publish(request, work, mut watch) { line => write_err(line) }?)
+/// Runs a request to its end.
+priv fn swept_run(request: RunRequest, lifeline: Option<str>) -> Result<SweptRun, RunEnd> needs { std.sys.Host, Posix } fails { SweepError } {
+    let watch = StopWatch.open(lifeline)?
+    let ran = try run_watched(request, mut watch)
+    watch.close()
+    ran
 }
+
+priv fn run_watched(request: RunRequest, mut watch: StopWatch) -> SweptRun needs { std.sys.Host, Posix } fails { RunEnd } {
+    let work = cut_request(request) catch { SweepError { message } => fail RunEnd.Failed { message } }
+    run_and_publish(request, work, mut watch) { line => write_err(line) }?
+}
+
+priv fn told_run(request: RunRequest, run: SweptRun) -> str needs { std.sys.Host } fails { SweepError } {
+    let units = cut_request(request)?.units.len()
+    let pen = JsonPen.new(COMPACT)
+    run.summary.write([], mut pen)
+    "$units units at ${request.width(units)}: ${pen.take()}"
+}
+
+/// Each merged result as its configuration, its kinds in their order with their first divergences, and its examples.
+priv fn told_results(results: [ConfigResult]) -> str {
+    let out: Vec<str> = []
+    for result in results {
+        let words: Vec<str> = [result.config.clone(), "${result.sequences}"]
+        for total in result.by_kind { words.push("${total.kind}=${total.count}") }
+        for first in result.first_seen { words.push("${first.kind}@${first.length}/${first.rank.text()}/${first.within}") }
+        for exemplar in result.exemplars { words.push("${exemplar.text}:${exemplar.position}") }
+        out.push(std.text.join(words, " "))
+    }
+    std.text.join(out, "\n")
+}
+
+/// Whether a run ended with its summary.
+priv fn is_whole(told: str) -> bool { told.starts_with("15 units at ") }
 
 test "a run whose units answer writes its summary and gives each configuration's counts and peaks" {
     provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
         let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
         defer scratch.close()?
-        let answer = ending_of(write_run(scratch.path().clone(), ANSWERER, 3)?, .None)?
-        let doc = ams_kernel.parse_json(answer) catch { ams_kernel.JsonError { .. } => fail sweep_failure(answer) }
-        assert doc.text(field_of(doc, doc.root, "units")) == "15" && doc.text(field_of(doc, doc.root, "width")) == "3"
-        assert json_value_text(doc, field_of(doc, doc.root, "summary")) == "{\"sequences\":2,\"shaping_runs\":18,\"divergences\":0,\"pass\":true,\"notes\":[]}"
-        let peaks = field_of(doc, doc.root, "peaks")
-        assert doc.len(peaks) == 9 && doc.key(peaks, 6) == "ss10"
-        for at in 0..9 { assert doc.text(doc.value(peaks, at)) != "0" }
+        let request = write_run(scratch.path().clone(), ANSWERER, 3)?
+        let .Ok(run) = swept_run(request, .None)? else { assert false }
+        assert told_run(request, run)? == "15 units at 3: {\"sequences\":2,\"shaping_runs\":18,\"divergences\":0,\"pass\":true,\"notes\":[]}"
+        assert run.results.len() == 9 && run.peaks.configs.len() == 9
+        for at in 0..9 { assert run.peaks.configs[at].config == at && run.peaks.configs[at].bytes > 0 && run.results[at].config == request.configs[at].name }
         assert read_text_input("${scratch.path()}/summary.json")?.starts_with("{\n  \"font\": \"f.otf\",\n  \"sequences\": 2,")
     }
 }
@@ -90,7 +118,8 @@ test "a unit that complains, answers too few texts or cannot start fails the run
         let at = scratch.path().clone()
         assert ending_of(write_run(at, "echo a complaint >&2\n$ANSWERER", 1)?, .None)? == "unit 1 of 15 (ss10, swept whole): the program wrote to stderr on a clean exit: a complaint"
         assert ending_of(write_run(at, ANSWERER.replace("n=2", "n=1"), 2)?, .None)? == "conformance sweep[ss10]: its units shaped 1 texts, not the 2 of every length it sweeps"
-        let missing = write_run(at, ANSWERER, 1)?.replace("$at/unit", "$at/none")
+        let missing = write_run(at, ANSWERER, 1)?
+        missing.unit_program = .Some("$at/none")
         assert ending_of(missing, .None)? == "unit 1 of 15 (ss10, swept whole): $at/none: No such file or directory (os error 2)"
         assert !is_there("$at/summary.json")
     }
@@ -101,7 +130,6 @@ test "a closed lifeline ends a run with its units, before a failure and before t
         let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
         defer scratch.close()?
         let at = scratch.path().clone()
-        let stopped = "ams sweep: sweep-run: the lifeline closed, so the caller is gone, every unit's process killed — nothing written\n"
         let source = write_run(at, SLEEPER, 3)?
         let line = UnitLifeline.open()?
         let watched = line.path()
@@ -111,11 +139,11 @@ test "a closed lifeline ends a run with its units, before a failure and before t
             caller.join_ok()
             told
         }
-        assert ending? == stopped
+        assert ending? == "stopped: $LIFELINE_EXIT"
         assert all_ended("$at/pids")?
         // The null device reads as a lifeline that has closed.
         let watch = StopWatch.open(.Some("/dev/null"))?
-        let failed = failed_or_stopped(mut watch, "the request is not JSON")
+        let failed = failed_or_stopped(mut watch, "the facts do not read")
         assert failed is .Stopped { cause: .Lifeline } && failed_or_stopped(mut watch, "boom") is .Failed { message: "boom" }
         watch.close()
         let late = StopWatch.open(.Some("/dev/null"))?
@@ -150,7 +178,7 @@ test "a build that holds the relink lock keeps every unit from starting" {
             build.join_ok()
             told
         }
-        assert answer?.starts_with("{\"format\":\"ams-sweep-run/1\"")
+        assert is_whole(answer?)
         assert !early.load(.SeqCst) && read_text_input("$at/began")?.len() == 30
     }
 }
@@ -181,19 +209,6 @@ test "a summary that holds the same bytes is kept as it was" {
         write_unless_equal(path, "[]\n")?
         assert std.sys.Fs.lstat(path)?.inode != first.inode && read_text_input(path)? == "[]\n" && std.sys.Fs.list(scratch.path())?.len() == 1
     }
-}
-
-test "the command line takes a request, a lifeline and a plan" {
-    let command = plan_sweep_run(["-", "--lifeline=/dev/fd/5", "--plan"])
-    assert command is .Some(asked) && asked.request == "-" && asked.lifeline == .Some("/dev/fd/5") && asked.plan
-    let refused: Vec<Vec<str>> = [[], ["a", "b"], ["a", "--lifeline="], ["a", "--plan", "--plan"], ["a", "--jobs=4"]]
-    for line in refused { assert plan_sweep_run(line).is_none() }
-}
-
-test "a stop is told with what it left undone and ends the process with its own status" {
-    assert stop_line(.Signal { number: 15 }, false) == "ams sweep: sweep-run: stopped by signal 15, every unit's process killed — nothing written\n"
-    assert stop_line(.Lifeline, true) == "ams sweep: sweep-run --plan: the lifeline closed, so the caller is gone — nothing planned\n"
-    assert stop_status(.Signal { number: 2 }) == 130 && stop_status(.Lifeline) == 3
 }
 
 test "a unit's lines are read across its writes, and a long one is cut with what was left out" {
@@ -262,7 +277,7 @@ test "each stop signal ends a run with its units, and the run tells its number" 
             forget_signal(number)
             // The third unit sends the signal once all three are listed.
             let body = "echo $$$$ >> \"$${0%/*}/pids\"\ncase \"$$*\" in *--config=ss06+ss07*) while [ \"$$(wc -l < \"$${0%/*}/pids\")\" -lt 3 ]; do sleep 0.01; done; kill -$name $$PPID;; esac\nexec sleep 60\n"
-            assert ending_of(write_run(at, body, 3)?, .None)? == "ams sweep: sweep-run: stopped by signal $number, every unit's process killed — nothing written\n"
+            assert ending_of(write_run(at, body, 3)?, .None)? == "stopped: ${128 + number}"
             assert line_count("$at/pids") == 3 && all_ended("$at/pids")? && !is_there("$at/summary.json")
             forget_signal(number)
         }
@@ -275,7 +290,7 @@ test "a unit's failure waits for the stop that ended the unit too" {
         defer scratch.close()?
         // As when a whole process group is sent the signal: the units end first, and the signal reaches the driver after them.
         let source = write_run(scratch.path().clone(), "(sleep 0.15; kill -TERM $$PPID) > /dev/null 2>&1 &\nexit 1\n", 1)?
-        assert ending_of(source, .None)? == "ams sweep: sweep-run: stopped by signal 15, every unit's process killed — nothing written\n"
+        assert ending_of(source, .None)? == "stopped: 143"
         // A signal that is there by the time a step fails is what the step yields to.
         forget_signal(std.os.SIGTERM)
         let _ = Posix.kill(std.sys.Process.pid().to_i32(), std.os.SIGTERM)
@@ -289,30 +304,8 @@ test "a unit's failure waits for the stop that ended the unit too" {
     }
 }
 
-test "a request that does not read yields to a lifeline that has closed, in a run and in a plan" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
-        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
-        defer scratch.close()?
-        let short = "${scratch.path()}/short.json"
-        replace_bytes(short, "$short.new", false, b"{\"format\": \"ams-sweep-run-request/3\", ")?
-        for path in [short, "${scratch.path()}/none.json"] {
-            for plan in [false, true] {
-                let command = RunCommand { request: path.clone(), lifeline: .None, plan }
-                let cut = StopWatch.open(.Some("/dev/null"))?
-                let stopped = try finish_command(command, try read_and_cut(command), mut cut)
-                cut.close()
-                assert stopped is .Err(RunEnd.Stopped { cause: .Lifeline })
-                let open = StopWatch.open(.None)?
-                let failed = try finish_command(command, try read_and_cut(command), mut open)
-                open.close()
-                assert failed is .Err(RunEnd.Failed { .. })
-            }
-        }
-    }
-}
-
 test "a stop after the summary is written leaves the run its answer" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
         let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
         defer scratch.close()?
         let at = scratch.path().clone()
@@ -321,11 +314,10 @@ test "a stop after the summary is written leaves the run its answer" {
         close_unit(maker)
         wait_exit(maker.pid)?
         assert reap(maker.pid)? is .Some(made) && made.returncode == 0
-        let request = "$at/request.json"
-        replace_bytes(request, "$request.new", false, std.bytes.of_str(write_run(at, ANSWERER, 3)?))?
+        let request = write_run(at, ANSWERER, 3)?
         // The run waits at the counts file, a named pipe, from the summary's write until this reads it, which is once the signal is sent.
         let sender = start_unit("sh", ["-c", "while ! [ -e \"$$0/summary.json\" ]; do sleep 0.01; done; kill -TERM $$PPID; sleep 0.05; cat \"$$0/counts\"", at.clone()], false)?
-        let (status, printed, _) = provide { std.sys.Stdio.Capture, std.sys.Env.Fixed(std.sys.Env.snapshot().set(OUTPUT_COUNTS_ENV, "$at/counts")?) } { captured_run(["sweep-run", request.clone()], b"") }
+        let told = provide { std.sys.Env.Fixed(std.sys.Env.snapshot().set(OUTPUT_COUNTS_ENV, "$at/counts")?) } { ending_of(request, .None)? }
         let counted = drain_pipe(sender.stdout)?
         assert drain_pipe(sender.stderr)? == ""
         wait_exit(sender.pid)?
@@ -335,7 +327,7 @@ test "a stop after the summary is written leaves the run its answer" {
         assert watch.take() == .Some(.Signal { number: std.os.SIGTERM })
         watch.close()
         forget_signal(std.os.SIGTERM)
-        assert status == 0 && std.text.from_utf8(printed)?.starts_with("{\"format\":\"ams-sweep-run/1\"") && counted == "changed\t${read_text_input("$at/summary.json")?.len()}\n"
+        assert is_whole(told) && counted == "changed\t${read_text_input("$at/summary.json")?.len()}\n"
     }
 }
 
@@ -354,7 +346,7 @@ test "a stop while a build holds the relink lock ends a run that has started not
         wait_exit(sender.pid)?
         let _ = reap(sender.pid)?
         forget_signal(std.os.SIGTERM)
-        assert ending? == "ams sweep: sweep-run: stopped by signal 15, every unit's process killed — nothing written\n"
+        assert ending? == "stopped: 143"
         assert !is_there("$at/pids") && !is_there("$at/summary.json")
     }
 }
@@ -387,17 +379,8 @@ test "a build can take the relink lock while units run" {
             build.join_ok()
             told
         }
-        assert ending?.starts_with("ams sweep: sweep-run: the lifeline closed") && free.load(.SeqCst)
+        assert ending? == "stopped: $LIFELINE_EXIT" && free.load(.SeqCst)
         let _ = Posix.close(line.read)
-    }
-}
-
-test "a request for a driver that is neither conform nor deep is refused" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Posix } {
-        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
-        defer scratch.close()?
-        let source = write_run(scratch.path().clone(), ANSWERER, 1)?.replace("\"driver\": \"conform\"", "\"driver\": \"other\"")
-        assert ending_of(source, .None)? == "the request's driver is neither conform nor deep"
     }
 }
 
@@ -410,7 +393,7 @@ test "no unit holds another unit's pipes, and each holds the lifeline it is told
         defer scratch.close()?
         let at = scratch.path().clone()
         let answer = ending_of(write_run(at, "$LISTER$ANSWERER", 1)?, .None)?
-        assert answer.starts_with("{\"format\":\"ams-sweep-run/1\"")
+        assert is_whole(answer)
         for _ in 0..4 { let _ = ending_of(write_run(at, "$LISTER$ANSWERER", 6)?, .None)? }
         let sets: Vec<str> = []
         for set in read_text_input("$at/fds")?.trim_end().split("\n") { sets.push(set.clone()) }
@@ -434,19 +417,6 @@ test "a unit that writes without end fails the run with its first and its last w
         assert long == "$named exited 1 on sweep-font: ${"x".repeat(4096)} [… 4995904 bytes left out]"
         assert ending_of(write_run(at, "head -c 20000000 /dev/zero\n", 1)?, .None)? == "$named's answer on sweep-font passed 16777216 bytes, more than any answer holds"
         assert !is_there("$at/summary.json")
-    }
-}
-
-test "a run whose process was started with SIGCHLD ignored reads how its units end" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Harfbuzz, Posix } {
-        let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
-        defer scratch.close()?
-        let request = "${scratch.path()}/request.json"
-        replace_bytes(request, "$request.new", false, std.bytes.of_str(write_run(scratch.path().clone(), ANSWERER, 3)?))?
-        let _ = Posix.signal(std.os.SIGCHLD, std.os.SIG_IGN)
-        let (status, printed, _) = provide { std.sys.Stdio.Capture } { captured_run(["sweep-run", request], b"") }
-        assert Posix.signal(std.os.SIGCHLD, std.os.SIG_DFL) == std.os.SIG_DFL
-        assert status == 0 && std.text.from_utf8(printed)?.starts_with("{\"format\":\"ams-sweep-run/1\"")
     }
 }
 
@@ -491,14 +461,13 @@ test "a run's results and summary are the same whichever unit ends first" {
         for jobs in [1u64, 6] {
             let at = "${scratch.path()}/$jobs"
             make_directories(at)?
-            let answer = ending_of(write_run(at, FINDER, jobs)?, .None)?
-            let doc = ams_kernel.parse_json(answer) catch { ams_kernel.JsonError { .. } => fail sweep_failure(answer) }
-            told.push(json_value_text(doc, field_of(doc, doc.root, "results")))
+            let .Ok(run) = swept_run(write_run(at, FINDER, jobs)?, .None)? else { assert false }
+            told.push(told_results(run.results))
             summaries.push(read_text_input("$at/summary.json")?)
             orders.push(read_text_input("$at/order")?)
         }
         assert orders[0] != orders[1] && told[0] == told[1] && summaries[0] == summaries[1]
-        assert told[0].contains("\"divergences_by_kind\":{\"kern\":4,\"gap\":2}")
+        assert told[0].starts_with("default 2 kern=4 gap=2 kern@1/0/0 gap@1/0/1 0061:0 0062:1\n")
     }
 }
 
@@ -507,28 +476,29 @@ test "a configuration whose units shape fewer or more texts than it has fails th
         let scratch = std.r#test.TempDir.with_prefix("ams-sweep-run")?
         defer scratch.close()?
         let at = scratch.path().clone()
-        let conform = write_run(at, ANSWERER, 3)?
-        let triggered = conform.replace("\"driver\": \"conform\"", "\"driver\": \"deep\"").replace("\"triggers\": {}", "\"triggers\": {\"ss03\": [[98]]}")
+        let triggered = write_run(at, ANSWERER, 3)?
+        triggered.driver = .Deep
+        triggered.texts = .Exhaustive { max_length: 1, triggers: triggers_of(triggered.configs, [("ss03", [[98]])]) }
         assert ending_of(triggered, .None)? == "deep sweep[ss03]: its units shaped 2 texts, not the 1 of every length it sweeps that contain one of its trigger letters"
-        let pair = config_text("ss03+ss04", "combined", "\"ss03\", \"ss04\"", "\"ss03\", \"ss04\"")
-        let grouped = triggered.replace("\"ss03\": [[98]]", "\"ss03+ss04\": [[97], [98]]").replace(configs_text(""), configs_text(", $pair"))
-        assert ending_of(grouped, .None)? == "deep sweep[ss03+ss04]: its units shaped 2 texts, not the 0 of every length it sweeps that contain a letter of each of its trigger groups"
+        triggered.configs = configs_of(["ss03+ss04"])
+        triggered.texts = .Exhaustive { max_length: 1, triggers: triggers_of(triggered.configs, [("ss03+ss04", [[97], [98]])]) }
+        assert ending_of(triggered, .None)? == "deep sweep[ss03+ss04]: its units shaped 2 texts, not the 0 of every length it sweeps that contain a letter of each of its trigger groups"
         // A targeted unit is given its texts, and a stand-in answers one fewer than it is given. The texts are those of the table the kernel builds for the mini spec, its head alone, spelled in the mini spec's alphabet.
         std.sys.Fs.write_atomic("$at/spec.json", std.sys.Fs.read(sweep_package_file("../build-blood/fixtures/mini-build/spec.json"))?)?
         let head = std.sys.Fs.read_text(sweep_package_file("../build-blood/fixtures/kern-inventory/mini-kernable/head-every-set.txt"))?
         std.sys.Fs.make_dir_all("$at/heads")?
         // The head this writes stamps its sources `fp`.
         write_config_windows("$at/heads", "every-set", head[WINDOWS_MARKER.len()..head.len()].clone().replace("\"inputs\":\"kern-inventory-cli\"", "\"inputs\":\"fp\""), "", "")?
-        write_script("$at/facts.json", "{\"format\": \"ams-sweep-facts/2\", \"alphabet\": [32, 183, 8204, 58960, 58962, 58963, 58970, 58981, 58983, 58992, 59001, 59002]}")?
         write_script("$at/listed", "#!/bin/sh\nconfig=default\nfor a; do case \"$$a\" in --config=*) config=\"$${a#--config=}\";; esac; done\nn=$$(wc -l | tr -d ' ')\n[ \"$$config\" != ss03 ] || n=$$((n - 1))\nprintf '{\"config\":\"%s\",\"sequences\":%s,\"shaping_runs\":%s,\"divergences_by_kind\":{},\"first_seen\":{},\"exemplars\":[],\"modes\":[]}' \"$$config\" \"$$n\" \"$$n\"\n")?
         // The targeted mode sweeps every combination of the sets that the table's letters have.
-        let ss07 = config_text("ss07", "settlement", "\"ss07\"", "\"ss07\"")
-        let every: Vec<str> = []
-        for name in ["ss02+ss03", "ss02+ss04", "ss02+ss05", "ss03+ss04", "ss04+ss05", "ss02+ss03+ss04", "ss02+ss03+ss05", "ss02+ss04+ss05", "ss03+ss04+ss05", "ss02+ss03+ss04+ss05"] {
-            let quoted = "\"${name.replace("+", "\", \"")}\""
-            every.push(config_text(name, "combined", quoted, quoted))
-        }
-        let targeted = triggered.replace(configs_text(""), configs_text(", ${std.text.join(every, ", ")}")).replace(ss07, "$ss07, ${config_text("ss02", "settlement", "\"ss02\"", "\"ss02\"")}").replace("unread.json", "$at/spec.json").replace("$at/unit", "$at/listed").replace(exhaustive_text(1, "\"ss03\": [[98]]"), "{\"kind\": \"targeted\", \"build\": \"$at/heads\", \"unit_texts\": 60}")
+        let targeted = write_run(at, ANSWERER, 3)?
+        write_script("$at/facts.json", "{\"format\": \"ams-sweep-facts/2\", \"alphabet\": [32, 183, 8204, 58960, 58962, 58963, 58970, 58981, 58983, 58992, 59001, 59002]}")?
+        targeted.driver = .Deep
+        targeted.spec = "$at/spec.json"
+        targeted.unit_program = .Some("$at/listed")
+        targeted.texts = .Targeted { build: "$at/heads", unit_texts: 60 }
+        targeted.configs = configs_of(["ss02+ss03", "ss02+ss04", "ss02+ss05", "ss03+ss04", "ss04+ss05", "ss02+ss03+ss04", "ss02+ss03+ss05", "ss02+ss04+ss05", "ss03+ss04+ss05", "ss02+ss03+ss04+ss05"])
+        targeted.configs[5] = config_of("ss02", .Settlement)
         let told = ending_of(targeted, .None)?
         assert told.starts_with("deep sweep[ss03]: its targeted units shaped ") && told.ends_with(" planned for it")
         assert !is_there("$at/summary.json")

@@ -305,14 +305,14 @@ test "a settle's answer and its warning say why there is no record, and a record
             let mark = "\"$name\":\""
             let from = lines.find(mark)? + mark.len()
             let end = stand.settles(built, "${lines[..from]}$value${lines[lines.find_from("\"", from)?..]}", "")?
-            assert end.status == 0 && end.errors == "[warn] run_build: $moved\n" && end.said == "{\"format\":\"ams-table-settle/1\",\"recorded\":false,\"why\":\"${moved.replace("—", "\\u2014")}\"}\n"
+            assert end.status == 0 && end.errors == "[warn] build: $moved\n" && end.said == "{\"format\":\"ams-table-settle/1\",\"recorded\":false,\"why\":\"${moved.replace("—", "\\u2014")}\"}\n"
         }
         // The same bytes through a link are not the build's file, nor is a directory in its place.
         let joins = "${stand.tables}/joins-every-set.tsv"
         std.sys.Fs.rename(joins, "${stand.root}/joins")?
         std.sys.Fs.symlink("${stand.root}/joins", joins)?
         let linked = stand.settles(built, lines, "")?
-        assert linked.status == 0 && linked.said.contains("\"recorded\":false") && linked.errors.starts_with("[warn] run_build: the table files are not the ones the build left") && linked.errors.contains("joins-every-set.tsv is not a regular file") && names_held(stand.tables).contains(REUSE_FILENAME) == false
+        assert linked.status == 0 && linked.said.contains("\"recorded\":false") && linked.errors.starts_with("[warn] build: the table files are not the ones the build left") && linked.errors.contains("joins-every-set.tsv is not a regular file") && names_held(stand.tables).contains(REUSE_FILENAME) == false
         std.sys.Fs.remove(joins)?
         std.sys.Fs.rename("${stand.root}/joins", joins)?
         // What is wrong with a file of the run's own is the caller's mistake, which fails the settle.

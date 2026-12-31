@@ -9,7 +9,6 @@ The alphabet switch, `AMS_RUNES` (`RUNES_ENV`), narrows `load_default_spec` to a
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import sys
@@ -44,7 +43,6 @@ KERN_GROUPS_KEY = "kern_groups"
 RUNES_ENV = "AMS_RUNES"
 CYCLE_RUN_ENV = "AMS_CYCLE_RUN"
 FAULT_KIT_RUN = "fault-kit"
-ALPHABET_LABEL = "alphabet"
 # The formats of the documents `ams spec load` and `ams spec read-yaml` write.
 LOAD_FORMAT = "ams-spec-load/1"
 YAML_FORMAT = "ams-spec-yaml/1"
@@ -235,15 +233,9 @@ def switch_runes() -> tuple[str, ...] | None:
 
 
 def alphabet_token() -> str | None:
-    """Return the alphabet token, the switch's rune names (`switch_runes`) joined by commas, or None when the switch is unset. While the switch is set, the token joins every stamp over a build's enumeration or the artifacts beside it: the stamp of the tables and of the Stage A record (`fingerprint.tables_stamp`) and the run_build skip key (`skip_keys.run_build_skip_lines`), so an enumeration or record made over the whole alphabet never reads current to a process on a small one, nor the reverse. While it is unset, no stamp carries anything for it."""
+    """Return the alphabet token, the switch's rune names (`switch_runes`) joined by commas, or None when the switch is unset. It is how `ams build --runes` takes them, and a build of them carries it in its stamps (`alphabet_token` in `engine/build-blood/build_state.blood`)."""
     runes = switch_runes()
     return None if runes is None else ",".join(runes)
-
-
-def alphabet_lines() -> list[str]:
-    """Return the `label\\tvalue` line a stamp built from such lines appends while the switch is set, `ALPHABET_LABEL` and `alphabet_token`, or no line while it is unset."""
-    token = alphabet_token()
-    return [] if token is None else [f"{ALPHABET_LABEL}\t{token}"]
 
 
 def narrowed(spec: ResolvedSpec, names: Iterable[str]) -> ResolvedSpec:
@@ -266,7 +258,7 @@ def narrowed(spec: ResolvedSpec, names: Iterable[str]) -> ResolvedSpec:
 
 
 def small_alphabet_refusal(what: str) -> str | None:
-    """Return why `what`, an entry point that writes the live tree's builds, corpus or verdict store, refuses to run, or None when it may. It refuses while the alphabet switch (`RUNES_ENV`) is set, unless `CYCLE_RUN_ENV` says the fault kit started it (`FAULT_KIT_RUN`), so a shell that leaks the switch cannot build a small alphabet into the live tree. The artifact cycle, run_build's command line, the review build and the land each call it first. `CYCLE_RUN_ENV` restates `cycle_timings.CYCLE_RUN_ENV` and `FAULT_KIT_RUN` `fault_kit.CYCLE_RUN_VALUE`, because importing either module would put its imports into every code closure that holds this one."""
+    """Return why `what`, an entry point that writes the live tree's builds, corpus or verdict store, refuses to run, or None when it may. It refuses while the alphabet switch (`RUNES_ENV`) is set, unless `CYCLE_RUN_ENV` says the fault kit started it (`FAULT_KIT_RUN`), so a shell that leaks the switch cannot build a small alphabet into the live tree. The artifact cycle, the review build and the land each call it first, and `ams build` refuses in the same words (`switched_alphabet` in `engine/build-blood/stamped_checkout.blood`). `CYCLE_RUN_ENV` restates `cycle_timings.CYCLE_RUN_ENV` and `FAULT_KIT_RUN` `fault_kit.CYCLE_RUN_VALUE`, because importing either module would put its imports into every code closure that holds this one."""
     if RUNES_ENV not in os.environ or os.environ.get(CYCLE_RUN_ENV) == FAULT_KIT_RUN:
         return None
     return (
@@ -345,61 +337,3 @@ def yaml_value(text: str) -> Any:
     """Return the value of `text`'s document as the loader's YAML reader reads it (`yaml_values`), None for a text that holds none. Raises `YamlRefused` for a text the reader refuses."""
     (value,) = yaml_values([text])
     return value
-
-
-def spec_structure_digest(spec: ResolvedSpec) -> str:
-    """Return a hash of the resolved-spec facts that cross rune boundaries, which can change a result even when none of the rune files it names changed: the alphabet and its ligature sequences (which determine formation pairs, the enumeration set, and the loader's rewrite of other runes' left conditions to also name the ligatures that end in their families), the registry predicate classes (whose membership depends on every rune's surface), and the resolved rune-local groups (whose membership can change through class atoms and ligature expansion). A change to any of these invalidates the deep replay's record, whose structure stamp holds it (`skip_keys.deep_replay_structure_stamp`). A build stamps its own replay with the same facts (`BuildInputs.crossing_lines` in `engine/build-blood/build_stamps.blood`)."""
-    payload = {
-        "runes": {name: list(rune.sequence) if rune.sequence else None for name, rune in spec.runes.items()},
-        "classes": {name: sorted(members) for name, members in spec.registry.predicate_classes.items()},
-        "groups": {
-            name: {group: sorted(members) for group, members in rune.policy.groups.items()}
-            for name, rune in spec.runes.items()
-            if rune.policy.groups
-        },
-    }
-    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
-
-
-def capability_features(spec: ResolvedSpec) -> list[str]:
-    """Return every feature tag a settlement can read, sorted: the ones a stance's unlocks are gated on and the ones an unlock's or a policy record's `when:` names. The late-formation guard quantifies over the same ones (`capability_features` in `engine/kernel-blood/guard.blood`). No single rune's digest covers this set, so the stamps that depend on it hash it whole."""
-    features: set[str] = set()
-    for rune in spec.runes.values():
-        unlocks = [unlock for stance in rune.stances.values() for unlock in stance.surface.unlocks]
-        features.update(unlock.feature for unlock in unlocks)
-        policy = rune.policy
-        records = (*policy.refuse, *policy.prefer, *policy.extend, *policy.contract, *policy.resolve)
-        whens = [unlock.when for unlock in unlocks] + [record.when for record in records]
-        features.update(when.feature for when in whens if when is not None and when.feature is not None)
-    return sorted(features)
-
-
-def rune_closure(spec: ResolvedSpec) -> dict[str, frozenset[str]]:
-    """Return, for each rune, itself plus its trailing component and `resolve.against` targets, followed transitively. Ligature outgoing inheritance reads the trailing component's policy and permissions even in windows that contain only the formed glyph, and a stance that opts out with an exception keeps the dependency too, which can only cause extra invalidation. Other cross-rune dependencies go through the resolved spec structure, which is stamped whole-store (`spec_structure_digest`)."""
-    edges: dict[str, set[str]] = {}
-    for name, rune in spec.runes.items():
-        targets = set()
-        if rune.sequence and rune.sequence[-1] in spec.runes:
-            targets.add(rune.sequence[-1])
-        for records in (
-            rune.policy.refuse,
-            rune.policy.prefer,
-            rune.policy.extend,
-            rune.policy.contract,
-            rune.policy.resolve,
-        ):
-            for record in records:
-                if record.against is not None and record.against[0] in spec.runes:
-                    targets.add(record.against[0])
-        edges[name] = targets
-    closure: dict[str, frozenset[str]] = {}
-    for name in spec.runes:
-        seen = {name}
-        frontier = [name]
-        while frontier:
-            for target in edges.get(frontier.pop(), ()):
-                if target not in seen:
-                    seen.add(target)
-                    frontier.append(target)
-        closure[name] = frozenset(seen)
-    return closure

@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from engine.tools import blood_build, blood_harfbuzz, goldens
+from engine.tools import ams_program, closure_record, goldens
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = "build-blood/fixtures"
@@ -236,7 +236,7 @@ def test_a_test_that_fails_with_the_written_goldens_is_no_success(root, runs):
 def test_every_file_of_cases_is_in_a_form_the_tool_writes():
     home = REPO_ROOT / "engine" / "build-blood"
     named: set[str] = set()
-    for path in home.glob(f"*{blood_build.TEST_SUFFIX}"):
+    for path in home.glob(f"*{closure_record.TEST_SUFFIX}"):
         text = path.read_text(encoding="utf-8")
         constants = dict(re.findall(r'^priv const (\w+): str = "([^"]*)"', text, re.MULTILINE))
         for file in re.findall(r'leave_(?:members|edits)\("([^"]+)"', text):
@@ -265,22 +265,21 @@ def test_a_run_is_the_tagged_tests_uncached_in_blood(root, monkeypatch, tmp_path
 
     def run(command, *, cwd, env, **_):
         ran.append((command[1:], env.get(goldens.VARIABLE)))
-        assert command[0] != "blood" or env["BLOOD_NO_VERDICT_CACHE"] == "1"
+        assert command[0] == str(root / ams_program.BOOTSTRAP) and env["BLOOD_NO_VERDICT_CACHE"] == "1"
         return subprocess.CompletedProcess(command, int("golden-other" in command), "what it said\n")
 
     monkeypatch.setattr(goldens.subprocess, "run", run)
-    monkeypatch.setattr(blood_build, "find_compiler", lambda root: "blood")
-    monkeypatch.setattr(blood_build, "pinned_version", lambda root: "0.0.0")
-    monkeypatch.setattr(blood_build, "_ensure_packages", lambda command, root: None)
-    monkeypatch.setattr(blood_harfbuzz, "ensure_package_source", lambda root: None)
     folder = tmp_path_factory.mktemp("left")
     for given in (folder, None):
         goldens.run_tests(root, ["some"], given)
         assert ran == [
-            (["test", "--all-reaching", "--tag", "golden-some"], None if given is None else str(given))
+            (
+                ["blood", "test", "--all-reaching", "--tag", "golden-some"],
+                None if given is None else str(given),
+            )
         ]
         ran.clear()
     goldens.run_tests(root, list(goldens.groups(root)), None)
-    assert ran == [(["test", "--all-reaching", "--tag", "golden"], None)]
+    assert ran == [(["blood", "test", "--all-reaching", "--tag", "golden"], None)]
     with pytest.raises(goldens.GoldenError, match="^what it said$"):
         goldens.run_tests(root, ["other"], folder)

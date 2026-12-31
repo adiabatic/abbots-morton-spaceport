@@ -8,8 +8,8 @@ import json
 
 import pytest
 
-from engine.fixtures import drawn_glyphs, kernel_runs, settlement
-from engine.pipeline import conform, fixtures, spec_load
+from engine.fixtures import drawn_glyphs, kernel_runs, settlement, spec_facts
+from engine.pipeline import fixtures, labels, spec_load
 from engine.pipeline.model import CellId, Condition, PolicyRecord, When
 from engine.fixtures.settlement import (
     EDGE,
@@ -653,19 +653,19 @@ def test_a_formed_followers_verdict_is_the_same_whatever_follows_it(real_spec, r
 @pytest.fixture(scope="module")
 def guard_by_configuration(real_spec) -> dict[frozenset[str], settlement.FormationGuard]:
     """One single-configuration guard sweep for every subset of the capability features the quantified guard covers, plus every acceptance configuration, so ss10, which no stance unlocks, is swept too."""
-    features = spec_load.capability_features(real_spec)
+    features = spec_facts.capability_features(real_spec)
     subsets = {
         frozenset(subset)
         for size in range(len(features) + 1)
         for subset in itertools.combinations(features, size)
     }
-    subsets |= {conform.features_for_config(config) for config in conform.ACCEPTANCE_CONFIGS}
+    subsets |= {labels.features_for_config(config) for config in labels.ACCEPTANCE_CONFIGS}
     return {subset: kernel_runs.guard_sweep_under(real_spec, subset) for subset in subsets}
 
 
 def test_no_configuration_frees_a_window_the_quantified_guard_blocks(real_guard, guard_by_configuration):
     """Every configuration's guard verdict map has the quantified map's keys and blocks wherever the quantified map blocks, so a single configuration's map is the same or stricter."""
-    assert len(guard_by_configuration) > len(conform.ACCEPTANCE_CONFIGS)
+    assert len(guard_by_configuration) > len(labels.ACCEPTANCE_CONFIGS)
     for features, verdict_map in guard_by_configuration.items():
         assert verdict_map.keys() == real_guard.keys(), sorted(features)
         assert all(verdict_map[key] for key, blocked in real_guard.items() if blocked), sorted(features)

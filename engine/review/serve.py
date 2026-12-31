@@ -31,6 +31,7 @@ from engine.review.verdict_store import (
     file_signature,
     parse_autosave_payload,
 )
+from engine.tools import ams_program
 
 __all__ = [
     "DELTA_FORMAT",
@@ -193,6 +194,7 @@ def main() -> None:
 
     from engine.review import kern_routes, status
 
+    ams_program.compile_nothing()
     code = landing.code_digest(Path(__file__).resolve().parent)
     store = VerdictStore(AUTOSAVE_PATH)
 

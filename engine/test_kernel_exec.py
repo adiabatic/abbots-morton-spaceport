@@ -1,9 +1,8 @@
-"""Tests for `engine/pipeline/kernel_exec.py`, the kernel's commands that something beside a build starts: how a run is waited for, killed and reaped, the resolution of the kern records (`resolve_kern`), the string replay (`replay_strings`) and the thread widths, with the builds and the lock of the program (`engine/tools/ams_program.py`). Every table is built on the mini fixture, which is enough to check the shape of the results; enumerating the live alphabet is the build's job.
+"""Tests for `engine/pipeline/kernel_exec.py`, the kernel's commands that something beside a build starts: how a run is waited for, killed and reaped, the resolution of the kern records (`resolve_kern`), the string replay (`replay_strings`) and the thread widths. Every table is built on the mini fixture, which is enough to check the shape of the results; enumerating the live alphabet is the build's job.
 
 No test skips. On a machine where the program does not build, these tests fail with the remedy `ams_program.BuildError` carries, because the build cannot run there either.
 """
 
-import fcntl
 import json
 import os
 import signal
@@ -16,21 +15,19 @@ from dataclasses import replace
 
 import pytest
 
-from engine.fixtures import table_runs
-from engine.pipeline import conform, fixtures, kernel_exec, kernel_io
+from engine.pipeline import fixtures, kernel_exec, kernel_io
 from engine.pipeline import table as table_module
 from engine.pipeline.model import CellId, KernBlock, KernFollower, KernRecord
-from engine.tools import ams_program, build_record
+from engine.tools import ams_program
 
 SPEC = fixtures.mini_spec()
-# The combinations the fixture's table reports, which are the ones a replay over it may name.
-REPLAYED = conform.reported_configs(conform.table_sets(SPEC))
 
 
 _INTERRUPTED_RUN = """
 import signal
 
 from engine.pipeline import kernel_exec
+from engine.tools import cycle_stop
 
 signal.signal(signal.SIGINT, signal.default_int_handler)
 signal.signal(signal.SIGTERM, signal.SIG_DFL)
@@ -46,78 +43,14 @@ def spawned(arguments, **rest):
 
 kernel_exec._spawn_kernel = spawned
 try:
-    with kernel_exec._stop_signals_interrupt():
-        kernel_exec._run_kernel_reaped(["/bin/sleep", "120"], "replay-strings", timeout=600)
+    with cycle_stop.stop_signals():
+        kernel_exec._run_kernel_reaped(["/bin/sleep", "120"], "resolve-kern", timeout=600)
 except KeyboardInterrupt:
     print("interrupted", flush=True)
 """
 
 
 class TestTheInvocationInterface:
-    def test_a_replay_waits_by_what_it_walks(self, monkeypatch, tmp_path):
-        """`replay_strings` hands its call `replay_timeout` over the spec's alphabet, the maximum length, the configurations, the width, and whether one last symbol narrows the walk. A call past its limit fails naming the limit and the verb."""
-        waited = []
-
-        def reaped(arguments, verb, *, timeout, env=None, pipes=None):
-            waited.append((verb, timeout))
-            raise kernel_exec._no_answer(arguments, verb, timeout)
-
-        monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", reaped)
-        monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
-        symbols, configs = len(conform.spec_alphabet(SPEC)), conform.SETTLEMENT_CONFIGS
-        for walk in (
-            {"configs": configs, "families": None, "threads": len(configs)},
-            {"configs": ["ss03"], "families": ["qsPea"], "threads": 1, "last": "\ue650"},
-        ):
-            with pytest.raises(
-                kernel_exec.KernelRunError, match="gave no answer within .* on replay-strings"
-            ):
-                kernel_exec.replay_strings(SPEC, tmp_path, walk.pop("configs"), max_length=5, **walk)
-        assert waited == [
-            (
-                "replay-strings",
-                kernel_exec.replay_timeout(
-                    symbols=symbols, max_length=5, configs=len(configs), threads=len(configs), last=False
-                ),
-            ),
-            (
-                "replay-strings",
-                kernel_exec.replay_timeout(symbols=symbols, max_length=5, configs=1, threads=1, last=True),
-            ),
-        ]
-
-    def test_on_macos_a_replay_runs_with_the_allocators_large_cache_off(self, monkeypatch, tmp_path):
-        """On macOS, `replay_strings` spawns `replay-strings` with this process's environment and `KERNEL_ALLOCATOR_ENVIRONMENT` (`MallocLargeCache=0`), so the tables a memo outgrows go back to the system as they are freed. Elsewhere it passes no environment, which leaves the child this process's own."""
-        environments = []
-
-        def reaped(arguments, verb, *, timeout, env=None, pipes=None):
-            environments.append(env)
-            raise kernel_exec._no_answer(arguments, verb, timeout)
-
-        monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", reaped)
-        monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
-        monkeypatch.setenv("AMS_SOME_SETTING", "kept")
-        for platform in ("darwin", "linux"):
-            monkeypatch.setattr(kernel_exec.sys, "platform", platform)
-            with pytest.raises(kernel_exec.KernelRunError):
-                kernel_exec.replay_strings(
-                    SPEC, tmp_path, ["default"], max_length=4, families=None, threads=1
-                )
-        assert environments == [{**os.environ, "MallocLargeCache": "0"}, None]
-        assert environments[0]["AMS_SOME_SETTING"] == "kept"
-
-    def test_a_replays_limit_grows_with_the_alphabet_and_never_falls_below_the_fixed_one(self):
-        """Over the 37 symbols its measurement was taken over, a deep replay unit waits `TIMEOUT`, the floor. Over the full alphabet's 47 a whole replay at maximum length 5 in one call, five walks at once, waits longer. A narrower width, which walks configurations one after another, waits longer still; a walk narrowed to one last symbol waits less."""
-
-        def replay(symbols, *, configs=5, threads=5, last=False):
-            return kernel_exec.replay_timeout(
-                symbols=symbols, max_length=5, configs=configs, threads=threads, last=last
-            )
-
-        assert replay(37, configs=1, threads=1, last=True) == kernel_exec.TIMEOUT
-        assert replay(47) > kernel_exec.TIMEOUT
-        assert replay(47, threads=1) > replay(47) > replay(47, last=True)
-
     def test_a_call_past_its_limit_is_killed_after_waiting_that_long(self, monkeypatch):
         """`_run_kernel_reaped` waits for the limit the caller passes and no other: it stops waiting on the child's pipes at that deadline and kills it, which closes them."""
         killed = []
@@ -141,14 +74,14 @@ class TestTheInvocationInterface:
             kernel_exec, "_spawn_kernel", lambda arguments, *, stdin, env=None, pass_fds=(): Hung()
         )
         started = time.monotonic()
-        with pytest.raises(kernel_exec.KernelRunError, match="on replay-strings"):
-            kernel_exec._run_kernel_reaped(["ams kernel"], "replay-strings", timeout=0.2)
+        with pytest.raises(kernel_exec.KernelRunError, match="on resolve-kern"):
+            kernel_exec._run_kernel_reaped(["ams kernel"], "resolve-kern", timeout=0.2)
         assert time.monotonic() - started >= 0.2
         assert killed == ["killed"]
 
     @pytest.mark.parametrize("stop", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
     def test_an_interrupt_kills_and_reaps_the_child_before_it_propagates(self, stop):
-        """A real stop signal sent to the waiting process alone, as `kill -INT`, `kill -TERM` or `kill -HUP` sends one, reaches its caller as `KeyboardInterrupt` only once `_run_kernel_reaped` has killed and reaped the child, so no kernel outlives the caller's cleanup. A SIGTERM or SIGHUP would otherwise end the process with no cleanup at all (`kernel_exec._stop_signals_interrupt`). A `sleep` stands in for the kernel. The waiting process starts from the dispositions a run started from a terminal inherits, so the test does not depend on whether the suite was started under `nohup` or in the background."""
+        """A real stop signal sent to the waiting process alone, as `kill -INT`, `kill -TERM` or `kill -HUP` sends one, reaches its caller as `KeyboardInterrupt` only once `_run_kernel_reaped` has killed and reaped the child, so no kernel outlives the caller's cleanup. A SIGTERM or SIGHUP would otherwise end the process with no cleanup at all (`cycle_stop.stop_signals`). A `sleep` stands in for the kernel. The waiting process starts from the dispositions a run started from a terminal inherits, so the test does not depend on whether the suite was started under `nohup` or in the background."""
         waiter = subprocess.Popen(
             [sys.executable, "-c", _INTERRUPTED_RUN],
             cwd=ams_program.REPO_ROOT,
@@ -193,105 +126,8 @@ class TestTheInvocationInterface:
     def test_a_missing_binary_names_the_recipe_that_builds_one(self, monkeypatch, tmp_path):
         monkeypatch.setattr(kernel_exec, "COMMAND", (str(tmp_path / "ams kernel"),))
         with pytest.raises(kernel_exec.KernelRunError) as raised:
-            kernel_exec._run_kernel_reaped([*kernel_exec.COMMAND], "replay-strings", timeout=60)
+            kernel_exec._run_kernel_reaped([*kernel_exec.COMMAND], "resolve-kern", timeout=60)
         assert "make ams" in str(raised.value)
-
-    def test_a_build_keeps_the_relink_lock_through_the_new_binarys_first_run(self, monkeypatch, tmp_path):
-        """macOS kills a new binary's first run if the file disappears during its scan, so `build_binary` runs the binary to its exit before another build may replace it, and a first run that ends in anything but the usage exit fails the build."""
-        monkeypatch.setattr(ams_program, "LOCK_PATH", tmp_path / "relink.lock")
-        monkeypatch.setattr(ams_program, "BINARY", tmp_path / "ams")
-        ran = []
-        first_run_exit = 2
-
-        def held() -> None:
-            with ams_program.LOCK_PATH.open() as second_open, pytest.raises(BlockingIOError):
-                fcntl.flock(second_open, fcntl.LOCK_SH | fcntl.LOCK_NB)
-
-        def build(*, binary, first_run, **rest):
-            held()
-            ran.append("build")
-            binary.write_bytes(b"built")
-            first_run()
-            return subprocess.CompletedProcess(["blood", "build"], 0, b"", b"")
-
-        def run(arguments, **rest):
-            held()
-            ran.append(arguments)
-            return subprocess.CompletedProcess(arguments, first_run_exit, b"", b"")
-
-        monkeypatch.setattr(ams_program.blood_build, "build", build)
-        monkeypatch.setattr(ams_program.subprocess, "run", run)
-        ams_program.build_binary()
-        assert ran == ["build", [str(ams_program.BINARY)]]
-
-        first_run_exit = -9
-        with pytest.raises(ams_program.RunError, match="exited -9 on its first run"):
-            ams_program.build_binary()
-
-    def test_a_caller_that_never_builds_waits_for_a_relink_before_it_looks_for_the_binary(
-        self, monkeypatch, tmp_path
-    ):
-        """A build holds the relink lock exclusively while it replaces the binary, and the check a caller that builds nothing makes for the binary takes the lock shared, so it answers once the build has let go and finds the binary the build left. A binary that no build recorded as built from the sources on disk is refused as a missing one is, naming the recipe that builds it."""
-        monkeypatch.setattr(ams_program, "LOCK_PATH", tmp_path / "relink.lock")
-        binary = tmp_path / "ams"
-        monkeypatch.setattr(ams_program, "BINARY", binary)
-        answers: list[None] = []
-        with ams_program.RelinkLock(fcntl.LOCK_EX):
-            checker = threading.Thread(target=lambda: answers.append(ams_program.require_same_code()))
-            checker.start()
-            checker.join(0.2)
-            assert checker.is_alive() and answers == []
-            binary.write_bytes(b"built")
-            record = build_record.record_path(binary)
-            record.write_text(
-                build_record.record_text(binary, ams_program.sources_digest(), code=ams_program.code_digest())
-            )
-        checker.join(10)
-        assert answers == [None]
-        binary.write_bytes(b"built from other sources")
-        with pytest.raises(ams_program.StaleError, match="not the one its sources build.*make ams"):
-            ams_program.require_same_code()
-        binary.unlink()
-        with pytest.raises(ams_program.StaleError, match="no program at"):
-            ams_program.require_same_code()
-
-    def test_make_ams_takes_the_relink_lock_and_leaves_the_compiler_on_the_terminal(
-        self, monkeypatch, tmp_path
-    ):
-        """A `make ams` by hand beside a running suite replaces the binary like any other build, so its recipe runs `ams_program` and not the compiler. An author still sees all of the compiler's output, not the first run's usage text, and a failed build ends in one line."""
-        recipe = subprocess.run(
-            ["make", "-n", "ams"],
-            cwd=ams_program.REPO_ROOT,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        assert "python -m engine.tools.ams_program" in recipe.stdout
-        monkeypatch.setattr(ams_program, "LOCK_PATH", tmp_path / "relink.lock")
-        monkeypatch.setattr(ams_program, "BINARY", tmp_path / "ams")
-        captured = {}
-        compiler_exit = 0
-
-        def build(*, binary, first_run, capture, **rest):
-            with ams_program.LOCK_PATH.open() as second_open, pytest.raises(BlockingIOError):
-                fcntl.flock(second_open, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            captured["blood"] = capture
-            if compiler_exit == 0:
-                first_run()
-            return subprocess.CompletedProcess(["blood", "build"], compiler_exit, None, None)
-
-        def run(arguments, **rest):
-            captured[arguments[0]] = rest["capture_output"]
-            return subprocess.CompletedProcess(arguments, 2, b"", b"")
-
-        monkeypatch.setattr(ams_program.blood_build, "build", build)
-        monkeypatch.setattr(ams_program.subprocess, "run", run)
-        ams_program.main()
-        assert captured == {"blood": False, str(ams_program.BINARY): True}
-
-        compiler_exit = 1
-        with pytest.raises(SystemExit, match=r"^the program did not build \(blood exited 1\)$"):
-            ams_program.main()
 
     def test_the_program_is_built_once_per_process(self, monkeypatch):
         """`ensure_built` runs `build_binary` once per process. `_BUILT` is a module attribute so a test can reset it."""
@@ -577,7 +413,7 @@ class TestResolveKern:
         monkeypatch.setattr(ams_program, "BINARY", tmp_path / "ams")
         monkeypatch.setattr(ams_program, "ensure_built", refuse)
         monkeypatch.setattr(ams_program, "build_binary", refuse)
-        with pytest.raises(ams_program.StaleError, match="no program at .*ams.*never builds one"):
+        with pytest.raises(ams_program.StaleError, match="no program at .*ams; run `make ams`"):
             kernel_exec.resolve_kern(SPEC, [], [], ["default"], one_break_table(), [], build=False)
 
     def test_the_real_binary_answers_a_resolution_of_the_mini_spec(self):
@@ -620,153 +456,3 @@ def one_break_table(left: str = "qsPea.half") -> tuple[table_module.DecisionTabl
         table_module.TABLE, (), (table_module.JoinRow(left, "qsTea.full", "break", 0, 1),)
     )
     return decision, joins
-
-
-class TestTheThreadDefaults:
-    """Tests for the widths a caller that states none gets: `kernel_exec.kernel_threads_default` and `kernel_exec.replay_threads_default`."""
-
-    @pytest.fixture(autouse=True)
-    def _no_inherited_override(self, monkeypatch):
-        """Clear `AMS_KERNEL_THREADS` and `AMS_REPLAY_THREADS` so a value exported in the shell cannot change these results."""
-        monkeypatch.delenv("AMS_KERNEL_THREADS", raising=False)
-        monkeypatch.delenv("AMS_REPLAY_THREADS", raising=False)
-
-    def test_a_width_unstated_is_the_usable_cores(self, monkeypatch):
-        monkeypatch.setattr(kernel_exec, "usable_cores", lambda: 5)
-        assert kernel_exec.kernel_threads_default() == 5
-        assert kernel_exec.replay_threads_default() == 5
-        monkeypatch.setenv("AMS_KERNEL_THREADS", "4")
-        assert kernel_exec.kernel_threads_default() == 4
-
-    @pytest.mark.parametrize("stated, wanted", [("1", 1), ("3", 3), ("12", 12), ("0", 1), ("-3", 1)])
-    def test_a_stated_width_is_floored_at_one_and_not_capped(self, monkeypatch, stated, wanted):
-        """The artifact cycle applies the core cap (`artifact_cycle.kernel_threads_budget`)."""
-        monkeypatch.setenv("AMS_KERNEL_THREADS", stated)
-        assert kernel_exec.kernel_threads_default() == wanted
-
-    @pytest.mark.parametrize("junk", ["", "   ", "banana", "9GB", "2.5"])
-    def test_a_value_that_is_not_a_width_says_so_rather_than_being_quietly_ignored(self, monkeypatch, junk):
-        """An unreadable `AMS_KERNEL_THREADS` or `AMS_REPLAY_THREADS`, an empty or blank one included, raises an error naming the variable instead of falling back to the default."""
-        monkeypatch.setenv("AMS_KERNEL_THREADS", junk)
-        monkeypatch.setenv("AMS_REPLAY_THREADS", junk)
-        with pytest.raises(RuntimeError, match="AMS_KERNEL_THREADS"):
-            kernel_exec.kernel_threads_default()
-        with pytest.raises(RuntimeError, match="AMS_REPLAY_THREADS"):
-            kernel_exec.replay_threads_default()
-
-
-class TestTheStringReplay:
-    """Tests for `kernel_exec.replay_strings` over the table built from the fixture. The kernel replays the rules in its settlement TSV over the texts of each named combination and compares each window's result with its own settlement. These tests check the per-combination counts, that a family list narrows the texts, the memo options, and that an edited table raises an error naming the text."""
-
-    @pytest.fixture(scope="class")
-    def tables_dir(self, tmp_path_factory):
-        out_dir = tmp_path_factory.mktemp("tables")
-        table_runs.build_tables(SPEC, out_dir)
-        return out_dir
-
-    def test_a_clean_walk_answers_every_combination_and_default_over_every_text(self, tables_dir):
-        """`default` walks every text, and every other combination the texts in which each of its sets changes a letter, skipping the rest, so each one's walked and skipped texts add up to every text."""
-        answered = kernel_exec.replay_strings(
-            SPEC,
-            tables_dir,
-            REPLAYED,
-            max_length=3,
-            families=None,
-            threads=2,
-        )
-        assert list(answered) == list(REPLAYED)
-        alphabet = len(conform.spec_alphabet(SPEC))
-        every = alphabet + alphabet**2 + alphabet**3
-        assert answered["default"]["texts"] == every and answered["default"]["skipped"] == 0
-        assert all(counts["texts"] + counts["skipped"] == every for counts in answered.values())
-        assert all(counts["texts"] > 0 and counts["windows"] > 0 for counts in answered.values())
-
-    def test_a_family_list_walks_only_the_texts_naming_it(self, tables_dir):
-        whole = kernel_exec.replay_strings(
-            SPEC, tables_dir, ["default"], max_length=3, families=None, threads=1
-        )["default"]
-        narrowed = kernel_exec.replay_strings(
-            SPEC, tables_dir, ["default"], max_length=3, families=["qsPea"], threads=1
-        )["default"]
-        assert 0 < narrowed["texts"] < whole["texts"]
-        assert narrowed["texts"] + narrowed["skipped"] == whole["texts"]
-        with pytest.raises(ValueError):
-            kernel_exec.replay_strings(SPEC, tables_dir, ["default"], max_length=3, families=[], threads=1)
-
-    def test_a_last_symbol_walks_only_the_texts_ending_in_it(self, tables_dir, monkeypatch):
-        """`last` reaches the subcommand as `--last=` and the symbol's code point. The walks over every symbol of the alphabet each walk the texts ending in it, and between them they partition a whole walk's texts, and with a family list a narrowed whole walk's texts and skipped texts. A last that is not one character raises `ValueError` before anything is spawned."""
-        alphabet = conform.spec_alphabet(SPEC)
-
-        def walk(families=None, last=None):
-            return kernel_exec.replay_strings(
-                SPEC, tables_dir, ["default"], max_length=3, families=families, threads=1, last=last
-            )["default"]
-
-        whole, named = walk(), walk(["qsPea"])
-        units = [walk(last=symbol) for symbol in alphabet]
-        assert {unit["texts"] for unit in units} == {1 + len(alphabet) + len(alphabet) ** 2}
-        assert sum(unit["texts"] for unit in units) == whole["texts"]
-        narrowed = [walk(["qsPea"], symbol) for symbol in alphabet]
-        assert sum(unit["texts"] for unit in narrowed) == named["texts"]
-        assert sum(unit["skipped"] for unit in narrowed) == named["skipped"]
-
-        def spawned(arguments, verb, **rest):
-            raise AssertionError(f"a refused walk spawned {verb}")
-
-        monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", spawned)
-        for refused in ("", alphabet[:2]):
-            with pytest.raises(ValueError, match="one symbol"):
-                walk(last=refused)
-
-    def test_a_memo_ceiling_reaches_the_verb_and_moves_only_the_settle_count(self, tables_dir, monkeypatch):
-        """`memo_windows` is passed as `--memo-windows=`. A capped walk covers the same texts and skips as the uncapped walk and settles more windows, because a window met again after the memo is released is settled again. A ceiling below one window raises `ValueError` before any process starts."""
-        uncapped = kernel_exec.replay_strings(
-            SPEC, tables_dir, REPLAYED, max_length=3, families=None, threads=1
-        )
-        capped = kernel_exec.replay_strings(
-            SPEC,
-            tables_dir,
-            REPLAYED,
-            max_length=3,
-            families=None,
-            threads=1,
-            memo_windows=1,
-        )
-        assert sorted(capped) == sorted(uncapped)
-        for config, counts in uncapped.items():
-            assert capped[config]["texts"] == counts["texts"]
-            assert capped[config]["skipped"] == counts["skipped"]
-            assert capped[config]["windows"] > counts["windows"]
-
-        def spawned(arguments, verb, **rest):
-            raise AssertionError(f"a refused walk spawned {verb}")
-
-        monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", spawned)
-        with pytest.raises(ValueError, match="at least one window"):
-            kernel_exec.replay_strings(
-                SPEC, tables_dir, ["default"], max_length=3, families=None, threads=1, memo_windows=0
-            )
-
-    def test_a_table_edited_behind_the_engine_is_refused_naming_the_text(self, tables_dir, tmp_path):
-        """Every rule's outcome is edited, so the walk of `default` meets one whichever rules its texts reach."""
-        name = f"settlement-{table_module.TABLE}.tsv"
-        head, columns, *rules = (tables_dir / name).read_text().splitlines()
-        edited = []
-        for rule in rules:
-            fields = rule.split("\t")
-            fields[6] = f"{fields[0]}.perturbed"
-            edited.append("\t".join(fields))
-        (tmp_path / name).write_text("\n".join([head, columns, *edited]) + "\n")
-        with pytest.raises(kernel_exec.ReplayDisagreement) as caught:
-            kernel_exec.replay_strings(
-                SPEC,
-                tmp_path,
-                ["default"],
-                max_length=3,
-                families=None,
-                threads=2,
-            )
-        assert "default" in str(caught.value)
-        assert "replay disagreement" in str(caught.value)
-        assert "at position" in str(caught.value)
-        assert ".perturbed" in str(caught.value)

@@ -28,10 +28,11 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from engine.tools import blood_build, blood_harfbuzz, harfbuzz_source
+from engine.tools import ams_program
 
-ROOT = blood_build.REPO_ROOT
-HOME = blood_build.WORKSPACE / "build-blood"
+ROOT = ams_program.REPO_ROOT
+WORKSPACE = Path("engine")
+HOME = WORKSPACE / "build-blood"
 VARIABLE = "AMS_LEAVE_GOLDENS"
 # The tag of every test that writes goldens. Each has another, `<TAG>-<group>`.
 TAG = "golden"
@@ -50,7 +51,7 @@ class GoldenError(RuntimeError):
 def groups(root: Path) -> dict[str, list[str]]:
     """Each group, with the test files that write it, by their paths from `root`."""
     found: dict[str, set[str]] = {}
-    for path in sorted((root / blood_build.WORKSPACE).glob(f"*-blood/*{blood_build.TEST_SUFFIX}")):
+    for path in sorted((root / WORKSPACE).glob("*-blood/*_tests.blood")):
         for name in _TAGGED.findall(path.read_text(encoding="utf-8")):
             found.setdefault(name, set()).add(path.relative_to(root).as_posix())
     return {name: sorted(files) for name, files in sorted(found.items())}
@@ -136,7 +137,7 @@ def texts(root: Path, left: Iterable[Mapping[str, Any]]) -> dict[str, str]:
         else:
             out[item["file"]] = item["text"]
     for file, items in answers.items():
-        text = _text(root / blood_build.WORKSPACE / file)
+        text = _text(root / WORKSPACE / file)
         if text is None:
             raise GoldenError(
                 f"{file} holds the inputs of its cases, and it is missing or does not read: restore it with git first"
@@ -154,7 +155,7 @@ def texts(root: Path, left: Iterable[Mapping[str, Any]]) -> dict[str, str]:
                 held.pop(name, None)
             if "edits" in item:
                 name, base = item["edits"], out.get(item["base"])
-                if base is None and (base := _text(root / blood_build.WORKSPACE / item["base"])) is None:
+                if base is None and (base := _text(root / WORKSPACE / item["base"])) is None:
                     raise GoldenError(f"{item['base']}, which {file} edits, is missing")
                 if edited(base, held.get(name, [])) != item["text"]:
                     held[name] = edits_of(base, item["text"])
@@ -166,7 +167,7 @@ def texts(root: Path, left: Iterable[Mapping[str, Any]]) -> dict[str, str]:
 
 def left_over(root: Path, made: Iterable[str]) -> set[str]:
     """The files that are in the folders of the goldens `made` and are none of them, by their paths from `engine/`."""
-    home = root / blood_build.WORKSPACE
+    home = root / WORKSPACE
     folders = {found[1] for file in made if (found := _FOLDER.match(file))}
     return {
         path.relative_to(home).as_posix()
@@ -180,7 +181,7 @@ def put(root: Path, made: Mapping[str, str | None]) -> list[str]:
     """Put each text in place where the file's is another, whole or not at all, delete each file whose text is None, and return a line for each file that is new, changed or removed."""
     lines: list[str] = []
     for file, text in sorted(made.items()):
-        path = root / blood_build.WORKSPACE / file
+        path = root / WORKSPACE / file
         there = path.exists()
         if text is None:
             if there:
@@ -216,21 +217,13 @@ def run_tests(root: Path, names: Sequence[str], folder: Path | None) -> None:
     environment = {key: value for key, value in os.environ.items() if key != VARIABLE}
     if folder is not None:
         environment[VARIABLE] = str(folder)
-    known = groups(root)
-    if blood := [
-        name for name in names if any(file.endswith(blood_build.TEST_SUFFIX) for file in known.get(name, ()))
-    ]:
-        command = blood_build.find_compiler(root)
-        settings = blood_build.build_environment(environment, blood_build.pinned_version(root))
-        # A verdict kept from another run would leave nothing.
-        settings["BLOOD_NO_VERDICT_CACHE"] = "1"
-        with blood_build.store_lock(root):
-            blood_build._ensure_packages(command, root)
-            blood_harfbuzz.ensure_package_source(root)
-            # Several tags on one command pick the tests that have them all, so it takes a command for each group unless every group is named.
-            whole = set(known) <= set(names)
-            for tag in [TAG] if whole else [f"{TAG}-{name}" for name in blood]:
-                _ran([command, "test", "--all-reaching", "--tag", tag], root / HOME, settings)
+    # A verdict kept from another run would leave nothing.
+    environment["BLOOD_NO_VERDICT_CACHE"] = "1"
+    # Several tags on one command pick the tests that have them all, so it takes a command for each group unless every group is named.
+    whole = set(groups(root)) <= set(names)
+    for tag in [TAG] if whole else [f"{TAG}-{name}" for name in names]:
+        command = [str(root / ams_program.BOOTSTRAP), "blood", "test", "--all-reaching", "--tag", tag]
+        _ran(command, root / HOME, environment)
 
 
 def write(root: Path, names: Sequence[str]) -> list[str]:
@@ -284,11 +277,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     try:
         print("\n".join(write(ROOT, arguments.groups)))
-    except (
-        GoldenError,
-        blood_build.BloodError,
-        harfbuzz_source.HarfBuzzSourceError,
-    ) as error:
+    except GoldenError as error:
         raise SystemExit(f"goldens: {error}") from None
     return 0
 

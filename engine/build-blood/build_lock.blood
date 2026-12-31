@@ -1,0 +1,130 @@
+// The lock on a build's directory: a `flock` on `<directory>.lock` beside it, exclusive for a command that writes there ([`BuildLock.writing`]) and shared for one that reads there and is to read one build's files ([`BuildLock.reading`]). So no two builds write at once, none writes while another reads, and any number read together. `engine/pipeline/build_lock.py` takes it the same way for the Python that reads a build: the snapshots, the cycle and the scratch trees' copies.
+//
+// **A build that outlives its caller.** A `flock` belongs to the open file and not to the process, and lasts until every descriptor on it is closed. A build's kernels inherit its descriptor ([`BuildLock.hand_on`]), so when the build is killed outright the lock lasts as long as what it left running, which may still be writing the directory's files, and no longer.
+//
+// **Do not delete the lock's file while a build runs**, nor empty `engine/out`. The lock is on the file and not on its name: a command that waited for a file that has been deleted takes the one at the name instead, but one that holds a deleted file is no longer seen by the next, which goes in beside it.
+//
+// **Who holds it.** The file holds one JSON object, `{"holder": {"what", "pid", "started"}}`, which a writer puts there when it has the lock and clears as it lets go, so a command that has to wait can say for what, and a holder whose process has ended was killed. A reader leaves the file as it is, since several may hold the lock at once.
+namespace ams_build
+
+/// The lock while a command holds it.
+pub struct BuildLock {
+    priv fd: i32,
+    priv writes: bool,
+}
+
+priv fn lock_failure(path: str, error: std.os.Errno) -> BuildError { build_failure("$path: ${ams_sweep.errno_text(error)}") }
+
+/// One `flock`, run again while a signal interrupts it. False when it does not wait and another holds the lock.
+priv fn try_flock(fd: i32, operation: i32) -> bool needs { ams_sweep.Posix } fails { std.os.Errno } {
+    loop {
+        let tried = try ams_sweep.Posix.flock(fd, operation)
+        let .Err(error) = tried else { return true }
+        if error.code == std.os.EAGAIN && operation & std.os.LOCK_NB != 0 { return false }
+        if error.code != std.os.EINTR { fail error }
+    }
+}
+
+/// Whether the open file is still the one at the lock's name.
+priv fn is_at(fd: i32, path: str) -> bool needs { ams_sweep.Posix, std.sys.Fs } {
+    let opened = try stat_open(fd)
+    let .Some(there) = stat_there(path) else { return false }
+    opened is .Ok(own) && own.dev == there.dev && own.inode == there.inode
+}
+
+/// What a command that could not take the lock says it waits for.
+priv fn waits_for_whom(fd: i32, writes: bool, directory: str) -> str needs { ams_sweep.Posix } {
+    if writes && (try_flock(fd, std.os.LOCK_SH | std.os.LOCK_NB) ?? false) {
+        // Only readers share it. No other process has this descriptor, so letting it go takes the lock from none.
+        let _ = try ams_sweep.Posix.flock(fd, std.os.LOCK_UN)
+        return "waiting for the runs that read $directory to finish with it"
+    }
+    let held: Vec<u8> = Vec.zeroed_u8(4096)
+    let count = (ams_sweep.Posix.pread(fd, mut held, 0) ?? 0).to_u64()
+    let read = try ams_kernel.parse_json(std.text.from_utf8_lossy(held.view_range(0, count)))
+    let unknown = "waiting for another run to finish with $directory"
+    let .Ok(doc) = read else { return unknown }
+    let .Some(holder) = doc.field(doc.root, "holder") else { return unknown }
+    if doc.kind(holder) != .Object { return unknown }
+    let what = doc.field(holder, "what")
+    let pid = doc.field(holder, "pid")
+    let started = doc.field(holder, "started")
+    if what is .Some(named) && pid is .Some(number) && started is .Some(when) {
+        let .Some(process) = ams_sweep.as_count(doc, number) else { return unknown }
+        let seconds = std.num.parse_f64(doc.text(when)) ?? 0.0
+        let since = ams_sweep.day_and_time(seconds)
+        let who = doc.text(named)
+        if ams_sweep.Posix.kill(process.to_i32(), 0) == 0 { return "waiting for $who (process $process, started ${since}) to finish with $directory" }
+        return "waiting for the processes that $who started $since left running when it was killed, which may still be writing under $directory"
+    }
+    unknown
+}
+
+/// Writes who holds the lock into its file, or that nobody does. A file that cannot be written says nothing, which costs only a waiting command's words.
+priv fn tell_holder(path: str, what: Option<str>) needs { ams_sweep.Posix, std.sys.Clock, std.sys.Process } {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_map()
+    pen.key("holder")
+    if what is .Some(named) {
+        pen.begin_map()
+        pen.key("what")
+        pen.text(named)
+        pen.key("pid")
+        pen.count(std.sys.Process.pid().to_u64())
+        pen.key("started")
+        pen.count((std.sys.Clock.wall().ns / 1_000_000_000).to_u64())
+        pen.end_map()
+    } else {
+        pen.null()
+    }
+    pen.end_map()
+    // Closing another descriptor of the file lets no lock on it go.
+    let opened = try ams_sweep.open_file(path, std.os.O_WRONLY | std.os.O_TRUNC, 0)
+    let .Ok(fd) = opened else { return }
+    let _ = try ams_sweep.write_whole(fd, std.bytes.of_str("${pen.take()}\n"))
+    let _ = ams_sweep.Posix.close(fd)
+}
+
+/// The lock file of a build's directory.
+pub fn build_lock_path(directory: str) -> str {
+    let end = directory.len()
+    while end > 1 && directory.byte(end - 1) == '/' { end -= 1 }
+    "${directory[..end]}.lock"
+}
+
+/// Takes the lock of `kind`, on the file that stands at the lock's name once it is held. `say` is told once what a wait is for, before it.
+priv fn take_build_lock(directory: str, writes: bool, say: str -> () from { say }) -> BuildLock needs { ams_sweep.Posix, std.sys.Fs } fails { BuildError } {
+    let path = build_lock_path(directory)
+    let kind = if writes { std.os.LOCK_EX } else { std.os.LOCK_SH }
+    if ams_sweep.parent_path(path) is .Some(above) { ams_sweep.make_directories(above) catch { std.os.Errno { code } => fail lock_failure(above, std.os.Errno { code }) } }
+    let told = false
+    loop {
+        let fd = ams_sweep.open_file(path, std.os.O_RDWR | std.os.O_CREAT, 0o644) catch { std.os.Errno { code } => fail lock_failure(path, std.os.Errno { code }) }
+        let free = try_flock(fd, kind | std.os.LOCK_NB) catch { std.os.Errno { code } => fail lock_failure(path, std.os.Errno { code }) }
+        if !free {
+            if !told { say(waits_for_whom(fd, writes, directory)) }
+            told = true
+            let _ = try_flock(fd, kind) catch { std.os.Errno { code } => fail lock_failure(path, std.os.Errno { code }) }
+        }
+        if is_at(fd, path) { return BuildLock { fd, writes } }
+        let _ = ams_sweep.Posix.close(fd)
+    }
+}
+
+/// Holds the lock for a command that may write in the directory, `what` being its name in another's words (`a build`). It waits without end, and a stop signal ends the wait with the process, so it is taken before a run's signals are held back.
+pub fn BuildLock.writing(directory: str, what: str, say: str -> () from { say }) -> BuildLock needs { ams_sweep.Posix, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { BuildError } {
+    let lock = take_build_lock(directory, true, say)?
+    tell_holder(build_lock_path(directory), .Some(what.clone()))
+    lock
+}
+
+/// Holds the lock for a command that reads one build's files, beside any other reader.
+pub fn BuildLock.reading(directory: str, say: str -> () from { say }) -> BuildLock needs { ams_sweep.Posix, std.sys.Fs } fails { BuildError } { take_build_lock(directory, false, say)? }
+
+/// Gives the lock's descriptor to every kernel that `watch` starts, so that the lock lasts as long as any of them.
+pub fn BuildLock.hand_on(lock: BuildLock, mut watch: RunWatch) { watch.handed.push(lock.fd) }
+
+pub fn BuildLock.release(move lock: BuildLock, directory: str) needs { ams_sweep.Posix, std.sys.Clock, std.sys.Process } {
+    if lock.writes { tell_holder(build_lock_path(directory), .None) }
+    let _ = ams_sweep.Posix.close(lock.fd)
+}

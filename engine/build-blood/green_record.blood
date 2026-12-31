@@ -1,0 +1,158 @@
+// The record a check leaves when it passes ([`GreenRecord`]), which the next run compares with the inputs as they are to see whether it has anything to do: a build's (`build-green.json`), the conformance sweep's, the deep sweep's, the targeted sweep's and the deep replay's, each in `engine/out`.
+//
+// A record holds one line for each input, its label and its digest, so a run that finds something moved can say what ([`moved_since`]). A build's also holds the digests of the files it made, since a green vouches for those on disk as well as for the inputs, whatever has run since.
+namespace ams_build
+
+priv const GREEN_FORMAT: str = "ams-green/1"
+
+/// How many symbols the longest text a check covered under one configuration has, None for a configuration it says nothing of.
+@derive(Eq)
+pub struct WalkDepth {
+    pub config: str,
+    pub depth: Option<u64>,
+}
+
+/// What a check that passed was taken over.
+pub struct GreenRecord {
+    /// Each input's digest, by its label, in the order the check lists them.
+    pub lines: Vec<NamedText>,
+    /// The digests of files the check made, by their names in its directory.
+    pub files: Vec<NamedText> = [],
+    /// How many symbols the longest text the check covered has, for one that may cover more than another.
+    pub depth: Option<u64> = .None,
+    /// The configurations that the check covered to another depth than that, or that it says nothing of.
+    pub walks: Vec<WalkDepth> = [],
+}
+
+priv fn pen_lines(mut pen: ams_sweep.JsonPen, key: str, held: [NamedText]) {
+    pen.key(key)
+    pen.begin_map()
+    for one in held {
+        pen.key(one.name)
+        pen.text(one.value)
+    }
+    pen.end_map()
+}
+
+priv fn GreenRecord.text(record: GreenRecord) -> str needs { std.sys.Clock } {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.dumps_form(true, .Some(1)))
+    pen.begin_map()
+    pen.key("format")
+    pen.text(GREEN_FORMAT)
+    if record.depth is .Some(length) {
+        pen.key("depth")
+        pen.count(length)
+    }
+    if !record.walks.is_empty() {
+        pen.key("walks")
+        pen.begin_map()
+        for walk in record.walks {
+            pen.key(walk.config)
+            push_opt_count(mut pen, walk.depth)
+        }
+        pen.end_map()
+    }
+    pen.key("finished_at")
+    pen.text(utc_stamp())
+    pen_lines(mut pen, "files", record.files)
+    pen_lines(mut pen, "lines", record.lines)
+    pen.end_map()
+    "${pen.take()}\n"
+}
+
+/// The time now, to the second, as the records and the journal write it: `2026-12-31T11:39:19Z`.
+pub fn utc_stamp() -> str needs { std.sys.Clock } {
+    let now = std.sys.Clock.wall()
+    std.time.format_rfc3339(std.time.Timestamp { ns: now.ns - now.ns % 1_000_000_000 })
+}
+
+/// The named texts under a key, or None where there is anything else.
+priv fn named_under(doc: ams_kernel.Json, key: str) -> Option<Vec<NamedText>> {
+    let .Some(node) = doc.field(doc.root, key) else { return .None }
+    if doc.kind(node) != .Object { return .None }
+    let out: Vec<NamedText> = []
+    for at in 0..doc.len(node) {
+        let value = doc.value(node, at)
+        if doc.kind(value) != .String { return .None }
+        out.push(NamedText { name: doc.key(node, at).to_owned(), value: doc.text(value).to_owned() })
+    }
+    .Some(out)
+}
+
+/// The depths under `walks`, or None where there is anything else. A record without them has none.
+priv fn walks_under(doc: ams_kernel.Json) -> Option<Vec<WalkDepth>> {
+    let out: Vec<WalkDepth> = []
+    let .Some(node) = doc.field(doc.root, "walks") else { return .Some(out) }
+    if doc.kind(node) != .Object { return .None }
+    for at in 0..doc.len(node) {
+        let value = doc.value(node, at)
+        let depth = ams_sweep.as_count(doc, value)
+        if depth.is_none() && doc.kind(value) != .Null { return .None }
+        out.push(WalkDepth { config: doc.key(node, at).to_owned(), depth })
+    }
+    .Some(out)
+}
+
+/// Reads a check's record, or None where there is none that reads as one, which is no green.
+pub fn GreenRecord.read(path: str) -> Option<GreenRecord> needs { std.sys.Fs } {
+    let read = try ams_sweep.read_named_json(path)
+    let .Ok(doc) = move read else { return .None }
+    if doc.kind(doc.root) != .Object { return .None }
+    let .Some(format) = doc.field(doc.root, "format") else { return .None }
+    if !ams_sweep.is_the_text(doc, format, GREEN_FORMAT) { return .None }
+    let .Some(lines) = named_under(doc, "lines") else { return .None }
+    let .Some(files) = named_under(doc, "files") else { return .None }
+    let .Some(walks) = walks_under(doc) else { return .None }
+    let depth: Option<u64> = .None
+    if doc.field(doc.root, "depth") is .Some(node) { depth = ams_sweep.as_count(doc, node) }
+    .Some(GreenRecord { lines, files, depth, walks })
+}
+
+pub fn GreenRecord.write(record: GreenRecord, path: str) needs { ams_sweep.Posix, std.sys.Clock, std.sys.Fs } fails { BuildError } {
+    ams_sweep.replace_bytes(path, ams_sweep.staging_path(path, "", ".tmp"), false, std.bytes.of_str(record.text())) catch { ams_sweep.SweepError { message } => fail build_failure(message) }
+}
+
+/// Deletes the record at `path` where it is over exactly `lines`, for a run that failed over them, so nothing skips on it. A record over other inputs says nothing of these and stays.
+pub fn drop_contradicted(path: str, lines: [NamedText]) needs { ams_sweep.Posix, std.sys.Fs } {
+    if GreenRecord.read(path) is .Some(record) && moved_since(record.lines, lines).is_empty() { let _ = try ams_sweep.unlink_file(path) }
+}
+
+/// One input that is not as a record holds it.
+pub struct MovedLine {
+    pub label: str,
+    /// `changed`, `new` or `gone`.
+    pub how: str,
+}
+
+/// The inputs of `lines` that are not as `held` has them: the changed ones, then the new, then the gone, each sorted.
+pub fn moved_since(held: [NamedText], lines: [NamedText]) -> Vec<MovedLine> {
+    let before: Map<str, str> = Map.new()
+    for one in held { before.insert(one.name.clone(), one.value.clone()) }
+    let changed: Vec<str> = []
+    let added: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for one in lines {
+        let _ = seen.insert(one.name.clone())
+        if before.get_view(one.name) is .Some(value) {
+            if value != one.value { changed.push(one.name.clone()) }
+        } else {
+            added.push(one.name.clone())
+        }
+    }
+    let gone: Vec<str> = []
+    for one in held { if !seen.contains(one.name) { gone.push(one.name.clone()) } }
+    let out: Vec<MovedLine> = []
+    for (labels, how) in [(sorted_texts(changed), "changed"), (sorted_texts(added), "new"), (sorted_texts(gone), "gone")] { for label in labels { out.push(MovedLine { label: label.clone(), how: how.clone() }) } }
+    out
+}
+
+/// How many labels a sentence names before it counts the rest.
+priv const LABELS_SHOWN: u64 = 8
+
+/// The moved inputs as one line of a report says them.
+pub fn moved_told(moved: [MovedLine]) -> str {
+    let shown: Vec<str> = []
+    for one in moved[..std.num.min(moved.len(), LABELS_SHOWN)] { shown.push("${one.label} (${one.how})") }
+    let text = std.text.join(shown, ", ")
+    if moved.len() > LABELS_SHOWN { "$text and ${moved.len() - LABELS_SHOWN} more" } else { text }
+}

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from engine.conftest import collect_ignore, governs, is_live_artifact_path
-from engine.tools import blood_build, contracts_closure, harfbuzz_source
+from engine.tools import ams_program, contracts_closure
 
 pytest_plugins = ("pytester",)
 
@@ -207,6 +207,6 @@ class TestCollectionModes:
 
 
 def test_the_collection_walk_leaves_the_built_programs_and_the_build_output_alone():
-    """Collection under engine/ skips the built program (`blood_build.TARGET`), the HarfBuzz source (`harfbuzz_source.STORE`) and the build output. Every other subtree is still walked, so a test file in a new subtree is found."""
-    assert set(collect_ignore) == {blood_build.TARGET.name, harfbuzz_source.STORE.name, "out"}
+    """Collection under engine/ skips the built program and the HarfBuzz source (`ams_program.MADE`), and the build output. Every other subtree is still walked, so a test file in a new subtree is found."""
+    assert set(collect_ignore) == {"out", *(path.name for path in ams_program.MADE)}
     assert all("/" not in name for name in collect_ignore)

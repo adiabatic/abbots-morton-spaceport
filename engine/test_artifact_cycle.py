@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,16 +20,16 @@ from typing import Any
 import pytest
 
 from engine.conftest import is_live_artifact_path
-from engine.pipeline import build_lock, run_build
+from engine.pipeline import build_lock
 from engine.review import landing
 from engine.test_blood_scratch import _Mac
-from engine.test_run_build_green import _pass_summaries
-from engine.test_skip_keys import _fake_run_build_root
+from engine.test_build_lock import building
+from engine.test_make_test_key import _fake_root
 from engine.tools import artifact_cycle as ac
 from engine.tools import ams_program
 from engine.tools import blood_scratch, console
-from engine.tools import build_fonts, build_record, contracts_closure, cycle_paths, cycle_stop, green_record
-from engine.tools import make_test_key, skip_keys
+from engine.tools import contracts_closure, cycle_paths, cycle_stop, green_record
+from engine.tools import make_test_key
 from engine.tools import cycle_timings as ct
 from engine.tools import make_test_gate as mtg
 from engine.tools import sweep_binary, write_meter
@@ -48,6 +49,42 @@ def _no_stated_widths(monkeypatch):
 REAL_DO_LAND = ac._do_land
 
 
+def _program_says(
+    monkeypatch, needs: str = "build", told: str = "inputs have moved", font: str = "", **checks: str
+) -> None:
+    """Have the program say (`ams_program.status`) what a build of the checkout would do and why, why the Senior on disk is not the sources', or nothing for one that is, and where its own checks stand: each current or not by the first word given for it, and due where none is given."""
+    due = dict.fromkeys(("conform", "deep_sweep", "deep_replay"), "due — nothing has run")
+    answer = {
+        "tables": "stamp",
+        "build": {"needs": needs, "told": told},
+        "font": {"current": not font, "told": font},
+        **{
+            check: {"current": word.startswith("current"), "told": word}
+            for check, word in {**due, **checks}.items()
+        },
+    }
+    monkeypatch.setattr(ams_program, "status", lambda root=None: answer)
+
+
+def _program_fails(monkeypatch, error: Exception) -> None:
+    """Have the program give no answer about the checkout."""
+
+    def status(root=None):
+        raise error
+
+    monkeypatch.setattr(ams_program, "status", status)
+
+
+def _is_held() -> bool:
+    """Whether anything holds the lock on the build directory, so that no build can begin."""
+    with build_lock.lock_path(cycle_paths.BUILD_OUT).open("a") as other:
+        try:
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
+
+
 @pytest.fixture(scope="module")
 def _sweep_binary():
     """Build the program, for a test that runs the real land."""
@@ -55,9 +92,8 @@ def _sweep_binary():
 
 
 def _run_binary(argv: list[str], *, timeout: float = 60, **options) -> subprocess.CompletedProcess:
-    """Run an `ams sweep` command to its end as `subprocess.run` does, spawned holding the relink lock shared, as every spawn of the program is (`ams_program.spawn_held`), so a build in another process never replaces it under the exec."""
-    with ams_program.spawn_held():
-        process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
+    """Run an `ams sweep` command to its end as `subprocess.run` does."""
+    process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
     try:
         out, err = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -87,10 +123,11 @@ def _current_capabilities(*, code=None, root=None):
 def _redirect_contracts_lane_reads(monkeypatch, tmp_path):
     """Make this module see the live review corpus and build artifacts as absent. The conftest's `_redirect_cycle_writes` redirects writes only, but the cycle also resolves its read paths from the live repo at call time, so a test driving `_run_cycle` over mocked stages would otherwise read whatever corpus and behavior-class sidecar sit in engine/out. Every test here is in the contracts lane, so no live read needs to be kept, and the lane's audit guard fails any read this misses.
 
-    `REVIEW_OUT`, `AUTOSAVE` and the deep replay's green record are constants and are redirected directly. The land, the build-lane step that needs a real store beside it, is stubbed as the other build-lane stages are in each test; a test of it sets the real function back (`REAL_DO_LAND`). The review server's /capabilities answers as a server from this checkout on the working tree's code does (`_current_capabilities`), so no test asks the server on the live port what it is, a listening server keeps running through every pass, and starting a server fails the test; a test that checks the probe patches `capabilities` itself. The behavior-class sidecar is not: `deep_sweep_skip_lines` re-roots `BEHAVIOR_CLASSES` against the root it is given, so redirecting the constant outside ROOT would break the tests that pass their own root, and the function is patched for the default root only. The gates' keys over the live root (`make_test_key`'s and `contracts_closure`'s) also read through the per-file digest `_sha256_path`, which returns "absent" for a live path. Each patch changes the result only for the live root or a live path, so a test that passes its own root runs the real function.
+    `REVIEW_OUT` and `AUTOSAVE` are constants and are redirected directly, and each check of the program's is due (`_program_says`). The land, the build-lane step that needs a real store beside it, is stubbed as the other build-lane stages are in each test; a test of it sets the real function back (`REAL_DO_LAND`). The review server's /capabilities answers as a server from this checkout on the working tree's code does (`_current_capabilities`), so no test asks the server on the live port what it is, a listening server keeps running through every pass, and starting a server fails the test; a test that checks the probe patches `capabilities` itself. The gates' keys over the live root (`make_test_key`'s and `contracts_closure`'s) also read through the per-file digest `_sha256_path`, which returns "absent" for a live path. Each patch changes the result only for the live root or a live path, so a test that passes its own root runs the real function. The program is never asked what of the live checkout is current and never compiled for a build: it says that everything is to be made and that the Senior on disk is the sources'.
     """
 
-    real_sweep_lines = skip_keys.deep_sweep_skip_lines
+    _program_says(monkeypatch)
+    monkeypatch.setattr(ams_program, "ensure_current", lambda: None)
     real_sha = green_record._sha256_path
     real_contracts_closure = contracts_closure.contracts_closure
     monkeypatch.setattr(
@@ -107,18 +144,12 @@ def _redirect_contracts_lane_reads(monkeypatch, tmp_path):
     monkeypatch.setattr(ac, "capabilities", lambda port=ac.REVIEW_PORT: _current_capabilities())
     monkeypatch.setattr(ac, "start_review_server", lambda: pytest.fail("started a review server"))
     monkeypatch.setattr(ac, "_do_land", _land_ok)
-    monkeypatch.setattr(cycle_paths, "DEEP_REPLAY_GREEN", tmp_path / "deep-replay-green.json")
     for module in (make_test_key, contracts_closure):
         monkeypatch.setattr(
             module,
             "_sha256_path",
             lambda path: "absent" if is_live_artifact_path(path) else real_sha(path),
         )
-    monkeypatch.setattr(
-        skip_keys,
-        "deep_sweep_skip_lines",
-        lambda root=skip_keys.ROOT: None if root == skip_keys.ROOT else real_sweep_lines(root),
-    )
 
 
 def _plan_text(plan: ac.Plan) -> str:
@@ -139,11 +170,6 @@ def _step_lines(text: str, name: str) -> str:
                 block.append(lines[index + 1])
             return "\n".join(block)
     return ""
-
-
-def _write_pass_summaries(files):
-    for name, summary in _pass_summaries().items():
-        files[name].write_text(json.dumps(summary))
 
 
 def test_classify_review_module_failures_are_hard():
@@ -192,15 +218,9 @@ def test_dry_run_plan_default():
 
     by_name = {step.name: step for step in plan.steps}
     assert by_name["build"].argv == [
-        "uv",
-        "run",
-        "python",
-        "-m",
-        "engine.pipeline.run_build",
-        "--kernel-threads",
-        str(plan.kernel_threads),
-        "--replay-threads",
-        str(plan.replay_threads),
+        str(ams_program.BINARY),
+        "build",
+        f"--root={ac.ROOT}",
     ]
     assert by_name["corpus-build"].argv == [
         "uv",
@@ -238,19 +258,16 @@ def test_dry_run_plan_default():
     assert by_name["gate:make-test"].argv == ["make", "test"]
     assert _argv(by_name["gate:js"])[:2] == ["node", "--test"]
     assert all(name.endswith(".test.js") for name in _argv(by_name["gate:js"])[2:])
-    assert _argv(by_name["gate:conform"])[:6] == [
-        "uv",
-        "run",
-        "python",
-        "-m",
-        "engine.pipeline.run_build",
-        "--conform-only",
+    assert _argv(by_name["gate:conform"])[:3] == [
+        str(ac.ams_program.BINARY),
+        "conform",
+        f"--root={ac.ROOT}",
     ]
 
 
 def test_dry_run_plan_conform_jobs_cap():
-    """gate:conform gets the conform sweep's own width. Beside a corpus build on twelve cores, the cores the build leaves, less gate:make-test's pool under the default overlap policy, fall below the acceptance configurations, so the width is that count, and a machine with fewer cores than configurations runs one unit per core. The argv states it at every value, including one, because an omitted `--jobs` would give run_build its own default instead of the width this plan budgeted beside the corpus build."""
-    from engine.pipeline.conform import ACCEPTANCE_CONFIGS
+    """gate:conform gets the conform sweep's own width. Beside a corpus build on twelve cores, the cores the build leaves, less gate:make-test's pool under the default overlap policy, fall below the acceptance configurations, so the width is that count, and a machine with fewer cores than configurations runs one unit per core. The argv states it at every value, including one, because an omitted `--jobs` would give the build its own default instead of the width this plan budgeted beside the corpus build."""
+    from engine.pipeline.labels import ACCEPTANCE_CONFIGS
 
     plan = _plan(ncores=12)
     by_name = {step.name: step for step in plan.steps}
@@ -265,15 +282,15 @@ def test_dry_run_plan_conform_jobs_cap():
         )
         == len(ACCEPTANCE_CONFIGS)
     )
-    assert _argv(by_name["gate:conform"])[-2:] == ["--jobs", str(len(ACCEPTANCE_CONFIGS))]
+    assert _argv(by_name["gate:conform"])[-1] == f"--jobs={len(ACCEPTANCE_CONFIGS)}"
 
     small = _plan(ncores=4)
     small_by_name = {step.name: step for step in small.steps}
-    assert _argv(small_by_name["gate:conform"])[-2:] == ["--jobs", "4"]
+    assert _argv(small_by_name["gate:conform"])[-1] == "--jobs=4"
 
     single = _plan(ncores=1)
     single_by_name = {step.name: step for step in single.steps}
-    assert _argv(single_by_name["gate:conform"])[-2:] == ["--jobs", "1"]
+    assert _argv(single_by_name["gate:conform"])[-1] == "--jobs=1"
 
 
 def test_the_table_diff_builds_scan_is_booked_as_its_one_core_beside_the_build_lanes_pools(monkeypatch):
@@ -313,13 +330,13 @@ def test_the_table_diff_builds_scan_takes_the_build_lane_when_no_pool_runs_besid
 def test_dry_run_plan_conform_max_length():
     plan = _plan(conform_max_length=3)
     by_name = {step.name: step for step in plan.steps}
-    assert _argv(by_name["gate:conform"])[-2:] == ["--conform-max-length", "3"]
+    assert _argv(by_name["gate:conform"])[-1] == "--max-length=3"
     assert plan.conform_max_length == 3
 
     default = _plan()
     default_by_name = {step.name: step for step in default.steps}
-    assert "--conform-max-length" not in _argv(default_by_name["gate:conform"])
-    assert default.conform_max_length == skip_keys.CONFORM_MAX_LENGTH_DEFAULT
+    assert not any(word.startswith("--max-length") for word in _argv(default_by_name["gate:conform"]))
+    assert default.conform_max_length == ac.CONFORM_MAX_LENGTH_DEFAULT
 
 
 def test_dry_run_plan_skip_conform():
@@ -365,7 +382,7 @@ def test_dry_run_plan_skip_gates():
 def test_render_plan_is_stringable():
     plan = ac.build_plan(skip_gates=False, first_run=False, short_id="abc1234")
     text = _plan_text(plan)
-    assert "engine.pipeline.run_build" in text
+    assert f"{ams_program.BINARY} build " in text
 
 
 def test_every_plan_step_says_what_it_is_for():
@@ -399,7 +416,7 @@ def test_a_step_that_spawns_nothing_is_not_automatically_a_skipped_one():
 
 
 def test_the_plan_block_counts_its_steps_and_leaves_the_sweep_undecided():
-    """gate:conform and gate:make-test are the rows the plan cannot decide. Each skip key covers artifacts run_build writes, so a pass that plans the gate may skip it once the build finishes, and the counts line shows a range. A pass that skips run_build shows both as certain, because nothing is rebuilt and `main` has already compared the keys and found no green record for them. A --fresh pass also shows them as certain."""
+    """gate:conform and gate:make-test are the rows the plan cannot decide. Each skip key covers artifacts the build writes, so a pass that plans the gate may skip it once the build finishes, and the counts line shows a range. A pass that skips the build shows both as certain, because nothing is rebuilt and `main` has already compared the keys and found no green record for them. A --fresh pass also shows them as certain."""
     plan = _plan()
     rows = ac.plan_rows(plan)
     by_name = {row.name: row for row in rows}
@@ -448,12 +465,16 @@ def test_the_plan_block_counts_its_steps_and_leaves_the_sweep_undecided():
     assert "–" not in console.counts_line(fresh_rows)
 
 
-def test_a_fresh_pass_has_run_build_build_its_tables_with_the_kernel():
-    """Under `--fresh`, run_build's build argv ends with `--fresh-tables`, so the pass runs the kernel's table build where the table-reuse record would let it re-stamp the tables on disk; a build planned without `--fresh` does not carry it."""
-    fresh = {step.name: step for step in _plan(fresh=True).steps}["build"].argv
-    built = {step.name: step for step in _plan().steps}["build"].argv
-    assert fresh is not None and fresh[-1] == "--fresh-tables"
-    assert built is not None and "--fresh-tables" not in built
+def test_the_plan_asks_the_program_for_a_build_and_leaves_what_it_makes_to_it():
+    """`--fresh` has the program build everything and run the kernel, where its records would let it stand on what is on disk. A build that is to make the font alone is asked for like any other, since the program decides again when it has the lock, and how wide it runs is its own to say."""
+    whole = [str(ams_program.BINARY), "build", f"--root={ac.ROOT}"]
+    assert _plan().argv("build") == whole
+    assert _plan(fresh=True).argv("build") == [*whole, "--fresh", "--fresh-tables"]
+    font = _plan(rerun_kern_only=True, run_build_note="kern")
+    assert font.argv("build") == whole
+    [build] = [step for step in font.steps if step.name == "build"]
+    assert build.describe == ac.step_description(ac.BUILD_KERN_ONLY_STEP)
+    assert not _plan(rerun_kern_only=True, skip_run_build=True).rerun_kern_only
 
 
 def test_the_plan_block_leads_with_its_arithmetic_and_puts_the_paths_after_the_rows():
@@ -536,12 +557,12 @@ def _step(name="x", rc=0, stdout="", stderr=""):
     return ac._StepResult(name, rc, stdout, stderr, 0.0)
 
 
-def _run_build_green():
-    """Return the result `_do_run_build` returns for a passing build. A stubbed stage returns this and sets the pin result on the report itself, as the real stage does."""
+def _green_build():
+    """Return the result `_do_build` returns for a passing build. A stubbed stage returns this and sets the pin result on the report itself, as the real stage does."""
     return ct.CheckResult(check="build", outcome="green", status="green", failures=[], failed_ids=[])
 
 
-def _run_build_red(*failures):
+def _red_build(*failures):
     return ct.CheckResult(
         check="build", outcome="red", status="FAILED", failures=list(failures), failed_ids=[]
     )
@@ -568,9 +589,9 @@ def _conform_result(status="green", failures=()):
     )
 
 
-def _pass_run_build(report, *, spawn, emit, registry, **_):
+def _pass_build(report, *, spawn, emit, registry, **_):
     report.pins_pass = True
-    return _run_build_green()
+    return _green_build()
 
 
 def _corpus_ok(report, *, spawn, emit, registry, corpus_dir, **_):
@@ -597,8 +618,7 @@ def _conform_green(queue, make_fut, spawn, emit, registry, argv):
 
 
 def _patch_gate_fingerprints(monkeypatch):
-    """Stub the gate green records' keys, for tests that only check whether a green was recorded. Conformance keys are computed around the sweep; the contracts lifecycle snapshots and checks its roster around the suite, and each computation hashes files across the repo, which takes seconds per test and depends on the working tree. A separate test checks that a changed key prevents recording the green."""
-    monkeypatch.setattr(skip_keys, "conform_skip_fingerprint", lambda root=None, max_length=None: "cfp")
+    """Stub the gate green records' keys, for tests that only check whether a green was recorded. The contracts lifecycle snapshots and checks its roster around the suite, and each computation hashes files across the repo, which takes seconds per test and depends on the working tree. A separate test checks that a changed key prevents recording the green."""
     monkeypatch.setattr(
         contracts_closure, "contracts_closure", lambda root: ("rfp-contracts", {"key": "rfp-contracts"})
     )
@@ -625,12 +645,12 @@ def test_the_executor_spawns_the_argv_the_plan_holds():
     assert spy == [("land", sentinel)]
 
 
-def test_js_launches_before_run_build_finishes_and_make_test_once_its_gate_passes(monkeypatch):
-    """gate:js reads no build artifact, so it starts at t=0, beside run_build. gate:make-test checks the data-expect pins against the built Senior its session copies from run_build's build, so it starts only once the build gate has passed."""
+def test_js_launches_before_the_build_finishes_and_make_test_once_its_gate_passes(monkeypatch):
+    """gate:js reads no build artifact, so it starts at t=0, beside the build. gate:make-test checks the data-expect pins against the built Senior its session copies from it, so it starts only once the build gate has passed."""
     record = {}
     js_started = threading.Event()
     make_started = threading.Event()
-    release_run_build = threading.Event()
+    release_build = threading.Event()
 
     def fake_js(argv, spawn, emit, registry):
         record["js_start"] = time.monotonic()
@@ -642,14 +662,14 @@ def test_js_launches_before_run_build_finishes_and_make_test_once_its_gate_passe
         make_started.set()
         return _step("gate:make-test", 0)
 
-    def fake_run_build(report, *, spawn, emit, registry, **_):
-        release_run_build.wait()
-        record["run_build_finish"] = time.monotonic()
-        return _run_build_green()
+    def fake_build(report, *, spawn, emit, registry, **_):
+        release_build.wait()
+        record["build_finish"] = time.monotonic()
+        return _green_build()
 
     monkeypatch.setattr(ac, "_gate_js_task", fake_js)
     monkeypatch.setattr(ac, "_gate_make_test_task", fake_make)
-    monkeypatch.setattr(ac, "_do_run_build", fake_run_build)
+    monkeypatch.setattr(ac, "_do_build", fake_build)
     monkeypatch.setattr(ac, "_gate_contracts_task", _contracts_green)
     monkeypatch.setattr(ac, "_gate_conform_task", _conform_green)
     _patch_build_chain(monkeypatch)
@@ -667,20 +687,20 @@ def test_js_launches_before_run_build_finishes_and_make_test_once_its_gate_passe
     t.start()
     js_started.wait()
     assert not make_started.wait(0.2)
-    assert "run_build_finish" not in record
-    release_run_build.set()
+    assert "build_finish" not in record
+    release_build.set()
     t.join()
 
-    assert record["js_start"] < record["run_build_finish"]
-    assert record["run_build_finish"] < record["make_start"]
+    assert record["js_start"] < record["build_finish"]
+    assert record["build_finish"] < record["make_start"]
 
 
-def test_the_engine_suite_waits_for_run_build_pass(monkeypatch):
+def test_the_engine_suite_waits_for_the_build_to_pass(monkeypatch):
     record = {}
 
-    def fake_run_build(report, *, spawn, emit, registry, **_):
-        record["run_build_finish"] = time.monotonic()
-        return _run_build_green()
+    def fake_build(report, *, spawn, emit, registry, **_):
+        record["build_finish"] = time.monotonic()
+        return _green_build()
 
     def fake_contracts(
         queue, conform_fut, make_fut, spawn, emit, registry, argv, force=False, _record=False, *_
@@ -688,7 +708,7 @@ def test_the_engine_suite_waits_for_run_build_pass(monkeypatch):
         record["contracts_invoked"] = time.monotonic()
         return _lane_result("engine-contracts")
 
-    monkeypatch.setattr(ac, "_do_run_build", fake_run_build)
+    monkeypatch.setattr(ac, "_do_build", fake_build)
     monkeypatch.setattr(ac, "_gate_contracts_task", fake_contracts)
     monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
     monkeypatch.setattr(ac, "_gate_make_test_task", _make_ok)
@@ -699,14 +719,14 @@ def test_the_engine_suite_waits_for_run_build_pass(monkeypatch):
     report = ac.CycleReport()
     ac._run_cycle(plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=lambda *a, **k: _step())
 
-    assert record["contracts_invoked"] >= record["run_build_finish"]
+    assert record["contracts_invoked"] >= record["build_finish"]
 
 
-def test_the_engine_suite_is_skipped_when_run_build_fails(monkeypatch, capsys):
+def test_the_engine_suite_is_skipped_when_the_build_fails(monkeypatch, capsys):
     called = {"contracts": False}
 
-    def fake_run_build(report, *, spawn, emit, registry, **_):
-        return None
+    def fake_build(report, *, spawn, emit, registry, **_):
+        return _red_build("Manual-pin gate failed (2 disagreements)")
 
     def fake_contracts(
         queue, conform_fut, make_fut, spawn, emit, registry, argv, force=False, _record=False, *_
@@ -714,7 +734,7 @@ def test_the_engine_suite_is_skipped_when_run_build_fails(monkeypatch, capsys):
         called["contracts"] = True
         return _lane_result("engine-contracts")
 
-    monkeypatch.setattr(ac, "_do_run_build", fake_run_build)
+    monkeypatch.setattr(ac, "_do_build", fake_build)
     monkeypatch.setattr(ac, "_gate_contracts_task", fake_contracts)
     monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
     monkeypatch.setattr(ac, "_gate_make_test_task", _make_ok)
@@ -739,7 +759,7 @@ def test_the_engine_suite_is_skipped_when_run_build_fails(monkeypatch, capsys):
     ids=["queue-policy", "overlap-policy-no-build-lane"],
 )
 def test_pool_queue_serializes_the_contracts_lane_after_make_test(monkeypatch, shape):
-    """The engine suite waits for gate:make-test whenever the heavy gates queue: under the queue policy, and under the overlap policy on a pass that runs gate:make-test and neither run_build nor the corpus build (`gates_queue`). While gate:make-test is held, the suite does not even begin to prepare its run."""
+    """The engine suite waits for gate:make-test whenever the heavy gates queue: under the queue policy, and under the overlap policy on a pass that runs gate:make-test and neither the build nor the corpus build (`gates_queue`). While gate:make-test is held, the suite does not even begin to prepare its run."""
     record = {}
     release_make = threading.Event()
     make_running = threading.Event()
@@ -761,7 +781,7 @@ def test_pool_queue_serializes_the_contracts_lane_after_make_test(monkeypatch, s
             record["contracts_start"] = time.monotonic()
         return _step(name, 0)
 
-    monkeypatch.setattr(ac, "_do_run_build", _pass_run_build)
+    monkeypatch.setattr(ac, "_do_build", _pass_build)
     monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
     monkeypatch.setattr(ac, "_gate_make_test_task", fake_make)
     monkeypatch.setattr(ac, "_gate_conform_task", _conform_green)
@@ -791,9 +811,9 @@ def test_pool_overlap_starts_the_contracts_lane_before_make_test_done(monkeypatc
     release_make = threading.Event()
     contracts_started = threading.Event()
 
-    def fake_run_build(report, *, spawn, emit, registry, **_):
-        record["run_build_finish"] = time.monotonic()
-        return _run_build_green()
+    def fake_build(report, *, spawn, emit, registry, **_):
+        record["build_finish"] = time.monotonic()
+        return _green_build()
 
     def fake_make(argv, spawn, emit, registry):
         release_make.wait()
@@ -806,7 +826,7 @@ def test_pool_overlap_starts_the_contracts_lane_before_make_test_done(monkeypatc
             contracts_started.set()
         return _step(name, 0)
 
-    monkeypatch.setattr(ac, "_do_run_build", fake_run_build)
+    monkeypatch.setattr(ac, "_do_build", fake_build)
     monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
     monkeypatch.setattr(ac, "_gate_make_test_task", fake_make)
     monkeypatch.setattr(ac, "_gate_conform_task", _conform_green)
@@ -826,7 +846,7 @@ def test_pool_overlap_starts_the_contracts_lane_before_make_test_done(monkeypatc
     t.join()
 
     assert record["contracts_start"] < record["make_finish"]
-    assert record["contracts_start"] >= record["run_build_finish"]
+    assert record["contracts_start"] >= record["build_finish"]
 
 
 def test_pool_queue_runs_make_test_then_conform_then_contracts(monkeypatch):
@@ -860,7 +880,7 @@ def test_pool_queue_runs_make_test_then_conform_then_contracts(monkeypatch):
             record["contracts_finish"] = time.monotonic()
         return _step(name, 0)
 
-    monkeypatch.setattr(ac, "_do_run_build", _pass_run_build)
+    monkeypatch.setattr(ac, "_do_build", _pass_build)
     monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
     monkeypatch.setattr(ac, "_gate_make_test_task", fake_make)
     monkeypatch.setattr(ac, "_gate_conform_task", fake_conform)
@@ -910,7 +930,7 @@ def test_pool_queue_contracts_falls_back_to_make_test_when_conform_skipped(monke
             contracts_started.set()
         return _step(name, 0)
 
-    monkeypatch.setattr(ac, "_do_run_build", _pass_run_build)
+    monkeypatch.setattr(ac, "_do_build", _pass_build)
     monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
     monkeypatch.setattr(ac, "_gate_make_test_task", fake_make)
     _patch_build_chain(monkeypatch)
@@ -952,9 +972,9 @@ def test_summary_exact_under_out_of_order_completion(monkeypatch, capsys):
     ev_make = threading.Event()
     ev_contracts = threading.Event()
 
-    def fake_run_build(report, *, spawn, emit, registry, **_):
+    def fake_build(report, *, spawn, emit, registry, **_):
         report.pins_pass = True
-        return _run_build_green()
+        return _green_build()
 
     def fake_corpus(report, *, spawn, emit, registry, corpus_dir, **_):
         report.corpus_units = 15903
@@ -977,7 +997,7 @@ def test_summary_exact_under_out_of_order_completion(monkeypatch, capsys):
         ev_contracts.wait()
         return _lane_result("engine-contracts", "green (annotated)")
 
-    monkeypatch.setattr(ac, "_do_run_build", fake_run_build)
+    monkeypatch.setattr(ac, "_do_build", fake_build)
     monkeypatch.setattr(ac, "_do_corpus_build", fake_corpus)
     monkeypatch.setattr(ac, "_gate_js_task", fake_js)
     monkeypatch.setattr(ac, "_gate_make_test_task", fake_make)
@@ -1334,7 +1354,7 @@ def test_failure_funnels_from_concurrent_branch(monkeypatch, capsys):
     def fake_make(argv, spawn, emit, registry):
         return _step("gate:make-test", 1)
 
-    monkeypatch.setattr(ac, "_do_run_build", _pass_run_build)
+    monkeypatch.setattr(ac, "_do_build", _pass_build)
     monkeypatch.setattr(ac, "_do_corpus_build", fake_corpus)
     monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
     monkeypatch.setattr(ac, "_gate_make_test_task", fake_make)
@@ -1358,7 +1378,7 @@ def test_gate_task_exception_still_prints_one_summary(monkeypatch, capsys):
     def raising_js(argv, spawn, emit, registry):
         raise FileNotFoundError("node not found")
 
-    monkeypatch.setattr(ac, "_do_run_build", _pass_run_build)
+    monkeypatch.setattr(ac, "_do_build", _pass_build)
     _patch_build_chain(monkeypatch)
     monkeypatch.setattr(ac, "_gate_js_task", raising_js)
     monkeypatch.setattr(ac, "_gate_make_test_task", _make_ok)
@@ -1384,7 +1404,7 @@ def test_queue_policy_contracts_runs_when_make_test_task_raises(monkeypatch, cap
     def raising_make(argv, spawn, emit, registry):
         raise FileNotFoundError("make not found")
 
-    monkeypatch.setattr(ac, "_do_run_build", _pass_run_build)
+    monkeypatch.setattr(ac, "_do_build", _pass_build)
     _patch_build_chain(monkeypatch)
     monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
     monkeypatch.setattr(ac, "_gate_make_test_task", raising_make)
@@ -1406,7 +1426,7 @@ def test_queue_policy_contracts_runs_when_conform_task_raises(monkeypatch, capsy
     def raising_conform(queue, make_fut, spawn, emit, registry, argv):
         raise FileNotFoundError("conform pool blew up")
 
-    monkeypatch.setattr(ac, "_do_run_build", _pass_run_build)
+    monkeypatch.setattr(ac, "_do_build", _pass_build)
     _patch_build_chain(monkeypatch)
     monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
     monkeypatch.setattr(ac, "_gate_make_test_task", _make_ok)
@@ -1424,16 +1444,16 @@ def test_queue_policy_contracts_runs_when_conform_task_raises(monkeypatch, capsy
     assert capsys.readouterr().out.count("ARTIFACT CYCLE SUMMARY") == 1
 
 
-def test_run_build_failure_runs_no_make_test(monkeypatch, capsys):
-    """gate:make-test checks the pins against the built Senior, which a failed run_build leaves stale, so the pass does not start it."""
+def test_a_red_build_runs_no_make_test(monkeypatch, capsys):
+    """gate:make-test checks the pins against the built Senior, which a red build leaves stale, so the pass does not start it."""
 
-    def fake_run_build(report, *, spawn, emit, registry, **_):
-        return None
+    def fake_build(report, *, spawn, emit, registry, **_):
+        return _red_build("Manual-pin gate failed (2 disagreements)")
 
     def fake_make(argv, spawn, emit, registry):
-        pytest.fail("gate:make-test started after a failed run_build")
+        pytest.fail("gate:make-test started after a red build")
 
-    monkeypatch.setattr(ac, "_do_run_build", fake_run_build)
+    monkeypatch.setattr(ac, "_do_build", fake_build)
     monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
     monkeypatch.setattr(ac, "_gate_make_test_task", fake_make)
     monkeypatch.setattr(ac, "_gate_contracts_task", _contracts_green)
@@ -1460,7 +1480,7 @@ def test_keyboard_interrupt_terminates_children_and_returns_130(monkeypatch, cap
     def boom(report, *, spawn, emit, registry, **_):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(ac, "_do_run_build", boom)
+    monkeypatch.setattr(ac, "_do_build", boom)
 
     plan = _plan(skip_gates=True)
     report = ac.CycleReport()
@@ -1484,7 +1504,7 @@ def test_a_caught_stop_signal_takes_the_interrupt_path_and_names_itself(signum, 
     def stopped(report, *, spawn, emit, registry, **_):
         raise cycle_stop.CycleStopped(signum)
 
-    monkeypatch.setattr(ac, "_do_run_build", stopped)
+    monkeypatch.setattr(ac, "_do_build", stopped)
 
     rc = ac._run_cycle(_plan(skip_gates=True), ac.CycleReport(), console.CycleConsole(), registry)
 
@@ -1673,11 +1693,11 @@ def test_a_step_environment_is_an_overlay_and_not_a_replacement():
     assert "AMS_PROBE_WIDTH" not in os.environ
 
 
-def test_the_plan_passes_a_width_to_the_conformance_sweep_and_none_to_run_build():
+def test_the_plan_passes_a_width_to_the_conformance_sweep_and_none_to_the_build():
     plan = _plan(ncores=10)
     by_name = {step.name: step for step in plan.steps}
     assert "--jobs" not in _argv(by_name["build"])
-    assert _argv(by_name["gate:conform"])[-2:] == ["--jobs", str(plan.conform_jobs)]
+    assert _argv(by_name["gate:conform"])[-1] == f"--jobs={plan.conform_jobs}"
 
 
 def _lane_conform_line(plan: ac.Plan) -> str:
@@ -1699,7 +1719,7 @@ def _plan_conform_derivation(plan: ac.Plan, *, ncores: int) -> str:
 
 
 class TestTheConformSweepWidth:
-    """The cycle sizes gate:conform's sweep, one process per unit. The conformance sweep is submitted when run_build's gate passes, so it runs beside the build lane's corpus build. Its width is the cores less the corpus build's process, and less gate:make-test's pool under the overlap policy, never below the acceptance-configuration count."""
+    """The cycle sizes gate:conform's sweep, one process per unit. The conformance sweep is submitted when the build's gate passes, so it runs beside the build lane's corpus build. Its width is the cores less the corpus build's process, and less gate:make-test's pool under the overlap policy, never below the acceptance-configuration count."""
 
     def test_an_idle_build_lane_gives_the_conform_sweep_every_core(self):
         """With nothing beside it the conformance sweep runs one unit per core, since every fleet machine has fewer cores than the sweep has units."""
@@ -1708,8 +1728,8 @@ class TestTheConformSweepWidth:
             assert ac.conform_job_budget(skip_gates=True, skip_corpus=True, ncores=ncores) == ncores
 
     def test_beside_a_corpus_build_the_conform_sweep_takes_the_cores_the_build_leaves(self):
-        """Beside a corpus build the conformance sweep's width is the cores less the build's process, and under the overlap policy less gate:make-test's pool as well, the subtraction the engine suite's width makes (`contracts_pool_width` gives the reasons). The width never falls below the acceptance configurations, the width one process per configuration gives. The derivation says which of the two bounds set it. With the corpus build skipped the sweep takes the build lane's cores beside gate:make-test's gate-lane share, and on a pass that runs neither run_build nor the corpus build the heavy gates queue, so the sweep subtracts nothing for that pool and takes every core after it."""
-        from engine.pipeline.conform import ACCEPTANCE_CONFIGS
+        """Beside a corpus build the conformance sweep's width is the cores less the build's process, and under the overlap policy less gate:make-test's pool as well, the subtraction the engine suite's width makes (`contracts_pool_width` gives the reasons). The width never falls below the acceptance configurations, the width one process per configuration gives. The derivation says which of the two bounds set it. With the corpus build skipped the sweep takes the build lane's cores beside gate:make-test's gate-lane share, and on a pass that runs neither the build nor the corpus build the heavy gates queue, so the sweep subtracts nothing for that pool and takes every core after it."""
+        from engine.pipeline.labels import ACCEPTANCE_CONFIGS
 
         configs = len(ACCEPTANCE_CONFIGS)
         wide: dict[str, Any] = dict(skip_gates=False, skip_make_test=False)
@@ -1769,24 +1789,22 @@ def test_make_test_pool_width_is_the_gate_lanes_share_of_the_cores():
 
 
 def test_make_test_takes_every_core_when_no_build_lane_runs():
-    """On a pass that runs neither run_build nor the corpus build, nothing holds the build lane, so gate:make-test's pool takes every core."""
+    """On a pass that runs neither the build nor the corpus build, nothing holds the build lane, so gate:make-test's pool takes every core."""
     assert ac.make_test_pool_width(build_lane_runs=False, ncores=18) == 18
 
 
 def test_the_plan_gives_make_test_every_core_only_when_neither_build_lane_step_runs():
-    """`build_plan` tells the budgets the build lane runs when run_build or the corpus build does. On an 18-core machine gate:make-test's pool is the gate lane's share while either runs and every core when neither does, and the make-test lane line states that width. With no build lane the heavy gates queue under the overlap policy too, so the engine suite and the conformance sweep subtract nothing for that pool and take every core after it, and the lane lines say why they wait; a pass with no build lane that skips gate:make-test does not queue, and its sweep and suite run side by side."""
+    """`build_plan` tells the budgets the build lane runs when the build or the corpus build does. On an 18-core machine gate:make-test's pool is the gate lane's share while either runs and every core when neither does, and the make-test lane line states that width. With no build lane the heavy gates queue under the overlap policy too, so the engine suite and the conformance sweep subtract nothing for that pool and take every core after it, and the lane lines say why they wait; a pass with no build lane that skips gate:make-test does not queue, and its sweep and suite run side by side."""
     machine: dict[str, Any] = dict(ncores=18, pool_policy="overlap")
     for shape in ({}, {"skip_run_build": True}, {"skip_corpus": True}):
         plan = _plan(**machine, **shape)
         assert (plan.make_test_workers, plan.gates_queue) == (9, False)
-    assert "Lane make-test                   : starts when run_build's two JSONs pass" in _plan_text(
-        _plan(**machine)
-    )
+    assert "Lane make-test                   : starts when the build passes" in _plan_text(_plan(**machine))
     assert "; -n 9 (the gate lane's 9 of 18 cores" in _plan_text(_plan(**machine))
     idle = _plan(**machine, skip_run_build=True, skip_corpus=True)
     assert (idle.make_test_workers, idle.gates_queue) == (18, True)
     text = _plan_text(idle)
-    assert "; -n 18 (all 18 cores, since neither run_build nor the corpus build runs this pass)" in text
+    assert "; -n 18 (all 18 cores, since neither the build nor the corpus build runs this pass)" in text
     assert "QUEUED behind gate:make-test (no build lane this pass — one heavy pool at a time)" in text
     assert "QUEUED behind gate:conform (no build lane this pass — one heavy pool at a time)" in text
     no_make = _plan(**machine, skip_run_build=True, skip_corpus=True, skip_make_test=True)
@@ -1807,27 +1825,6 @@ def test_a_stated_pool_width_is_the_width_the_cycle_reserves_by(monkeypatch):
     assert ac.make_test_pool_width(ncores=1) == 9
 
 
-def test_the_table_builds_width_is_capped_at_the_cores(monkeypatch):
-    """The table build re-settles on every core. A stated width replaces that, and is cut to the cores and floored at one."""
-    monkeypatch.delenv("AMS_KERNEL_THREADS", raising=False)
-    monkeypatch.setattr("engine.pipeline.kernel_exec.usable_cores", lambda: 18)
-    assert [ac.kernel_threads_budget(ncores=ncores) for ncores in (18, 12, 2)] == [18, 12, 2]
-    for stated, width in (("99", 18), ("2", 2), ("0", 1)):
-        monkeypatch.setenv("AMS_KERNEL_THREADS", stated)
-        assert ac.kernel_threads_budget(ncores=18) == width
-
-
-def test_the_replays_width_is_capped_at_the_cores(monkeypatch):
-    """The string replay walks as many combinations at once as there are cores. A stated width replaces that, and is cut to the cores and floored at one."""
-    monkeypatch.delenv("AMS_REPLAY_THREADS", raising=False)
-    monkeypatch.setattr("engine.tools.cores.usable_cores", lambda: 18)
-    monkeypatch.setattr("engine.pipeline.kernel_exec.usable_cores", lambda: 18)
-    assert [ac.replay_threads_budget(ncores=ncores) for ncores in (18, 12, 2)] == [18, 12, 2]
-    for stated, width in (("99", 18), ("2", 2), ("0", 1)):
-        monkeypatch.setenv("AMS_REPLAY_THREADS", stated)
-        assert ac.replay_threads_budget(ncores=18) == width
-
-
 def test_dry_run_renders_concurrency():
     plan = ac.build_plan(
         skip_gates=False,
@@ -1838,7 +1835,7 @@ def test_dry_run_renders_concurrency():
     text = _plan_text(plan)
     assert "pool policy: overlap" in text
     assert "Lane t0   [from t=0, background]  : gate:js\n" in text
-    assert "Lane make-test                   : starts when run_build's two JSONs pass" in text
+    assert "Lane make-test                   : starts when the build passes" in text
     assert "Lane build" in text
     assert "Lane engine-contracts" in text
     assert "Lane conform" in text
@@ -1854,24 +1851,12 @@ def test_dry_run_renders_concurrency():
     assert "pool policy: queue" in queued
     assert "QUEUED behind gate:make-test (queue policy — one heavy pool at a time)" in queued
     assert "QUEUED behind gate:conform (queue policy — one heavy pool at a time)" in queued
-    assert "run_build --kernel-threads          : " in text
-    assert f"run_build --replay-threads          : {plan.replay_threads}  ({plan.replay_reason})" in text
-    assert plan.replay_threads == ac.replay_threads_budget(ncores=12)
     auto_skipped = _plan_text(_plan(skip_conform=True, conform_note=ac.CONFORM_SKIP_NOTE))
     assert f"Lane conform                     : SKIPPED ({ac.CONFORM_SKIP_NOTE})" in auto_skipped
     assert "Lane conform                     : SKIPPED (--skip-conform)" in _plan_text(
         _plan(skip_conform=True)
     )
     assert "corpus-build --jobs" not in text
-
-    by_name = {step.name: step for step in plan.steps}
-    assert _argv(by_name["build"])[1:6] == [
-        "run",
-        "python",
-        "-m",
-        "engine.pipeline.run_build",
-        "--kernel-threads",
-    ]
 
 
 def _green_report():
@@ -1963,8 +1948,6 @@ def test_a_summary_the_cycle_writes_over_a_corpus_the_build_writes_reads_ready(t
     from engine.test_review_corpus import golden_inputs
 
     ams_program.ensure_built()
-    # The suite's other workers may hold the relink lock for longer than the two seconds readiness waits for it.
-    monkeypatch.setattr(sweep_binary, "BUSY_WAIT_SECONDS", sweep_binary.TIMEOUT)
     root = golden_inputs(tmp_path.resolve())
     corpus = root / "engine" / "out" / "review"
     build.build_table_diff(
@@ -2073,9 +2056,7 @@ def test_cycle_summary_payload_plan_block_and_argv():
     plan = _plan()
     payload = ac.cycle_summary_payload(_green_report(), [], plan, "ok")
     assert payload["plan"] == {
-        "conform_max_length": skip_keys.CONFORM_MAX_LENGTH_DEFAULT,
-        "kernel_threads": plan.kernel_threads,
-        "replay_threads": plan.replay_threads,
+        "conform_max_length": ac.CONFORM_MAX_LENGTH_DEFAULT,
         "make_test_workers": plan.make_test_workers,
         "contracts_workers": plan.contracts_workers,
         "conform_jobs": plan.conform_jobs,
@@ -2122,17 +2103,15 @@ def test_the_land_row_says_whether_the_land_carried_the_store_and_what_it_kept_a
 
 
 def test_cycle_summary_payload_names_the_kern_only_rebuild_and_passes_no_kernel_width_to_it():
-    """The summary must tell the three run_build modes apart. A kern-only rebuild is not a skip, and the thread widths it reports are the ones passed to the child, which for a kern-only rebuild are none."""
+    """The summary must tell the three build modes apart. A kern-only rebuild is not a skip, and the thread widths it reports are the ones passed to the child, which for a kern-only rebuild are none."""
     plan = _plan(rerun_kern_only=True, run_build_note="only kern blocks moved")
     payload = ac.cycle_summary_payload(_green_report(), [], plan, "ok")
     assert payload["plan"]["rerun_kern_only"] is True
     assert payload["plan"]["skip_run_build"] is False
-    assert payload["plan"]["kernel_threads"] is None
-    assert payload["plan"]["replay_threads"] is None
 
 
 def test_cycle_summary_payload_records_null_for_the_width_of_each_step_the_pass_skips():
-    """A width is recorded only for a step that spawns at it, so a run line never names a width nothing ran at, including gate:conform's when its green record skips it after run_build."""
+    """A width is recorded only for a step that spawns at it, so a run line never names a width nothing ran at, including gate:conform's when its green record skips it after the build."""
     widths = (
         "make_test_workers",
         "contracts_workers",
@@ -2181,7 +2160,7 @@ def test_cycle_writes_green_summary_with_corpus(monkeypatch, tmp_path):
         json.dumps({"generated_at": "2026-07-17T12:00:00Z", "inputs_fingerprint": {"runes": "abc123"}})
     )
 
-    monkeypatch.setattr(ac, "_do_run_build", _pass_run_build)
+    monkeypatch.setattr(ac, "_do_build", _pass_build)
     monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
     monkeypatch.setattr(ac, "_gate_make_test_task", _make_ok)
     monkeypatch.setattr(ac, "_gate_contracts_task", _contracts_green)
@@ -2205,11 +2184,11 @@ def test_cycle_writes_green_summary_with_corpus(monkeypatch, tmp_path):
     assert summary["corpus"]["inputs_fingerprint"] == {"runes": "abc123"}
 
 
-def test_cycle_writes_failed_summary_on_run_build_failure(monkeypatch, tmp_path):
-    def fake_run_build(report, *, spawn, emit, registry, **_):
-        return None
+def test_cycle_writes_failed_summary_on_a_red_build(monkeypatch, tmp_path):
+    def fake_build(report, *, spawn, emit, registry, **_):
+        return _red_build("Manual-pin gate failed (2 disagreements)")
 
-    monkeypatch.setattr(ac, "_do_run_build", fake_run_build)
+    monkeypatch.setattr(ac, "_do_build", fake_build)
     monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
     monkeypatch.setattr(ac, "_gate_make_test_task", _make_ok)
     monkeypatch.setattr(ac, "_gate_contracts_task", _contracts_green)
@@ -2231,7 +2210,7 @@ def test_cycle_writes_interrupted_summary(monkeypatch, tmp_path):
     def boom(report, *, spawn, emit, registry, **_):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(ac, "_do_run_build", boom)
+    monkeypatch.setattr(ac, "_do_build", boom)
 
     plan = _plan(skip_gates=True)
     report = ac.CycleReport()
@@ -2247,7 +2226,7 @@ def test_cycle_summary_corpus_nulls_when_manifest_missing(monkeypatch, tmp_path)
     corpus_dir = tmp_path / "corpus"
     corpus_dir.mkdir()
 
-    monkeypatch.setattr(ac, "_do_run_build", _pass_run_build)
+    monkeypatch.setattr(ac, "_do_build", _pass_build)
     monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
     monkeypatch.setattr(ac, "_gate_make_test_task", _make_ok)
     monkeypatch.setattr(ac, "_gate_contracts_task", _contracts_green)
@@ -2295,7 +2274,6 @@ def _seed_auto_repo(tmp_path, monkeypatch, *, stamp="2026-07-17T20:24:44Z"):
     monkeypatch.setattr(ac, "AUTOSAVE", tmp_path / "verdicts-autosave.json")
     monkeypatch.setattr(ac, "JSTEST_DIR", tmp_path / "engine" / "review" / "jstests")
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", tmp_path / "engine" / "out" / "build-green.json")
-    monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", tmp_path / "engine" / "out" / "conform-green.json")
     monkeypatch.setattr(
         cycle_paths, "ENGINE_CONTRACTS_GREEN", tmp_path / "engine" / "out" / "engine-contracts-green.json"
     )
@@ -2327,10 +2305,8 @@ def test_dry_run_plan_skip_make_test():
     assert "QUEUED behind gate:conform (queue policy — one heavy pool at a time)" in queued
 
 
-def test_a_pass_whose_run_build_rewrites_the_senior_leaves_make_tests_skip_to_its_wrapper(
-    tmp_path, monkeypatch
-):
-    """gate:make-test's key covers the built Senior, which a full or kern-only build rewrites, so a pass whose run_build builds cannot prove the skip from a matching green record before the build: it plans the gate to run, shows it as `run?` with the condition, and the wrapper decides once run_build has finished. `test_a_forced_pass_hands_the_make_test_wrapper_force` shows a pass whose run_build skips deciding at plan time."""
+def test_a_pass_whose_build_rewrites_the_senior_leaves_make_tests_skip_to_its_wrapper(tmp_path, monkeypatch):
+    """gate:make-test's key covers the built Senior, which a full or kern-only build rewrites, so a pass whose build builds cannot prove the skip from a matching green record before the build: it plans the gate to run, shows it as `run?` with the condition, and the wrapper decides once the build has finished. `test_a_forced_pass_hands_the_make_test_wrapper_force` shows a pass whose build skips deciding at plan time."""
     _unsettled_repo(tmp_path, monkeypatch)
     monkeypatch.setattr(make_test_key, "make_test_closure_fingerprint", lambda root=None: "fp")
     make_test_key.record_make_test_green("fp")
@@ -2381,7 +2357,7 @@ def _font_suite_stub(monkeypatch, fingerprint: str) -> list[list[str]]:
 
 @pytest.mark.parametrize("flag", ["--fresh", "--force-make-test"])
 def test_a_forced_pass_hands_the_make_test_wrapper_force(tmp_path, monkeypatch, flag):
-    """The wrapper behind `make test` reads the green record itself and exits early when the closure matches it. So `--fresh` and `--force-make-test` must reach the wrapper, not only the plan: the argv carries FORCE=1, the live Makefile turns it into `--force`, and the wrapper runs the suite. A plain pass over the same closure whose run_build skips plans the gate as skipped."""
+    """The wrapper behind `make test` reads the green record itself and exits early when the closure matches it. So `--fresh` and `--force-make-test` must reach the wrapper, not only the plan: the argv carries FORCE=1, the live Makefile turns it into `--force`, and the wrapper runs the suite. A plain pass over the same closure whose build skips plans the gate as skipped."""
     _settled_repo(tmp_path, monkeypatch)
     monkeypatch.setattr(make_test_key, "make_test_closure_fingerprint", lambda root=None: "fp")
     make_test_key.record_make_test_green("fp")
@@ -2406,7 +2382,7 @@ def test_a_forced_pass_hands_the_make_test_wrapper_force(tmp_path, monkeypatch, 
 def test_the_plan_reserves_make_tests_pool_exactly_when_the_wrapper_runs_it(
     tmp_path, monkeypatch, flags, recorded
 ):
-    """The plan sets the gate widths before `make test` decides anything, so the cores set aside for `make test` are correct only if the plan and the wrapper make the same skip decision. Cores reserved for a gate that then skips on its own green record is lost to the conformance sweep beside it. On a pass whose run_build skips, so that the built Senior stays as it is, every combination of forcing flag and green record ends one of two ways. Either the plan skips the gate, the wrapper would also skip over the same fingerprint and record, and the conformance sweep gets the pool's cores back. Or the plan runs the gate, the argv the live Makefile passes to the wrapper runs the suite, and its pool is subtracted from the conformance sweep's cores under the overlap policy. The table build's width never subtracts it, since the gate starts once the build gate has passed."""
+    """The plan sets the gate widths before `make test` decides anything, so the cores set aside for `make test` are correct only if the plan and the wrapper make the same skip decision. Cores reserved for a gate that then skips on its own green record is lost to the conformance sweep beside it. On a pass whose build skips, so that the built Senior stays as it is, every combination of forcing flag and green record ends one of two ways. Either the plan skips the gate, the wrapper would also skip over the same fingerprint and record, and the conformance sweep gets the pool's cores back. Or the plan runs the gate, the argv the live Makefile passes to the wrapper runs the suite, and its pool is subtracted from the conformance sweep's cores under the overlap policy. The table build's width never subtracts it, since the gate starts once the build gate has passed."""
     _settled_repo(tmp_path, monkeypatch)
     monkeypatch.setattr(make_test_key, "make_test_closure_fingerprint", lambda root=None: "fp")
     if recorded is not None:
@@ -2430,7 +2406,6 @@ def test_the_plan_reserves_make_tests_pool_exactly_when_the_wrapper_runs_it(
         pool_policy=plan.pool_policy,
         build_lane_runs=not (plan.skip_run_build and plan.skip_corpus),
     )
-    assert plan.kernel_threads == ac.kernel_threads_budget()
 
 
 def test_the_contracts_pool_is_the_cores_the_corpus_build_leaves():
@@ -2473,7 +2448,7 @@ def test_the_contracts_pool_is_the_cores_the_corpus_build_leaves():
 
 def test_the_plan_names_the_process_of_the_corpus_build_that_will_run(monkeypatch):
     """The plan's clauses name what they subtract for the corpus build, its one process, so the clause and the width it explains count the same cores. A machine with as many cores as there are acceptance configurations puts the conformance sweep's width at its floor, so that clause says what the corpus build's process leaves."""
-    from engine.pipeline.conform import ACCEPTANCE_CONFIGS
+    from engine.pipeline.labels import ACCEPTANCE_CONFIGS
 
     monkeypatch.delenv("PYTEST_XDIST_AUTO_NUM_WORKERS", raising=False)
     cores = len(ACCEPTANCE_CONFIGS)
@@ -2585,7 +2560,7 @@ def test_run_cycle_never_spawns_make_test_when_skipped(monkeypatch):
 
     monkeypatch.setattr(ac, "_gate_make_test_task", fake_make)
     monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
-    monkeypatch.setattr(ac, "_do_run_build", _pass_run_build)
+    monkeypatch.setattr(ac, "_do_build", _pass_build)
     monkeypatch.setattr(ac, "_gate_contracts_task", _contracts_green)
     monkeypatch.setattr(ac, "_gate_conform_task", _conform_green)
     _patch_build_chain(monkeypatch)
@@ -2603,14 +2578,14 @@ def test_run_cycle_never_spawns_make_test_when_skipped(monkeypatch):
 
 
 def test_the_pool_width_is_handed_to_the_make_test_child_and_to_no_other(monkeypatch):
-    """The planned pool width is passed only to gate:make-test's child, in that child's environment. run_build, the corpus build and the engine suite are spawned from the same process, so setting the width on `os.environ` would also fix their `-n auto` pools. The test checks that gate:js gets no extra environment and that `os.environ` stays clean."""
+    """The planned pool width is passed only to gate:make-test's child, in that child's environment. The build, the corpus build and the engine suite are spawned from the same process, so setting the width on `os.environ` would also fix their `-n auto` pools. The test checks that gate:js gets no extra environment and that `os.environ` stays clean."""
     seen: dict[str, dict[str, str] | None] = {}
 
     def fake_spawn(name, argv, *, emit, registry, stream, env=None):
         seen[name] = env
         return _step(name, 0)
 
-    monkeypatch.setattr(ac, "_do_run_build", _pass_run_build)
+    monkeypatch.setattr(ac, "_do_build", _pass_build)
     monkeypatch.setattr(ac, "_gate_contracts_task", _contracts_green)
     monkeypatch.setattr(ac, "_gate_conform_task", _conform_green)
     _patch_build_chain(monkeypatch)
@@ -2633,7 +2608,7 @@ def test_the_engine_suites_width_is_handed_to_its_own_child(monkeypatch):
         seen[name] = env
         return _step(name, 0)
 
-    monkeypatch.setattr(ac, "_do_run_build", _pass_run_build)
+    monkeypatch.setattr(ac, "_do_build", _pass_build)
     monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
     monkeypatch.setattr(ac, "_gate_make_test_task", _make_ok)
     monkeypatch.setattr(ac, "_gate_conform_task", _conform_green)
@@ -2674,7 +2649,7 @@ def test_a_timed_spawn_carries_a_child_its_environment(monkeypatch, tmp_path):
         seen[name] = env
         return _step(name, 0)
 
-    monkeypatch.setattr(ac, "_do_run_build", _pass_run_build)
+    monkeypatch.setattr(ac, "_do_build", _pass_build)
     monkeypatch.setattr(ac, "_gate_contracts_task", _contracts_green)
     monkeypatch.setattr(ac, "_gate_conform_task", _conform_green)
     _patch_build_chain(monkeypatch)
@@ -2695,13 +2670,13 @@ def test_a_timed_spawn_carries_a_child_its_environment(monkeypatch, tmp_path):
 
 
 def test_green_record_roundtrip(tmp_path):
-    path = tmp_path / "conform-green.json"
+    path = tmp_path / "pyright-green.json"
     assert green_record.read_green_record(path) is None
     green_record.record_green(path, "fp-1")
     record = green_record.read_green_record(path)
     assert record is not None
     assert record["fingerprint"] == "fp-1"
-    assert record["format"] == "ams-conform-green/1"
+    assert record["format"] == "ams-pyright-green/1"
     green_record.clear_contradicted_green(path, "fp-other")
     assert green_record.read_green_record(path) is not None
     green_record.clear_contradicted_green(path, None)
@@ -2710,22 +2685,94 @@ def test_green_record_roundtrip(tmp_path):
     assert green_record.read_green_record(path) is None
 
 
-def test_cycle_summary_payload_carries_the_deep_sweep_status(monkeypatch):
-    monkeypatch.setattr(
-        skip_keys, "deep_sweep_status", lambda root=ac.ROOT, max_length=5: ("due", "a new shape")
+def test_the_summary_says_where_the_deep_checks_stand_in_the_program_s_words(monkeypatch):
+    """A check the program does not answer for is unknown, with the error, and never fails the pass."""
+    _program_says(monkeypatch, deep_sweep="due — a new shape", deep_replay="current — maximum length 5")
+    payload = ac.cycle_summary_payload(_green_report(), [], _plan(), "ok")
+    assert payload["deep_sweep"] == {"current": False, "told": "due — a new shape"}
+    assert payload["deep_replay"] == {"current": True, "told": "current — maximum length 5"}
+    lines = ac.summary_cycle_lines(_green_report(), _plan(), [])
+    assert "  deep sweep       : due — a new shape" in lines
+    _program_fails(monkeypatch, OSError("no program"))
+    held = ac.cycle_summary_payload(_green_report(), [], _plan(), "ok")["deep_sweep"]
+    assert held["current"] is False and held["told"].startswith("unknown — could not be read (OSError(")
+
+
+def test_a_pass_that_sweeps_another_length_asks_nothing_and_sweeps(monkeypatch):
+    """The program says where gate:conform stands at its own length, which is no answer about another."""
+    _program_says(monkeypatch, conform="current — maximum length 4")
+    assert ac.conform_current(ac.CONFORM_MAX_LENGTH_DEFAULT) and not ac.conform_current(3)
+    _program_fails(monkeypatch, ams_program.RunError("no answer"))
+    assert not ac.conform_current(ac.CONFORM_MAX_LENGTH_DEFAULT)
+
+
+@pytest.mark.parametrize(
+    ("reported", "returncode", "status", "failures"),
+    [
+        (("green", "green", []), 0, "green", []),
+        (
+            ("red", "FAILED", ["3 font-vs-settle divergence(s)"]),
+            1,
+            "FAILED",
+            ["3 font-vs-settle divergence(s)"],
+        ),
+        (("red", "REFUSED", ["stale tables"]), 1, "REFUSED", ["stale tables"]),
+        (None, -9, "FAILED (exit -9)", ["conform gate: `ams conform` exited -9 and reported nothing"]),
+        (None, 0, "FAILED (exit 0)", ["conform gate: `ams conform` exited 0 and reported nothing"]),
+        (
+            ("green", "green", []),
+            9,
+            "FAILED (exit 9)",
+            ["conform gate: `ams conform` exited 9 and reported green"],
+        ),
+        (
+            ("green", "green", ["a failure"]),
+            0,
+            "FAILED (exit 0)",
+            ["conform gate: `ams conform` exited 0 and reported nothing"],
+        ),
+    ],
+    ids=[
+        "green",
+        "divergences",
+        "refused",
+        "killed",
+        "silent",
+        "a green that failed",
+        "a green with a failure",
+    ],
+)
+def test_gate_conform_takes_what_its_child_reports_and_no_exit_that_contradicts_it(
+    reported, returncode, status, failures
+):
+    out = ""
+    if reported is not None:
+        fields = dict(zip(("check", "outcome", "status", "failures"), ("conform", *reported), strict=True))
+        out = f"a line of its own\n{ac.console.CHECK}{json.dumps(fields)}\n"
+
+    def child(name, argv, **kwargs):
+        return ac._StepResult(name, returncode, out, "", 0.0)
+
+    gate = ac._gate_conform_task(False, None, child, console.CycleConsole(), ac._ChildRegistry(), [])
+    assert (gate.check, gate.outcome, gate.status, gate.failures) == (
+        "conform",
+        "green" if status == "green" else "red",
+        status,
+        failures,
     )
-    payload = ac.cycle_summary_payload(_green_report(), [], _plan(), "ok")
-    assert payload["deep_sweep"] == {"status": "due", "note": "a new shape"}
 
 
-def test_the_deep_sweep_line_never_fails_the_summary(monkeypatch):
-    def explode(root=ac.ROOT, max_length=5):
-        raise OSError("no record")
+def test_gate_conform_at_a_deeper_length_takes_the_deep_sweep_s_report(monkeypatch):
+    """A length past the gate's own is the deep sweep's, which reports under its own name and keeps its own record."""
+    line = json.dumps({"check": "conform-deep", "outcome": "green", "status": "green", "failures": []})
 
-    monkeypatch.setattr(skip_keys, "deep_sweep_status", explode)
-    assert ac._deep_sweep_report()[0] == "unknown"
-    payload = ac.cycle_summary_payload(_green_report(), [], _plan(), "ok")
-    assert payload["deep_sweep"]["status"] == "unknown"
+    def child(name, argv, **kwargs):
+        assert argv[-1] == "--max-length=5"
+        return ac._StepResult(name, 0, f"{ac.console.CHECK}{line}\n", "", 0.0)
+
+    argv = ac.conform_gate_argv(2, 5)
+    gate = ac._gate_conform_task(False, None, child, console.CycleConsole(), ac._ChildRegistry(), argv)
+    assert gate.ok and gate.check == "conform"
 
 
 def test_record_green_stores_the_files_and_the_reader_returns_them(tmp_path):
@@ -2735,36 +2782,6 @@ def test_record_green_stores_the_files_and_the_reader_returns_them(tmp_path):
     assert record is not None
     assert record["fingerprint"] == "fp-1"
     assert record["files"] == {"glyph_data/runes/qsX.yaml": "d1"}
-
-
-def test_build_artifacts_present(tmp_path):
-    """The plain skip's predicate needs every gate summary, every artifact the corpus build reads, the kern inventory and the behavior classes, which only a build writes, and the table's windows head and head file, so a missing gate summary alone fails it, and so does a missing inventory, a missing sidecar or a missing head. A kern-only rebuild is planned on `kern_only_base_present` instead."""
-    build_out = tmp_path / "engine" / "out" / "build"
-    build_out.mkdir(parents=True)
-    names = [
-        *(path.name for path in cycle_paths.BUILD_SUMMARY_FILES.values()),
-        *ac.BUILD_ARTIFACT_NAMES,
-        *ac.table_head_names(),
-    ]
-    assert ac.table_head_names() == ["windows-every-set.tsv.gz.head", "windows-every-set.head.json.gz"]
-    assert not ac.build_artifacts_present(tmp_path)
-    for name in names:
-        (build_out / name).write_text("{}")
-    assert ac.build_artifacts_present(tmp_path)
-    (build_out / "manual_pins_summary.json").unlink()
-    assert not ac.build_artifacts_present(tmp_path)
-    (build_out / "manual_pins_summary.json").write_text("{}")
-    (build_out / "Senior-Regular.otf").unlink()
-    assert not ac.build_artifacts_present(tmp_path)
-    (build_out / "Senior-Regular.otf").write_text("{}")
-    (build_out / "kern-inventory.json").unlink()
-    assert not ac.build_artifacts_present(tmp_path)
-    (build_out / "kern-inventory.json").write_text("{}")
-    (build_out / "behavior_classes.json").unlink()
-    assert not ac.build_artifacts_present(tmp_path)
-    (build_out / "behavior_classes.json").write_text("{}")
-    (build_out / "windows-every-set.tsv.gz.head").unlink()
-    assert not ac.build_artifacts_present(tmp_path)
 
 
 def test_corpus_build_skippable_matches_manifest(tmp_path):
@@ -2941,16 +2958,14 @@ def _upstream_keys(root):
     from engine.pipeline import fingerprint
 
     return {
-        "build": skip_keys.run_build_skip_fingerprint(root),
-        "conform": skip_keys.conform_skip_fingerprint(root),
-        "tables": fingerprint.tables_value(root),
+        "tables": fingerprint.data_lines(root),
         "contracts": contracts_closure.contracts_closure(root)[0],
     }
 
 
 def test_a_refuse_why_edit_moves_neither_the_corpus_nor_anything_upstream(tmp_path):
-    """No key the table-diff corpus records reads a rune's prose, a refusal's `why` among them, and nothing that builds an artifact reads it either, so the corpus stays skippable and the run_build key, the conform key, the tables' stamp, the Stage A record and the lane key all stay unchanged."""
-    root = _fake_run_build_root(tmp_path)
+    """No key the table-diff corpus records reads a rune's prose, a refusal's `why` among them, and nothing that builds an artifact reads it either, so the corpus stays skippable and what the tables read of the data and the lane key all stay unchanged."""
+    root = _fake_root(tmp_path)
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
     (root / ".gitignore").write_text("engine/out/\n")
     rune = root / "glyph_data" / "runes" / "qsX.yaml"
@@ -2965,8 +2980,8 @@ def test_a_refuse_why_edit_moves_neither_the_corpus_nor_anything_upstream(tmp_pa
     assert _upstream_keys(root) == upstream
 
 
-def test_dry_run_plan_skip_run_build_and_corpus_lands_nothing():
-    """A pass with nothing to rebuild skips run_build and the corpus build, lands nothing, and still runs the gates its records do not answer for."""
+def test_dry_run_plan_skip_build_and_corpus_lands_nothing():
+    """A pass with nothing to rebuild skips the build and the corpus build, lands nothing, and still runs the gates its records do not answer for."""
     plan = _plan(
         skip_run_build=True,
         run_build_note="build inputs unchanged since the last green build; --fresh overrides",
@@ -3017,7 +3032,7 @@ def test_run_cycle_never_spawns_a_skipped_engine_suite(monkeypatch):
     monkeypatch.setattr(ac, "_gate_contracts_task", fake_contracts)
     monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
     monkeypatch.setattr(ac, "_gate_make_test_task", _make_ok)
-    monkeypatch.setattr(ac, "_do_run_build", _pass_run_build)
+    monkeypatch.setattr(ac, "_do_build", _pass_build)
     monkeypatch.setattr(ac, "_gate_conform_task", _conform_green)
     _patch_build_chain(monkeypatch)
 
@@ -3121,11 +3136,11 @@ def test_the_readiness_block_reports_a_checklist_it_could_not_compute(monkeypatc
 
 
 def _unsettled_repo(tmp_path, monkeypatch, stamp="2026-07-17T20:24:44Z"):
-    """Set up a repo where no keyed stage can skip: run_build's key matches no record, the make-test fingerprint is None, and the engine suite's key matches no record. `_settled_repo` is the counterpart in which run_build and the corpus build both skip."""
+    """Set up a repo where nothing can skip: the program says that everything is to be built, the make-test fingerprint is None, and the engine suite's key matches no record. `_settled_repo` is the counterpart in which the build and the corpus build both skip."""
     _seed_auto_repo(tmp_path, monkeypatch, stamp=stamp)
     (tmp_path / "var").mkdir()
     (tmp_path / "verdicts-autosave.json").write_text(json.dumps(_verdicts_doc(stamp, ["u-1"])))
-    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "key")
+    _program_says(monkeypatch)
     monkeypatch.setattr(make_test_key, "make_test_closure_fingerprint", lambda root=None: None)
     monkeypatch.setattr(
         contracts_closure,
@@ -3140,7 +3155,7 @@ def test_main_runs_every_heavy_gate_on_a_pass_that_rebuilds(tmp_path, monkeypatc
     assert ac.main(["--dry-run"]) == 0
     out = capsys.readouterr().out
     assert "uv run pytest" in _step_lines(out, "gate:engine-contracts")
-    assert "uv run python -m engine.pipeline.run_build --conform-only" in _step_lines(out, "gate:conform")
+    assert f"{ac.ams_program.BINARY} conform --root=" in _step_lines(out, "gate:conform")
     assert "make test" in _step_lines(out, "gate:make-test")
 
 
@@ -3161,7 +3176,7 @@ def test_a_harness_foreground_pass_refuses_before_its_first_heavy_stage(tmp_path
     assert ac.main(["--skip-conform"], guard_foreground=True) == 2
     out = capsys.readouterr().out
     assert "REFUSING TO RUN in the foreground: Claude Code" in out
-    assert "run_build, corpus-build, gate:make-test and gate:engine-contracts" in out
+    assert "the build, corpus-build, gate:make-test and gate:engine-contracts" in out
     assert "make artifact-cycle ARGS='--detach --skip-conform'" in out and "make cycle-wait" in out
     assert not cycle_paths.BUILD_LOGS_ROOT.exists()
 
@@ -3199,7 +3214,7 @@ def test_a_harness_foreground_pass_refuses_before_the_snapshot_remake(tmp_path, 
     monkeypatch.setattr(ac, "snapshot_route", lambda _digest, _commit, root=None: ac.ROUTE_AFTER_BUILD)
     assert ac.main(["--recipe-serves", "--skip-gates"], guard_foreground=True) == 2
     assert (
-        "this pass runs the accepted snapshot's install after run_build, or its remake"
+        "this pass runs the accepted snapshot's install after the build, or its remake"
         in capsys.readouterr().out
     )
     assert "make artifact-cycle ARGS='--detach --skip-gates'" in out and "make review-cycle SERVE=bg" in out
@@ -3207,7 +3222,7 @@ def test_a_harness_foreground_pass_refuses_before_the_snapshot_remake(tmp_path, 
 
 def test_the_heavy_stages_are_those_that_can_run_for_minutes():
     assert ac.heavy_stages(_plan()) == [
-        "run_build",
+        "the build",
         "corpus-build",
         "gate:make-test",
         "gate:conform",
@@ -3220,13 +3235,13 @@ def test_the_heavy_stages_are_those_that_can_run_for_minutes():
     assert ac.heavy_stages(deferred) == [ac.ROUTE_STAGES[ac.ROUTE_AFTER_BUILD], "corpus-build"]
 
 
-def test_the_snapshot_install_after_run_build_runs_before_the_gates_and_the_corpus_build(monkeypatch):
-    """A plan holding the accepted snapshot's install (`Plan.snapshot_install`) runs it once run_build has returned, green or red, and before gate:make-test and the corpus build start; a plan without one runs none."""
+def test_the_snapshot_install_after_the_build_runs_before_the_gates_and_the_corpus_build(monkeypatch):
+    """A plan holding the accepted snapshot's install (`Plan.snapshot_install`) runs it once the build has returned, green or red, and before gate:make-test and the corpus build start; a plan without one runs none."""
     order: list[str] = []
 
-    def run_build(report, *, spawn, emit, registry, **_):
-        order.append("run_build")
-        return _run_build_green()
+    def fake_build(report, *, spawn, emit, registry, **_):
+        order.append("the build")
+        return _green_build()
 
     def corpus(*_a, **_k):
         order.append("corpus-build")
@@ -3236,7 +3251,7 @@ def test_the_snapshot_install_after_run_build_runs_before_the_gates_and_the_corp
         order.append("gate:make-test")
         return _make_ok(argv, spawn, emit, registry)
 
-    monkeypatch.setattr(ac, "_do_run_build", run_build)
+    monkeypatch.setattr(ac, "_do_build", fake_build)
     monkeypatch.setattr(ac, "_do_corpus_build", corpus)
     monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
     monkeypatch.setattr(ac, "_gate_make_test_task", make_test)
@@ -3253,14 +3268,14 @@ def test_the_snapshot_install_after_run_build_runs_before_the_gates_and_the_corp
     ac._run_cycle(
         plan, ac.CycleReport(), console.CycleConsole(), ac._ChildRegistry(), spawn=lambda *a, **k: _step()
     )
-    assert order[:2] == ["run_build", "install d c"]
+    assert order[:2] == ["the build", "install d c"]
     assert set(order[2:]) == {"gate:make-test", "corpus-build"}
     order.clear()
-    monkeypatch.setattr(ac, "_do_run_build", lambda report, **_: order.append("run_build") or None)
+    monkeypatch.setattr(ac, "_do_build", lambda report, **_: order.append("the build") or _red_build("why"))
     ac._run_cycle(
         plan, ac.CycleReport(), console.CycleConsole(), ac._ChildRegistry(), spawn=lambda *a, **k: _step()
     )
-    assert order == ["run_build", "install d c"]
+    assert order == ["the build", "install d c"]
     order.clear()
     ac._run_cycle(
         _plan(skip_conform=True, skip_contracts=True),
@@ -3269,16 +3284,16 @@ def test_the_snapshot_install_after_run_build_runs_before_the_gates_and_the_corp
         ac._ChildRegistry(),
         spawn=lambda *a, **k: _step(),
     )
-    assert order == ["run_build"]
+    assert order == ["the build"]
 
 
 @pytest.mark.parametrize("outcome", ["installed", "remade", "raised"])
-def test_a_pass_that_remakes_the_snapshot_after_run_build_has_no_write_class_and_goes_on_past_a_raise(
+def test_a_pass_that_remakes_the_snapshot_after_its_build_has_no_write_class_and_goes_on_past_a_raise(
     tmp_path, monkeypatch, capsys, outcome
 ):
-    """A pass whose install after run_build fell back to the remake, or raised, leaves its writes out of every write class (`CycleTimings.unclass_writes`), since the remake's would be most of them; one that installed the build's snapshot keeps its class. An exception from the install or the remake is noted, and the pass goes on to its gates and corpus build."""
+    """A pass whose install after the build fell back to the remake, or raised, leaves its writes out of every write class (`CycleTimings.unclass_writes`), since the remake's would be most of them; one that installed the build's snapshot keeps its class. An exception from the install or the remake is noted, and the pass goes on to its gates and corpus build."""
     order: list[str] = []
-    monkeypatch.setattr(ac, "_do_run_build", lambda report, **_: _run_build_green())
+    monkeypatch.setattr(ac, "_do_build", lambda report, **_: _green_build())
     monkeypatch.setattr(
         ac, "_do_corpus_build", lambda *a, **k: order.append("corpus-build") or _corpus_ok(*a, **k)
     )
@@ -3310,17 +3325,17 @@ def test_a_pass_that_remakes_the_snapshot_after_run_build_has_no_write_class_and
 
 @pytest.mark.parametrize("kind", ["skip", "kern-only", "full"])
 @pytest.mark.parametrize("dry_run", [False, True])
-def test_a_pass_that_skips_run_build_remakes_the_snapshot_before_its_corpus_decision(
+def test_a_pass_that_skips_the_build_remakes_the_snapshot_before_its_corpus_decision(
     tmp_path, monkeypatch, capsys, kind, dry_run
 ):
-    """The install that waits for run_build (`install_accepted_snapshot`'s `DeferredInstall`) stays in the plan of a pass that runs run_build, a full build or a kern-only rebuild, which makes no corpus decision; a pass that skips run_build remakes the snapshot instead before it decides whether to skip its corpus, which the dry run says and does not run."""
+    """The install that waits for the build (`install_accepted_snapshot`'s `DeferredInstall`) stays in the plan of a pass that runs the build, a full build or a kern-only rebuild, which makes no corpus decision; a pass that skips the build remakes the snapshot instead before it decides whether to skip its corpus, which the dry run says and does not run."""
     if kind == "skip":
         _settled_repo(tmp_path, monkeypatch)
     elif kind == "full":
         _unsettled_repo(tmp_path, monkeypatch)
     else:
-        _moved_since_green(tmp_path, monkeypatch, "glyph_data/runes/qsNo.yaml#kern")
-        monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: True)
+        _unsettled_repo(tmp_path, monkeypatch)
+        _program_says(monkeypatch, "font")
         monkeypatch.setattr(ac, "corpus_build_skippable", lambda *a, **k: True)
     deferred = ac.DeferredInstall("d" * 64, "c" * 40)
     events: list[str] = []
@@ -3393,8 +3408,8 @@ def test_a_green_pass_names_the_gates_it_owes_above_its_checklist(monkeypatch, c
     assert "make blood-check" not in capsys.readouterr().out
 
 
-def test_main_auto_skips_the_engine_suite_even_when_run_build_runs_live(tmp_path, monkeypatch, capsys):
-    """The suite's closure includes no build artifact, so a live rebuild cannot change its key during the pass, and the preflight can decide that skip in every run_build mode."""
+def test_main_auto_skips_the_engine_suite_even_when_the_build_runs_live(tmp_path, monkeypatch, capsys):
+    """The suite's closure includes no build artifact, so a live rebuild cannot change its key during the pass, and the preflight can decide that skip in every build mode."""
     _unsettled_repo(tmp_path, monkeypatch)
     monkeypatch.setattr(
         contracts_closure, "contracts_closure", lambda root: ("key-contracts", {"key": "key-contracts"})
@@ -3402,7 +3417,7 @@ def test_main_auto_skips_the_engine_suite_even_when_run_build_runs_live(tmp_path
     green_record.record_green(cycle_paths.ENGINE_CONTRACTS_GREEN, "key-contracts")
     assert ac.main(["--dry-run"]) == 0
     out = capsys.readouterr().out
-    assert "SKIPPED (build inputs unchanged" not in out
+    assert "SKIPPED" not in _step_lines(out, "build")
     assert "SKIPPED (input closure unchanged" in _step_lines(out, "gate:engine-contracts")
 
 
@@ -3418,120 +3433,59 @@ def test_main_forces_the_engine_suite_under_fresh(tmp_path, monkeypatch, capsys)
     assert "uv run pytest" in _step_lines(out, "gate:engine-contracts")
 
 
-def _full_build_step(out: str):
-    """Return the match for the rendered build step of a plan that builds, so the negative cases can show a build was planned instead of the kern-only argv. `--replay-threads` always follows `--kernel-threads`, and `--fresh-tables` appears only under `--fresh`."""
+def _build_step(out: str):
+    """Return the match for the command of the rendered build step of a plan, or None for a plan that skips it."""
     return re.search(
-        r"^ +\$ uv run python -m engine\.pipeline\.run_build"
-        r" --kernel-threads \d+"
-        r" --replay-threads \d+( --fresh-tables)?$",
-        _step_lines(out, "build"),
-        re.MULTILINE,
+        r"^ +\$ \S+/ams build --root=\S+( --fresh --fresh-tables)?$", _step_lines(out, "build"), re.MULTILINE
     )
 
 
-def _moved_since_green(tmp_path, monkeypatch, moved="engine/contact-allow.yaml"):
-    """Set up a repo whose last green build differs from the current inputs only in `moved`, with the build a kern-only rebuild stands on on disk (`kern_only_base_present`). The tests that use it each change one of these conditions and read the chosen mode from the plan."""
-    _unsettled_repo(tmp_path, monkeypatch)
-    green_record.record_green(
-        cycle_paths.BUILD_GREEN, "green-key", files={moved: "before", "uv.lock": "lock-1"}
-    )
-    monkeypatch.setattr(
-        skip_keys, "run_build_skip_files", lambda root=None: {moved: "after", "uv.lock": "lock-1"}
-    )
-    monkeypatch.setattr(build_fonts, "kern_only_base_present", lambda: True)
-
-
-@pytest.mark.parametrize("moved", ["engine/contact-allow.yaml", "glyph_data/runes/qsX.yaml"])
-def test_main_builds_when_anything_but_kern_or_font_data_moved(tmp_path, monkeypatch, capsys, moved):
-    """One moved label that does not reach the font alone plans a full build and a corpus build, a gate-side one included."""
-    _moved_since_green(tmp_path, monkeypatch, moved)
-    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: True)
-    assert ac.main(["--dry-run"]) == 0
+@pytest.mark.parametrize(
+    ("needs", "flags"), [("build", []), ("font", []), ("nothing", []), ("nothing", ["--fresh"])]
+)
+def test_main_plans_the_build_the_program_says_is_due(tmp_path, monkeypatch, capsys, needs, flags):
+    """The plan's row says what a build would do and why, in the program's words, and only a pass that builds nothing may skip its corpus. `--fresh` builds everything whatever the program says, which covers what no record can tell: a file on disk that is wrong for some other reason."""
+    _settled_repo(tmp_path, monkeypatch)
+    told = "only this has moved"
+    _program_says(monkeypatch, needs, told)
+    assert ac.main(["--dry-run", *flags]) == 0
     out = capsys.readouterr().out
-    assert f"inputs moved since its last green: {moved} (changed)" in _step_lines(out, "build")
-    assert _full_build_step(out) is not None
-    assert "engine.review.build --out" in _step_lines(out, "corpus-build")
-
-
-@pytest.mark.parametrize("record", ["retracted", "outgrown"])
-def test_main_rebuilds_the_font_and_the_corpus_when_the_stage_a_record_does_not_stand(
-    tmp_path, monkeypatch, capsys, record
-):
-    """The plain run_build skip needs a Stage A record that matches the sources on disk, as well as a green whose key matches. A run that wrote under engine/out/build and then stopped leaves no record (`retracted`, which `build_artifacts_present` refuses on its own). A run whose gates passed but that left no green, such as a build whose green the cycle declined, leaves a record for the sources it read, and putting those sources back makes the green match again (`outgrown`). Either way the pass runs the build, which writes a record for these sources, and rebuilds the corpus over it. Skipping both would serve a corpus whose copied record `make verdict-ready` reports stale, which no later pass would rebuild."""
-    from engine.pipeline import fingerprint
-
-    _unsettled_repo(tmp_path, monkeypatch)
-    green_record.record_green(cycle_paths.BUILD_GREEN, "key")
-    monkeypatch.setattr(skip_keys, "run_build_skip_files", lambda root=None: {})
-    monkeypatch.setattr(ac, "corpus_build_skippable", lambda root=None: True)
-    monkeypatch.setattr(fingerprint, "tables_stamp", lambda root: "T")
-    build_out = tmp_path / "engine" / "out" / "build"
-    build_out.mkdir(parents=True, exist_ok=True)
-    for name in [path.name for path in cycle_paths.BUILD_SUMMARY_FILES.values()] + ["Senior-Regular.otf"]:
-        (build_out / name).write_text("{}")
-    if record == "outgrown":
-        (build_out / fingerprint.STAGE_A_FILENAME).write_text(
-            json.dumps({"format": fingerprint.STAGE_A_FORMAT, "tables": "edited"})
-        )
-    assert ac.main(["--dry-run"]) == 0
-    out = capsys.readouterr().out
-    assert _full_build_step(out) is not None
-    assert "uv run python -m engine.review.build" in _step_lines(out, "corpus-build")
-
-
-@pytest.mark.parametrize("lacking", [None, "stage-a", "build"])
-def test_main_plans_a_kern_only_rebuild_only_over_a_build_it_can_stand_on(
-    tmp_path, monkeypatch, capsys, lacking
-):
-    """Only a kern line moved since the last green. A kern-only rebuild keeps the Manual-pin summary it finds, so it is planned only when the Stage A record matches the sources, which shows a passing run over these inputs wrote that summary; after a build that went red at a gate, or whose record was declined, there is none. It is planned only over a build on disk its child accepts too (`kern_only_base_present`), or the child would refuse and be planned again on every pass until `--fresh`. Otherwise the pass runs a full build."""
-    _moved_since_green(tmp_path, monkeypatch, moved="glyph_data/runes/qsNo.yaml#kern")
-    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: lacking != "stage-a")
-    monkeypatch.setattr(build_fonts, "kern_only_base_present", lambda: lacking != "build")
-    assert ac.main(["--dry-run"]) == 0
-    out = capsys.readouterr().out
-    if lacking is None:
-        assert "--kern-only" in _step_lines(out, "build")
-        assert _full_build_step(out) is None
-    else:
-        assert "--kern-only" not in out
-        assert _full_build_step(out) is not None
+    build, corpus = _step_lines(out, "build"), _step_lines(out, "corpus-build")
+    fresh = bool(flags)
+    asked = _build_step(out)
+    assert (asked is not None) is (fresh or needs != "nothing")
+    if asked is not None:
+        assert (asked[1] is not None) is fresh
+    said = "needs build: --fresh asks for everything" if fresh else f"needs {needs}: {told}"
+    assert said in build
+    skipped = needs == "nothing" and not fresh
+    assert (f"SKIPPED ({said}; --fresh overrides)" in build) is skipped
+    assert ("SKIPPED (" in corpus) is skipped and ("engine.review.build --out" in corpus) is not skipped
 
 
 def test_a_kern_only_rebuild_builds_the_corpus_without_asking_whether_it_could_skip(
     tmp_path, monkeypatch, capsys
 ):
-    """A kern-only rebuild rewrites Senior-Regular.otf and kern.tsv, which the table-diff corpus's after font and kerning units show, so the pass builds the corpus without asking the skip or the assets refresh, which compare against the font on disk before run_build rewrites it."""
-    _moved_since_green(tmp_path, monkeypatch, moved="glyph_data/runes/qsNo.yaml#kern")
-    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: True)
+    """A kern-only rebuild rewrites Senior-Regular.otf and kern.tsv, which the table-diff corpus's after font and kerning units show, so the pass builds the corpus without asking the skip or the assets refresh, which compare against the font on disk before the build rewrites it."""
+    _unsettled_repo(tmp_path, monkeypatch)
+    _program_says(monkeypatch, "font")
     monkeypatch.setattr(
         ac, "corpus_build_skippable", lambda *a, **k: pytest.fail("asked the corpus skip on a kern-only pass")
     )
     assert ac.main(["--dry-run"]) == 0
     out = capsys.readouterr().out
-    assert "--kern-only" in _step_lines(out, "build")
+    assert "needs font: " in _step_lines(out, "build")
     assert "engine.review.build --out" in _step_lines(out, "corpus-build")
 
 
-def test_main_plans_a_full_build_under_fresh(tmp_path, monkeypatch, capsys):
-    """--fresh disables the skip and the kern-only rebuild. It covers the case no input fingerprint can detect: an artifact on disk that is wrong for some other reason."""
-    _moved_since_green(tmp_path, monkeypatch, "glyph_data/runes/qsNo.yaml#kern")
-    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: True)
-    assert ac.main(["--dry-run", "--fresh"]) == 0
-    out = capsys.readouterr().out
-    assert "--kern-only" not in out
-    assert _full_build_step(out) is not None
-
-
-def test_run_cycle_skips_the_sweep_after_run_build_on_the_key_the_finished_artifacts_carry(
+def test_run_cycle_skips_the_sweep_after_the_build_where_it_stands_over_the_finished_artifacts(
     monkeypatch, tmp_path, capsys
 ):
-    """The conform skip is decided after run_build, not in the plan, because only a finished build knows what the font came out as. Every run_build mode (skipped, kern-only, rebuilt) ends on this same key. A skip over the artifacts the pass leaves behind is recorded as "proved", which is what `review/status.py` needs to call a corpus ready for review."""
-    monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", tmp_path / "conform-green.json")
-    monkeypatch.setattr(skip_keys, "conform_skip_fingerprint", lambda root=None, max_length=None: "cfp")
+    """The conform skip is decided after the build, not in the plan, because only a finished build knows what the font came out as. Every build mode (skipped, kern-only, rebuilt) ends on the same question to the program. A skip over the artifacts the pass leaves behind is recorded as "proved", which is what `review/status.py` needs to call a corpus ready for review."""
     monkeypatch.setattr(
         contracts_closure, "contracts_closure", lambda root: ("rfp-contracts", {"key": "rfp-contracts"})
     )
-    green_record.record_green(cycle_paths.CONFORM_GREEN, "cfp")
+    _program_says(monkeypatch, conform="current — maximum length 4")
     swept: list[list[str]] = []
 
     def conform_spy(queue, make_fut, spawn, emit, registry, argv):
@@ -3542,7 +3496,7 @@ def test_run_cycle_skips_the_sweep_after_run_build_on_the_key_the_finished_artif
     monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
     monkeypatch.setattr(ac, "_gate_make_test_task", _make_ok)
     monkeypatch.setattr(ac, "_gate_contracts_task", _contracts_green)
-    monkeypatch.setattr(ac, "_do_run_build", _pass_run_build)
+    monkeypatch.setattr(ac, "_do_build", _pass_build)
     _patch_build_chain(monkeypatch)
 
     plan = _plan()
@@ -3556,21 +3510,18 @@ def test_run_cycle_skips_the_sweep_after_run_build_on_the_key_the_finished_artif
     assert swept == []
     assert report.conform_proven is True
     assert report.gate_conform == f"skipped ({ac.CONFORM_SKIP_NOTE})"
-    skipped = [line for line in capsys.readouterr().out.splitlines() if "SKIPPED after run_build — " in line]
+    skipped = [line for line in capsys.readouterr().out.splitlines() if "SKIPPED after the build — " in line]
     assert len(skipped) == 1 and "gate:conform" in skipped[0]
     payload = ac.cycle_summary_payload(report, [], plan, "ok")
     assert payload["gates"]["conform"]["skip"] == "proved"
     assert payload["gates"]["conform"]["green"] is False
 
 
-def test_run_cycle_sweeps_when_the_finished_artifacts_carry_no_green(monkeypatch, tmp_path, capsys):
-    """The converse: when the finished artifacts' key matches no green record, the sweep runs. This is why the skip cannot be decided in the plan, which is resolved before run_build has changed the font."""
-    monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", tmp_path / "conform-green.json")
-    monkeypatch.setattr(skip_keys, "conform_skip_fingerprint", lambda root=None, max_length=None: "cfp")
+def test_run_cycle_sweeps_when_the_sweep_is_due_over_the_finished_artifacts(monkeypatch, tmp_path, capsys):
+    """The converse: when the program says the sweep is due over the finished artifacts, it runs. This is why the skip cannot be decided in the plan, which is resolved before the build has changed the font."""
     monkeypatch.setattr(
         contracts_closure, "contracts_closure", lambda root: ("rfp-contracts", {"key": "rfp-contracts"})
     )
-    green_record.record_green(cycle_paths.CONFORM_GREEN, "a-font-ago")
     swept: list[list[str]] = []
 
     def conform_spy(queue, make_fut, spawn, emit, registry, argv):
@@ -3581,7 +3532,7 @@ def test_run_cycle_sweeps_when_the_finished_artifacts_carry_no_green(monkeypatch
     monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
     monkeypatch.setattr(ac, "_gate_make_test_task", _make_ok)
     monkeypatch.setattr(ac, "_gate_contracts_task", _contracts_green)
-    monkeypatch.setattr(ac, "_do_run_build", _pass_run_build)
+    monkeypatch.setattr(ac, "_do_build", _pass_build)
     _patch_build_chain(monkeypatch)
 
     plan = _plan()
@@ -3595,765 +3546,307 @@ def test_run_cycle_sweeps_when_the_finished_artifacts_carry_no_green(monkeypatch
     assert len(swept) == 1
     assert report.conform_proven is False
     assert report.gate_conform == "green"
-    assert "SKIPPED after run_build" not in capsys.readouterr().out
+    assert "SKIPPED after the build" not in capsys.readouterr().out
     assert ac.cycle_summary_payload(report, [], plan, "ok")["gates"]["conform"]["skip"] is None
 
 
-def test_do_run_build_skip_reads_recorded_summaries(monkeypatch, tmp_path):
-    files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
-    monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
-    files["pipeline"].write_text(json.dumps({"defect_errors": []}))
-    files["manual_pins"].write_text(json.dumps({"pass": True, "pins_in_scope": 143, "replayed": 143}))
-    green = tmp_path / "build-green.json"
-    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
-    green_record.record_green(green, "fp-live")
-    original = green.read_bytes()
-    monkeypatch.setattr(
-        skip_keys, "run_build_skip_fingerprint", lambda root=None: pytest.fail("skip recomputed inputs")
-    )
-
-    def no_spawn(*a, **k):
-        raise AssertionError("skip path must not spawn")
-
-    report = ac.CycleReport()
-    gate = ac._do_run_build(
-        report,
-        spawn=no_spawn,
-        emit=console.CycleConsole(),
-        registry=ac._ChildRegistry(),
-        skip=True,
-        skip_note="test skip",
-        record=True,
-        fingerprint="fp-live",
-    )
-    assert gate is not None and gate.ok
-    assert report.pins_pass
-    assert files["pipeline"].exists()
-    assert green.read_bytes() == original
-
-
-def test_do_run_build_records_green_only_when_fingerprint_stable(monkeypatch, tmp_path):
-    """A green is recorded only when the inputs did not change during the build. `run_build_skip_files` is stubbed along with the fingerprint because the real one reads the live contact allow-list, which the contracts closure exempts on the grounds that no test reads it."""
-    stands = [True]
-    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root: stands[0])
-    files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
-    monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
-    green = tmp_path / "build-green.json"
-    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
-    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
-    monkeypatch.setattr(
-        skip_keys, "run_build_skip_files", lambda root=None: {"engine/contact-allow.yaml": "d1"}
-    )
-
-    def write_summaries(*a, **k):
-        files["pipeline"].write_text(json.dumps({"defect_errors": []}))
-        files["manual_pins"].write_text(json.dumps({"pass": True, "pins_in_scope": 143, "replayed": 143}))
-        return _step("build", 0)
-
-    report = ac.CycleReport()
-    gate = ac._do_run_build(
-        report,
-        spawn=write_summaries,
-        emit=console.CycleConsole(),
-        registry=ac._ChildRegistry(),
-        argv=["uv", "run", "python", "-m", "engine.pipeline.run_build"],
-        record=True,
-        fingerprint="fp-live",
-    )
-    assert gate is not None and gate.ok
-    record = green_record.read_green_record(green)
-    assert record is not None
-    assert record["fingerprint"] == "fp-live"
-
-    green.unlink()
-    gate = ac._do_run_build(
-        report,
-        spawn=write_summaries,
-        emit=console.CycleConsole(),
-        registry=ac._ChildRegistry(),
-        argv=["uv", "run", "python", "-m", "engine.pipeline.run_build"],
-        record=True,
-        fingerprint="fp-from-before-a-mid-run-edit",
-    )
-    assert gate is not None and gate.ok
-    assert green_record.read_green_record(green) is None
-
-    # The child built an edit that was compiled or read after the pass took its key and is undone by the end.
-    stands[0] = False
-    gate = ac._do_run_build(
-        report,
-        spawn=write_summaries,
-        emit=console.CycleConsole(),
-        registry=ac._ChildRegistry(),
-        argv=["uv", "run", "python", "-m", "engine.pipeline.run_build"],
-        record=True,
-        fingerprint="fp-live",
-    )
-    assert gate is not None and gate.ok
-    assert green_record.read_green_record(green) is None
-
-
-def _kern_only_world(monkeypatch, tmp_path):
-    """An engine/out/build under `tmp_path` holding a passing build's two summaries, a green over the prior kern line, and the live key and files with that kern line moved; the tables' stamp and the Stage A record match. Returns the summary paths and the green record's path."""
-    files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
-    monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
-    green = tmp_path / "build-green.json"
-    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
-    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
-    monkeypatch.setattr(
-        skip_keys, "run_build_skip_files", lambda root=None: {"glyph_data/runes/qsNo.yaml#kern": "k2"}
-    )
-    monkeypatch.setattr(ac, "tables_stamped", lambda: True)
-    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: True)
-    green_record.record_green(green, "fp-prior", files={"glyph_data/runes/qsNo.yaml#kern": "k1"})
-    files["pipeline"].write_text(json.dumps({"defect_errors": [], "gsub_rule_count": 4211}))
-    files["manual_pins"].write_text(json.dumps({"pass": True, "pins_in_scope": 143, "replayed": 143}))
-    return files, green
-
-
-def _run_kern_only_child(spawn):
-    report = ac.CycleReport()
-    return ac._do_run_build(
-        report,
-        spawn=spawn,
-        emit=console.CycleConsole(),
-        registry=ac._ChildRegistry(),
-        argv=["uv", "run", "python", "-m", "engine.pipeline.run_build", "--kern-only"],
-        kern_only=True,
-        record=True,
-        fingerprint="fp-live",
-    )
-
-
-def test_do_run_build_kern_only_deletes_no_summary_and_records_the_green_its_child_earns(
-    monkeypatch, tmp_path
-):
-    """A kern-only child publishes its pipeline_summary.json only once read-back has passed (`BuildWork.publish` in `engine/build-blood/build_command.blood`), so the pass deletes no summary before the spawn, and the Manual-pin summary stands. It spawns as `BUILD_KERN_ONLY_STEP`, and its green is recorded when only kern lines moved since the prior green."""
-    files, green = _kern_only_world(monkeypatch, tmp_path)
-    survivors: list[str] = []
-    spawned: list[str] = []
-
-    def kern_only(name, argv, **kwargs):
-        spawned.append(name)
-        survivors.extend(sorted(key for key, path in files.items() if path.exists()))
-        files["pipeline"].write_text(json.dumps({"defect_errors": [], "gsub_rule_count": 4212}))
-        return _step("build", 0)
-
-    gate = _run_kern_only_child(kern_only)
-    assert survivors == ["manual_pins", "pipeline"]
-    assert spawned == [ac.BUILD_KERN_ONLY_STEP]
-    assert gate is not None and gate.ok
-    record = green_record.read_green_record(green)
-    assert record is not None and record["fingerprint"] == "fp-live"
-
-
-def test_a_failed_kern_only_child_is_red_and_leaves_the_next_pass_a_kern_only_rebuild(monkeypatch, tmp_path):
-    """A kern-only child that fails at the kern stage or the read-back publishes nothing, so the prior build's summaries stay beside the prior font. Its nonzero exit is filed red even though those summaries pass, the prior green stands, and the next pass, the one that fixes the kern record, plans a kern-only rebuild again over the same build."""
-    files, green = _kern_only_world(monkeypatch, tmp_path)
-    before = {name: path.read_bytes() for name, path in files.items()}
-
-    def failing(name, argv, **kwargs):
-        return _step("build", 1, stdout="E-KERN-UNMATCHED: qsNo.yaml:kern[0] matches no break\n")
-
-    gate = _run_kern_only_child(failing)
-    assert gate is not None and not gate.ok
-    assert {name: path.read_bytes() for name, path in files.items()} == before
-    record = green_record.read_green_record(green)
-    assert record is not None and record["fingerprint"] == "fp-prior"
-    assert skip_keys.kern_only_rebuild(record, skip_keys.run_build_skip_files(tmp_path)) == [
-        "glyph_data/runes/qsNo.yaml#kern"
-    ]
-
-
-@pytest.mark.parametrize("on_disk", ["passing", "rejected", "none"])
-def test_a_kern_only_child_overtaken_before_it_publishes_leaves_the_green_it_was_restoring(
-    monkeypatch, tmp_path, capsys, on_disk
-):
-    """The green is marked, since a rejected edit's font replaced its own, and the child that would put it back stops because the build under it changed, with every input as the cycle read it. The cycle files that stop, not what the summary on disk says of the rejected edit, and keeps the record the next pass stands on."""
-    files, green = _kern_only_world(monkeypatch, tmp_path)
-    green_record.record_green(green, "fp-live", files=skip_keys.run_build_skip_files(tmp_path))
-    green_record.mark_artifacts_replaced(green)
-    marked = green.read_bytes()
-    if on_disk == "rejected":
-        files["pipeline"].write_text(json.dumps({"defect_errors": ["E-CONTACT qsAh~qsBay: ink collision"]}))
-    elif on_disk == "none":
-        files["pipeline"].unlink()
-
-    def overtaken(name, argv, **kwargs):
-        monkeypatch.setenv(ct.CYCLE_RUN_ENV, "cafef00d1234")
-        capsys.readouterr()
-        red = run_build.failed_check("build", "it published nothing", ct.OVERTAKEN_STATUS)
-        run_build._record_check(red, 0.0)
-        return _step("build", 1, stdout=capsys.readouterr().out)
-
-    gate = _run_kern_only_child(overtaken)
-    assert gate is not None and (gate.outcome, gate.status) == ("red", ct.OVERTAKEN_STATUS)
-    assert gate.failures == ["it published nothing"]
-    assert green.read_bytes() == marked
-
-
-@pytest.mark.parametrize("summaries", ["rejected", "missing"])
-@pytest.mark.parametrize("held", [True, False])
-@pytest.mark.parametrize("mode", ["full", "kern-only"])
-def test_a_red_child_deletes_a_green_only_while_the_inputs_still_give_its_key(
-    monkeypatch, tmp_path, mode, held, summaries
-):
-    files, green = _kern_only_world(monkeypatch, tmp_path)
-    green_record.record_green(green, "fp-live", files=skip_keys.run_build_skip_files(tmp_path))
-    green_record.mark_artifacts_replaced(green)
-    marked = green.read_bytes()
-
-    def red(name, argv, **kwargs):
-        if not held:
-            monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-edited")
-        _write_pass_summaries(files)
-        if summaries == "missing":
-            files["pipeline"].unlink()
-        else:
-            files["pipeline"].write_text(json.dumps({"defect_errors": ["E-CONTACT"]}))
-        return _step(name, 1)
-
-    ac._do_run_build(
-        ac.CycleReport(),
-        spawn=red,
-        emit=console.CycleConsole(),
-        registry=ac._ChildRegistry(),
-        kern_only=mode == "kern-only",
-        record=True,
-        fingerprint="fp-live",
-    )
-    if held:
-        assert not green.exists()
-    else:
-        assert green.read_bytes() == marked
-
-
-def test_a_kern_only_child_green_is_not_recorded_over_a_stage_a_record_that_does_not_stand(
-    monkeypatch, tmp_path
-):
-    files, green = _kern_only_world(monkeypatch, tmp_path)
-    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: False)
-
-    def kern_only(name, argv, **kwargs):
-        files["pipeline"].write_text(json.dumps({"defect_errors": [], "gsub_rule_count": 4212}))
-        return _step("build", 0)
-
-    gate = _run_kern_only_child(kern_only)
-    assert gate is not None and gate.ok
-    record = green_record.read_green_record(green)
-    assert record is not None and record["fingerprint"] == "fp-prior"
-
-
-@pytest.mark.parametrize("standing", [True, False])
-def test_main_recompiles_the_font_when_nothing_moved_since_a_green_whose_files_a_later_run_replaced(
-    tmp_path, monkeypatch, capsys, standing
-):
-    """A kern edit the gates rejected is reverted: the key is the last green's again, and the font on disk is the rejected one. The pass is a kern-only rebuild, or the whole build when the Stage A record does not stand, and never the plain skip."""
-    _moved_since_green(tmp_path, monkeypatch)
-    green_record.record_green(cycle_paths.BUILD_GREEN, "key", files=skip_keys.run_build_skip_files())
-    monkeypatch.setattr(ac, "build_artifacts_present", lambda root=None: True)
-    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: standing)
-    green_record.mark_artifacts_replaced(cycle_paths.BUILD_GREEN)
-    assert ac.main(["--dry-run"]) == 0
-    row = _step_lines(capsys.readouterr().out, "build")
-    assert "nothing moved since" in row and "a later run replaced" in row
-    assert ("--kern-only" in row) is standing
-    assert "SKIPPED" not in row
-
-
-def test_main_recompiles_a_font_that_is_not_the_one_the_green_build_wrote(tmp_path, monkeypatch, capsys):
-    """Nothing has moved and no run marked the green, but another program has written the font since. The green holds the digests of the fonts it passed, so the pass recompiles them over the tables on disk and does not skip, and the green does not count as one a gate-side edit leaves standing."""
-    _moved_since_green(tmp_path, monkeypatch)
-    for font in cycle_paths.BUILD_FONTS:
-        font.write_bytes(b"built")
-    files = skip_keys.run_build_skip_files()
-    assert green_record.settle_green(
-        cycle_paths.BUILD_GREEN,
-        "key",
-        True,
-        lambda: "key",
-        files_of=lambda: files,
-        fonts=cycle_paths.BUILD_FONTS,
-    )
-    monkeypatch.setattr(ac, "build_artifacts_present", lambda root=None: True)
-    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: True)
-    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "key")
-    assert ac.main(["--dry-run"]) == 0
-    assert "SKIPPED" in _step_lines(capsys.readouterr().out, "build")
-    cycle_paths.BUILD_FONTS[1].write_bytes(b"edited")
-    assert ac.main(["--dry-run"]) == 0
-    row = _step_lines(capsys.readouterr().out, "build")
-    assert "--kern-only" in row and "SKIPPED" not in row
-    green = green_record.read_green_record(cycle_paths.BUILD_GREEN)
-    assert not skip_keys.only_gate_side_moved(green, {**files, "engine/contact-allow.yaml": "moved"})
-
-
-def test_a_mark_keeps_everything_but_the_key_and_a_red_or_a_green_replaces_it(tmp_path):
-    """The mark empties the key and keeps it beside the per-label map; marking twice changes nothing, taking the mark back gives the record as it was, a red over the key the record was written under deletes it, a red over another leaves it, and a missing record stays missing."""
-    path = tmp_path / "build-green.json"
-    green_record.mark_artifacts_replaced(path)
-    assert not path.exists()
-    green_record.record_green(path, "fp-1", files={"a": "1"})
-    green = green_record.read_green_record(path)
-    assert green is not None and not green_record.artifacts_replaced(green)
-    green_record.mark_artifacts_replaced(path)
-    marked = green_record.read_green_record(path)
-    assert marked == {**green, "fingerprint": "", "replaced": "fp-1"}
-    green_record.mark_artifacts_replaced(path)
-    assert green_record.read_green_record(path) == marked and green_record.artifacts_replaced(marked)
-    green_record.restore_artifacts(path)
-    assert green_record.read_green_record(path) == green
-    green_record.restore_artifacts(path)
-    assert green_record.read_green_record(path) == green
-    green_record.mark_artifacts_replaced(path)
-    green_record.clear_contradicted_green(path, "fp-2")
-    green_record.clear_contradicted_green(path, "")
-    assert green_record.read_green_record(path) == marked
-    green_record.clear_contradicted_green(path, "fp-1")
-    assert green_record.read_green_record(path) is None
-
-
-def test_a_kern_only_plan_spawns_the_kern_only_child_and_sizes_no_fanout():
-    plan = _plan(rerun_kern_only=True, run_build_note="kern")
-    assert plan.rerun_kern_only
-    assert plan.argv("build")[-1] == "--kern-only"
-    assert plan.describe("build") == ac.STEP_DESCRIPTIONS[ac.BUILD_KERN_ONLY_STEP]
-    rendered = "\n".join(ac.render_plan(plan))
-    assert "kern-only rebuild" in rendered
-    assert not _plan(rerun_kern_only=True, skip_run_build=True).rerun_kern_only
-
-
-def test_do_run_build_a_full_build_clears_the_summaries_a_kern_only_rebuild_keeps(monkeypatch, tmp_path):
-    """A full build writes its own pipeline summary, so it clears the stale one, which would otherwise be read as this build's if the child died before writing a new one."""
-    files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
-    monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
-    for path in files.values():
-        path.write_text(json.dumps({"stale": True}))
-    survivors: list[str] = []
-    spawned: list[str] = []
-
-    def full_build(name, argv, **kwargs):
-        spawned.append(name)
-        survivors.extend(sorted(key for key, path in files.items() if path.exists()))
-        return _step("build", 0)
-
-    gate = ac._do_run_build(
-        ac.CycleReport(),
-        spawn=full_build,
-        emit=console.CycleConsole(),
-        registry=ac._ChildRegistry(),
-        argv=["uv", "run", "python", "-m", "engine.pipeline.run_build"],
-    )
-    assert survivors == []
-    assert spawned == ["build"]
-    assert gate is None
-
-
-def test_do_run_build_red_deletes_matching_green(monkeypatch, tmp_path):
-    files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
-    monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
-    green = tmp_path / "build-green.json"
-    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
-    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-1")
-    green_record.record_green(green, "fp-1")
-
-    def write_red(*a, **k):
-        files["pipeline"].write_text(json.dumps({"defect_errors": ["boom"]}))
-        files["manual_pins"].write_text(json.dumps({"pass": True, "pins_in_scope": 143, "replayed": 143}))
-        return _step("build", 0)
-
-    report = ac.CycleReport()
-    gate = ac._do_run_build(
-        report,
-        spawn=write_red,
-        emit=console.CycleConsole(),
-        registry=ac._ChildRegistry(),
-        argv=["uv", "run", "python", "-m", "engine.pipeline.run_build"],
-        record=True,
-        fingerprint="fp-1",
-    )
-    assert gate is not None and not gate.ok
-    assert green_record.read_green_record(green) is None
-
-    green_record.record_green(green, "fp-1")
-
-    def no_spawn(*a, **k):
-        raise AssertionError("skip path must not spawn")
-
-    gate = ac._do_run_build(
-        report,
-        spawn=no_spawn,
-        emit=console.CycleConsole(),
-        registry=ac._ChildRegistry(),
-        skip=True,
-        skip_note="test",
-        record=True,
-        fingerprint="fp-1",
-    )
-    assert gate is not None and not gate.ok
-    assert green_record.read_green_record(green) is None
-
-
-@pytest.mark.parametrize("kern_only", [False, True])
-@pytest.mark.parametrize("prior", ["matching", "unrelated", "invalidated"])
-def test_do_run_build_nonzero_exit_overrides_passing_summaries(monkeypatch, tmp_path, kern_only, prior):
-    files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
-    monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
-    green = tmp_path / "build-green.json"
-    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
-    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
-    monkeypatch.setattr(
-        skip_keys, "run_build_skip_files", lambda root=None: {"glyph_data/runes/qsNo.yaml#kern": "d2"}
-    )
-    monkeypatch.setattr(ac, "tables_stamped", lambda: True)
-    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: True)
-    key = "fp-unrelated" if prior == "unrelated" else "fp-live"
-    green_record.record_green(green, key, files={"glyph_data/runes/qsNo.yaml#kern": "d1"})
-    original = green.read_bytes()
-    _write_pass_summaries(files)
-    timings = CycleTimings(tmp_path / "timings.ndjson")
-
-    def child(name, argv, **kwargs):
-        _write_pass_summaries(files)
-        if prior == "invalidated":
-            green_record.clear_contradicted_green(green, "fp-live")
-        return _step(name, 9)
-
-    report = ac.CycleReport()
-    gate = ac._do_run_build(
-        report,
-        spawn=child,
-        emit=console.CycleConsole(),
-        registry=ac._ChildRegistry(),
-        kern_only=kern_only,
-        record=True,
-        fingerprint="fp-live",
-        timings=timings,
-    )
-
-    assert gate is not None and not gate.ok
-    assert gate.status == "FAILED (exit 9)"
-    assert gate.failures == ["build gate: exited 9 despite passing summaries"]
-    (line,) = ct.load_checks(timings.path)
-    assert (line["outcome"], line["status"]) == ("red", gate.status)
-    if prior == "unrelated":
-        assert green.read_bytes() == original
-    else:
-        assert not green.exists()
-
-
-@pytest.mark.parametrize("mode", ["full", "kern-only", "skip"])
-@pytest.mark.parametrize("key", ["fp-live", "fp-unrelated"])
-def test_do_run_build_missing_summaries_clear_only_matching_green(monkeypatch, tmp_path, mode, key):
-    """The cycle reads the gate that stopped a run only from a full build's own summaries. A stale pipeline_summary.json carrying defect errors, which a skip and a kern-only child keep, is never read as this run's red, so every mode files the missing-summaries reason, and that red clears only a green its key matches."""
-    files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
-    monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
-    files["pipeline"].write_text(json.dumps({"defect_errors": ["E-CONTACT stale"]}))
-    green = tmp_path / "build-green.json"
-    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
-    green_record.record_green(green, key, files={"glyph_data/runes/qsNo.yaml#kern": "d1"})
-    original = green.read_bytes()
-    monkeypatch.setattr(
-        skip_keys, "run_build_skip_files", lambda root=None: {"glyph_data/runes/qsNo.yaml#kern": "d2"}
-    )
-    monkeypatch.setattr(ac, "tables_stamped", lambda: True)
-    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: True)
-    monkeypatch.setattr(
-        skip_keys,
-        "run_build_skip_fingerprint",
-        lambda root=None: "fp-live" if key == "fp-live" else pytest.fail("red recomputed inputs"),
-    )
-
-    def child(name, argv, **kwargs):
-        assert mode != "skip"
-        return _step(name, 2)
-
-    gate = ac._do_run_build(
-        ac.CycleReport(),
-        spawn=child,
-        emit=console.CycleConsole(),
-        registry=ac._ChildRegistry(),
-        skip=mode == "skip",
-        kern_only=mode == "kern-only",
-        record=True,
-        fingerprint="fp-live",
-    )
-
-    assert gate is None
-    if key == "fp-live":
-        assert not green.exists()
-    else:
-        assert green.read_bytes() == original
-
-
-@pytest.mark.parametrize(
-    "condition",
-    [
-        "eligible",
-        "missing-prior",
-        "legacy-prior",
-        "build-side",
-        "unchanged",
-        "stale-before",
-        "stale-after",
-        "drift",
-    ],
-)
-def test_do_run_build_kern_only_records_only_an_eligible_stable_rebuild(
-    monkeypatch, tmp_path, capsys, condition
-):
-    files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
-    monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
-    green = tmp_path / "build-green.json"
-    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
-    prior_files = {"glyph_data/runes/qsNo.yaml#kern": "d1", "glyph_data/runes/qsPea.yaml": "r1"}
-    current = {**prior_files, "glyph_data/runes/qsNo.yaml#kern": "d2"}
-    if condition == "build-side":
-        current["glyph_data/runes/qsPea.yaml"] = "r2"
-    elif condition == "unchanged":
-        current = dict(prior_files)
-    if condition != "missing-prior":
-        green_record.record_green(
-            green, "fp-prior", files=None if condition == "legacy-prior" else prior_files
-        )
-    original = green.read_bytes() if green.exists() else None
-    monkeypatch.setattr(skip_keys, "run_build_skip_files", lambda root=None: dict(current))
-    state = {"finished": False}
-    monkeypatch.setattr(
-        skip_keys,
-        "run_build_skip_fingerprint",
-        lambda root=None: "fp-edited" if condition == "drift" and state["finished"] else "fp-live",
-    )
-    monkeypatch.setattr(
-        ac,
-        "tables_stamped",
-        lambda: condition != "stale-before" and not (condition == "stale-after" and state["finished"]),
-    )
-    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: True)
-    _write_pass_summaries(files)
-
-    def child(name, argv, **kwargs):
-        _write_pass_summaries(files)
-        state["finished"] = True
-        return _step(name)
-
-    gate = ac._do_run_build(
-        ac.CycleReport(),
-        spawn=child,
-        emit=console.CycleConsole(),
-        registry=ac._ChildRegistry(),
-        kern_only=True,
-        record=True,
-        fingerprint="fp-live",
-    )
-
-    assert gate is not None and gate.ok
-    if condition == "eligible":
-        record = green_record.read_green_record(green)
-        assert record is not None and record["fingerprint"] == "fp-live"
-        assert record["files"] == current
-    else:
-        if condition == "drift":
-            record = green_record.read_green_record(green)
-            assert (
-                record is not None
-                and green_record.artifacts_replaced(record)
-                and record["files"] == prior_files
-            )
-        else:
-            assert (green.read_bytes() if green.exists() else None) == original
-        assert "green not recorded" in capsys.readouterr().out
-
-
-def test_a_cycles_build_whose_inputs_moved_withdraws_a_green_another_build_recorded_meanwhile(
-    monkeypatch, tmp_path
-):
-    """The cycle's child builds an edit that is put back while it runs, and a hand build over the sources on disk records a green before the child writes its font, as one can only when the lock's file has been deleted while the child held it (engine/pipeline/build_lock.py). The child's green is declined, and the hand build's must not stand over the child's font."""
-    files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
-    green = tmp_path / "build-green.json"
-    monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
-    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
-    monkeypatch.setattr(skip_keys, "run_build_skip_files", lambda root=None: {})
-    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-put-back")
-    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root: True)
-
-    def child(name, argv, **kwargs):
-        green_record.record_green(green, "fp-put-back", files={})
-        _write_pass_summaries(files)
-        return _step(name)
-
-    gate = ac._do_run_build(
-        ac.CycleReport(),
-        spawn=child,
-        emit=console.CycleConsole(),
-        registry=ac._ChildRegistry(),
-        record=True,
-        fingerprint="fp-edited",
-    )
-    assert gate is not None and gate.ok
-    assert green_record.artifacts_replaced(green_record.read_green_record(green))
-
-
-@pytest.mark.parametrize("kern_only", [False, True])
-@pytest.mark.parametrize(
-    "since", ["nothing", "a copy", "a build running", "a build killed", "a build before"]
-)
-def test_do_run_build_settles_a_green_only_while_the_build_directory_is_its_childs(
-    monkeypatch, tmp_path, capsys, kern_only, since
-):
-    """A build that takes the lock after the child let it go marks the record before it replaces a file. Whether it still runs or was killed, the cycle ends, writes no green over the mark, and says so. A build the child waited for has marked the record too, and the child has replaced its files since."""
-    files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
-    monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
-    green = tmp_path / "build-green.json"
-    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
-    prior = {"glyph_data/runes/qsNo.yaml#kern": "d1"}
-    current = {"glyph_data/runes/qsNo.yaml#kern": "d2"}
-    green_record.record_green(green, "fp-prior", files=prior)
-    monkeypatch.setattr(skip_keys, "run_build_skip_files", lambda root=None: dict(current))
-    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
-    monkeypatch.setattr(ac, "tables_stamped", lambda: True)
-    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: True)
-    monkeypatch.setenv(ct.CYCLE_RUN_ENV, "ours")
-    _write_pass_summaries(files)
-    build_out = cycle_paths.BUILD_OUT
-
-    with contextlib.ExitStack() as running:
-
-        def another_build():
-            with monkeypatch.context() as by_hand:
-                by_hand.delenv(ct.CYCLE_RUN_ENV)
-                running.enter_context(build_lock.writing(build_out, "a full build"))
-            green_record.mark_artifacts_replaced(green)
-
-        def child(name, argv, **kwargs):
-            if since == "a build before":
-                another_build()
-                running.close()
-            with build_lock.writing(build_out, "the child"):
-                _write_pass_summaries(files)
-            if since == "a copy":
-                with build_lock.reading(build_out):
-                    pass
-            elif since in ("a build running", "a build killed"):
-                another_build()
-                if since == "a build killed":
-                    running.close()
-            return _step(name)
-
-        gate = ac._do_run_build(
-            ac.CycleReport(),
-            spawn=child,
+class _BuildStep:
+    """A pass's build step over a stand-in for the program: `compiled`, what its compile raises; `child`, what the build ends as, or what its spawn raises; and `font`, why the Senior on disk is not the sources' by then, or nothing, or what asking raises. `done` is what the step did in order, each with whether the build directory's lock was held."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        self.compiled: BaseException | None = None
+        self.child: ac._StepResult | BaseException = _step("build", 0)
+        self.moved: str | BaseException = ""
+        self.done: list[tuple[str, bool]] = []
+        self.report = ac.CycleReport()
+        self.timings = CycleTimings(tmp_path / "build-step.ndjson")
+        self.holding = contextlib.ExitStack()
+        monkeypatch.setattr(ams_program, "ensure_current", lambda: self._do("compile", self.compiled))
+        monkeypatch.setattr(ams_program, "status", self._status)
+
+    def _do(self, what: str, result: Any) -> Any:
+        self.done.append((what, _is_held()))
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+    def _status(self, _root: Path) -> dict:
+        told = self._do("asked", self.moved)
+        return {"build": {"needs": "build" if told else "nothing", "told": told}}
+
+    def run(self, **plan: Any) -> tuple[ct.CheckResult, ac.Plan]:
+        made = _plan(**plan)
+        gate = ac._do_build(
+            self.report,
+            spawn=lambda name, argv, **_named: self._do(name, self.child),
             emit=console.CycleConsole(),
             registry=ac._ChildRegistry(),
-            kern_only=kern_only,
-            record=True,
-            fingerprint="fp-live",
+            plan=made,
+            holding=self.holding,
+            timings=self.timings,
         )
+        return gate, made
 
-    assert gate is not None and gate.ok
-    record = green_record.read_green_record(green)
-    assert record is not None
-    if since in ("nothing", "a copy", "a build before"):
-        assert record["fingerprint"] == "fp-live"
-        assert "green not recorded" not in capsys.readouterr().out
+    def row(self, plan: ac.Plan) -> tuple[str, str]:
+        """The build's row of the summary table: its outcome and its detail."""
+        (row,) = [
+            row for row in ac.summary_rows(self.report, plan, retention_ran=False) if row.name == "build"
+        ]
+        return row.outcome, row.detail
+
+    def filed(self) -> list[tuple[str, str, list[str]]]:
+        """The check lines of the journal, which are the pass's own."""
+        lines = ct.load_checks(self.timings.path)
+        assert all(line["run"] == self.timings.run_id for line in lines)
+        return [(line["check"], line["status"], line["failures"]) for line in lines]
+
+
+@pytest.fixture
+def build_step(monkeypatch, tmp_path) -> Iterator[_BuildStep]:
+    step = _BuildStep(monkeypatch, tmp_path)
+    yield step
+    step.holding.close()
+    assert not _is_held()
+
+
+@pytest.mark.parametrize("font_alone", [False, True], ids=["everything", "the font alone"])
+def test_a_build_that_passed_is_held_once_it_has_ended_until_the_pass_lets_it_go(build_step, font_alone):
+    """The program is compiled before it is spawned, holds the lock itself while it builds, and is asked what it left only under the pass's own hold. A build of the font alone spawns as a step of its own name and fills the build's row."""
+    build_step.report.step_seconds["build"] = 1.0
+    gate, plan = build_step.run(rerun_kern_only=font_alone)
+    step = ac.BUILD_KERN_ONLY_STEP if font_alone else "build"
+    assert build_step.done == [("compile", False), (step, False), ("asked", True)]
+    assert gate.ok and _is_held() and build_step.report.pins_pass is True
+    assert build_step.filed() == [("build", "green", [])]
+    assert build_step.row(plan) == ("ok", "pins pass")
+
+
+def test_a_skipped_build_is_held_and_asked_about_and_files_nothing(build_step):
+    """The plan that skipped it was made before the pass had the lock."""
+    gate, plan = build_step.run(skip_run_build=True, run_build_note="nothing moved")
+    assert build_step.done == [("asked", True)]
+    assert gate.ok and _is_held() and build_step.report.pins_pass is True
+    assert build_step.filed() == [] and build_step.row(plan) == ("skipped", "")
+
+
+@pytest.mark.parametrize("skipped", [False, True])
+@pytest.mark.parametrize("moved", ["inputs have moved", ams_program.RunError("the data does not read")])
+def test_a_build_that_is_not_the_sources_once_it_is_held_is_overtaken(build_step, capsys, skipped, moved):
+    """An input was saved while the build ran, so it vouches for nothing, or another run has written there since, or before a skipped build was held. The build's exit status cannot say so."""
+    build_step.moved = moved
+    gate, plan = build_step.run(skip_run_build=skipped)
+    (failure,) = gate.failures
+    assert gate.status == ct.OVERTAKEN_STATUS and f": {moved}; run the cycle again" in failure
+    assert build_step.filed() == [("build", ct.OVERTAKEN_STATUS, [failure])]
+    assert build_step.report.pins_pass is None and build_step.row(plan) == ("FAILED", "")
+    assert failure in capsys.readouterr().out
+
+
+def _told(status: str, failure: str) -> str:
+    """The line the program files a red build on in a cycle (`CheckEnd.tell` in `engine/build-blood/journal.blood`)."""
+    end = {"check": "build", "outcome": "red", "status": status, "failures": [failure]}
+    return f"{console.CHECK}{json.dumps(end)}\n"
+
+
+@pytest.mark.parametrize(
+    ("child", "status", "failure", "detail"),
+    [
+        (
+            {"rc": 1, "stdout": _told("FAILED", "Manual-pin gate failed (1 disagreements); see the summary")},
+            "FAILED",
+            "Manual-pin gate failed (1 disagreements); see the summary",
+            "PINS FAILED",
+        ),
+        (
+            {"rc": 1, "stdout": f"a note\n{_told('FAILED', '1 defect-gate error(s): E-CONTACT')}"},
+            "FAILED",
+            "1 defect-gate error(s): E-CONTACT",
+            "",
+        ),
+        ({"rc": 1, "stdout": _told(ct.REFUSED_STATUS, "it refuses")}, ct.REFUSED_STATUS, "it refuses", ""),
+        (
+            {"rc": 1, "stdout": _told(ct.OVERTAKEN_STATUS, "an input changed")},
+            ct.OVERTAKEN_STATUS,
+            "an input changed",
+            "",
+        ),
+        (
+            {"rc": 1, "stderr": "[warn] a line\nams: there are no rune files at glyph_data/runes"},
+            "FAILED (exit 1)",
+            "the build exited 1: there are no rune files at glyph_data/runes",
+            "",
+        ),
+        (
+            {"rc": -9, "stderr": "[phase] run_total"},
+            "FAILED (exit -9)",
+            "the build exited -9: it ended without saying why",
+            "",
+        ),
+        (
+            {"rc": 1, "stdout": f"{console.CHECK}{{"},
+            "FAILED (exit 1)",
+            "the build exited 1: it ended without saying why",
+            "",
+        ),
+    ],
+    ids=["pins", "defects", "refused", "overtaken", "a message alone", "killed", "half a line"],
+)
+def test_a_red_build_is_filed_with_what_the_program_says_of_it(build_step, child, status, failure, detail):
+    """The pass takes nothing else the build left for its word, and holds nothing: there is no build to check. The pins fail only where they are what it stopped on, and are otherwise not known."""
+    build_step.child = _step("build", **child)
+    gate, plan = build_step.run()
+    assert (gate.check, gate.outcome, gate.status, gate.failures) == ("build", "red", status, [failure])
+    assert build_step.done == [("compile", False), ("build", False)] and not _is_held()
+    assert build_step.filed() == [("build", status, [failure])]
+    assert build_step.report.pins_pass is (False if detail else None)
+    assert build_step.row(plan) == ("FAILED", detail)
+
+
+def test_the_words_of_a_red_at_the_pins_are_the_program_s():
+    source = (REPO_ROOT / "engine" / "build-blood" / "pin_gate.blood").read_text(encoding="utf-8")
+    failure = source.split("fn PinGate.failure(", 1)[1].split("\n}\n", 1)[0]
+    texts = re.findall(r'\.Some\("([^"]*)"\)', failure)
+    assert texts and all(text.startswith(ac.PIN_RED) for text in texts)
+
+
+@pytest.mark.parametrize("at", ["compile", "spawn"])
+def test_a_build_that_does_not_start_fails_its_step_with_the_reason(build_step, capsys, at):
+    if at == "compile":
+        build_step.compiled = ams_program.BuildError("a source is broken")
     else:
-        assert green_record.artifacts_replaced(record)
-        assert "green not recorded" in capsys.readouterr().out
+        build_step.child = ac.StepNotStarted(2, "No such file or directory", "ams")
+    gate, plan = build_step.run()
+    (failure,) = gate.failures
+    assert failure.startswith("the build did not start: ") and gate.status == "FAILED"
+    assert ("a source is broken" if at == "compile" else "No such file or directory") in failure
+    assert not _is_held() and build_step.filed() == [("build", "FAILED", [failure])]
+    assert build_step.row(plan) == ("FAILED", "")
+    said = capsys.readouterr().out
+    assert failure in said and "---- step 1  build " in said
 
 
-def test_a_cycle_whose_build_another_run_deletes_says_so_and_leaves_the_records(monkeypatch, tmp_path):
-    """A hand build that waited behind the cycle's child begins as the child ends and deletes its summaries, which says nothing against the child's build."""
-    files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
-    monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
-    green = tmp_path / "build-green.json"
-    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
-    green_record.record_green(green, "fp-live", files={})
-    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
-    monkeypatch.setenv(ct.CYCLE_RUN_ENV, "ours")
-    before = green.read_bytes()
+def test_a_pass_waits_for_a_build_that_began_before_it_took_the_lock(build_step):
+    """The other build holds the lock by the time the pass's own has let it go. Only what the program says once that one has ended is of any use."""
+    ended: list[tuple[ct.CheckResult, ac.Plan]] = []
+    with building(cycle_paths.BUILD_OUT, "a build"):
+        waiter = threading.Thread(target=lambda: ended.append(build_step.run()), daemon=True)
+        waiter.start()
+        waiter.join(0.3)
+        assert waiter.is_alive() and [what for what, _held in build_step.done] == ["compile", "build"]
+        build_step.moved = "a run since the last green build has replaced its fonts"
+    waiter.join(60)
+    [(gate, _plan_run)] = ended
+    assert gate.status == ct.OVERTAKEN_STATUS and "has replaced its fonts" in gate.failures[0]
 
-    def child(name, argv, **kwargs):
-        with build_lock.writing(cycle_paths.BUILD_OUT, "the child"):
-            _write_pass_summaries(files)
-        with monkeypatch.context() as by_hand:
-            by_hand.delenv(ct.CYCLE_RUN_ENV)
-            with build_lock.writing(cycle_paths.BUILD_OUT, "a full build"):
-                files["pipeline"].unlink()
-        return _step(name)
 
-    gate = ac._do_run_build(
+def test_a_stop_ends_the_wait_for_the_lock(build_step, stop_dispositions):
+    with building(cycle_paths.BUILD_OUT, "a build"), cycle_stop.stop_signals():
+        timer = threading.Timer(0.2, lambda: os.kill(os.getpid(), signal.SIGTERM))
+        timer.start()
+        with pytest.raises(cycle_stop.CycleStopped):
+            build_step.run(skip_run_build=True)
+        timer.join()
+    assert build_step.done == [] and not _is_held()
+
+
+@pytest.mark.parametrize("ends", ["green", "a failed corpus build", "a stop"])
+def test_everything_that_reads_the_build_runs_while_the_pass_holds_it(monkeypatch, capsys, ends):
+    """The gates run on threads beside the corpus build, so the lock goes only after all of them have ended, however the pass does."""
+    _program_says(monkeypatch, "nothing")
+    held: dict[str, bool] = {}
+    started = threading.Event()
+
+    def noting(name, real):
+        def stage(*args, **named):
+            if name == "gate:make-test":
+                started.set()
+                time.sleep(0.2)
+            held[name] = _is_held()
+            return real(*args, **named)
+
+        return stage
+
+    def corpus(*args, **named):
+        assert started.wait(60)
+        if ends == "a stop":
+            raise cycle_stop.CycleStopped(signal.SIGTERM)
+        return _corpus_ok(*args, **named) and ends == "green"
+
+    monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
+    monkeypatch.setattr(ac, "_gate_make_test_task", noting("gate:make-test", _make_ok))
+    monkeypatch.setattr(ac, "_gate_conform_task", noting("gate:conform", _conform_green))
+    monkeypatch.setattr(ac, "_gate_contracts_task", _contracts_green)
+    monkeypatch.setattr(ac, "_do_corpus_build", noting("corpus-build", corpus))
+    monkeypatch.setattr(ac, "_do_land", noting("land", _land_ok))
+    _patch_gate_fingerprints(monkeypatch)
+    status = ac._run_cycle(
+        _plan(),
         ac.CycleReport(),
-        spawn=child,
-        emit=console.CycleConsole(),
-        registry=ac._ChildRegistry(),
-        record=True,
-        fingerprint="fp-live",
+        console.CycleConsole(),
+        ac._ChildRegistry(),
+        spawn=lambda *a, **k: _step(),
     )
-    assert gate is not None and not gate.ok and gate.status == ct.OVERTAKEN_STATUS
-    assert "another run took engine/out/build" in gate.failures[0]
-    assert green.read_bytes() == before
+    assert status == {"green": 0, "a failed corpus build": 1, "a stop": 128 + signal.SIGTERM}[ends]
+    reached = {"gate:make-test", "gate:conform", "corpus-build", *(["land"] if ends == "green" else [])}
+    assert held == dict.fromkeys(reached, True) and not _is_held()
+    capsys.readouterr()
 
 
-@pytest.mark.parametrize("skip", [False, True])
-def test_a_build_s_summaries_are_read_while_no_other_run_can_write(monkeypatch, tmp_path, skip):
-    files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
-    monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
-    read = ac._summary_object
-    held: list[bool] = []
-
-    def reading(path):
-        with build_lock.lock_path(cycle_paths.BUILD_OUT).open("a") as other:
-            try:
-                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                held.append(False)
-            except BlockingIOError:
-                held.append(True)
-        return read(path)
-
-    monkeypatch.setattr(ac, "_summary_object", reading)
-
-    def child(name, argv, **kwargs):
-        _write_pass_summaries(files)
-        return _step(name)
-
-    if skip:
-        _write_pass_summaries(files)
-    ac._do_run_build(
-        ac.CycleReport(), spawn=child, emit=console.CycleConsole(), registry=ac._ChildRegistry(), skip=skip
-    )
-    assert held == [True] * len(files)
-
-
-@pytest.mark.parametrize("kern_only", [False, True])
-def test_run_cycle_stops_before_corpus_and_land_on_a_nonzero_build_with_passing_summaries(
-    monkeypatch, tmp_path, kern_only
-):
-    files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
-    monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
-
-    def must_not_run(*args, **kwargs):
-        pytest.fail("failed run_build reached the corpus build or land")
+@pytest.mark.parametrize("font_alone", [False, True])
+def test_a_red_build_ends_the_pass_before_its_corpus_and_its_land(monkeypatch, font_alone):
+    def must_not_run(*_args, **_kwargs):
+        pytest.fail("a red build reached the corpus build or the land")
 
     monkeypatch.setattr(ac, "_do_corpus_build", must_not_run)
     monkeypatch.setattr(ac, "_do_land", must_not_run)
     spawned = []
-
-    def child(name, argv, **kwargs):
-        spawned.append(name)
-        _write_pass_summaries(files)
-        return _step(name, 9)
-
     report = ac.CycleReport()
-    rc = ac._run_cycle(
-        _plan(skip_gates=True, rerun_kern_only=kern_only),
+    status = ac._run_cycle(
+        _plan(skip_gates=True, rerun_kern_only=font_alone),
         report,
         console.CycleConsole(),
         ac._ChildRegistry(),
-        spawn=child,
+        spawn=lambda name, argv, **_named: spawned.append(name) or _step(name, 9),
     )
+    assert status == 1 and report.build_failed
+    assert spawned == [ac.BUILD_KERN_ONLY_STEP if font_alone else "build"]
+    summary = json.loads(cycle_paths.CYCLE_SUMMARY.read_text())
+    assert summary["failures"] == ["the build exited 9: it ended without saying why"]
+    assert (summary["exit"], summary["pins_pass"]) == ("failed", None)
 
-    assert rc == 1 and report.run_build_failed
-    assert spawned == [ac.BUILD_KERN_ONLY_STEP if kern_only else "build"]
+
+def test_what_the_program_writes_as_it_builds_reaches_the_pass_s_journal_and_summary(
+    monkeypatch, tmp_path, capsys
+):
+    """A script stands in for the program, and is run as the program is: its `[t]` lines are the step's phases, whichever output they are on, and its `[check]` line the pass's failure."""
+    program = tmp_path / "ams"
+    failure = "Manual-pin gate failed (1 disagreements)"
+    told = _told("FAILED", failure).rstrip("\n")
+    program.write_text(
+        f"#!/bin/sh\necho '[t] replay_strings 1.5s scope=narrowed' >&2\necho 'ams: {failure}' >&2\necho '{told}'\nexit 1\n"
+    )
+    program.chmod(0o755)
+    monkeypatch.setattr(ams_program, "BINARY", program)
+    timings = CycleTimings(tmp_path / "script.ndjson", meter=_still_meter)
+
+    def spawn(name, argv, **named):
+        return ac._run_step(name, argv, **named)
+
+    plan = _plan(skip_gates=True)
+    status = ac._run_cycle(
+        plan, ac.CycleReport(), console.CycleConsole(), ac._ChildRegistry(), spawn=spawn, timings=timings
+    )
+    entries = [json.loads(line) for line in timings.path.read_text().splitlines()]
+    (step,) = [entry for entry in entries if entry["kind"] == "step"]
+    (check,) = [entry for entry in entries if entry["kind"] == "check"]
+    (run,) = [entry for entry in entries if entry["kind"] == "run"]
+    assert status == 1 and (step["name"], step["rc"]) == ("build", 1)
+    assert step["argv"][:2] == [str(program), "build"]
+    assert [(phase["label"], phase["scope"]) for phase in step["inner"]] == [("replay_strings", "narrowed")]
+    assert (check["status"], check["failures"]) == ("FAILED", [failure])
+    assert run["failures"] == [failure] and run["written"]["class"] == "narrowed"
+    assert json.loads(cycle_paths.CYCLE_SUMMARY.read_text())["pins_pass"] is False
+    assert failure in capsys.readouterr().out
 
 
 def test_do_corpus_build_skip_reads_manifest_totals(tmp_path):
@@ -4376,105 +3869,6 @@ def test_do_corpus_build_skip_reads_manifest_totals(tmp_path):
     )
     assert ok
     assert (report.corpus_units, report.corpus_rows, report.corpus_batches) == (5, 9, 2)
-
-
-def test_record_conform_green_records_refuses_and_clears(monkeypatch, tmp_path):
-    conform_green = tmp_path / "conform-green.json"
-    monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", conform_green)
-    monkeypatch.setattr(skip_keys, "conform_skip_fingerprint", lambda root=None, max_length=None: "cfp")
-    plan = _plan(record_greens=True)
-    report = ac.CycleReport()
-    report.gate_conform = "green"
-    report.gate_conform_green = True
-    ac._record_conform_green(report, plan, "cfp", console.CycleConsole())
-    record = green_record.read_green_record(conform_green)
-    assert record is not None and record["fingerprint"] == "cfp"
-
-    conform_green.unlink()
-    ac._record_conform_green(report, plan, "moved", console.CycleConsole())
-    assert green_record.read_green_record(conform_green) is None
-
-    green_record.record_green(conform_green, "cfp")
-    report.gate_conform = "FAILED"
-    report.gate_conform_green = False
-    ac._record_conform_green(report, plan, "cfp", console.CycleConsole())
-    assert green_record.read_green_record(conform_green) is None
-
-    green_record.record_green(conform_green, "cfp")
-    ac._record_conform_green(report, _plan(), "cfp", console.CycleConsole())
-    assert green_record.read_green_record(conform_green) is not None
-
-
-@pytest.mark.parametrize("fresh", [False, True])
-def test_a_pass_over_a_build_without_behavior_classes_sweeps_and_records_no_green(
-    monkeypatch, tmp_path, capsys, fresh
-):
-    """When the build on disk has no behavior-class sidecar that reads, gate:conform has no key (`conform_skip_fingerprint` returns None): the pass sweeps whatever green is there, and its own green is not recorded, with a line that says why, so no later pass skips the sweep on it."""
-    green = tmp_path / "conform-green.json"
-    monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", green)
-    _patch_gate_fingerprints(monkeypatch)
-    monkeypatch.setattr(skip_keys, "conform_skip_fingerprint", lambda root=None, max_length=None: None)
-    monkeypatch.setattr(ac, "_do_run_build", _pass_run_build)
-    monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
-    monkeypatch.setattr(ac, "_gate_make_test_task", _make_ok)
-    monkeypatch.setattr(ac, "_gate_contracts_task", _contracts_green)
-    _patch_build_chain(monkeypatch)
-    green_record.record_green(green, "cfp")
-    before = green.read_bytes()
-    swept: list[list[str]] = []
-
-    def conform(queue, make_fut, spawn, emit, registry, argv):
-        swept.append(argv)
-        return _conform_result()
-
-    monkeypatch.setattr(ac, "_gate_conform_task", conform)
-    report = ac.CycleReport()
-    ac._run_cycle(
-        _plan(record_greens=True, fresh=fresh),
-        report,
-        console.CycleConsole(),
-        ac._ChildRegistry(),
-        spawn=lambda *a, **k: _step(),
-    )
-    assert len(swept) == 1 and report.conform_proven is False
-    assert green.read_bytes() == before
-    assert "the build left no behavior_classes.json that reads to key it on" in capsys.readouterr().out
-
-
-@pytest.mark.parametrize("child_invalidates", [False, True])
-def test_cycle_conform_nonzero_exit_cannot_publish_passing_summary(monkeypatch, tmp_path, child_invalidates):
-    green = tmp_path / "conform-green.json"
-    summary = tmp_path / "conform_summary.json"
-    monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", green)
-    monkeypatch.setattr(cycle_paths, "CONFORM_SUMMARY", summary)
-    _patch_gate_fingerprints(monkeypatch)
-    monkeypatch.setattr(ac, "_do_run_build", _pass_run_build)
-    monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
-    monkeypatch.setattr(ac, "_gate_make_test_task", _make_ok)
-    monkeypatch.setattr(ac, "_gate_contracts_task", _contracts_green)
-    _patch_build_chain(monkeypatch)
-    green_record.record_green(green, "cfp")
-
-    def child(name, argv, **kwargs):
-        assert name == "gate:conform"
-        summary.write_text(json.dumps({"divergences": 0, "pass": True}))
-        if child_invalidates:
-            green_record.clear_contradicted_green(green, "cfp")
-        return _step(name, 9)
-
-    report = ac.CycleReport()
-    rc = ac._run_cycle(
-        _plan(record_greens=True, fresh=True),
-        report,
-        console.CycleConsole(),
-        ac._ChildRegistry(),
-        spawn=child,
-    )
-
-    assert rc == 1
-    assert report.gate_conform_green is False
-    assert report.gate_conform == "FAILED (exit 9)"
-    assert not green.exists()
 
 
 def test_classify_engine_suite_recordable_whenever_it_is_green():
@@ -4523,11 +3917,11 @@ def test_the_review_server_is_named_only_when_one_process_listens_on_its_port(mo
 
 
 def test_a_step_that_came_back_nonzero_never_reads_as_an_ok_row():
-    """The outcome column comes from each step's result (its exit status, or for run_build its gate result), not from whether the step took any time. Filled from seconds, it would read `ok` for every step that ran, including a run_build whose Manual pins failed and a corpus build whose child died."""
+    """The outcome column comes from each step's result (its exit status, or for the build its gate's result), not from whether the step took any time. Filled from seconds, it would read `ok` for every step that ran, including a build whose Manual pins failed and a corpus build whose child died."""
     plan = _plan()
     report = ac.CycleReport()
     report.pins_pass = False
-    report.run_build_failed = True
+    report.build_failed = True
     report.step_seconds = {"build": 9.0, "corpus-build": 3.0}
     report.step_returncodes = {"build": 0, "corpus-build": 1}
 
@@ -4538,13 +3932,12 @@ def test_a_step_that_came_back_nonzero_never_reads_as_an_ok_row():
 
 
 def test_every_spawned_step_closes_with_its_own_detail_and_peak(capsys, monkeypatch, tmp_path):
-    """Each spawned step's closing line carries the detail its summary row will show and its peak memory. No stage knows its detail when its child exits (run_build reads two summaries, the corpus build opens a manifest), so the closing line is written by the stage that reads them."""
+    """Each spawned step's closing line carries the detail its summary row will show and its peak memory. No stage knows its detail when its child exits (the build's pins hold only once its gate has passed, and the corpus build opens a manifest), so the closing line is written by the stage that settles it."""
+    _program_says(monkeypatch, "nothing")
     corpus = _built_corpus(tmp_path, units=15903, rows=81894, batches=16)
 
     def spawn(name, argv, *, emit, registry, stream, **passthrough):
         if name == "build":
-            for key, payload in _pass_summaries().items():
-                cycle_paths.BUILD_SUMMARY_FILES[key].write_text(json.dumps(payload))
             return ac._StepResult(name, 0, "", "", 1988.0, 19_600_000_000)
         return ac._StepResult(name, 0, "", "", 1.0, 1_000_000_000)
 
@@ -4560,14 +3953,14 @@ def test_every_spawned_step_closes_with_its_own_detail_and_peak(capsys, monkeypa
 
 
 def test_the_contracts_suite_is_submitted_before_the_corpus_build_starts(monkeypatch):
-    """The contracts suite is submitted after the build gate passes and before the corpus build starts, so it runs beside the build. The corpus fake waits until the suite's task has been invoked, which a submission after the build could never satisfy. The suite waits for nothing else, because the corpus and the land are not inputs to it; `test_the_engine_suite_is_skipped_when_run_build_fails` checks the other bound."""
+    """The contracts suite is submitted after the build gate passes and before the corpus build starts, so it runs beside the build. The corpus fake waits until the suite's task has been invoked, which a submission after the build could never satisfy. The suite waits for nothing else, because the corpus and the land are not inputs to it; `test_the_engine_suite_is_skipped_when_the_build_fails` checks the other bound."""
     contracts_invoked = threading.Event()
     order: list[str] = []
 
-    def fake_run_build(report, *, spawn, emit, registry, **_):
+    def fake_build(report, *, spawn, emit, registry, **_):
         assert not contracts_invoked.is_set()
         order.append("build")
-        return _run_build_green()
+        return _green_build()
 
     def fake_contracts(
         queue, conform_fut, make_fut, spawn, emit, registry, argv, force=False, _record=False, *_
@@ -4582,7 +3975,7 @@ def test_the_contracts_suite_is_submitted_before_the_corpus_build_starts(monkeyp
         report.corpus_units = 1
         return True
 
-    monkeypatch.setattr(ac, "_do_run_build", fake_run_build)
+    monkeypatch.setattr(ac, "_do_build", fake_build)
     monkeypatch.setattr(ac, "_gate_contracts_task", fake_contracts)
     monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
     monkeypatch.setattr(ac, "_gate_make_test_task", _make_ok)
@@ -4614,7 +4007,7 @@ def test_corpus_build_failure_still_joins_the_engine_suite_it_started(monkeypatc
     def failing_corpus(report, *, spawn, emit, registry, corpus_dir, **_):
         return False
 
-    monkeypatch.setattr(ac, "_do_run_build", _pass_run_build)
+    monkeypatch.setattr(ac, "_do_build", _pass_build)
     monkeypatch.setattr(ac, "_do_corpus_build", failing_corpus)
     monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
     monkeypatch.setattr(ac, "_gate_make_test_task", _make_ok)
@@ -4633,16 +4026,16 @@ def test_corpus_build_failure_still_joins_the_engine_suite_it_started(monkeypatc
     assert "corpus rebuild failed" in capsys.readouterr().out
 
 
-def test_run_build_failure_still_leaves_the_engine_suite_not_run(monkeypatch, capsys):
-    """A run_build failure returns before the suite is submitted, so the gate reports why it did not run."""
+def test_a_red_build_still_leaves_the_engine_suite_not_run(monkeypatch, capsys):
+    """A red build returns before the suite is submitted, so the gate reports why it did not run."""
 
-    def failing_run_build(report, *, spawn, emit, registry, **_):
-        return _run_build_red("Manual-pin gate failed (2 disagreements)")
+    def failing_build(report, *, spawn, emit, registry, **_):
+        return _red_build("Manual-pin gate failed (2 disagreements)")
 
     def must_not_run(*args, **kwargs):
-        raise AssertionError("no engine-suite lane may be submitted when run_build's gate fails")
+        raise AssertionError("no engine-suite lane may be submitted when the build's gate fails")
 
-    monkeypatch.setattr(ac, "_do_run_build", failing_run_build)
+    monkeypatch.setattr(ac, "_do_build", failing_build)
     monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
     monkeypatch.setattr(ac, "_gate_make_test_task", _make_ok)
     monkeypatch.setattr(ac, "_gate_contracts_task", must_not_run)
@@ -4660,13 +4053,10 @@ def test_run_build_failure_still_leaves_the_engine_suite_not_run(monkeypatch, ca
 
 
 def _settled_repo(tmp_path, monkeypatch):
-    """A repo whose run_build and corpus build both auto-skip: the converged pass."""
+    """A repo whose build and corpus build both auto-skip: the converged pass."""
     _unsettled_repo(tmp_path, monkeypatch)
-    green_record.record_green(cycle_paths.BUILD_GREEN, "key")
-    monkeypatch.setattr(ac, "build_artifacts_present", lambda root=None: True)
-    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: True)
+    _program_says(monkeypatch, "nothing", "nothing has moved since the last green build")
     monkeypatch.setattr(ac, "corpus_build_skippable", lambda root=None: True)
-    monkeypatch.setattr(skip_keys, "conform_skip_fingerprint", lambda root=None, max_length=None: "no-match")
 
 
 def _assets_only_repo(tmp_path, monkeypatch):
@@ -4975,17 +4365,6 @@ def test_finish_honors_the_two_green_finish_switches(monkeypatch, capsys):
     assert "swept" in out
 
 
-def test_the_gate_summaries_a_pass_clears_are_never_the_live_ones(tmp_path, live_deletion_targets):
-    """Checks the redirect for the other stages that delete before they rebuild. run_build unlinks every file in `cycle_paths.BUILD_SUMMARY_FILES` and gate:conform unlinks its own summary, all before spawning and all from paths under the live engine/out/build. A test that drove one of those stages unstubbed would empty the directory the corpus build reads and the auto-skip keys on, and a full rebuild would be needed to restore it. No test would fail, because missing summaries read as a failed gate, which most such tests assert anyway."""
-    redirected = [
-        *cycle_paths.BUILD_SUMMARY_FILES.values(),
-        cycle_paths.CONFORM_SUMMARY,
-    ]
-    assert [path.parent for path in redirected] == [tmp_path] * len(redirected)
-    assert [path.name for path in redirected] == [path.name for path in live_deletion_targets]
-    assert all(path.parent == ac.ROOT / "engine" / "out" / "build" for path in live_deletion_targets)
-
-
 def test_finish_runs_retention_on_a_real_green_finish(monkeypatch):
     calls = {"n": 0}
 
@@ -5284,10 +4663,10 @@ def test_a_stop_after_retention_finished_leaves_it_ok_in_the_interrupted_table(m
     assert {row.name: row.outcome for row in tables[-1]}["retention"] == "ok"
 
 
-def _spawning_run_build(report, *, spawn, emit, registry, **_):
+def _spawning_build(report, *, spawn, emit, registry, **_):
     spawn("build", ["uv", "run", "fake-build"], emit=emit, registry=registry, stream=True)
     report.pins_pass = True
-    return _run_build_green()
+    return _green_build()
 
 
 def _spawning_corpus(report, *, spawn, emit, registry, corpus_dir, **_):
@@ -5297,7 +4676,7 @@ def _spawning_corpus(report, *, spawn, emit, registry, corpus_dir, **_):
 
 
 def _patch_timing_cycle(monkeypatch):
-    monkeypatch.setattr(ac, "_do_run_build", _spawning_run_build)
+    monkeypatch.setattr(ac, "_do_build", _spawning_build)
     monkeypatch.setattr(ac, "_do_corpus_build", _spawning_corpus)
     monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
     monkeypatch.setattr(ac, "_gate_make_test_task", _make_ok)
@@ -5744,7 +5123,7 @@ def test_a_lane_that_raised_files_no_check_line(tmp_path):
 
 
 def test_a_failing_make_test_files_its_exit_code_as_a_red_outcome(tmp_path):
-    """make-test is evaluated by its exit code alone, which is reliable for the font suite (unlike run_build's), so the result is built at the join with the same status strings the summary prints."""
+    """make-test is evaluated by its exit code alone, which is reliable for the font suite (unlike the build's), so the result is built at the join with the same status strings the summary prints."""
     timings = CycleTimings(tmp_path / "timings.ndjson")
     report = ac.CycleReport()
     failures: list[str] = []
@@ -5767,240 +5146,6 @@ def test_a_failing_make_test_files_its_exit_code_as_a_red_outcome(tmp_path):
     assert failures == ["make test failed"]
 
 
-def test_do_run_build_files_a_check_line_on_the_skip_path(monkeypatch, tmp_path):
-    """The skip path writes a check line too: the skip is an evaluation of this build's own summaries, so it belongs in run_build's record beside the passes that did the work."""
-    files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
-    monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
-    files["pipeline"].write_text(json.dumps({"defect_errors": []}))
-    files["manual_pins"].write_text(json.dumps({"pass": True, "pins_in_scope": 143, "replayed": 143}))
-    timings = CycleTimings(tmp_path / "timings.ndjson")
-
-    report = ac.CycleReport()
-    gate = ac._do_run_build(
-        report,
-        spawn=lambda *a, **k: pytest.fail("skip path must not spawn"),
-        emit=console.CycleConsole(),
-        registry=ac._ChildRegistry(),
-        skip=True,
-        skip_note="test skip",
-        timings=timings,
-    )
-
-    assert gate is not None and gate.ok
-    (line,) = ct.load_checks(timings.path)
-    assert (line["check"], line["outcome"], line["status"]) == ("build", "green", "green")
-    assert line["run"] == timings.run_id
-    assert report.pins_pass
-
-
-def test_do_run_build_records_a_red_when_no_summaries_were_written(monkeypatch, tmp_path):
-    """A build that wrote no summaries is recorded red, with the same failure text the cycle's failure list uses (`_run_build_reasons(None)`)."""
-    monkeypatch.setattr(
-        cycle_paths,
-        "BUILD_SUMMARY_FILES",
-        {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES},
-    )
-    timings = CycleTimings(tmp_path / "timings.ndjson")
-
-    report = ac.CycleReport()
-    gate = ac._do_run_build(
-        report,
-        spawn=lambda *a, **k: _step("build", 1),
-        emit=console.CycleConsole(),
-        registry=ac._ChildRegistry(),
-        argv=["uv", "run", "fake-build"],
-        timings=timings,
-    )
-
-    assert gate is None
-    (line,) = ct.load_checks(timings.path)
-    assert (line["check"], line["outcome"], line["status"]) == ("build", "red", "FAILED (no summaries)")
-    assert line["failures"] == ac._run_build_reasons(None)
-
-
-@pytest.mark.parametrize(
-    ("stopped_at", "failure"),
-    [
-        ("replay", "the string replay found the tables incomplete: default: qsPea qsTea"),
-        ("failed", "the kernel exited 1 on build-tables: ss03: a rule never fires"),
-        ("no answer", "the program exited -9 on build"),
-        ("defects", "1 defect-gate error(s): E-CONTACT qsAh~qsBay: ink collision"),
-        ("pins", "Manual-pin gate failed (1 disagreements)"),
-        ("inventory", "1 kern inventory text(s) disagree with HarfBuzz"),
-        ("killed", None),
-        ("killed mid-write", None),
-        ("silent", "build gate: exited 1 despite passing summaries"),
-    ],
-)
-def test_do_run_build_files_what_a_full_build_reported(monkeypatch, tmp_path, capsys, stopped_at, failure):
-    """A full build reports the red it stopped on, its run's first red or one of the gates after the run, on its `[check]` line, and the cycle files that text, whichever summaries the build left: none when its run did not pass, the pipeline's alone at the defect gate, and both past it. The replay's record outlives the build, so an earlier build's failure in it is never filed. A child killed before it reported leaves a summary missing and keeps the reason for that, and one that exited nonzero over passing summaries and said nothing is filed under its exit."""
-    files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
-    monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
-    green = tmp_path / "build-green.json"
-    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
-    green_record.record_green(green, "fp-live")
-    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
-    (tmp_path / "replay_summary.json").write_text(json.dumps({"pass": False, "error": "an earlier build's"}))
-    timings = CycleTimings(tmp_path / "timings.ndjson")
-    passed_run = stopped_at in ("defects", "pins", "inventory", "silent")
-
-    def child(name, argv, **kwargs):
-        assert not any(path.exists() for path in files.values())
-        if stopped_at == "killed mid-write":
-            files["pipeline"].write_text('{"defect_errors": ["E-CONT')
-        if passed_run:
-            errors = ["E-CONTACT qsAh~qsBay: ink collision"] if stopped_at == "defects" else []
-            files["pipeline"].write_text(json.dumps({"defect_errors": errors}))
-        if passed_run and stopped_at != "defects":
-            red = stopped_at == "pins"
-            pins = {"pass": not red, "disagreements": ["x"] * red, "pins_in_scope": 143, "replayed": 143}
-            files["manual_pins"].write_text(json.dumps(pins))
-        if stopped_at.startswith("killed"):
-            return _step(name, -9)
-        if stopped_at == "silent":
-            return _step(name, 1)
-        monkeypatch.setenv(ct.CYCLE_RUN_ENV, "cafef00d1234")
-        run_build._record_check(run_build.failed_check("build", failure), 0.0)
-        return _step(name, 1, stdout=capsys.readouterr().out)
-
-    gate = ac._do_run_build(
-        ac.CycleReport(),
-        spawn=child,
-        emit=console.CycleConsole(),
-        registry=ac._ChildRegistry(),
-        argv=["uv", "run", "python", "-m", "engine.pipeline.run_build"],
-        record=True,
-        fingerprint="fp-live",
-        timings=timings,
-    )
-
-    assert not green.exists()
-    (line,) = ct.load_checks(timings.path)
-    expected = list(ac._NO_SUMMARIES_REASONS) if failure is None else [failure]
-    assert (gate is None) == (failure is None)
-    assert ac._run_build_reasons(gate) == expected
-    assert (line["check"], line["outcome"], line["failures"]) == ("build", "red", expected)
-    assert ("did not complete" in capsys.readouterr().out) == (failure is None)
-
-
-@pytest.mark.parametrize("stopped_at", ["refused", "killed"])
-def test_a_kern_only_child_that_stops_is_filed_from_what_it_reported(
-    monkeypatch, tmp_path, capsys, stopped_at
-):
-    """A kern-only child that stops before it publishes leaves the prior build's passing summaries, so the cycle files its stop from the red the child printed on its `[check]` line (`_reported_red`), and one killed before it reported under its exit code."""
-    _kern_only_world(monkeypatch, tmp_path)
-    refusal = "--kern-only refuses this build"
-
-    def child(name, argv, **kwargs):
-        if stopped_at == "killed":
-            return _step(name, -9)
-        monkeypatch.setenv(ct.CYCLE_RUN_ENV, "cafef00d1234")
-        capsys.readouterr()
-        run_build._record_check(run_build.failed_check("build", refusal, ct.REFUSED_STATUS), 0.0)
-        return _step(name, 1, stdout=capsys.readouterr().out)
-
-    gate = _run_kern_only_child(child)
-    assert gate is not None
-    assert (gate.status, gate.failures) == (
-        (ct.REFUSED_STATUS, [refusal])
-        if stopped_at == "refused"
-        else ("FAILED (exit -9)", ["build gate: exited -9 despite passing summaries"])
-    )
-
-
-@pytest.mark.parametrize("skip", [True, False])
-def test_do_run_build_files_an_unreadable_summary_as_a_red_that_names_it(monkeypatch, tmp_path, skip):
-    """When every summary is present, one cut short, as a full build killed while it wrote the last of them or a full disk leaves it, is filed red under the file's name, on the skip path as after a spawn, and clears the green over that content. Without that the driver would stop on the parse before it records the check line or settles the green."""
-    files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
-    monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
-    green = tmp_path / "build-green.json"
-    monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
-    green_record.record_green(green, "fp-live")
-    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
-    timings = CycleTimings(tmp_path / "timings.ndjson")
-
-    def leave_summaries():
-        _write_pass_summaries(files)
-        files["manual_pins"].write_text('{"pass": true, "pins_in')
-
-    leave_summaries()
-
-    def child(name, argv, **kwargs):
-        assert not skip
-        leave_summaries()
-        return _step(name, -9)
-
-    gate = ac._do_run_build(
-        ac.CycleReport(),
-        spawn=child,
-        emit=console.CycleConsole(),
-        registry=ac._ChildRegistry(),
-        argv=["uv", "run", "python", "-m", "engine.pipeline.run_build"],
-        skip=skip,
-        skip_note="test skip",
-        record=True,
-        fingerprint="fp-live",
-        timings=timings,
-    )
-
-    expected = [f"build gate: {files['manual_pins']} is unreadable or not a JSON object"]
-    assert gate is not None and gate.failures == expected == ac._run_build_reasons(gate)
-    (line,) = ct.load_checks(timings.path)
-    assert (line["outcome"], line["status"], line["failures"]) == (
-        "red",
-        "FAILED (unreadable summary)",
-        expected,
-    )
-    assert not green.exists()
-
-
-@pytest.mark.parametrize("left", ['{"divergences": 0, "pass": tr', "[]"])
-def test_gate_conform_files_an_unreadable_summary_as_a_red_that_names_it(monkeypatch, tmp_path, left):
-    """A gate:conform child that left a conform_summary.json cut short, or one that is not an object, and printed no `[check]` line, as one killed while it wrote the file does, is filed red under the file's name, not as a sweep that wrote no summary."""
-    summary = tmp_path / "conform_summary.json"
-    monkeypatch.setattr(cycle_paths, "CONFORM_SUMMARY", summary)
-
-    def child(name, argv, **kwargs):
-        summary.write_text(left)
-        return _step(name, -9)
-
-    gate = ac._gate_conform_task(False, None, child, console.CycleConsole(), ac._ChildRegistry(), [])
-
-    assert (gate.outcome, gate.status, gate.failures) == (
-        "red",
-        "FAILED (unreadable summary)",
-        [f"conform gate: {summary} is unreadable or not a JSON object"],
-    )
-
-
-def test_gate_conform_files_why_its_child_refused_an_answer_whose_summary_passed(monkeypatch, tmp_path):
-    """The driver writes its summary before the child reads its answer, so a child that refuses the answer leaves a passing conform_summary.json, prints its red `[check]` line and exits 1: the gate is filed under the reason that line gives. One that exits nonzero and reports nothing is filed under its exit, and one that swept and found divergences under the child's report of them."""
-    summary = tmp_path / "conform_summary.json"
-    monkeypatch.setattr(cycle_paths, "CONFORM_SUMMARY", summary)
-
-    def gate(written: dict, failures: list[str] | None) -> ac.CheckResult:
-        reported = {"check": "conform", "outcome": "red", "status": "FAILED", "failures": failures}
-        out = "" if failures is None else f"{ac.console.CHECK}{json.dumps(reported)}\n"
-
-        def child(name, argv, **kwargs):
-            summary.write_text(json.dumps(written))
-            return ac._StepResult(name, 1, out, "", 0.0)
-
-        return ac._gate_conform_task(False, None, child, console.CycleConsole(), ac._ChildRegistry(), [])
-
-    passing = {"divergences": 0, "pass": True}
-    refused = "the conformance sweep failed: sweep-run answered other than its specification says: its summary holds ['pass']"
-    held = gate(passing, [refused])
-    assert (held.outcome, held.status, held.failures) == ("red", "FAILED", [refused])
-    silent = gate(passing, None)
-    assert (silent.status, silent.failures) == (
-        "FAILED (exit 1)",
-        ["conform gate: exited 1 despite a passing summary"],
-    )
-    diverged = ["conform gate: 3 font-vs-settle divergence(s)"]
-    assert gate({"divergences": 3, "pass": False}, diverged).failures == diverged
-
-
 def test_a_cycle_without_timings_still_evaluates_every_gate(monkeypatch):
     """The timings handle is optional wherever it is passed, so a caller without one (every test that drives the cycle for its console output) reaches the same results without recording them."""
     _patch_timing_cycle(monkeypatch)
@@ -6020,7 +5165,7 @@ def test_a_cycle_without_timings_still_evaluates_every_gate(monkeypatch):
 def test_main_hands_its_run_id_and_its_counts_file_to_every_child_through_the_environment(
     tmp_path, monkeypatch
 ):
-    """`main` puts its run id in the environment, and every child inherits it. gate:make-test's wrapper and run_build's CLI record their own check line unless this variable is set, so it keeps each check to one line. It is set on this process, not passed in a child's argv, because it must survive a Make recipe. The pass's counts file goes the same way (`cycle_timings.OUTPUT_COUNTS_ENV`), so every write through `output_sink`'s helper in any child counts toward the pass: it exists, empty, while the pass runs, and is gone once `main` returns, here from a pass that ended without its run line. The autouse fixture in engine/conftest.py removes both variables after the test, because a leftover run id would silence every check-recording test the worker ran next."""
+    """`main` puts its run id in the environment, and every child inherits it. gate:make-test's wrapper and `ams build` record their own check line unless this variable is set, so it keeps each check to one line. It is set on this process, not passed in a child's argv, because it must survive a Make recipe. The pass's counts file goes the same way (`cycle_timings.OUTPUT_COUNTS_ENV`), so every write through `output_sink`'s helper in any child counts toward the pass: it exists, empty, while the pass runs, and is gone once `main` returns, here from a pass that ended without its run line. The autouse fixture in engine/conftest.py removes both variables after the test, because a leftover run id would silence every check-recording test the worker ran next."""
     _settled_repo(tmp_path, monkeypatch)
     monkeypatch.setenv(ct.CYCLE_RUN_ENV, "a-stale-run-id")
     monkeypatch.setattr(ac, "server_listening", lambda port=ac.REVIEW_PORT: False)
@@ -6059,6 +5204,31 @@ def test_main_runs_the_pass_under_the_stop_handlers(tmp_path, monkeypatch, stop_
     assert ac.main([]) == 0
     assert seen == {"hup": True, "signum": signal.SIGTERM}
     assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
+
+
+def test_a_detached_pass_that_is_stopped_writes_its_interrupted_summary(
+    tmp_path, monkeypatch, capsys, stop_dispositions
+):
+    """`make cycle-stop` signals a pass that `cycle_control.run` started under a handler of its own, which would end the process with no summary, no run line and nothing said of the children it had. The stop comes here while the build runs."""
+    from engine.tools import cycle_control
+
+    _settled_repo(tmp_path, monkeypatch)
+    _program_says(monkeypatch)
+    monkeypatch.setattr(ac, "server_listening", lambda port=ac.REVIEW_PORT: False)
+    monkeypatch.setattr(ac, "CYCLE_TIMINGS", tmp_path / "stopped.ndjson")
+    monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
+    monkeypatch.setattr(sys, "argv", list(sys.argv))
+    monkeypatch.setattr(ac, "_do_build", lambda report, **_: os.kill(os.getpid(), signal.SIGTERM))
+    assert cycle_control.run(["--skip-gates"]) == 128 + signal.SIGTERM
+    assert json.loads(cycle_control.detached_status().read_text())["status"] == 128 + signal.SIGTERM
+    assert json.loads(cycle_paths.CYCLE_SUMMARY.read_text())["exit"] == "interrupted"
+    (run,) = [
+        entry
+        for entry in map(json.loads, (tmp_path / "stopped.ndjson").read_text().splitlines())
+        if entry["kind"] == "run"
+    ]
+    assert run["interrupted"] is True
+    assert "SIGTERM: terminated 0 child process(es)" in capsys.readouterr().out
 
 
 def test_main_mints_one_run_directory_and_points_latest_at_it(tmp_path, monkeypatch):
@@ -6108,12 +5278,12 @@ def test_main_copies_what_it_said_before_the_console_into_the_terminal_log(tmp_p
 
 
 def test_a_program_that_does_not_compile_ends_the_plan_on_its_own_message(monkeypatch, capsys):
-    """The run_build key, which the plan takes first, reads the runes through the program."""
+    """What a build would do, which the plan asks first, is the program's to say."""
 
     def broken(_root):
         raise ams_program.BuildError("the program did not build (blood exited 1):\nerror: a source is broken")
 
-    monkeypatch.setattr(ac.skip_keys, "run_build_skip_fingerprint", broken)
+    monkeypatch.setattr(ams_program, "status", broken)
     monkeypatch.setattr(ac, "install_accepted_snapshot", lambda **_named: None)
     assert ac.main(["--dry-run"]) == 2
     assert capsys.readouterr().out.endswith(
@@ -6151,7 +5321,6 @@ def test_retention_prunes_the_build_logs_under_a_live_server_too(tmp_path, monke
     plan = _plan(skip_corpus=True, corpus_note="same")
     monkeypatch.setattr(ac, "ROOT", tmp_path)
     monkeypatch.setattr(ac, "REVIEW_OUT", tmp_path / "review")
-    monkeypatch.setattr(cycle_paths, "DEEP_REPLAY_GREEN", tmp_path / "deep-replay-green.json")
     monkeypatch.setattr(cycle_paths, "BUILD_LOGS_ROOT", tmp_path / "var" / "build-logs")
     (tmp_path / "var" / "build-logs").mkdir(parents=True)
     for index in range(cycle_paths.BUILD_LOGS_KEEP + 3):
@@ -6208,38 +5377,6 @@ def test_cycle_without_timings_writes_no_journal(monkeypatch, tmp_path):
     assert not list(tmp_path.glob("*.ndjson"))
 
 
-def _require_current_recording(monkeypatch, held: list[bool]) -> None:
-    """Make `require_current` record whether this process holds the relink lock shared while it reads the stamp, then answer as it does. The lock's own enters and exits are counted, so no probe of the lock file disturbs a test running beside this one."""
-    holding: list[int] = []
-
-    class Counted(ams_program.RelinkLock):
-        def __enter__(self):
-            entered = super().__enter__()
-            holding.append(self._mode)
-            return entered
-
-        def __exit__(self, *exc) -> None:
-            holding.remove(self._mode)
-            super().__exit__(*exc)
-
-    real = ams_program.require_current
-
-    def recording() -> None:
-        held.append(fcntl.LOCK_SH in holding)
-        real()
-
-    monkeypatch.setattr(ams_program, "RelinkLock", Counted)
-    monkeypatch.setattr(ams_program, "require_current", recording)
-
-
-def _stale_stamp(monkeypatch, tmp_path) -> Path:
-    """Point the program's stamp at a scratch file that names other sources, so the binary on disk reads as stale without touching the checkout's own stamp, and return the file."""
-    stamp = tmp_path / "ams sweep.sources"
-    stamp.write_text("sources as they stood before an edit\n", encoding="utf-8")
-    monkeypatch.setattr(ams_program, "record_path", lambda: stamp)
-    return stamp
-
-
 def _land_with(spawned: list[str], capsys) -> tuple[ac.CycleReport, dict | None, str]:
     def spawn(name, argv, **kwargs):
         spawned.append(name)
@@ -6253,117 +5390,36 @@ def _land_with(spawned: list[str], capsys) -> tuple[ac.CycleReport, dict | None,
     return report, landed, capsys.readouterr().out
 
 
-def test_a_stale_sweep_binary_is_rebuilt_once_at_the_land_and_the_land_then_runs(
-    monkeypatch, tmp_path, capsys, _sweep_binary
-):
-    """In a driver that has already built the binary once, as a live pass's has by the land, `ensure_built` does nothing more, so a binary that has gone stale since, what it is built from having moved while the pass ran, is rebuilt at the land by `build_binary` itself, here a stand-in that records the binary as built from the sources on disk, saying so; the land then runs. Both reads of the stamp, before the build and after it, hold the relink lock shared, so a build in another process is never caught between replacing the binary and stamping it."""
-    assert ams_program._BUILT
-    stamp = _stale_stamp(monkeypatch, tmp_path)
-    builds: list[str] = []
+@pytest.mark.parametrize("compiles", [True, False])
+def test_a_program_that_went_stale_during_the_pass_is_compiled_before_the_land(monkeypatch, capsys, compiles):
+    """Its sources moved while the pass ran, so the land says so and has it compiled, although the driver has done so once already. One that does not compile fails the land step with the reason and starts no land, so nothing moves."""
+    tried: list[str] = []
 
-    def build(**_options):
-        builds.append("build_binary")
-        stamp.write_text(
-            build_record.record_text(ams_program.BINARY, ams_program.sources_digest()), encoding="utf-8"
-        )
+    def compile_again() -> None:
+        tried.append("ensure_current")
+        if not compiles:
+            raise ams_program.BuildError("the program did not compile:\nerror[E0308]: mismatched types")
 
-    monkeypatch.setattr(ams_program, "build_binary", build)
-    held: list[bool] = []
-    _require_current_recording(monkeypatch, held)
-    spawned: list[str] = []
-    report, _landed, out = _land_with(spawned, capsys)
-    assert builds == ["build_binary"] and spawned == ["land"] and held == [True, True]
-    assert build_record.current(ams_program.BINARY, stamp, ams_program.sources_digest())
-    assert "the program is not the one its sources build; rebuilding it before the land" in out
-    assert not report.land_status.startswith("FAILED (the program")
-
-
-def test_a_stale_sweep_binary_that_does_not_build_or_stays_stale_fails_the_land_step_and_nothing_moves(
-    monkeypatch, tmp_path, capsys, _sweep_binary
-):
-    """A rebuild at the land that fails, or that leaves the binary stale, fails the land step with the reason and starts no land, so nothing moves; the build is tried once, by `build_binary`, although the driver has built the binary once already."""
-    assert ams_program._BUILT
-    _stale_stamp(monkeypatch, tmp_path)
-    builds: list[str] = []
-
-    def unbuilt(**_options):
-        builds.append("build_binary")
-        raise ams_program.BuildError(
-            "the program did not build (blood exited 1):\nerror[E0308]: mismatched types"
-        )
-
-    monkeypatch.setattr(ams_program, "build_binary", unbuilt)
+    monkeypatch.setattr(ams_program, "is_current", lambda: False)
+    monkeypatch.setattr(ams_program, "ensure_current", compile_again)
     spawned: list[str] = []
     report, landed, out = _land_with(spawned, capsys)
-    assert landed is None and spawned == [] and builds == ["build_binary"] and report.land_started is None
-    assert report.land_status == "FAILED (the program did not build)" and report.step_returncodes["land"] == 1
-    assert "ERROR: the land did not complete: the program did not build (blood exited 1):" in out
+    assert tried == ["ensure_current"] and spawned == (["land"] if compiles else [])
+    assert "the program is not the one its sources make; compiling it before the land" in out
+    if compiles:
+        assert not report.land_status.startswith("FAILED (the program")
+        return
+    assert landed is None and report.land_started is None
+    assert report.land_status == "FAILED (the program did not compile)"
+    assert report.step_returncodes["land"] == 1
+    assert "ERROR: the land did not complete: the program did not compile:" in out
     assert "error[E0308]: mismatched types" in out and "nothing moved" in out
 
-    builds.clear()
-    monkeypatch.setattr(ams_program, "build_binary", lambda **_options: builds.append("build_binary"))
-    report, landed, out = _land_with(spawned, capsys)
-    assert landed is None and spawned == [] and builds == ["build_binary"]
-    assert report.land_status == "FAILED (the program is not the one its sources build)"
-    assert f"the program at {ams_program.BINARY} is not the one its sources build; run `make ams`" in out
 
-
-def test_the_land_is_spawned_holding_the_sweep_binary_s_relink_lock_and_a_spawn_that_fails_fails_its_step(
-    monkeypatch, tmp_path, capsys
-):
-    """The land is spawned holding the relink lock shared (`ams_program.spawn_held`), as every spawn of the program is, so a build, which holds it exclusively while it replaces the binary, never runs under the exec: while a build holds it the spawn waits, and once the land has started the lock is free again while it runs. A spawn that fails, the binary gone, fails the land step with the error (`StepNotStarted`, which `_run_step` raises for its spawn alone), and no exception leaves the step; an `OSError` raised once the land has started, as a step log's write on a full disk would raise, is not taken for a land that did not start."""
-    kwargs_seen: list[dict] = []
-
-    def spawn(name, argv, **kwargs):
-        kwargs_seen.append(kwargs)
-        return _step(name)
-
-    monkeypatch.setattr(ac, "land_binary_stale", lambda: None)
-    REAL_DO_LAND(
-        ac.CycleReport(), spawn=spawn, emit=console.CycleConsole(), registry=ac._ChildRegistry(), plan=_plan()
-    )
-    assert kwargs_seen[0]["spawn_lock"] is ams_program.spawn_held and kwargs_seen[0]["uninterruptible"]
-
-    marker = tmp_path / "started"
-    release = tmp_path / "release"
-    results: list[ac._StepResult] = []
-    waits = (
-        f"import os, time; open({str(marker)!r}, 'w').close(); deadline = time.monotonic() + 60\n"
-        f"while not os.path.exists({str(release)!r}) and time.monotonic() < deadline: time.sleep(0.01)"
-    )
-
-    def land() -> None:
-        results.append(
-            ac._run_step(
-                "land",
-                [sys.executable, "-c", waits],
-                emit=console.CycleConsole(),
-                registry=ac._ChildRegistry(),
-                stream=False,
-                uninterruptible=True,
-                spawn_lock=ams_program.spawn_held,
-            )
-        )
-
-    building = ams_program.RelinkLock(fcntl.LOCK_EX)
-    building.__enter__()
-    try:
-        runner = threading.Thread(target=land)
-        runner.start()
-        time.sleep(0.5)
-        assert not marker.exists() and runner.is_alive()
-    finally:
-        building.__exit__(None, None, None)
-    deadline = time.monotonic() + 30
-    while not marker.exists():
-        assert time.monotonic() < deadline
-        time.sleep(0.01)
-    with ams_program.RelinkLock(fcntl.LOCK_EX, 30.0):
-        assert runner.is_alive() and not results
-    release.touch()
-    runner.join(30)
-    assert results[0].returncode == 0
-
+def test_a_land_that_does_not_start_fails_its_step(monkeypatch, tmp_path, capsys):
+    """A spawn that fails, the binary gone, fails the land step with the error (`StepNotStarted`, which `_run_step` raises for its spawn alone), and no exception leaves the step; an `OSError` raised once the land has started, as a step log's write on a full disk would raise, is not taken for a land that did not start."""
+    monkeypatch.setattr(ams_program, "is_current", lambda: True)
+    monkeypatch.setattr(ams_program, "ensure_current", lambda: None)
     gone = tmp_path / "ams-sweep-gone"
     plan = _plan()
     monkeypatch.setattr(plan, "argv", lambda name: [str(gone), "land"])

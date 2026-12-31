@@ -1,4 +1,4 @@
-"""Tests for the alphabet switch, `AMS_RUNES` (`spec_load.RUNES_ENV`), which runs a build on a small alphabet for the fault kit: the spec `load_default_spec` narrows to, `alphabet.ALPHABET` taken from that spec when the module is imported, the alphabet token in every stamp over a build while the switch is set and in none while it is unset, and the refusal of every entry point that writes the live tree unless the fault kit started it."""
+"""Tests for the alphabet switch, `AMS_RUNES` (`spec_load.RUNES_ENV`), which runs a build on a small alphabet for the fault kit: the spec `load_default_spec` narrows to, `alphabet.ALPHABET` taken from that spec when the module is imported, the names given to a run of the program that reads no switch of its own, and the refusal of every entry point that writes the live tree unless the fault kit started it."""
 
 from __future__ import annotations
 
@@ -10,16 +10,14 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import (
-    alphabet,
-    build_exec,
-    build_lock,
-    fingerprint,
-    run_build,
-    spec_load,
-)
+from engine.pipeline import alphabet, build_lock, spec_load
 from engine.review import build, landing
-from engine.tools import ams_program, artifact_cycle, blood_build, cycle_timings, fault_kit, skip_keys
+from engine.tools import (
+    ams_program,
+    artifact_cycle,
+    cycle_timings,
+    fault_kit,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SMALL = "qsTea, qsUtter,qsDay_qsUtter,qsDay"
@@ -95,58 +93,6 @@ def test_the_alphabet_is_the_narrowed_spec_s_alphabet_when_imported_under_the_sw
     assert alphabet.ALPHABET > frozenset(seen["alphabet"])
 
 
-def _stamps(root: Path) -> tuple[str, str, list[str]]:
-    """Every stamp of a build the switch reaches: the one on the tables and in the Stage A record, as this checkout and `root` have it, and the lines of the run_build skip key."""
-    return run_build.tables_inputs(), fingerprint.tables_stamp(root), skip_keys.run_build_skip_lines(root)
-
-
-def test_the_alphabet_token_joins_every_stamp_only_while_the_switch_is_set(monkeypatch, tmp_path):
-    """So neither side of the switch takes the other's build for its own, and a stamp over the whole alphabet says nothing of the switch. Nothing else of a stamp changes with it. The program stamps a build the same way (`BuildStamps.of` in `engine/build-blood/build_stamps.blood`)."""
-    monkeypatch.setattr(blood_build, "key_lines", lambda root, *names: [])
-    monkeypatch.setattr(blood_build, "code_digest", lambda root: "C")
-    monkeypatch.setattr(fingerprint, "tables_value", lambda root: "T")
-    monkeypatch.delenv(spec_load.RUNES_ENV, raising=False)
-    tables, stage_a, skip = _stamps(tmp_path)
-    assert (tables, stage_a) == ("T", "T")
-    assert not [line for line in skip if line.startswith("alphabet")]
-    monkeypatch.setenv(spec_load.RUNES_ENV, SMALL)
-    assert _stamps(tmp_path) == (
-        f"T+alphabet={SMALL_TOKEN}",
-        f"T+alphabet={SMALL_TOKEN}",
-        [*skip, f"alphabet\t{SMALL_TOKEN}"],
-    )
-
-
-@pytest.mark.parametrize("switch", [None, SMALL])
-def test_every_run_of_the_program_over_a_checkout_is_told_the_alphabet(monkeypatch, tmp_path, switch):
-    """A build and a sweep read no switch of their own, so a run that left the names out would build or sweep the whole alphabet under a small one's stamp."""
-    if switch is None:
-        monkeypatch.delenv(spec_load.RUNES_ENV, raising=False)
-    else:
-        monkeypatch.setenv(spec_load.RUNES_ENV, switch)
-        monkeypatch.setenv(spec_load.CYCLE_RUN_ENV, spec_load.FAULT_KIT_RUN)
-    asked: list[list[str]] = []
-
-    def follow(arguments, **_named):
-        asked.append(list(arguments))
-        raise ams_program.RunError("the stand-in answers nothing")
-
-    monkeypatch.setattr(run_build, "OUT_DIR", tmp_path / "build")
-    monkeypatch.setattr(ams_program, "ensure_current", lambda: None)
-    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root: "key")
-    monkeypatch.setattr(skip_keys, "run_build_skip_files", lambda root: {})
-    monkeypatch.setattr(skip_keys, "conform_skip_fingerprint", lambda root, length: "key")
-    monkeypatch.setattr(build_exec, "follow", follow)
-    for flags in ([], ["--kern-only"], ["--conform-only"]):
-        with pytest.raises(SystemExit, match="answers nothing"):
-            run_build.main(flags)
-    with pytest.raises(ams_program.RunError):
-        run_build.build_candidates(tmp_path / "runes", tmp_path / "candidate")
-    named = [] if switch is None else [f"--runes={SMALL_TOKEN}"]
-    assert [arguments[0] for arguments in asked] == ["build", "build", "conform", "build"]
-    assert [[flag for flag in arguments if flag.startswith("--runes=")] for arguments in asked] == [named] * 4
-
-
 @pytest.mark.parametrize(
     ("switch", "cycle_run", "refuses"),
     [
@@ -164,7 +110,7 @@ def test_only_the_fault_kit_runs_with_the_switch_set(monkeypatch, switch, cycle_
             monkeypatch.delenv(name, raising=False)
         else:
             monkeypatch.setenv(name, value)
-    assert (spec_load.small_alphabet_refusal("run_build") is not None) is refuses
+    assert (spec_load.small_alphabet_refusal("a build") is not None) is refuses
 
 
 def _refuse_to_run(*args, **kwargs):
@@ -172,9 +118,8 @@ def _refuse_to_run(*args, **kwargs):
 
 
 def _run_binary(argv: list[str], *, timeout: float = 60, **options) -> subprocess.CompletedProcess:
-    """Run an `ams sweep` command to its end as `subprocess.run` does, spawned holding the relink lock shared, as every spawn of the program is (`ams_program.spawn_held`), so a build in another process never replaces it under the exec."""
-    with ams_program.spawn_held():
-        process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
+    """Run an `ams sweep` command to its end as `subprocess.run` does."""
+    process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options)
     try:
         out, err = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -188,7 +133,6 @@ def _run_binary(argv: list[str], *, timeout: float = 60, **options) -> subproces
     "entry",
     [
         "the artifact cycle",
-        "run_build",
         "the review build",
     ],
 )
@@ -198,12 +142,10 @@ def test_each_entry_point_that_writes_the_live_tree_refuses_the_switch(monkeypat
     monkeypatch.setenv(spec_load.CYCLE_RUN_ENV, CYCLE_RUN_ID)
     monkeypatch.setattr(artifact_cycle, "pass_lock", _refuse_to_run)
     monkeypatch.setattr(artifact_cycle, "_run_pass", _refuse_to_run)
-    monkeypatch.setattr(run_build, "parse_arguments", _refuse_to_run)
-    monkeypatch.setattr(build_lock, "writing", _refuse_to_run)
+    monkeypatch.setattr(build_lock, "reading", _refuse_to_run)
     monkeypatch.setattr(build, "build_table_diff", _refuse_to_run)
     run = {
         "the artifact cycle": lambda: artifact_cycle.main([]),
-        "run_build": lambda: run_build.main([]),
         "the review build": lambda: build.main(["--out", str(tmp_path / "corpus")]),
     }[entry]
     with pytest.raises(SystemExit) as refused:
@@ -229,3 +171,16 @@ def test_the_land_refuses_the_switch_in_the_spec_loader_s_words_before_it_reads_
     kit = _run_binary(argv, text=True)
     assert kit.returncode == 1 and kit.stdout.startswith("land aborted: ")
     assert "refuses" not in kit.stderr
+
+
+def test_a_build_refuses_the_switch_in_the_same_words_before_it_reads_the_checkout(monkeypatch, tmp_path):
+    ams_program.ensure_built()
+    monkeypatch.setenv(spec_load.RUNES_ENV, SMALL)
+    monkeypatch.setenv(spec_load.CYCLE_RUN_ENV, CYCLE_RUN_ID)
+    argv = [str(ams_program.BINARY), "build", f"--root={tmp_path}"]
+    refused = _run_binary(argv, text=True)
+    assert (refused.returncode, refused.stdout) == (1, "")
+    assert refused.stderr.strip() == f"ams: {spec_load.small_alphabet_refusal('a build')}"
+    monkeypatch.setenv(spec_load.CYCLE_RUN_ENV, spec_load.FAULT_KIT_RUN)
+    assert "there are no rune files at" in _run_binary(argv, text=True).stderr
+    assert list(tmp_path.iterdir()) == []

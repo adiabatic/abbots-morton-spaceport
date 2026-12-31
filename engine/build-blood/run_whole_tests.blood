@@ -136,7 +136,7 @@ priv fn whole_replay_answer(index: ams_kernel.Index, longest: u64) -> str fails 
     for one in gate_combinations(index)? {
         let listed: Vec<str> = []
         for runes in one.groups { listed.push(whole_group(symbols, runes.clone())) }
-        let .Some(split) = symbols.split(longest, one.groups) else { fail build_failure("past counting") }
+        let .Some(split) = symbols.split(longest, one.groups, .None) else { fail build_failure("past counting") }
         answers.push("{\"config\":\"${one.token}\",\"texts\":${split.walked},\"windows\":${std.num.min(7, split.walked)},\"skipped\":${split.skipped},\"symbols\":${symbols.count},\"groups\":[${std.text.join(listed, ",")}]}\n")
     }
     answers

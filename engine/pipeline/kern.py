@@ -27,7 +27,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
-from engine.pipeline import conform, kernel_exec, minting
+from engine.pipeline import kernel_exec, labels, minting
 from engine.pipeline.model import (
     CellId,
     GlyphRecord,
@@ -172,8 +172,8 @@ class KernResolution:
 
 
 def reported_configs(joins: JoinTable) -> tuple[str, ...]:
-    """Return the configurations kern.tsv names for a table: `conform.reported_configs` of its sets (`JoinTable.sets`)."""
-    return conform.reported_configs(joins.sets)
+    """Return the configurations kern.tsv names for a table: `labels.reported_configs` of its sets (`JoinTable.sets`)."""
+    return labels.reported_configs(joins.sets)
 
 
 def overlay_sources(
@@ -226,7 +226,7 @@ def _check_configs(spec: ResolvedSpec, joins: JoinTable, configs: Sequence[str])
 
 
 def overlay_configs(spec: ResolvedSpec) -> tuple[str, ...]:
-    """Return the configuration token of each feature the registry marks `overlay: isolated` (`model.isolated_overlay_active`), sorted: the configurations under which every pair of letters is a break between their ss10 copies. `conform.OVERLAY_CONFIGS` restates the same set, and `engine/test_conform.py` checks it against the registry; the kernel's break collection reads the registry the same way (`overlay_configs` in `engine/kernel-blood/kern_breaks.blood`), and `resolve` checks that the two agree."""
+    """Return the configuration token of each feature the registry marks `overlay: isolated` (`model.isolated_overlay_active`), sorted: the configurations under which every pair of letters is a break between their ss10 copies. `labels.OVERLAY_CONFIGS` restates the same set, and `engine/test_labels.py` checks it against the registry; the kernel's break collection reads the registry the same way (`overlay_configs` in `engine/kernel-blood/kern_breaks.blood`), and `resolve` checks that the two agree."""
     return tuple(
         sorted(
             feature_config_token({tag})

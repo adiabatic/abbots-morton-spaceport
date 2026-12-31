@@ -1,4 +1,4 @@
-"""Recompile a font's rune kern lookups for the review app's live kern preview (`with_kern`), and decode what a compile answers: `ams compile` (`engine/build-blood/compile.blood`, whose opening comment specifies the answer, and `engine/build-blood/kern_compile.blood`, whose opening comment specifies a kern request). `with_kern` (`kern_routes.with_live_kern` calls it) takes a resolution of the kern records or a list of kern statements, and neither builds the program, nor waits out a build that is relinking it, nor runs past `KERN_TIMEOUT_S`. `decode_answer` also decodes what `ams fonts` answers for the Mono and Junior it makes from a checkout (`build_fonts.build_mono_and_junior`).
+"""Recompile a font's rune kern lookups for the review app's live kern preview (`with_kern`), and decode what a compile answers: `ams compile` (`engine/build-blood/compile.blood`, whose opening comment specifies the answer, and `engine/build-blood/kern_compile.blood`, whose opening comment specifies a kern request). `with_kern` (`kern_routes.with_live_kern` calls it) takes a resolution of the kern records or a list of kern statements, and neither compiles the program nor runs past `KERN_TIMEOUT_S`.
 
 A build compiles its Senior in its own process (`ams build`). A request, a file or a font the program refuses, its exit 1, raises `FontCompileError` with its one-line message; a program that is missing, gives no answer in time, exits otherwise, or answers outside the specification raises `ams_program.RunError`.
 """
@@ -82,17 +82,12 @@ def decode_answer(stdout: bytes) -> Compiled:
     return Compiled(_fonts(answer["fonts"]))
 
 
-def run(
-    request: Mapping[str, Any],
-    *,
-    timeout: float = build_exec.TIMEOUT,
-    wait_for_relink: bool = True,
-) -> Compiled:
-    """Run `ams compile` over `request`, which it writes into a scratch directory removed when the run ends, and return its answer. The program a build left runs, and this builds none. `timeout` bounds the run, and without `wait_for_relink` a build relinking the program refuses the run at once (`ams_program.BusyError`), as does a program that is not the one its sources build (`ams_program.StaleError`). Raises as the module docstring says."""
+def run(request: Mapping[str, Any], *, timeout: float = build_exec.TIMEOUT) -> Compiled:
+    """Run `ams compile` over `request`, which it writes into a scratch directory removed when the run ends, and return its answer. The program on disk runs, and this compiles none. `timeout` bounds the run. Raises as the module docstring says."""
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "request.json"
         path.write_text(json.dumps(request) + "\n")
-        finished = build_exec.invoke(["compile", str(path)], timeout=timeout, wait_for_relink=wait_for_relink)
+        finished = build_exec.invoke(["compile", str(path)], timeout=timeout)
     errors = finished.stderr.decode(errors="replace")
     if finished.returncode == 1:
         raise FontCompileError(errors.strip().removeprefix("ams: "))
@@ -104,7 +99,8 @@ def run(
 
 
 def with_kern(source: bytes, kern: Sequence[Any] | Mapping[str, Any]) -> bytes:
-    """The font `source`, a Senior of this build, with its rune kern lookups recompiled from `kern`, the resolution of the kern records (`kern.lookup_document`) or a list of rune kern statements (empty for no kerned pair), and every other table as it stands (`engine/build-blood/kern_compile.blood`), through the program a build left, within `KERN_TIMEOUT_S` and without waiting for a build that is relinking the binary. Raises as the module docstring says: `FontCompileError` for a font, a statement or a resolution the binary refuses, and `ams_program.RunError` for a binary that is missing, not the one its sources build (`ams_program.StaleError`), relinking (`ams_program.BusyError`), killed, or gives no answer in time."""
+    """The font `source`, a Senior of this build, with its rune kern lookups recompiled from `kern`, the resolution of the kern records (`kern.lookup_document`) or a list of rune kern statements (empty for no kerned pair), and every other table as it stands (`engine/build-blood/kern_compile.blood`), through the program on disk, which has to be the one its sources make, within `KERN_TIMEOUT_S`. Raises as the module docstring says: `FontCompileError` for a font, a statement or a resolution the binary refuses, and `ams_program.RunError` for a binary that is missing or not the one its sources make (`ams_program.StaleError`), is killed, or gives no answer in time."""
+    ams_program.require_current()
     with tempfile.TemporaryDirectory() as scratch:
         directory = Path(scratch)
         font, output = directory / "source.otf", directory / "kerned.otf"
@@ -115,5 +111,5 @@ def with_kern(source: bytes, kern: Sequence[Any] | Mapping[str, Any]) -> bytes:
         elif kern:
             given = directory / "kern.json"
             given.write_text(json.dumps(kern))
-        run(kern_request([font], [output], given), timeout=KERN_TIMEOUT_S, wait_for_relink=False)
+        run(kern_request([font], [output], given), timeout=KERN_TIMEOUT_S)
         return output.read_bytes()

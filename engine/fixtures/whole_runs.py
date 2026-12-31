@@ -9,13 +9,15 @@ from pathlib import Path
 from typing import Any
 
 from engine.fixtures import chain_runs, table_runs
-from engine.pipeline import conform, fingerprint, kernel_exec, kernel_io, spec_load
+from engine.pipeline import fingerprint, kernel_exec, kernel_io, labels, spec_load
 from engine.pipeline.model import ResolvedSpec
-from engine.tools import ams_program, skip_keys
+from engine.tools import ams_program
 from engine.tools.cores import usable_cores
 
 # The digest the table-reuse key and the replay's records hold in place of the program's code's, which stands still while a test runs.
 CODE = hashlib.sha256(b"the code of the tests' build").hexdigest()
+# The longest text a build's string replay walks (`REPLAY_MAX_LENGTH` in engine/build-blood/build_inputs.blood).
+REPLAY_MAX_LENGTH = 4
 
 
 def outgoing_request(spec: ResolvedSpec, runes: Path, *, threads: int | None = None) -> dict[str, Any]:
@@ -23,10 +25,10 @@ def outgoing_request(spec: ResolvedSpec, runes: Path, *, threads: int | None = N
     return {
         "format": "ams-ligature-outgoing-request/1",
         "kernel": str(ams_program.BINARY),
-        "relink_lock": str(ams_program.LOCK_PATH),
+        "relink_lock": str(table_runs.RELINK_LOCK),
         "spec": str(kernel_exec._spec_dump(spec)),
         "runes": str(runes),
-        "configs": list(conform.ACCEPTANCE_CONFIGS),
+        "configs": list(labels.ACCEPTANCE_CONFIGS),
         "threads": usable_cores() if threads is None else threads,
         "seconds": table_runs.limits(kernel=float(kernel_exec.TIMEOUT)),
     }
@@ -72,7 +74,7 @@ def request_document(
             "runes": {
                 name: hashlib.sha256(json.dumps(rune).encode()).hexdigest() for name, rune in runes.items()
             },
-            "max_length": skip_keys.CONFORM_MAX_LENGTH_DEFAULT,
+            "max_length": REPLAY_MAX_LENGTH,
             "shipped": None,
             "threads": {"replay": usable_cores(), "set_table": usable_cores()},
             "seconds": table_runs.limits(replay=limit, witnesses=limit, walk=limit, set_table=limit),

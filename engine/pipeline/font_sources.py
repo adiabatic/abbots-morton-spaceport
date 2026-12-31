@@ -1,4 +1,4 @@
-"""Which files under glyph_data/ the full font compile reads beside the runes, and which one there it does not, for a request that asks for a compile (`compile_runs.font_data`) and for the watch on the files whose digests a process keeps (`fingerprint._file_states`).
+"""Which files under glyph_data/ the full font compile reads beside the runes, and which one there it does not, for a request that asks for a compile (`compile_runs.font_data`) and for the watch on the files whose digests a process keeps (`fingerprint._data_digests`).
 
 A build of the checkout lists the same files itself (`Checkout.glyph_files` in `engine/build-blood/build_inputs.blood`), and its keys take their digests from the program (`data_digests` in `engine/spec-blood/digests.blood`), so an edit here changes no font.
 """

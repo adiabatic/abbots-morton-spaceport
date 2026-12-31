@@ -152,7 +152,7 @@ test "the mappings of two ligatures come in the spec's order, and an error names
     }
 }
 
-/// The configurations the check is asked for, `ACCEPTANCE_CONFIGS` of `engine/pipeline/conform.py`.
+/// The configurations the check is asked for, `ACCEPTANCE_CONFIGS` of `engine/pipeline/labels.py`.
 priv const CASE_CONFIGS: [str; 9] = ["default", "ss03", "ss04", "ss05", "ss03+ss05", "ss07", "ss10", "ss06", "ss06+ss07"]
 
 /// What the check comes to over a recorded case at this many workers, as the members of the case that say it: the class, the bucket and the message of its refusal, or its counts, its configurations and the ones it leaves out. Each is JSON.

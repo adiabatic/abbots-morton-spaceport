@@ -38,7 +38,7 @@ pub fn TextSet.all(max_length: u64) -> TextSet { TextSet { max_length, groups: [
 fn finding(message: str) -> RunError { RunError { message: message.clone(), finding: true } }
 
 /// The symbols of the walk's alphabet with their code points, in code point order: every modeled letter that has one and every boundary token.
-priv fn coded_alphabet(index: Index) -> Vec<(i64, Token)> fails { WalkError } {
+pub fn coded_alphabet(index: Index) -> Vec<(i64, Token)> fails { WalkError } {
     let out: Vec<(i64, Token)> = []
     for code in LETTER_BASE + 1..=LETTER_BASE + index.names.modeled {
         if codepoint_of(index, code) is .Some(codepoint) { out.push((codepoint, Token { bits: code })) }

@@ -32,7 +32,7 @@ priv fn conform_told(at: str, inputs: BuildInputs, stamp: str, ask: ConformAsk, 
     let ran = provide { std.sys.Env.Fixed(move variables) } { errors_into("$at/lines") { => try run_conformance(inputs, stamp, ask, mut watch) } }
     watch.close()
     let told = match ran {
-        .Ok(summary) => conform_text(summary),
+        .Ok(run) => run.text(),
         .Err(.Refused { message }) => "refused: $message",
         .Err(.Failed { message }) => "failed: $message",
         .Err(.Stopped { cause }) => if cause == .Lifeline { "stopped by the lifeline" } else { "stopped by a signal" },
@@ -70,16 +70,13 @@ test "a build that cannot be swept and facts that are refused end the sweep befo
         let ask = ask_with(at, COUNTER)?
         let kern = "$at/build/kern-classes.json"
         let (stale, _) = conform_told(at, inputs, "another", ask, .None)?
-        assert stale == "refused: the stamped window enumerations under $at/build are missing, unreadable, or were built from other sources than the ones on disk — run `uv run python -m engine.pipeline.run_build` (or a cycle pass) first; the sweep reads the tables a build left and builds none itself"
+        assert stale == "refused: the stamped window enumerations under $at/build are missing, unreadable, or were built from other sources than the ones on disk — run `make build` first; the sweep reads the tables a build left and builds none itself"
         put_text(kern, "{}")?
         assert conform_told(at, inputs, "emit-cli", ask, .None)?.0 == "refused: the sweep's facts were refused: $kern: not a ams-kern-classes/2 document"
         std.sys.Fs.remove(kern)?
-        assert conform_told(at, inputs, "emit-cli", ask, .None)?.0 == "refused: $kern is missing or does not read ([Errno 2] No such file or directory: '$kern') — the sweep checks every shaped break against the kern assignment the font was compiled from, which a finished build writes beside it; run `uv run python -m engine.pipeline.run_build` (or a cycle pass) first"
+        assert conform_told(at, inputs, "emit-cli", ask, .None)?.0 == "refused: $kern is missing or does not read ([Errno 2] No such file or directory: '$kern') — the sweep checks every shaped break against the kern assignment the font was compiled from, which a finished build writes beside it; run `make build` first"
         put_text(kern, whole_text("$FACTS_CASES/kern-classes.json"))?
-        ask.max_length = 0
-        assert conform_told(at, inputs, "emit-cli", ask, .None)?.0 == "failed: the conformance sweep failed: texts.max_length is not a count of at least one"
         // A temporary directory that is not there takes no scratch directory.
-        ask.max_length = 2
         std.sys.Fs.remove_tree("$at/temp")?
         assert conform_told(at, inputs, "emit-cli", ask, .None)?.0.starts_with("refused: the sweep's facts were refused: $at/temp/ams-conform-")
         std.sys.Fs.make_dir_all("$at/temp")?
@@ -183,9 +180,9 @@ test "the sweep covers the acceptance configurations, the cosmetic sets beside e
         let combined: Vec<str> = []
         for config in configs { if config.roster == .Combined { combined.push(config.name.clone()) } }
         assert combined == ["ss02", "ss02+ss03", "ss02+ss04", "ss02+ss05", "ss03+ss04", "ss04+ss05", "ss02+ss03+ss04", "ss02+ss03+ss05", "ss02+ss04+ss05", "ss03+ss04+ss05", "ss02+ss03+ss04+ss05"]
-        let triggers = combined_triggers(index, configs)
-        assert triggers.len() == 11 && triggers[0].config == 10 && triggers[0].groups == [[0xE652]]
-        assert triggers[1].groups == [[0xE652]] && triggers[2].groups == [[0xE652], [0xE670]] && triggers[10].groups == [[0xE652], [0xE670]]
+        let texts = sweep_texts(index, configs, false)
+        for at in 0..10 { assert texts[at].letters.is_empty() && texts[at].unconfined.is_empty() }
+        assert texts[10].letters == [[0xE652]] && texts[11].letters == [[0xE652]] && texts[12].letters == [[0xE652], [0xE670]] && texts[20].letters == [[0xE652], [0xE670]] && texts.len() == 21
         // A ligature is spelled by its letters.
         let mini = gated_index("fixtures/mini-spec.json", .None)?
         let .Some(ligature) = mini.sym_of("qsDay_qsUtter") else { assert false }
@@ -201,41 +198,129 @@ test "the texts asked for are counted as the driver counts them" {
     }
 }
 
+/// The request of a gate's sweep over a fixture's index, as its command makes it.
+priv fn asked_sweep(index: ams_kernel.Index, ask: ConformAsk) -> ams_sweep.RunRequest {
+    let configs = swept_configs(index)
+    conform_request(Checkout.at("/c", .None), ask, configs, sweep_texts(index, configs, ask.form == .Deep), "spec.json", "facts.json")
+}
+
 test "a run of other configurations, texts or units than were asked for is no pass" {
     provide { std.sys.Host } {
         let index = gated_index("$FACTS_CASES/spec.json", .None)?
-        let ask = ConformAsk { max_length: 2, jobs: 1, relink_lock: "lock", unit_program: .None }
-        let request = conform_request(index, Checkout.at("/c", .None), ask, "spec.json", "facts.json")
-        assert request.font == "/c/engine/out/build/Senior-Regular.otf" && request.summary == "/c/engine/out/build/conform_summary.json"
+        let request = asked_sweep(index, ConformAsk { max_length: 2, jobs: 1, relink_lock: "lock", unit_program: .None })
+        assert request.font == "/c/engine/out/build/Senior-Regular.otf" && request.summary == "/c/engine/out/build/conform_summary.json" && request.driver == .Conform && request.memo_windows == .None && request.report_seconds == .None
         let results: Vec<ams_sweep.ConfigResult> = []
         for config in request.configs {
             let result = ams_sweep.ConfigResult.new(config.name)
             result.sequences = match config.roster { .Settlement | .Overlay => 42, .Cosmetic => 258, .Combined => if config.features.contains("ss04") { 2 } else { 12 } }
             results.push(result)
         }
-        hold_to_asked(index, request, 2, results, 51)?
-        assert held_apart(index, request, results, 50) == "it counted the units as 50, not the 51 asked for"
+        assert held_apart(index, .Gate, request, results, 51) == "they are"
+        assert held_apart(index, .Gate, request, results, 50) == "it counted the units as 50, not the 51 asked for"
         results[0].sequences = 41
-        let counted = held_apart(index, request, results, 51)
+        let counted = held_apart(index, .Gate, request, results, 51)
         assert counted.starts_with("it counted the texts shaped as [('default', 41), ('ss03', 42), ") && counted.contains(")], not the [('default', 42), ('ss03', 42), ") && counted.ends_with("('ss02+ss03+ss04+ss05', 2)] asked for")
         results.truncate(2)
-        assert held_apart(index, request, results, 51).starts_with("it answered results for ['default', 'ss03'], not the ['default', 'ss03', 'ss04', ")
+        assert held_apart(index, .Gate, request, results, 51).starts_with("it answered results for ['default', 'ss03'], not the ['default', 'ss03', 'ss04', ")
     }
 }
 
-/// Why these results are not the ones asked for.
-priv fn held_apart(index: ams_kernel.Index, request: ams_sweep.RunRequest, results: [ams_sweep.ConfigResult], units: u64) -> str {
-    let held = try hold_to_asked(index, request, 2, results, units)
+/// Why these results of a sweep up to two symbols, of so many units, are not the ones asked for.
+priv fn held_apart(index: ams_kernel.Index, form: SweepForm, request: ams_sweep.RunRequest, results: [ams_sweep.ConfigResult], units: u64) -> str {
+    let work = ams_sweep.SweepWork { units: Vec.filled(units, ams_sweep.SweepUnit { config: 0, last: .None, texts: 1, listed: .None }), arguments: [], alphabet: [], targeted: .None }
+    let held = try hold_to_asked(index, ConformAsk { form, max_length: 2, jobs: 1, relink_lock: "lock", unit_program: .None }, request, work, results)
     let .Err(.Failed { message }) = held else { return "they are" }
-    let head = "the conformance sweep failed: sweep-run answered a run other than the one asked for: "
+    let head = "${form.label()} failed: the driver made a run other than the one asked for: "
     assert message.starts_with(head)
     message[head.len()..].clone()
 }
 
-test "a summary with a divergence fails the gate and prints the kept ones" {
-    let summary = ams_sweep.SweepSummary { font: "f.otf", sequences: 3, shaping_runs: 9, by_kind: [], divergences: 0, exemplar_lines: [], notes: ["mode"] }
-    assert conform_text(summary) == "{\n  \"sequences\": 3,\n  \"shaping_runs\": 9,\n  \"divergences\": 0,\n  \"pass\": true,\n  \"notes\": [\n    \"mode\"\n  ]\n}"
-    summary.divergences = 2
-    summary.exemplar_lines.push("default E650 position 0")
-    assert conform_text(summary).ends_with("  \"pass\": false,\n  \"notes\": [\n    \"mode\"\n  ],\n  \"divergence_exemplars\": [\n    \"default E650 position 0\"\n  ]\n}")
+test "a deep sweep leaves out of each settlement configuration the texts without a letter its sets rename, and says so" {
+    provide { std.sys.Host } {
+        let spec = "fixtures/mini-spec.json"
+        let index = gated_index(spec, .None)?
+        let ask = ConformAsk { form: .Deep, max_length: 6, jobs: 3, stated_by: " stated by --jobs", memo_windows: .Some(9), report_seconds: .Some(90.0), relink_lock: "lock", unit_program: .None }
+        let request = asked_sweep(index, ask)
+        assert request.driver == .Deep && request.summary.ends_with("/deep_sweep_summary.json") && request.memo_windows == .Some(9) && request.report_seconds == .Some(90.0)
+        let texts = sweep_texts(index, request.configs, true)
+        let told: Vec<str> = []
+        for at in 0..6 { told.push("${request.configs[at].name}=${if texts[at].runes.is_empty() { "" } else { std.text.join(texts[at].runes[0], " ") }}") }
+        assert told == ["default=", "ss03=qsTea", "ss04=qsIt", "ss05=qsTea", "ss03+ss05=qsTea", "ss07="]
+        // The groups that ask for letters are the combinations' too, and no other's.
+        for at in 6..texts.len() { assert texts[at].runes.is_empty() == (request.configs[at].roster != .Combined) }
+        assert request.groups_of(0).is_empty() && request.groups_of(1) == [[0xE652]] && request.groups_of(4) == [[0xE652]] && request.groups_of(5).is_empty()
+        let clause = triggers_told(request.configs, texts)
+        assert clause.starts_with("settlement configurations: default and ss07 shape every text; ss03, ss05 and ss03+ss05 only the texts that name qsTea; ss04 only the texts that name qsIt, since every record gated on their features restricts a slot of its window to a rune they rename; combined configurations, one unit each: ss02 only the texts that name qsTea; ")
+        assert clause.contains("; ss03+ss04 only the texts that name qsTea and qsIt; ")
+        // A record of ·May's that a letter before it is asked for by keeps ss04 over every text, and the combinations with ss04 over the texts of their other sets.
+        let loose = gated_index(spec, .Some((.Refuse, true, ["qsIt"])))?
+        let held = sweep_texts(loose, request.configs, true)
+        assert held[2].runes.is_empty() && held[2].unconfined.len() == 1 && held[1].runes == [["qsTea"]]
+        let said = triggers_told(request.configs, held)
+        assert said.contains("default and ss07 shape every text; ") && said.contains("; ss04 shapes every text because ${held[2].unconfined[0]} is not confined to the runes its feature renames; combined configurations, one unit each: ") && said.contains("; ss03+ss04 only the texts that name qsTea; ")
+        // The gate's sweep skips nothing of a settlement configuration, and has no plan to tell.
+        for one in sweep_texts(loose, request.configs, false)[..9] { assert one.runes.is_empty() && one.unconfined.is_empty() }
+        let work = ams_sweep.SweepWork { units: Vec.filled(7, ams_sweep.SweepUnit { config: 0, last: .None, texts: 1, listed: .None }), arguments: [], alphabet: [], targeted: .None }
+        let .Some(line) = ask.plan_told(request, work, texts, 12) else { assert false }
+        assert line.starts_with("deep sweep: maximum length 6 over every acceptance and combined configuration at 3 jobs stated by --jobs, one ams sweep process per unit, 7 units: the ss10 overlay and each cosmetic configuration whole at its own maximum length, and each settlement configuration once per symbol its texts end in; a settlement unit's walk releases its memos before they pass 9 windows; settlement configurations: ")
+        assert line.ends_with("; a progress report every 1m30s")
+        assert (ConformAsk { max_length: 4, jobs: 3, relink_lock: "lock", unit_program: .None }).plan_told(request, work, texts, 12).is_none()
+    }
+}
+
+test "names stand in a row, and the letters of several groups by their groups" {
+    assert series([]) == "" && series(["a"]) == "a" && series(["a", "b"]) == "a and b" && series(["a", "b", "c"]) == "a, b and c"
+    assert texts_naming([["qsIt"], ["qsOwe", "qsTea"]]) == "the texts that name qsIt and one of qsOwe and qsTea"
+}
+
+/// A run of the form whose units found this many divergences.
+priv fn ended_run_of(form: SweepForm, divergences: u64) -> ConformRun {
+    let summary = ams_sweep.SweepSummary { font: "f.otf", sequences: 3, shaping_runs: 9, by_kind: [], divergences, exemplar_lines: if divergences > 0 { ["default E650 position 0"] } else { [] }, notes: ["mode"] }
+    let results: Vec<ams_sweep.ConfigResult> = []
+    let texts: Vec<ConfigTexts> = []
+    let taken: Vec<(str, Vec<Vec<str>>)> = [("default", []), ("ss04", [["qsIt"]]), ("ss03+ss04", [["qsTea"], ["qsIt"]])]
+    for (name, runes) in taken {
+        let result = ams_sweep.ConfigResult.new(name)
+        result.sequences = 1234
+        results.push(result)
+        texts.push(ConfigTexts { runes: runes.clone(), letters: [], unconfined: [] })
+    }
+    ConformRun { form, summary, results, peaks: [1_500_000_000, 20_000_000, 0], texts, unconfined: [], combined: true, took: 0 }
+}
+
+test "a run prints its summary with the divergences it kept, and a long one each configuration's texts" {
+    let gate = ended_run_of(.Gate, 0)
+    assert gate.passed() && gate.config_lines().is_empty() && gate.peak() == .Some(1_500_000_000)
+    assert gate.text() == "{\n  \"sequences\": 3,\n  \"shaping_runs\": 9,\n  \"divergences\": 0,\n  \"pass\": true,\n  \"notes\": [\n    \"mode\"\n  ]\n}"
+    let red = ended_run_of(.Gate, 2)
+    assert !red.passed() && red.text().ends_with("  \"pass\": false,\n  \"notes\": [\n    \"mode\"\n  ],\n  \"divergence_exemplars\": [\n    \"default E650 position 0\"\n  ]\n}")
+    let deep = ended_run_of(.Deep, 0)
+    assert deep.text().starts_with("{\n  \"sequences\": 3,\n  \"sequences_by_config\": {\n    \"default\": 1234,\n    \"ss04\": 1234,\n    \"ss03+ss04\": 1234\n  },\n")
+    assert deep.config_lines() == [
+        "deep sweep[default]: 1,234 texts, highest unit peak footprint 1.50 GB", "deep sweep[ss04]: 1,234 texts, the ones that name qsIt, highest unit peak footprint 0.02 GB",
+        "deep sweep[ss03+ss04]: 1,234 texts, the texts that name qsTea and qsIt, highest unit peak footprint 0.00 GB",
+    ]
+    assert ended_run_of(.Targeted { rules: 4396 }, 0).config_lines()[0] == "deep sweep[default]: targeted, 1,234 texts, the certificates of every-set's 4,396 settle:bk1-la4 rules that its sets pick among them, highest unit peak footprint 1.50 GB"
+    // Every form names the configurations whose texts diverge.
+    for (form, sweep) in [(SweepForm.Gate, "conform"), (SweepForm.Deep, "deep sweep"), (SweepForm.Targeted { rules: 2 }, "deep sweep")] {
+        let found = ended_run_of(form, 1202)
+        found.results[1].by_kind = [ams_sweep.KindTotal { kind: "name", count: 1200 }, ams_sweep.KindTotal { kind: "position", count: 2 }]
+        let told: Vec<str> = []
+        for line in found.config_lines() { if line.contains(" divergences (") { told.push(line.clone()) } }
+        assert told == ["$sweep[ss04]: 1,202 divergences (name 1,200, position 2)"]
+    }
+}
+
+test "a sweep whose process was started with SIGCHLD ignored reads how its units end" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-conform-gate")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        let inputs = conform_checkout(at)?
+        let ask = ask_with(at, COUNTER)?
+        let _ = ams_sweep.Posix.signal(std.os.SIGCHLD, std.os.SIG_IGN)
+        let told = conform_told(at, inputs, "emit-cli", ask, .None)?.0
+        assert ams_sweep.Posix.signal(std.os.SIGCHLD, std.os.SIG_DFL) == std.os.SIG_DFL
+        assert told.starts_with("{\n  \"sequences\": 42,")
+    }
 }

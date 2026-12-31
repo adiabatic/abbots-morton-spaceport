@@ -1,6 +1,6 @@
 // `ams sweep-facts`: writes the facts file that every unit of `ams sweep sweep-font` reads for a font: the font's glyph order, advances and outline classes (`sweep_facts_font.blood`), the anchors and the names of the settled cells, minted from a build's table as the glyph chain mints them, the kern assignment the font was compiled from, and what the sweep reads of the spec's registry. No stage of a build calls it: gate:conform's sweep writes the same facts in its own process (`conform_gate.blood`), and the deep sweep runs the command.
 //
-// **The request** of `ams sweep-facts <spec> <request> [--timings]` is one JSON object, `ams-sweep-facts-request/2`, no object in it holding a key twice, with exactly these fields beside `format`. `sweep_facts_exec.request_document` writes it.
+// **The request** of `ams sweep-facts <spec> <request> [--timings]` is one JSON object, `ams-sweep-facts-request/2`, no object in it holding a key twice, with exactly these fields beside `format`. Tests write it, for a unit over a font of their own (`engine/fixtures/sweep_facts.py`).
 // - `inputs` and `cosmetic`: the glyph chain's fields of those names.
 // - `table`: the glyph chain's field of that name, or null, and then no cell is minted.
 // - `font`: the compiled font's path.

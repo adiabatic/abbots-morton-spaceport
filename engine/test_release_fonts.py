@@ -17,15 +17,12 @@ from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 
 from engine.pipeline import fingerprint
-from engine.test_build_fonts import _fake_build
 from engine.tools import (
     ams_program,
-    build_fonts,
     contracts_closure,
     green_record,
     make_test_key,
     release_fonts,
-    suite_fonts,
 )
 from engine.tools.release_fonts import Completed, FontFile
 
@@ -634,25 +631,27 @@ class TestTheRehearsalCleanup:
 
 class TestTheFontsCurrency:
     @pytest.fixture
-    def build_root(self, tmp_path, monkeypatch) -> Path:
-        """A root with a passing build, site/ holding its Senior copies, and Mono and Junior standing in as bytes named for each file, which the stand-in build writes too."""
+    def font(self) -> dict[str, str]:
+        """What the program says of the build's Senior."""
+        return {"told": ""}
+
+    @pytest.fixture
+    def build_root(self, tmp_path, monkeypatch, font) -> Path:
+        """A root whose site/ holds the six fonts as the stand-in for the program publishes them, each as bytes named for its file."""
         root = tmp_path / "build-root"
-        _fake_build(root)
+
+        def publish(arguments):
+            command, where, out = arguments
+            assert (command, where) == ("fonts", f"--root={root}")
+            for name in release_fonts.release_font_names():
+                (Path(out.removeprefix("--out=")) / name).write_bytes(name.encode())
+            return subprocess.CompletedProcess(arguments, 0, "", "")
+
+        monkeypatch.setattr(ams_program, "run", publish)
+        monkeypatch.setattr(ams_program, "status", lambda at: {"font": font})
         site = root / "site"
-        site.mkdir()
-        build_fonts.build(site, ("senior",), root)
-
-        def fake_build(out_dir, fonts=("mono", "junior"), root=None):
-            names = [
-                suite_fonts.font_file_name(font, style) for font in fonts for style in suite_fonts.STYLES
-            ]
-            for name in names:
-                (Path(out_dir) / name).write_bytes(name.encode())
-            return [Path(out_dir) / name for name in names]
-
-        monkeypatch.setattr(build_fonts, "build_mono_and_junior", fake_build)
-        for name in release_fonts.release_font_names()[:4]:
-            (site / name).write_bytes(name.encode())
+        site.mkdir(parents=True)
+        publish(["fonts", f"--root={root}", f"--out={site}"])
         return root
 
     def test_site_fonts_that_make_all_would_publish_are_current(self, build_root):
@@ -671,20 +670,25 @@ class TestTheFontsCurrency:
         )
 
     def test_a_program_that_fails_is_the_reason_and_named_as_its_failure(self, build_root, monkeypatch):
-        """A program that does not build, under the Senior's currency check or under the Mono and Junior build, is the reason, named as the program's failure and not as sources it refuses."""
+        """A program that does not build, as it is asked of the Senior or for the fonts, is the reason, named as the program's failure and not as sources it refuses, which are told as such."""
 
         def fails(*_arguments, **_rest):
             raise ams_program.BuildError("no blood on PATH")
 
-        monkeypatch.setattr(build_fonts, "build_mono_and_junior", fails)
+        def refuses(arguments):
+            return subprocess.CompletedProcess(arguments, 1, "", "[warn] a line\nams: qsPea has no drawing\n")
+
+        monkeypatch.setattr(ams_program, "run", refuses)
+        assert release_fonts.fonts_staleness(build_root) == "the fonts do not build: qsPea has no drawing"
+        monkeypatch.setattr(ams_program, "run", fails)
         assert release_fonts.fonts_staleness(build_root) == "ams failed: no blood on PATH"
-        monkeypatch.setattr(build_fonts, "senior_staleness", fails)
+        monkeypatch.setattr(ams_program, "status", fails)
         assert release_fonts.fonts_staleness(build_root) == "ams failed: no blood on PATH"
 
-    def test_a_stale_senior_build_is_the_reason(self, build_root):
-        (build_root / build_fonts.BUILD_OUT / fingerprint.STAGE_A_FILENAME).unlink()
-        assert (release_fonts.fonts_staleness(build_root) or "").startswith(
-            "the build's Senior is not current: engine/out/build holds no Stage A record"
+    def test_a_stale_senior_build_is_the_reason(self, build_root, font):
+        font["told"] = "there is no green build on record"
+        assert release_fonts.fonts_staleness(build_root) == (
+            "the build's Senior is not current: there is no green build on record"
         )
 
 

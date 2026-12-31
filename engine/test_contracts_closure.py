@@ -14,7 +14,7 @@ import pytest
 
 from engine.pipeline import build_exec, kernel_exec, spec_exec, spec_load
 from engine.tools import artifact_cycle as ac
-from engine.tools import ams_program, blood_build, closure_record, console, green_record
+from engine.tools import ams_program, closure_record, console, green_record
 from engine.tools import contracts_closure as cc
 from engine.tools import cycle_paths
 from engine.tools import engine_gate as rg
@@ -127,6 +127,8 @@ class TestHermeticChildren:
                 ],
                 "spec",
             ),
+            (["/checkout/engine/bootstrap.sh"], "build"),
+            ([*build_exec.COMMAND, "record", "--root=/checkout", "--check"], "build"),
         ],
     )
     def test_a_command_is_a_child_of_its_group(self, argv, group):
@@ -139,22 +141,29 @@ class TestHermeticChildren:
         [
             ["blood", "build", "ams.main", "-o", "ams"],
             ["/opt/bin/other", "kernel", "settle-cases"],
+            ["/checkout/engine/bootstrap.sh", "blood", "test"],
         ],
     )
     def test_the_compiler_and_other_binaries_are_not(self, argv):
         assert cc.program_child(argv) is None
 
     def test_every_group_is_listed(self):
-        assert {program.code or program.group for program in cc.PROGRAMS} == set(blood_build.GROUPS)
-        assert closure_record.PROGRAM_NAME == blood_build.PROGRAM
+        """The packages of each group are held to the packages' manifests in engine/test_blood_sources.py."""
+        assert [program.group for program in cc.PROGRAMS] == ["kernel", "sweep", "build", "checkout", "spec"]
+        assert closure_record.PROGRAM_NAME == ams_program.BINARY.name
+        assert closure_record.SCRIPT_NAME == ams_program.BOOTSTRAP.name
+        assert closure_record.WORKSPACE_FILES[1:] == (
+            ams_program.PACKAGE_LOCK.as_posix(),
+            ams_program.BOOTSTRAP.as_posix(),
+        )
 
     def test_the_commands_that_read_a_checkout_are_the_builder_s_that_take_its_root(self):
         """A command of the builder that works on a checkout (`checkout_of`) reads its files by paths of its own, which its parent names by the root alone or not at all, so a test that starts one depends on all of them (`closure_record.CHECKOUT_COMMANDS`)."""
-        package = blood_build.REPO_ROOT / "engine" / "build-blood"
+        package = ams_program.REPO_ROOT / "engine" / "build-blood"
         sources = {
             path: path.read_text(encoding="utf-8")
             for path in package.glob("*.blood")
-            if not path.name.endswith(blood_build.TEST_SUFFIX)
+            if not path.name.endswith(closure_record.TEST_SUFFIX)
         }
         dispatched = re.findall(
             r'^        "([\w-]+)" => (\w+)\(rest[^)]*\)\?', sources[package / "main.blood"], re.M
@@ -170,8 +179,8 @@ class TestHermeticChildren:
         assert rooted == closure_record.CHECKOUT_COMMANDS
 
     def test_a_programs_inputs_are_its_own_packages_and_what_it_reads(self):
-        """Every group's inputs hold the compiler version, the workspace's own files and every file of the packages `blood_build.GROUPS` gives it, a fixture among them, and no `*_tests.blood` file and no file of another package: beside `ams-blood`, which all of them hold, the kernel's hold its own package, the sweeps' and the spec loader's theirs and the kernel's, and the font builder's every package. The sweeps' hold `uv.lock` too, which pins the source of the HarfBuzz library they shape with, the glyph-name map its pin checks read, and the review app's files, which its corpus build copies from the directory its request names; the font builder's those two and the glyph files its font compile reads (glyph_data/latin_letters.yaml and glyph_data/punctuation.yaml among them, and no rune file or registry), but for its commands that read a checkout by its root, whose inputs hold everything a build reads there; the spec loader's the checkout's rune store, registry, kern glyph file, schemas and ledger, which `spec_load.load_arguments` names, and every other file its digests are of."""
-        workspace = {blood_build.VERSION_LABEL, "engine/workspace.blood", "engine/package.lock"}
+        """Every group's inputs hold the workspace's own files, the script that compiles the program and every file of the group's packages, a fixture among them, and no `*_tests.blood` file and no file of another package: beside `ams-blood`, which all of them hold, the kernel's hold its own package, the sweeps' and the spec loader's theirs and the kernel's, and the font builder's every package. The sweeps' hold `uv.lock` too, which pins the source of the HarfBuzz library they shape with, the glyph-name map its pin checks read, and the review app's files, which its corpus build copies from the directory its request names; the font builder's those two and the glyph files its font compile reads (glyph_data/latin_letters.yaml and glyph_data/punctuation.yaml among them, and no rune file or registry), but for its commands that read a checkout by its root, whose inputs hold everything a build reads there; the spec loader's the checkout's rune store, registry, kern glyph file, schemas and ledger, which `spec_load.load_arguments` names, and every other file its digests are of."""
+        workspace = set(closure_record.WORKSPACE_FILES)
         kernel = {"engine/kernel-blood/engine.blood", "engine/kernel-blood/fixtures/walk.json"}
         sweep = {"engine/sweep-blood/review_scan.blood", "engine/sweep-blood/fixtures/current-cases.json"}
         build = {"engine/build-blood/explain.blood", "engine/build-blood/fixtures/mini-spec.json"}
@@ -333,7 +342,7 @@ BASE_FILES = {
     "m.py": "m",
     "n.py": "n",
     "engine/kernel-blood/engine.blood": "e",
-    blood_build.VERSION_LABEL: "0.0.1",
+    "engine/package.lock": "0.0.1",
 }
 TESTS = {
     "engine/test_t.py::reads_a": {"reads": ["a.yaml"], "modules": [], "untraced_inputs": False},
@@ -362,7 +371,7 @@ class TestSelection:
         record = _record(BASE_FILES, {**TESTS, "engine/test_t.py::unflagged": unflagged}, dict(STATIC))
         assert "engine/test_t.py::unflagged" not in cc.select(record, {**BASE_FILES, "a.yaml": "9"}).skip
 
-    @pytest.mark.parametrize("moved", ["engine/kernel-blood/engine.blood", blood_build.VERSION_LABEL])
+    @pytest.mark.parametrize("moved", ["engine/kernel-blood/engine.blood", "engine/package.lock"])
     def test_a_test_that_spawned_a_program_runs_on_a_change_to_the_kernel_or_the_compiler(self, moved):
         """Whichever group's command it spawned, since every group runs the kernel's package, compiled by the pinned compiler; an edit to nothing it read skips it; and an entry naming a group the tree does not list runs."""
         spawned = _spawned("kernel", "spec", "gone")

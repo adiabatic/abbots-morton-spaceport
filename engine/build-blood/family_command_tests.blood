@@ -70,18 +70,17 @@ priv fn family_left(folder: str) -> Vec<str> needs { std.sys.Fs } {
     names
 }
 
-test "`fonts` makes both fonts from a checkout, or the one it is asked for, under their shipped names" {
+test "`fonts` makes Mono and Junior from a checkout, or the one it is asked for, under their shipped names" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         let dir = std.r#test.TempDir.with_prefix("ams-family")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let root = "${dir.path()}/checkout"
         family_checkout(root, FAMILY_PEA)?
         let out = "${dir.path()}/made/fonts"
-        let ran = command_run(["fonts", "--root=$root", "--out=$out"])
+        let ran = command_run(["fonts", "--root=$root", "--out=$out", "--only=mono,junior"])
         assert ran.err == "" && ran.status == 0
         assert family_left(out) == FAMILY_FILES.to_vec()
-        let mono = ran.out.find("$out/${FAMILY_FILES[1]}")?
-        assert mono < ran.out.find("$out/${FAMILY_FILES[0]}")? && ran.out.find("$out/${FAMILY_FILES[0]}")? < ran.out.find("$out/${FAMILY_FILES[3]}")?
+        for name in FAMILY_FILES { assert ran.out.contains("wrote $out/$name\n") }
         for (only, from) in [("mono", 0u64), ("junior", 2u64)] {
             let one = "${dir.path()}/$only"
             let alone = command_run(["fonts", "--only=$only", "--out=$one", "--root=$root"])
@@ -89,7 +88,7 @@ test "`fonts` makes both fonts from a checkout, or the one it is asked for, unde
             assert family_left(one) == FAMILY_FILES[from..from + 2].to_vec()
             for name in FAMILY_FILES[from..from + 2] { assert std.sys.Fs.read("$one/$name")? == std.sys.Fs.read("$out/$name")? }
         }
-        assert command_run(["fonts", "--only=junior,mono", "--out=$out", "--root=$root"]).out == ran.out
+        assert command_run(["fonts", "--only=junior,mono", "--out=$out", "--root=$root"]).out == ran.out.replace("wrote ", "unchanged ")
     }
 }
 
@@ -99,7 +98,7 @@ test "`fonts` writes nothing for a checkout it refuses" {
         defer std.r#test.TempDir.close_quiet(move dir)
         let root = "${dir.path()}/checkout"
         let out = "${dir.path()}/fonts"
-        let asked = ["fonts", "--root=$root", "--out=$out"]
+        let asked = ["fonts", "--root=$root", "--out=$out", "--only=mono,junior"]
         family_checkout(root, FAMILY_PEA.replace("mono:\n  bitmap: [\"  #  \", \"  #  \", \"  #  \", \"  #  \", \"  #  \", \"  #  \"]\n", ""))?
         let bare = command_run(asked)
         assert bare.err == "ams: qsPea has no `mono:` drawing for Mono\n" && bare.status == 1 && bare.out == ""

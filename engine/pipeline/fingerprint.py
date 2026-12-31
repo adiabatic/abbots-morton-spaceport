@@ -2,21 +2,18 @@
 
 Each component is a SHA-256 over sorted lines that hold no mtimes, so two builds of the same inputs produce the same value. The lines are `label\\tdigest` pairs over file contents. The corpus manifest's `generated_at` is mtime-based and identifies a corpus build, so that exported verdicts can be matched to it. It cannot tell whether the corpus matches the sources on disk; these fingerprints can.
 
-A build records the stamp of its tables (`tables_stamp`: the data they were made from and the program's code, with the alphabet token while the alphabet switch is set) in its Stage A record, `engine/out/build/inputs_fingerprint.json`. It deletes that record before it changes anything there, and writes the values it took before reading its inputs only once its gates pass, so a record matches the sources on disk only beside the artifacts of a passing run over them (`skip_keys.stage_a_current`). The review corpus carries `TABLE_DIFF_COMPONENTS` (`table_diff_values`), whose `tables` component the build copies from the windows heads of the build it compares, and whose `accept_sweep` component names the record of the accept's four-letter sweep it was built with.
+The review corpus carries `TABLE_DIFF_COMPONENTS` (`table_diff_values`), whose `tables` component the build copies from the windows heads of the build it compares, and whose `accept_sweep` component names the record of the accept's four-letter sweep it was built with. The stamp of the tables that the sources on disk make, which a build on disk carries when it is theirs, and what of a build is current are the program's to say (`ams_program.status`); no Python hashes a build's inputs.
 
-`tables_value` is the source stamp a serialized window enumeration carries, so a reader can tell whether the tables on disk were built from the sources on disk. Its data half covers what the tables read: each rune file without its `kern` block, which the kernel's spec dump leaves out too, the schemas, the registry and glyph_data/punctuation.yaml. Its code half is the program whole, what the gates alone run of it among it, because no list here says which source reaches a build. No Python is in it or in Stage A, since none decides what a build makes. The program stamps its files itself (`BuildStamps` in `engine/build-blood/build_stamps.blood`), and engine/test_fingerprint.py holds the two to one answer.
+The data files are hashed by the spec loader, `ams spec digests`, in one process for all of them (`_data_digests`), and the opening comment of `engine/spec-blood/digests.blood` specifies what each digest keeps of its file. A build and `ams status` take the same digests in their own processes. Each is of what the file says to its readers, so rewording a comment, a rune's prose, a `why` or a schema's hover text moves none, while a changed value, a reordered key and a prose field that comes, goes or falls blank move theirs, and a file that does not parse is hashed raw. The digests come in kinds, and this module says which key holds which:
 
-The data files are hashed by the spec loader, `ams spec digests`, in one process for all of them (`_data_digests`), and the opening comment of `engine/spec-blood/digests.blood` specifies what each digest keeps of its file. A build takes the same digests in its own process. Each is of what the file says to its readers, so rewording a comment, a rune's prose, a `why` or a schema's hover text moves none, while a changed value, a reordered key and a prose field that comes, goes or falls blank move theirs, and a file that does not parse is hashed raw. The digests come in five kinds, and this module says which key holds which:
-
-- `data_lines`, the rune files less their `kern` blocks, the schemas, the registry and glyph_data/punctuation.yaml less its kern records: what the tables read. They are behind the `data` component, the tables' stamp and the string replay's, and in the run_build skip key. `rune_digests` gives the rune files' alone, which the deep replay's narrowing uses.
-- `kern_lines`, the kern records of the rune files and of glyph_data/punctuation.yaml. They reach no table, no settlement and nothing the review corpus shows, so of the build's keys they are in the run_build skip key alone, and a kern edit rebuilds the font and nothing else (`skip_keys.kern_only_rebuild`). gate:make-test's key has the same lines (`make_test_key.make_test_font_lines`), since the suite checks the Junior built from the records.
-- `font_data_lines`, what the full font compile reads beside the runes (`font_sources.font_data_paths`: the Latin, numeral, punctuation, composite, symbol and Shavian glyphs, the metadata, the Latin kern rules and the glyph-name map). No table or settlement reads them, so they are in no Stage A component and not in the tables' stamp. Of the build's keys they reach the run_build skip key alone, and a moved one, like a moved kern line, makes the cycle recompile the font over the tables on disk. glyph_data/punctuation.yaml is the exception: the namer dot's glyphs come from it, so it keeps its data line, and an edit to what it says, the angle parentheses and `space` among its records, rebuilds the tables. Its font-data line covers the one thing its data line cannot see and no table reads, which of its glyph records share a bitmap through an alias, so writing an alias out recompiles the font and nothing else. The review corpus's `font_inputs` component holds the font-data lines and the kern lines, so a Latin glyph edit rebuilds the corpus.
+- `data_lines`, the rune files less their `kern` blocks, the schemas, the registry and glyph_data/punctuation.yaml less its kern records: what the tables read. gate:make-test's key has the lines of the files Mono and Junior are built from (`data_path_lines`).
+- `kern_lines`, the kern records of the rune files and of glyph_data/punctuation.yaml. They reach no table, no settlement and no unit of the review corpus but its kerning. gate:make-test's key has them (`make_test_key.make_test_font_lines`), since the suite checks the Junior built from the records.
+- `font_data_lines`, what the full font compile reads beside the runes (`font_sources.font_data_paths`: the Latin, numeral, punctuation, composite, symbol and Shavian glyphs, the metadata, the Latin kern rules and the glyph-name map). glyph_data/punctuation.yaml, whose namer dot the tables read, has a data line too, and its line here covers the one thing its data line cannot see and no table reads, which of its glyph records share a bitmap through an alias. The review corpus's `font_inputs` component holds these lines and the kern lines, so a Latin glyph edit rebuilds the corpus.
 - `rune_document_digest`, a rune file with its kern records, for the engine suite's input closure (`contracts_closure._closure_digest`), because a test can read any part of a file.
-- `contact_allow_digest`, the human-reviewed contact allow-list. It is in no component, not even `data`: only the defect gate reads it, so its digest (under `CONTACT_ALLOW_LABEL`) is only in the artifact cycle's run_build skip key, and the build after a changed signature reuses the tables on disk and runs that gate again.
 
-`code_file_digest` leaves a `.py` file's prose out in the same way: the file is hashed as its syntax tree with every docstring's text set to None, so rewording one moves no key built by `path_lines` or `hash_paths`. Everything the interpreter sees stays in: every identifier, every non-docstring string constant (matchers compare against error text), and every annotation, default, and decorator. The presence of each docstring stays too. A file that fails to parse or decode is hashed as raw bytes, as a data file is, so the failure stays visible. Every other file type that reaches `path_lines`, such as the app's static files, is hashed raw by `file_sha256`. The Blood packages' sources reach the keys through `blood_build.key_lines`, which leaves out their whole-line comments in the same way and hashes their manifests and lock raw.
+`code_file_digest` leaves a `.py` file's prose out in the same way: the file is hashed as its syntax tree with every docstring's text set to None, so rewording one moves no key built by `path_lines` or `hash_paths`. Everything the interpreter sees stays in: every identifier, every non-docstring string constant (matchers compare against error text), and every annotation, default, and decorator. The presence of each docstring stays too. A file that fails to parse or decode is hashed as raw bytes, as a data file is, so the failure stays visible. Every other file type that reaches `path_lines`, such as the app's static files, is hashed raw by `file_sha256`. The program reaches the keys by the digest of its code (`ams_program.record`), which an edit to a comment in the Blood packages leaves alone.
 
-Three closures outside this module hash code files raw. The engine suite's closure (`contracts_closure._closure_digest`) and gate:make-test's closure (`make_test_key.make_test_closure_fingerprint`) do so because test fixtures and the closure tests read source text, so gate:engine-contracts and gate:make-test still run after a prose-only edit, except that gate:make-test takes the Blood packages' sources from `blood_build.key_lines`, which leaves their whole-line comments out. The pyright gate's closure (`pyright_gate.closure_fingerprint`) does so because a `# pyright: ignore` comment changes pyright's result. The first two hash data inputs raw as well. The engine suite's closure hashes the schemas and the other YAML data inputs, so a schema hover or a data-file comment still re-runs the contracts tests whose closure holds the file. gate:make-test's closure hashes glyph_data/punctuation.yaml, which the Mono and Junior builds read, so a comment edit to it still runs `make test`. engine/test_fingerprint.py checks what the projection keeps and drops.
+Three closures outside this module hash code files raw. The engine suite's closure (`contracts_closure._closure_digest`) and gate:make-test's closure (`make_test_key.make_test_closure_fingerprint`) do so because test fixtures and the closure tests read source text, so gate:engine-contracts and gate:make-test still run after a prose-only edit, except that gate:make-test takes the program by the digest of its code. The pyright gate's closure (`pyright_gate.closure_fingerprint`) does so because a `# pyright: ignore` comment changes pyright's result. The first two hash data inputs raw as well. The engine suite's closure hashes the schemas and the other YAML data inputs, so a schema hover or a data-file comment still re-runs the contracts tests whose closure holds the file. gate:make-test's closure hashes glyph_data/punctuation.yaml, which the Mono and Junior builds read, so a comment edit to it still runs `make test`. engine/test_fingerprint.py checks what the projection keeps and drops.
 
 The fonts and `uv.lock`, which a version bump rewrites, have version-blind digests too, so neither moves a key that hashes it this way. The bump still reruns the engine suite and pyright, whose closures hash pyproject.toml raw, and gate:make-test, whose closure hashes glyph_data/metadata.yaml raw. A build writes the new version into each font's `name` table and `head.fontRevision`, and `make bump-minor` refreshes `uv.lock`, where only the project's own `[[package]]` block changes.
 
@@ -34,20 +31,16 @@ import json
 import os
 import struct
 import sys
-import time
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
 from engine.pipeline import spec_exec, spec_load
 from engine.pipeline.font_sources import font_data_paths, registry_path
-from engine.tools import ams_program, blood_build, harfbuzz_source
+from engine.tools import ams_program
 from engine.tools.lock_digest import lock_digest  # re-exported: callers read `fingerprint.lock_digest`
 
-# The form of the Stage A record, which the program writes (`STAGE_A_FORMAT` in `engine/build-blood/build_stamps.blood`).
-STAGE_A_FORMAT = "ams-stage-a/2"
 # The inputs fingerprint of a table-diff corpus (`table_diff_values`), which compares a snapshot of the accepted build with a build and reads no site font.
 TABLE_DIFF_COMPONENTS = ("snapshot", "tables", "font_inputs", "review_code", "static", "accept_sweep")
-STAGE_A_FILENAME = "inputs_fingerprint.json"
 
 
 def file_sha256(path: Path) -> str:
@@ -72,31 +65,11 @@ def data_paths(repo_root: Path) -> list[Path]:
 
 
 DIGESTS_FORMAT = "ams-spec-digests/1"  # the format of the document `ams spec digests` writes
-FONT_LINE_SUFFIX = "#font"  # ends the label of a font-data line (`font_data_lines`)
-KERN_LINE_SUFFIX = "#kern"  # ends the label of a file's kern line (`kern_lines`)
-CONTACT_ALLOW_LABEL = "engine/contact-allow.yaml"
-RUNE_LABEL_PREFIX = "glyph_data/runes/"
-# How old a file's last change has to be before its times tell it from a later content of the same size, in nanoseconds: more than a step of the clock the system stamps files with.
-_SETTLED_AGE = 20_000_000
-
-
-def _file_states(root: Path) -> tuple[tuple[str, int, int, int, int], ...]:
-    """What `stat` says of every file under `root` that `ams spec digests` reads and that is there, and of the program, which may be built again under a server that runs for days: the path, the inode, the size, and the times of the last change to the content and to the file."""
-    states = []
-    for path in dict.fromkeys(
-        [*data_paths(root), *font_data_paths(root), root / CONTACT_ALLOW_LABEL, ams_program.BINARY]
-    ):
-        try:
-            found = path.stat()
-        except OSError:
-            continue
-        states.append((str(path), found.st_ino, found.st_size, found.st_mtime_ns, found.st_ctime_ns))
-    return tuple(states)
 
 
 @functools.lru_cache(maxsize=16)
-def _digests_document(root: Path, state: object) -> dict[str, dict[str, str]]:
-    """The maps of the `ams-spec-digests/1` document for the files under `root`, kept for `state`, what the files are told apart by. Raises `spec_exec.SpecRunError` when the loader gives none, as for a file that is there and does not open."""
+def _digests_document(root: Path, _files: object) -> dict[str, dict[str, str]]:
+    """The maps of the `ams-spec-digests/1` document for the files under `root`, kept for `_files`, what the files are told apart by. Raises `spec_exec.SpecRunError` when the loader gives none, as for a file that is there and does not open."""
     ams_program.ensure_built()
     answer = spec_exec.run(["digests", str(root)])
     if answer.returncode != 0:
@@ -112,14 +85,19 @@ def _digests_document(root: Path, state: object) -> dict[str, dict[str, str]]:
 def _data_digests(repo_root: Path) -> dict[str, dict[str, str]]:
     """Return the content digests of the data files under `repo_root`: `data`, `kern`, `font`, `documents` and `allow`, each a map from label to digest in the labels' order, without the files that are not there. A caller changes none of them, because the next caller gets the same maps.
 
-    One process of the loader reads every file, and its answer is kept for as long as `stat` says the same of each (`_file_states`), so the several keys of a pass start one process. A file changed so recently that another change could leave its times as they are (`_SETTLED_AGE`) has the files read again on the next call. Every call raises `spec_load.PROGRAM_EVENT`, since what it returns is the loader's answer whether or not this call started the process that gave it.
+    One process of the loader reads every file, and its answer is kept for as long as `stat` says the same of each and of the program, which may be built again under a server that runs for days (`ams_program.files_key`), so the several keys of a pass start one process. Every call raises `spec_load.PROGRAM_EVENT`, since what it returns is the loader's answer whether or not this call started the process that gave it.
     """
     root = Path(os.path.abspath(repo_root))
     sys.audit(spec_load.PROGRAM_EVENT, spec_exec.GROUP)
-    now = time.time_ns()
-    states = _file_states(root)
-    settled = all(now - changed > _SETTLED_AGE for *_rest, changed in states)
-    return _digests_document(root, states if settled else (states, now))
+    read = dict.fromkeys(
+        [
+            *data_paths(root),
+            *font_data_paths(root),
+            root / "engine" / "contact-allow.yaml",
+            ams_program.BINARY,
+        ]
+    )
+    return _digests_document(root, ams_program.files_key(read))
 
 
 def _lines(digests: Mapping[str, str]) -> list[str]:
@@ -127,17 +105,17 @@ def _lines(digests: Mapping[str, str]) -> list[str]:
 
 
 def font_data_lines(repo_root: Path) -> list[str]:
-    """Return one `<label>#font\\t<digest>` line per file of `font_data_paths`, sorted: what the file says to the font compile and which of its glyph records share a bitmap. glyph_data/punctuation.yaml is in `data_paths`, because the namer dot's glyphs come from it, so its data line covers what it says and its line here only which records share a bitmap, which no table reads. These lines are the run_build skip key's font-data lines (`skip_keys.run_build_skip_lines`). They are in no Stage A component and not in the tables' stamp, because no table depends on a Latin or Shavian glyph: a moved font-data line alone makes the cycle recompile the font over the tables on disk, as a moved kern line does (`skip_keys.kern_only_rebuild`)."""
+    """Return one `<label>#font\\t<digest>` line per file of `font_data_paths`, sorted: what the file says to the font compile and which of its glyph records share a bitmap. glyph_data/punctuation.yaml is in `data_paths`, because the namer dot's glyphs come from it, so its data line covers what it says and its line here only which records share a bitmap, which no table reads. A build makes the font alone when nothing but these files and the kern records has moved (`BuildState.need` in `engine/build-blood/build_state.blood`)."""
     return _lines(_data_digests(repo_root)["font"])
 
 
 def kern_lines(repo_root: Path) -> list[str]:
-    """Return one `<label>#kern\\t<digest>` line per rune file and one for glyph_data/punctuation.yaml, the file the kern glyphs are drawn in, sorted: its kern records, each less the text of its `why`. They are the kern lines of the run_build skip key (`skip_keys.run_build_skip_lines`), where a kern edit moves only its file's line, which the cycle reads as a kern-only rebuild (`skip_keys.kern_only_rebuild`), and of gate:make-test's key (`make_test_key.make_test_font_lines`)."""
+    """Return one `<label>#kern\\t<digest>` line per rune file and one for glyph_data/punctuation.yaml, the file the kern glyphs are drawn in, sorted: its kern records, each less the text of its `why`. gate:make-test's key holds them (`make_test_key.make_test_font_lines`)."""
     return _lines(_data_digests(repo_root)["kern"])
 
 
 def data_lines(repo_root: Path) -> list[str]:
-    """Return the sorted `label\\tdigest` lines behind the `data` component, one per existing file of `data_paths`, so that a caller can name the file that changed."""
+    """Return one sorted `label\\tdigest` line per existing file of `data_paths`, so that a caller can name the file that changed."""
     return _lines(_data_digests(repo_root)["data"])
 
 
@@ -148,35 +126,13 @@ def data_path_lines(repo_root: Path, paths: Iterable[Path]) -> list[str]:
     return [line for line in data_lines(root) if line.split("\t", 1)[0] in labels]
 
 
-def data_value(repo_root: Path) -> str:
-    """Return the `data` component: the hash of `data_lines`."""
-    return digest_lines(data_lines(repo_root))
-
-
-def rune_digests(repo_root: Path) -> dict[str, str]:
-    """Return every rune file's digest of `data_lines`, keyed by family name (the file stem, which the spec loader checks against the `rune:` field). The deep replay's record holds them (`skip_keys.record_deep_replay_green`)."""
-    digests = _data_digests(repo_root)["data"]
-    return {
-        Path(label).stem: digest for label, digest in digests.items() if label.startswith(RUNE_LABEL_PREFIX)
-    }
-
-
-def _file_digest(path: Path, kind: str, root: Path) -> str:
-    """The digest of one file under `root` in the map `kind`. Raises `FileNotFoundError` for a file that is not there."""
-    digest = _data_digests(root)[kind].get(path.relative_to(root).as_posix())
+def rune_document_digest(path: Path) -> str:
+    """Return the digest of the rune file at `path`, in the glyph_data/runes/ of its checkout, with its `kern` records, each less the text of its `why`: the whole document a reader of the file sees, which the engine suite's input closure hashes (`contracts_closure._closure_digest`), since a test may read any part of a rune file."""
+    root = path.parents[2]
+    digest = _data_digests(root)["documents"].get(path.relative_to(root).as_posix())
     if digest is None:
         raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(path))
     return digest
-
-
-def rune_document_digest(path: Path) -> str:
-    """Return the digest of the rune file at `path`, in the glyph_data/runes/ of its checkout, with its `kern` records, each less the text of its `why`: the whole document a reader of the file sees, which the engine suite's input closure hashes (`contracts_closure._closure_digest`), since a test may read any part of a rune file."""
-    return _file_digest(path, "documents", path.parents[2])
-
-
-def contact_allow_digest(path: Path) -> str:
-    """Return the digest of the contact allow-list at `path`, the `CONTACT_ALLOW_LABEL` of its checkout. Only the artifact cycle's run_build skip key uses it. Adding or changing a signature moves it; rewording a `why` does not."""
-    return _file_digest(path, "allow", path.parents[1])
 
 
 REVIEW_NON_BUILD_MODULES = frozenset(
@@ -195,12 +151,11 @@ REVIEW_NON_BUILD_MODULES = frozenset(
 )
 
 
-# The engine/tools modules the corpus build runs that build or start the program, whose `ams sweep review-corpus` builds the corpus, as repo-relative paths: the module that builds it, the one that starts its sweep commands, and the fetch of the HarfBuzz source the binary's HarfBuzz library is compiled from, which `review_code_lines` also pins by the lock's hash. engine/test_review_code_closure.py checks that the build reaches each, and that every module it reaches outside engine/review and engine/pipeline is one of these or a width or telemetry module.
+# The engine/tools modules the corpus build runs that have the program compiled or start it, whose `ams sweep review-corpus` builds the corpus, as repo-relative paths. engine/test_review_code_closure.py checks that the build reaches each, and that every module it reaches outside engine/review and engine/pipeline is one of these or a width or telemetry module.
 REVIEW_TOOL_MODULES = frozenset(
     {
         "engine/tools/ams_program.py",
         "engine/tools/sweep_binary.py",
-        "engine/tools/harfbuzz_source.py",
     }
 )
 
@@ -218,7 +173,7 @@ REVIEW_PIPELINE_MODULES = frozenset(
 
 
 def review_code_paths(repo_root: Path) -> list[Path]:
-    """Return the code the corpus build runs that no other component of its fingerprint covers: engine/review/*.py without `REVIEW_NON_BUILD_MODULES`, the modules the corpus build never imports, so an edit the build cannot execute does not make the corpus stale: the command line and the binary's caller; the modules `REVIEW_PIPELINE_MODULES` names, which give the caller the alphabet and the spec; and the engine/tools modules `REVIEW_TOOL_MODULES` names, which build the program and start its sweep commands. The program's sources, which build the corpus (`ams sweep review-corpus`), are in the component through `blood_build.key_lines` (`review_code_lines`). serve.py is the dev server and verdict_store.py the store it keeps; status.py is the readiness check, store_lock.py the lock every writer of the verdict store holds, and landing.py writes the command line of the land, which moves a pass's corpus into place and carries the store onto it (`ams sweep land`). accept.py accepts a table-diff corpus's changes by taking a new snapshot of the accepted build, and remakes a missing snapshot, and accept_sweep.py runs the accept's sweep, `ams sweep accept-sweep`, which writes its record, which the build reads through sweep_record.py. kern_routes.py is the server's kerning routes and kern_writer.py the block writer and journal they write through, which read `engine/out/build` and the rune files, write the rune files' `kern:` blocks and `var/kern/`, and touch nothing of the corpus; kern_changes.py reads which kern values differ from the accepted build's and which of those are approved, for those routes, the readiness check and the accept. engine/test_review_code_closure.py checks this set in both directions against the import graph of build.py."""
+    """Return the code the corpus build runs that no other component of its fingerprint covers: engine/review/*.py without `REVIEW_NON_BUILD_MODULES`, the modules the corpus build never imports, so an edit the build cannot execute does not make the corpus stale: the command line and the binary's caller; the modules `REVIEW_PIPELINE_MODULES` names, which give the caller the alphabet and the spec; and the engine/tools modules `REVIEW_TOOL_MODULES` names, which have the program compiled and start its sweep commands. The program, which builds the corpus (`ams sweep review-corpus`), is in the component by the digest of its code (`review_code_lines`). serve.py is the dev server and verdict_store.py the store it keeps; status.py is the readiness check, store_lock.py the lock every writer of the verdict store holds, and landing.py writes the command line of the land, which moves a pass's corpus into place and carries the store onto it (`ams sweep land`). accept.py accepts a table-diff corpus's changes by taking a new snapshot of the accepted build, and remakes a missing snapshot, and accept_sweep.py runs the accept's sweep, `ams sweep accept-sweep`, which writes its record, which the build reads through sweep_record.py. kern_routes.py is the server's kerning routes and kern_writer.py the block writer and journal they write through, which read `engine/out/build` and the rune files, write the rune files' `kern:` blocks and `var/kern/`, and touch nothing of the corpus; kern_changes.py reads which kern values differ from the accepted build's and which of those are approved, for those routes, the readiness check and the accept. engine/test_review_code_closure.py checks this set in both directions against the import graph of build.py."""
     root = Path(repo_root)
     return sorted(
         path
@@ -227,25 +182,10 @@ def review_code_paths(repo_root: Path) -> list[Path]:
     ) + sorted(root / relative for relative in REVIEW_PIPELINE_MODULES | REVIEW_TOOL_MODULES)
 
 
-def harfbuzz_pin_line(repo_root: Path) -> str:
-    """Return the line that names the HarfBuzz the program links: the uharfbuzz sdist `uv.lock` pins, by version and SHA-256 (`harfbuzz_source.locked_pin`), whose source the sweep package's library is compiled from and which the Python `Shaper` runs as a wheel of the same version. A lock that does not read, or pins no such sdist, gives a line saying so, so the value stays computable over a tree without a lock."""
-    try:
-        pin = harfbuzz_source.locked_pin(Path(repo_root) / "uv.lock")
-    except harfbuzz_source.HarfBuzzSourceError:
-        return f"{harfbuzz_source.PACKAGE}\tunpinned"
-    return f"{harfbuzz_source.PACKAGE}\t{pin.version}\tsha256:{pin.sha256}"
-
-
 def review_code_lines(repo_root: Path) -> list[str]:
-    """Return the sorted lines the `review_code` component hashes: `path_lines` over `review_code_paths`, each code file projected by `code_file_digest` as every component's is, `harfbuzz_pin_line`, and the program's lines (`blood_build.key_lines`)."""
+    """Return the lines the `review_code` component hashes: `path_lines` over `review_code_paths`, each code file projected by `code_file_digest` as every component's is, and the digest of the program's code (`ams_program.record`), which covers the HarfBuzz it links."""
     root = Path(repo_root)
-    return sorted(
-        [
-            *path_lines(root, review_code_paths(root)),
-            harfbuzz_pin_line(root),
-            *blood_build.key_lines(root),
-        ]
-    )
+    return [*path_lines(root, review_code_paths(root)), f"program\t{ams_program.record()['code']}"]
 
 
 def review_code_value(repo_root: Path) -> str:
@@ -371,21 +311,8 @@ def font_content_digest(path: Path) -> str:
     return digest
 
 
-def tables_value(repo_root: Path) -> str:
-    """Return the stamp of the tables the sources under `repo_root` make (the tables' windows head, the kern inventory and the corpus carry it): the hash of `data_lines` and of the program's code (`blood_build.code_digest`). A build writes the same value (`BuildStamps.of` in `engine/build-blood/build_stamps.blood`), its program's code as the program's own record gives it, so a build on disk is the sources' when the two agree. No Python is in it, since none decides what a build makes."""
-    root = Path(repo_root)
-    return digest_lines([*data_lines(root), f"code\t{blood_build.code_digest(root)}"])
-
-
-def tables_stamp(repo_root: Path) -> str:
-    """Return the stamp a build of the sources under `repo_root` puts on its tables and into its Stage A record: `tables_value`, and, while the alphabet switch is set, the alphabet's token after it, so nothing a small-alphabet run wrote passes for a whole-alphabet one's."""
-    alphabet = spec_load.alphabet_token()
-    value = tables_value(repo_root)
-    return value if alphabet is None else f"{value}+{spec_load.ALPHABET_LABEL}={alphabet}"
-
-
 def font_inputs_value(repo_root: Path) -> str:
-    """Return the digest of what reaches the Regular font without moving the tables' stamp: the non-Quikscript font data (`font_data_lines`) and the runes' `kern` blocks (`kern_lines`), the two kinds of line a kern-only rebuild answers for."""
+    """Return the digest of what reaches the Regular font without moving the tables' stamp: the non-Quikscript font data (`font_data_lines`) and the runes' `kern` blocks (`kern_lines`), the two kinds of input that a build makes the font alone for."""
     root = Path(repo_root)
     return digest_lines(font_data_lines(root) + kern_lines(root))
 
@@ -393,7 +320,7 @@ def font_inputs_value(repo_root: Path) -> str:
 def table_diff_values(
     repo_root: Path, snapshot_record: Path | None, tables: str | None, *, accept_sweep: str
 ) -> dict:
-    """Return the table-diff corpus's inputs fingerprint (`TABLE_DIFF_COMPONENTS`): `snapshot`, the sha256 of the record of the snapshot it compares against (`engine/review/snapshot.py`), None with no snapshot; `tables`, the tables' stamp, which the build copies from the windows heads of the build it compares and the readiness check recomputes from the sources (`run_build.tables_inputs`); `font_inputs` (`font_inputs_value`); `review_code`, the review code the build runs and the program it scans with (`review_code_value`); `static`, the app's files (`static_paths`); and `accept_sweep`, which the caller gives: the digest of the accept's four-letter sweep record that applies to these inputs, or its fixed value when none applies or the one that applies found nothing (`engine/review/sweep_record.py`'s `component`)."""
+    """Return the table-diff corpus's inputs fingerprint (`TABLE_DIFF_COMPONENTS`): `snapshot`, the sha256 of the record of the snapshot it compares against (`engine/review/snapshot.py`), None with no snapshot; `tables`, the tables' stamp, which the build copies from the windows heads of the build it compares and the readiness check asks the program for over the sources (`ams_program.status`); `font_inputs` (`font_inputs_value`); `review_code`, the review code the build runs and the program it scans with (`review_code_value`); `static`, the app's files (`static_paths`); and `accept_sweep`, which the caller gives: the digest of the accept's four-letter sweep record that applies to these inputs, or its fixed value when none applies or the one that applies found nothing (`engine/review/sweep_record.py`'s `component`)."""
     root = Path(repo_root)
     record = Path(snapshot_record) if snapshot_record is not None else None
     return {
@@ -404,15 +331,3 @@ def table_diff_values(
         "static": hash_paths(root, static_paths(root)),
         "accept_sweep": accept_sweep,
     }
-
-
-def read_stage_a(out_dir: Path) -> str | None:
-    """Return the stamp the Stage A record under `out_dir` names (`tables_stamp`), or None when it is missing or does not read as one."""
-    try:
-        record = json.loads((Path(out_dir) / STAGE_A_FILENAME).read_text())
-    except OSError, ValueError:
-        return None
-    if not isinstance(record, dict) or record.get("format") != STAGE_A_FORMAT:
-        return None
-    stamp = record.get("tables")
-    return stamp if isinstance(stamp, str) else None

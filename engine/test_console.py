@@ -264,9 +264,9 @@ def test_console_imports_nothing_else_in_this_tree():
 def _rows():
     return [
         console.PlanRow(console.STATUS_RUN, "snapshot", "copies the served corpus"),
-        console.PlanRow(console.STATUS_RUN, "build", argv="uv run python -m engine.pipeline.run_build"),
+        console.PlanRow(console.STATUS_RUN, "build", argv="engine/blood-target/ams build"),
         console.PlanRow(console.STATUS_SKIP, "corpus-build", "green record matches"),
-        console.PlanRow(console.STATUS_MAYBE, "gate:conform", "may re-skip after run_build", "make conform"),
+        console.PlanRow(console.STATUS_MAYBE, "gate:conform", "may re-skip after the build", "make conform"),
     ]
 
 
@@ -280,16 +280,16 @@ def test_plan_lines_carry_the_column_the_note_and_the_argv():
     lines = console.plan_lines(_rows())
     assert lines[0] == "  run   snapshot      copies the served corpus"
     assert lines[1] == "  run   build"
-    assert lines[2] == "        $ uv run python -m engine.pipeline.run_build"
+    assert lines[2] == "        $ engine/blood-target/ams build"
     assert lines[3] == "  skip  corpus-build  green record matches"
-    assert lines[4] == "  run?  gate:conform  may re-skip after run_build"
+    assert lines[4] == "  run?  gate:conform  may re-skip after the build"
 
 
 def test_the_step_banner_numbers_the_step_and_wraps_its_description(capsys):
     cycle_console = _cycle_console()
     cycle_console.step_start(
         "build",
-        ["uv", "run", "python", "-m", "engine.pipeline.run_build"],
+        ["engine/blood-target/ams", "build"],
         "Builds the tables for every acceptance configuration in the kernel, mints the glyphs, emits GSUB and GPOS, compiles the font, and reads it back.",
     )
     lines = capsys.readouterr().out.splitlines()
@@ -300,7 +300,7 @@ def test_the_step_banner_numbers_the_step_and_wraps_its_description(capsys):
     assert all(len(line) <= console.WRAP_COLUMNS for line in body)
     assert " ".join(body).startswith("Builds the tables")
     assert lines[-2] == ""
-    assert lines[-1] == "$ uv run python -m engine.pipeline.run_build"
+    assert lines[-1] == "$ engine/blood-target/ams build"
 
 
 def test_a_step_outside_the_plan_still_opens_a_banner(capsys):
@@ -518,13 +518,13 @@ def test_closing_a_step_nobody_opened_still_says_so_and_writes_no_log(capsys, tm
 
 def test_skipped_and_not_run_steps_announce_with_their_note_verbatim(capsys):
     cycle_console = _cycle_console()
-    cycle_console.step_skipped("gate:conform", "SKIPPED after run_build (green record matches)")
-    cycle_console.step_not_run("corpus-build", "not run (run_build failed)")
-    cycle_console.note("build", "ERROR: run_build did not write all three summary files")
+    cycle_console.step_skipped("gate:conform", "SKIPPED after the build (green record matches)")
+    cycle_console.step_not_run("corpus-build", "not run (the build failed)")
+    cycle_console.note("build", "ERROR: the build did not write all three summary files")
     out = capsys.readouterr().out
-    assert "skipped  SKIPPED after run_build (green record matches)" in out
-    assert "not run  not run (run_build failed)" in out
-    assert "ERROR: run_build did not write all three summary files" in out
+    assert "skipped  SKIPPED after the build (green record matches)" in out
+    assert "not run  not run (the build failed)" in out
+    assert "ERROR: the build did not write all three summary files" in out
     assert all(line.startswith("  ") for line in out.splitlines())
 
 
@@ -674,13 +674,13 @@ def test_a_step_that_spawns_nothing_leaves_no_log_behind(capsys, tmp_path):
 
 
 def test_a_skip_says_the_word_once(capsys, tmp_path):
-    """The plan's notes keep their `SKIPPED (…)` wrapper, which readers grep for. A surfaced skip line already starts with `skipped`, so `skip_reason` removes the wrapper. A note without the wrapper, such as the sweep's re-skip after run_build, is printed unchanged."""
+    """The plan's notes keep their `SKIPPED (…)` wrapper, which readers grep for. A surfaced skip line already starts with `skipped`, so `skip_reason` removes the wrapper. A note without the wrapper, such as the sweep's re-skip after the build, is printed unchanged."""
     assert console.skip_reason("SKIPPED (--keep-history)") == "--keep-history"
     assert console.skip_reason("SKIPPED (first run); no carry reads it") == "first run; no carry reads it"
     assert console.skip_reason("input closure unchanged") == "input closure unchanged"
     assert (
-        console.skip_reason("SKIPPED after run_build — the key still matches")
-        == "SKIPPED after run_build — the key still matches"
+        console.skip_reason("SKIPPED after the build — the key still matches")
+        == "SKIPPED after the build — the key still matches"
     )
 
     cycle_console = _cycle_console()
@@ -793,7 +793,7 @@ def test_two_children_at_once_never_splice_a_line(capsys, tmp_path):
 
 
 def test_two_phases_open_at_once_close_by_their_own_timing_lines_in_either_order(capsys):
-    """run_build's two branches open phases concurrently (the glyph chain's `kern_inventory` and the table-only branch's `replay_strings`), and either may close first. Each `[t]` line closes only the phase with its label."""
+    """A build's two branches open phases concurrently (the glyph chain's `kern_inventory` and the table-only branch's `replay_strings`), and either may close first. Each `[t]` line closes only the phase with its label."""
     clock = _Clock()
     cycle_console = _cycle_console(clock)
     cycle_console.step_start("build", ["true"], "")

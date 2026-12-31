@@ -1,0 +1,100 @@
+// What makes each sweep due, over a build directory that holds a list of its rules' shapes alone, and the depth that a deep sweep's record keeps.
+namespace ams_build
+
+/// Lists these shapes as the build under `out` does, in a file of the format `format`.
+priv fn list_shapes(out: str, format: str, classes: [str]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let quoted: Vec<str> = []
+    for one in classes { quoted.push("\"$one\"") }
+    std.sys.write_text("$out/behavior_classes.json", "{\"format\": \"$format\", \"classes\": [${std.text.join(quoted, ", ")}]}\n")?
+}
+
+/// Digests of the data that hold one rune's and the glyph-name map's alone.
+priv fn shape_digests(rune: str, names: str) -> ams_spec.DataDigests {
+    ams_spec.DataDigests {
+        data: [ams_spec.FileDigest { label: "glyph_data/runes/qsPea.yaml", digest: rune.clone() }], kern: [],
+        font: [ams_spec.FileDigest { label: "glyph_data/latin.yaml#font", digest: rune.clone() }, ams_spec.FileDigest { label: "postscript_glyph_names.yaml#font", digest: names.clone() }], documents: [], allow: .None,
+    }
+}
+
+/// The record of a program whose code for the sweeps has the digest `sweep` and the rest of whose code has `code`.
+priv fn swept_by(sweep: str, code: str) -> ProgramRecord { ProgramRecord { binary: code.clone(), code: code.clone(), compiler: code.clone(), driver: code.clone(), kernel: code.clone(), sweep: sweep.clone(), sources: code.clone() } }
+
+/// The lines over a checkout's list of shapes, for a rune, a map of glyph names and a program of these digests.
+priv fn shapes_of(checkout: Checkout, rune: str, names: str, sweep: str, code: str, alphabet: Option<str>) -> Option<Vec<NamedText>> needs { std.sys.Fs } { shape_lines(checkout, shape_digests(rune, names), swept_by(sweep, code), alphabet) }
+
+/// The lines for a program whose code for the sweeps has the digest `sweep`.
+priv fn swept_shapes(checkout: Checkout, sweep: str) -> Option<Vec<NamedText>> needs { std.sys.Fs } { shapes_of(checkout, "r", "n", sweep, "c", .None) }
+
+priv fn lines_told(lines: Option<Vec<NamedText>>) -> str {
+    let .Some(held) = lines else { return "none" }
+    let out: Vec<str> = []
+    for one in held { out.push("${one.name}=${one.value}") }
+    std.text.join(out, " ")
+}
+
+test "a sweep's key is the shapes, the glyph names, the code that sweeps and the alphabet, and no rune" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("ams-sweep-key")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let checkout = Checkout.at(dir.path(), .Some("${dir.path()}/build"))
+        std.sys.Fs.make_dir_all(checkout.directory)?
+        assert lines_told(shapes_of(checkout, "r1", "n1", "s1", "c1", .None)) == "none"
+        list_shapes(checkout.directory, BEHAVIOR_CLASSES_FORMAT, ["backtrack:1", "lookahead:4"])?
+        let first = "class:backtrack:1=present class:lookahead:4=present postscript_glyph_names.yaml#font=n1 sweep=s1"
+        assert lines_told(shapes_of(checkout, "r1", "n1", "s1", "c1", .None)) == first && lines_told(shapes_of(checkout, "r2", "n1", "s1", "c2", .None)) == first
+        assert lines_told(shapes_of(checkout, "r1", "n2", "s1", "c1", .None)) == first.replace("n1", "n2") && lines_told(shapes_of(checkout, "r1", "n1", "s2", "c1", .None)) == first.replace("s1", "s2")
+        assert lines_told(shapes_of(checkout, "r1", "n1", "s1", "c1", .Some("qsPea"))) == "$first alphabet=qsPea"
+        list_shapes(checkout.directory, BEHAVIOR_CLASSES_FORMAT, ["backtrack:1"])?
+        assert lines_told(shapes_of(checkout, "r1", "n1", "s1", "c1", .None)) == "class:backtrack:1=present postscript_glyph_names.yaml#font=n1 sweep=s1"
+        list_shapes(checkout.directory, "ams-behavior-classes/0", ["backtrack:1"])?
+        assert lines_told(shapes_of(checkout, "r1", "n1", "s1", "c1", .None)) == "none"
+        for text in ["", "[]", "{\"format\": \"$BEHAVIOR_CLASSES_FORMAT\"}", "{\"format\": \"$BEHAVIOR_CLASSES_FORMAT\", \"classes\": {}}", "{\"format\": \"$BEHAVIOR_CLASSES_FORMAT\", \"classes\": [\"a\", 1]}"] {
+            std.sys.write_text("${checkout.directory}/behavior_classes.json", text)?
+            assert lines_told(shapes_of(checkout, "r1", "n1", "s1", "c1", .None)) == "none"
+        }
+    }
+}
+
+test "a check stands while its lines are its record's, and says what moved and what would make it current" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-sweep-stands")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let checkout = Checkout.at(dir.path(), .Some("${dir.path()}/build"))
+        std.sys.Fs.make_dir_all(checkout.directory)?
+        list_shapes(checkout.directory, BEHAVIOR_CLASSES_FORMAT, ["a"])?
+        let .Some(held) = swept_shapes(checkout, "s1") else { assert false }
+        assert gate_standing(checkout, .None, 4).told.starts_with("unknown — ") && deep_standing(checkout, .None, 5).told.starts_with("unknown — ") && targeted_standing(checkout, .None).told.starts_with("unknown — ")
+        assert gate_standing(checkout, swept_shapes(checkout, "s1"), 4).told == "never-run — no sweep has been recorded; run `make conform`"
+        (GreenRecord { lines: gate_lines(held, 4) }).write(checkout.record(CONFORM_GREEN))?
+        assert gate_standing(checkout, swept_shapes(checkout, "s1"), 4) == Standing { current: true, told: "current — maximum length 4" }
+        // A green at one length is no answer about another, longer or shorter.
+        for other in [3u64, 5] { assert gate_standing(checkout, swept_shapes(checkout, "s1"), other).told == "due — max_length (changed); run `make conform`" }
+        assert gate_standing(checkout, swept_shapes(checkout, "s2"), 4).told == "due — sweep (changed); run `make conform`"
+        list_shapes(checkout.directory, BEHAVIOR_CLASSES_FORMAT, ["a", "b"])?
+        assert gate_standing(checkout, swept_shapes(checkout, "s1"), 4).told == "due — class:b (new); run `make conform`"
+        // A table head that does not read leaves the targeted sweep unknown.
+        assert targeted_standing(checkout, swept_shapes(checkout, "s1")).told == "unknown — the build has left no table head that reads; it comes with the next build"
+        let one = targeted_lines(held, ams_sweep.TargetedDigest { rules: 2, digest: "d1" })
+        assert moved_told(moved_since(one, targeted_lines(held, ams_sweep.TargetedDigest { rules: 2, digest: "d2" }))) == "settle:bk1-la4[every-set] (changed)"
+    }
+}
+
+test "a deep sweep's record answers for every depth up to its own, and a shallower sweep over the same shapes keeps it" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-sweep-depth")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let checkout = Checkout.at(dir.path(), .Some("${dir.path()}/build"))
+        std.sys.Fs.make_dir_all(checkout.directory)?
+        list_shapes(checkout.directory, BEHAVIOR_CLASSES_FORMAT, ["a"])?
+        let .Some(first) = swept_shapes(checkout, "s1") else { assert false }
+        let .Some(moved) = swept_shapes(checkout, "s2") else { assert false }
+        let path = checkout.record(DEEP_SWEEP_GREEN)
+        assert deep_standing(checkout, swept_shapes(checkout, "s1"), 5).told == "never-run — no deep sweep has been recorded; run `make conform-deep`"
+        assert record_deep_sweep(path, first, 6)? == 6 && record_deep_sweep(path, first, 5)? == 6
+        for depth in [4u64, 5, 6] { assert deep_standing(checkout, swept_shapes(checkout, "s1"), depth) == Standing { current: true, told: "current — maximum length 6" } }
+        assert deep_standing(checkout, swept_shapes(checkout, "s1"), 7).told == "due — the recorded deep sweep reached maximum length 6, shorter than 7; run `make conform-deep ARGS=--max-length=7`"
+        assert deep_standing(checkout, swept_shapes(checkout, "s2"), 5).told == "due — sweep (changed); the build has shapes or the program has code that the last deep sweep never saw; run `make conform-deep`"
+        // Over other shapes the deeper green says nothing.
+        assert record_deep_sweep(path, moved, 5)? == 5 && deep_standing(checkout, swept_shapes(checkout, "s2"), 6).told == "due — the recorded deep sweep reached maximum length 5, shorter than 6; run `make conform-deep ARGS=--max-length=6`"
+    }
+}

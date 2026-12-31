@@ -43,13 +43,13 @@ test "a walk's texts are counted from the families" {
             (2, "qsOy qsTea_qsOy", 46, 110),
             (3, "qsIt qsTea_qsOy", 1065, 819),
         ] {
-            assert symbols.split(longest, [std.text.split(families, " ")]) == .Some(TextSplit { walked, skipped })
+            assert symbols.split(longest, [std.text.split(families, " ")], .None) == .Some(TextSplit { walked, skipped })
         }
         let none: Vec<str> = []
-        assert symbols.split(2, [none]) == .Some(TextSplit { walked: 0, skipped: 156 })
-        assert symbols.split(2, []) == .Some(TextSplit { walked: 156, skipped: 0 })
-        assert symbols.split(2, [["qsZoo"]]).is_none()
-        assert symbols.split(18, []).is_none()
+        assert symbols.split(2, [none], .None) == .Some(TextSplit { walked: 0, skipped: 156 })
+        assert symbols.split(2, [], .None) == .Some(TextSplit { walked: 156, skipped: 0 })
+        assert symbols.split(2, [["qsZoo"]], .None).is_none()
+        assert symbols.split(18, [], .None).is_none()
     }
 }
 
@@ -57,13 +57,32 @@ test "a combination's texts are counted from its groups" {
     provide { std.sys.Host } {
         let symbols = ReplaySymbols.of(mini_index()?)?
         // ·It·Pea and ·Pea·It.
-        assert symbols.split(2, [["qsIt"], ["qsPea"]]) == .Some(TextSplit { walked: 2, skipped: 154 })
-        assert symbols.split(1, [["qsIt"], ["qsPea"]]) == .Some(TextSplit { walked: 0, skipped: 12 })
+        assert symbols.split(2, [["qsIt"], ["qsPea"]], .None) == .Some(TextSplit { walked: 2, skipped: 154 })
+        assert symbols.split(1, [["qsIt"], ["qsPea"]], .None) == .Some(TextSplit { walked: 0, skipped: 12 })
         // ·It alone and doubled hold a letter of both groups; the others pair ·It or ·May with ·Pea, ·It or ·May.
-        assert symbols.split(1, [["qsIt", "qsPea"], ["qsIt", "qsMay"]]) == .Some(TextSplit { walked: 1, skipped: 11 })
-        assert symbols.split(2, [["qsIt", "qsPea"], ["qsIt", "qsMay"]]) == .Some(TextSplit { walked: 26, skipped: 130 })
-        assert symbols.split(2, [["qsPea"], ["qsIt", "qsPea"], ["qsIt", "qsMay"]]) == .Some(TextSplit { walked: 4, skipped: 152 })
-        assert symbols.split(2, [["qsZoo"], ["qsIt"]]).is_none()
+        assert symbols.split(1, [["qsIt", "qsPea"], ["qsIt", "qsMay"]], .None) == .Some(TextSplit { walked: 1, skipped: 11 })
+        assert symbols.split(2, [["qsIt", "qsPea"], ["qsIt", "qsMay"]], .None) == .Some(TextSplit { walked: 26, skipped: 130 })
+        assert symbols.split(2, [["qsPea"], ["qsIt", "qsPea"], ["qsIt", "qsMay"]], .None) == .Some(TextSplit { walked: 4, skipped: 152 })
+        assert symbols.split(2, [["qsZoo"], ["qsIt"]], .None).is_none()
+    }
+}
+
+test "the texts of a walk are parted by the symbol they end in" {
+    provide { std.sys.Host } {
+        let symbols = ReplaySymbols.of(mini_index()?)?
+        let narrowed: Vec<Vec<Vec<str>>> = [[], [["qsIt"]], [["qsIt"], ["qsPea"]], [["qsIt", "qsPea"], ["qsTea_qsOy"]]]
+        for groups in narrowed {
+            for longest in 1u64..4 {
+                let .Some(whole) = symbols.split(longest, groups, .None) else { assert false }
+                let sum = TextSplit { walked: 0, skipped: 0 }
+                for last in 0..symbols.count {
+                    let .Some(part) = symbols.split(longest, groups, .Some(last)) else { assert false }
+                    assert part.walked + part.skipped == (whole.walked + whole.skipped) / symbols.count
+                    sum = TextSplit { walked: sum.walked + part.walked, skipped: sum.skipped + part.skipped }
+                }
+                assert sum == whole
+            }
+        }
     }
 }
 

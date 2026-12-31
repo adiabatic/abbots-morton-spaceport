@@ -7,7 +7,7 @@ Usage:
 
 Run from the main checkout or from any of its trees, the helper makes and removes trees of the main checkout (`main_checkout`), and resolves COMMIT in the checkout or tree it is run from (`ROOT`, `resolve_commit`), so `--at HEAD~1` in a lane names the lane's HEAD~1. The names are one set for every caller on the machine: `make` on a name resets the tree there even while another caller runs in it, and two `make` runs on one NAME at once are not locked against each other, so a caller begins its names with its lane's or task's name.
 
-`make` makes the tree NAME at COMMIT (`HEAD` by default) as a detached `git worktree` of the main checkout, gives it its own virtual environment (`uv sync --frozen`), the HarfBuzz source (`harfbuzz_source.seed_source`), the main checkout's program where its record says it is built from the tree's sources (`copy_program`), and the main checkout's build and its green record, copied under the build's lock (`copy_build`), which the tree's `make test` checks against and which it reports stale when the tree's inputs are not the build's. It empties the folder beside the tree. On a NAME that holds a tree made less than `REMAKE_DAYS` ago it resets that tree instead (`reset_tree`), which discards the tree's edits and every file in it git does not track, `tmp/` and `var/` included, but for the folders `KEPT` names: the same path keeps Blood's store for the tree warm, since Blood keys a store by the tree's path, so a workflow keeps a fixed pair of names per lane, such as `<lane>-old` and `<lane>-new`, for its whole run, and drops them at its end. An older tree, or one with no record of its age (`MADE_FILE`), is removed and made again, since a cleaner of /tmp may have deleted files from it. `make` ends by naming on stderr the commit it put the tree at and printing what `env` prints, and everything else it has to say goes to stderr.
+`make` makes the tree NAME at COMMIT (`HEAD` by default) as a detached `git worktree` of the main checkout, gives it its own virtual environment (`uv sync --frozen`), what `engine/bootstrap.sh` has made in the main checkout, the HarfBuzz source and library and the program, so that the script compiles in the tree only what its sources make otherwise (`ams_program.lend`), and the main checkout's build and its green record, copied under the build's lock (`copy_build`), which the tree's `make test` checks against and which it reports stale when the tree's inputs are not the build's. It empties the folder beside the tree. On a NAME that holds a tree made less than `REMAKE_DAYS` ago it resets that tree instead (`reset_tree`), which discards the tree's edits and every file in it git does not track, `tmp/` and `var/` included, but for the folders `KEPT` names: the same path keeps Blood's store for the tree warm, since Blood keys a store by the tree's path, so a workflow keeps a fixed pair of names per lane, such as `<lane>-old` and `<lane>-new`, for its whole run, and drops them at its end. An older tree, or one with no record of its age (`MADE_FILE`), is removed and made again, since a cleaner of /tmp may have deleted files from it. `make` ends by naming on stderr the commit it put the tree at and printing what `env` prints, and everything else it has to say goes to stderr.
 
 `make` on a NAME that holds a tree, and `drop`, refuse when the tree has changes `git status` shows, which leaves out the files git ignores, or commits no branch, tag or remote-tracking branch holds that are not in the history of the commit `make` put it at (`unsaved`), and go ahead and discard them with `--discard`, which a workflow that patches a tree and then resets it gives on purpose. A tree that is gone, as a reboot leaves it, is held to the same rule for its commits, which git still records, but a reboot also removes the record of the commit `make` put it at (`MADE_FILE`), so a tree put at a commit no branch, tag or remote-tracking branch holds is then refused for that commit until a branch holds it or `--discard` is given. `env NAME` enters a tree without resetting it.
 
@@ -35,7 +35,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from engine.pipeline import build_lock
-from engine.tools import blood_build, blood_harfbuzz, build_record, cycle_paths, harfbuzz_source
+from engine.tools import ams_program, cycle_paths
 
 ROOT = Path(__file__).resolve().parents[2]
 GB = 1 << 30
@@ -54,12 +54,7 @@ VOLUME_PREFIX = "ams-scratch-"
 # The file on a macOS RAM disk that names the device `hdiutil` attached, which `detach_disk` detaches.
 DEVICE_FILE = ".ams-scratch-device"
 # Kept by `reset_tree` through `git clean`: what `make` puts in a tree beside its tracked files and does not change with the commit, or checks for itself.
-KEPT = (
-    ".venv",
-    blood_build.TARGET.as_posix(),
-    harfbuzz_source.STORE.as_posix(),
-    blood_harfbuzz.PACKAGE_HOME.as_posix(),
-)
+KEPT = (".venv", *(path.as_posix() for path in ams_program.MADE))
 
 # The build and its green record, by their paths in any checkout. They are the layout `cycle_paths` gives at import, before the engine suite's fixture points its live paths elsewhere; a relative path is the same in every checkout, so no caller moves them.
 BUILD = cycle_paths.BUILD_OUT.relative_to(cycle_paths.ROOT)
@@ -303,21 +298,6 @@ def reset_tree(tree: Path, commit: str, run: Run = subprocess.run) -> None:
     _git("clean", "-fdx", "--quiet", *(f"--exclude=/{kept}" for kept in KEPT), cwd=tree, run=run)
 
 
-def copy_program(tree: Path, source: Path) -> bool:
-    """Copy `source`'s program into `tree` when its record says it is built from `tree`'s sources while `tree`'s own is not, binary first and record last, and return whether it did. A program built from other sources is left for the tree's first compile."""
-    built_from = blood_build.sources_digest(tree)
-    mine, theirs = (home / blood_build.TARGET / blood_build.PROGRAM for home in (tree, source))
-    if build_record.current(mine, build_record.record_path(mine), built_from):
-        return False
-    if not build_record.current(theirs, build_record.record_path(theirs), built_from):
-        return False
-    mine.parent.mkdir(parents=True, exist_ok=True)
-    build_record.record_path(mine).unlink(missing_ok=True)
-    shutil.copy2(theirs, mine)
-    shutil.copy2(build_record.record_path(theirs), build_record.record_path(mine))
-    return True
-
-
 def copy_build(tree: Path, source: Path) -> bool:
     """Copy `source`'s build and its green record into `tree`, replacing the tree's, and return whether there was one. It holds the build's lock as a reader while it copies (`build_lock.reading`), so it copies one build's files and the green of that build, waiting for a build that is writing them. Its records say which inputs it is the build of, so a tree whose inputs differ sees it as stale."""
     build, green = BUILD, BUILD_GREEN
@@ -352,7 +332,7 @@ def environment_lines(name: str, base: Path | None = None, source: Path = ROOT) 
 
 
 def _setup(tree: Path, source: Path, run: Run = subprocess.run) -> None:
-    """Give a tree what `make` gives it beside its tracked files: its environment, the HarfBuzz source, the program and the build."""
+    """Give a tree what `make` gives it beside its tracked files: its environment, the HarfBuzz library, the program and the build."""
     environ = {
         key: value
         for key, value in os.environ.items()
@@ -363,10 +343,9 @@ def _setup(tree: Path, source: Path, run: Run = subprocess.run) -> None:
     if synced.returncode != 0:
         raise ScratchError(f"`uv sync --frozen` in {tree} exited {synced.returncode}")
     try:
-        harfbuzz_source.seed_source(tree, source)
-    except harfbuzz_source.HarfBuzzSourceError as error:
-        raise ScratchError(str(error)) from None
-    copy_program(tree, source)
+        ams_program.lend(tree, source)
+    except OSError as error:
+        raise ScratchError(f"what {source} has compiled could not be copied: {error}") from None
     copy_build(tree, source)
 
 

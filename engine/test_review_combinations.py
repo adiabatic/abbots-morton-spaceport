@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from engine.fixtures import tree_copy
-from engine.pipeline import conform
+from engine.fixtures import spec_facts, tree_copy
+from engine.pipeline import labels
 from engine.pipeline import table as table_module
 from engine.pipeline.model import Condition, Pairing, PolicyRecord, Provenance, Unlock, When
 from engine.review import accept_sweep, build, snapshot
@@ -18,10 +18,9 @@ from engine.test_glyph_chain_exec import kernable_spec
 from engine.test_review_accept_sweep import _without_certificates
 from engine.test_review_diff_units import _mini_build
 from engine.test_review_rest import _opened
-from engine.tools import sweep_binary
 
 TEXT = "E653:E670:E652"
-# The combinations that hold ss03 and ss04 both, in `conform.combined_configs` order: the mini spec's ss02 and ss05 rename ·Tea, so each is combined beside them.
+# The combinations that hold ss03 and ss04 both, in `spec_facts.combined_configs` order: the mini spec's ss02 and ss05 rename ·Tea, so each is combined beside them.
 CHANGED = ["ss03+ss04", "ss02+ss03+ss04", "ss03+ss04+ss05", "ss02+ss03+ss04+ss05"]
 
 
@@ -66,12 +65,6 @@ def _edited_spec(*refusals: tuple[Condition, str | None]):
 
 DAY = Condition(family=("qsDay",))
 EDITED = _edited_spec((DAY, "ss03"))
-
-
-@pytest.fixture(autouse=True)
-def _patient_with_other_workers(monkeypatch):
-    """Let a test wait for the relink lock, which the workers take turns at."""
-    monkeypatch.setattr(sweep_binary, "BUSY_WAIT_SECONDS", sweep_binary.TIMEOUT)
 
 
 @pytest.fixture(scope="module")
@@ -130,11 +123,15 @@ def test_a_join_that_changes_under_a_combination_alone_is_one_unit_under_it(buil
     assert all(other["configs"] == CHANGED for other in units)
     assert [clause["text"] for clause in unit["config_gate"]] == ["only when ss03 is on", "and ss04 is on"]
     assert unit["id"] in manifest["human_unit_ids"]
-    assert manifest["configs"] == list(conform.SETTLEMENT_CONFIGS)
+    assert manifest["configs"] == list(labels.SETTLEMENT_CONFIGS)
     assert (
         manifest["combinations"]
         == CHANGED
-        == [config for config in conform.combined_configs(SPEC) if {"ss03", "ss04"} <= set(config.split("+"))]
+        == [
+            config
+            for config in spec_facts.combined_configs(SPEC)
+            if {"ss03", "ss04"} <= set(config.split("+"))
+        ]
     )
     assert set(manifest["table_rows"]) == {table_module.TABLE}
     assert manifest["font_changes"]["unshown"] == []
@@ -147,7 +144,7 @@ def test_a_change_a_settled_configuration_shows_stays_its_unit(builds, tmp_path)
     new = _mini_build(spec, tmp_path / "new", "fp-new")
     manifest, units = _corpus(tmp_path / "corpus", taken, new, spec)
     assert [unit["configs"] for unit in units if unit["codepoints"] == TEXT] == [["ss04"]]
-    assert all(set(unit["configs"]) <= set(conform.SETTLEMENT_CONFIGS) for unit in units)
+    assert all(set(unit["configs"]) <= set(labels.SETTLEMENT_CONFIGS) for unit in units)
     assert manifest["combinations"] == []
 
 

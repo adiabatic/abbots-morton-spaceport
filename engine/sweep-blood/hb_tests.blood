@@ -1,10 +1,8 @@
 // What the binding to HarfBuzz makes of a feature list and of a file it cannot open.
 namespace ams_sweep
 
-test "HarfBuzz is the version its sources name" {
-    provide { std.sys.Host, Harfbuzz } {
-        let named = std.sys.Fs.read_text(sweep_package_file("harfbuzz/src/hb-version.h"))?
-        assert named.contains("#define HB_VERSION_STRING \"${harfbuzz_version()}\"")
+test "HarfBuzz tells its version" {
+    provide { Harfbuzz } {
         let parts: Vec<str> = []
         for part in harfbuzz_version().split(".") { parts.push(part.clone()) }
         assert parts.len() == 3

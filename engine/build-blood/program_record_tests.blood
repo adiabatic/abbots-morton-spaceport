@@ -1,0 +1,129 @@
+namespace ams_build
+
+/// What the record of a program says of it, or the refusal.
+priv fn record_told(program: str) -> str needs { std.sys.Fs } {
+    let read = try ProgramRecord.read(program)
+    match move read {
+        .Ok(held) => "${held.code} ${held.compiler} ${held.driver} ${held.kernel} ${held.sweep}",
+        .Err(error) => error.message,
+    }
+}
+
+test "the program's record is read whole, and only as this program's" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("ams-record")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let program = "${dir.path()}/ams"
+        std.sys.write_text(program, "a program")?
+        let own = ams_kernel.sha256_hex(std.bytes.of_str("a program"))
+        let path = record_path(program, own)
+        assert record_told(program) == "nothing at $path says what this program was compiled from; run `make ams`"
+        let record = ProgramRecord { sources: "s", binary: own.clone(), compiler: "clang 19", code: "c", driver: "d", kernel: "k", sweep: "w" }
+        std.sys.write_text(path, record.text())?
+        assert record_told(program) == "c clang 19 d k w"
+        for text in [record.text().replace("\"driver\":\"d\",", ""), record.text().replace(own, "ffff"), record.text().replace(RECORD_FORMAT, "ams-record/0"), "[]"] {
+            std.sys.write_text(path, text)?
+            assert record_told(program) == "$path is not this program's record; delete it and run `make ams`"
+        }
+    }
+}
+
+test "the compiler's answers are read as what an entry reaches, and refused where they do not say" {
+    let doc = ams_kernel.parse_json("{\"dead\":{\"dead\":[{\"name\":\"a.b\",\"kind\":\"fn\"}],\"test_only\":[{\"name\":\"a.c\"}]}}")?
+    let names = unreached(doc, ["a.d"])?
+    assert names.len() == 2 && names.contains("a.b") && names.contains("a.c")
+    let itself = try unreached(doc, ["a.c"])
+    assert itself is .Err(BuildError { message }) && message == "the compiler says that a.c does not reach itself"
+    let silent = try unreached(ams_kernel.parse_json("{\"dead\":{\"dead\":[]}}")?, ["a.d"])
+    assert silent is .Err(BuildError { message }) && message == "the compiler's answer lacks a list of definitions"
+}
+
+test "the definitions are the compiler's but the tests, by name, and none where it rejects the workspace" {
+    let shown = ams_kernel.parse_json("{\"items\":[{\"name\":\"a.d\",\"file\":\"p/x.blood\",\"hash\":\"4\"},{\"name\":\"a.b\",\"file\":\"p/x.blood\",\"hash\":\"2\"},{\"name\":\"a.help\",\"file\":\"p/x_tests.blood\",\"hash\":\"3\"},{\"name\":\"a.t\",\"file\":\"p/x.blood\",\"hash\":\"1\"}]}")?
+    let mapped = ams_kernel.parse_json("[{\"name\":\"a.t\"}]")?
+    let .Some(found) = listed_definitions(shown, mapped)? else { fail build_failure("no definitions") }
+    let told: Vec<str> = []
+    for one in found { told.push("${one.name} ${one.file} ${one.hash}") }
+    assert std.text.join(told, "|") == "a.b p/x.blood 2|a.d p/x.blood 4"
+    let rejected = ams_kernel.parse_json("{\"ok\":false,\"diagnostics\":[\"[load] rejected\"]}")?
+    assert listed_definitions(rejected, mapped)? is .None && listed_definitions(shown, rejected)? is .None
+    let silent = try listed_definitions(ams_kernel.parse_json("{\"ok\":true}")?, mapped)
+    assert silent is .Err(BuildError { message }) && message == "the compiler's answer lacks a list of definitions"
+}
+
+test "a digest is over the definitions chosen and what the packages share" {
+    let all = [Definition { name: "a.b", file: "kernel-blood/x.blood", hash: "1" }, Definition { name: "a.c", file: "ams-blood/y.blood", hash: "2" }]
+    let whole = definitions_digest(["shared"], all, { _one => true })
+    let part = definitions_digest(["shared"], all, { one => one.is_of("kernel-blood") })
+    assert whole != part && part == lines_sha256(["shared", "a.b\t1"]) && whole != definitions_digest([], all, { _one => true })
+}
+
+/// A checkout of one source, with what the script leaves of HarfBuzz.
+priv fn small_checkout(root: str, made: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for (folder, _space) in PACKAGES { std.sys.Fs.make_dir_all("$root/engine/$folder")? }
+    std.sys.Fs.make_dir_all("$root/engine/sweep-blood/harfbuzz")?
+    for (name, text) in [("engine/ams-blood/main.blood", "namespace ams\n"), ("engine/ams-blood/main_tests.blood", "test\n"), ("engine/workspace.blood", "w"), ("engine/package.lock", "l"), ("engine/bootstrap.sh", "b"), ("uv.lock", "hash = \"sha256:1\""), ("engine/$HARFBUZZ_FILE", made.clone())] { std.sys.write_text("$root/$name", text)? }
+}
+
+test "the library is the one that `uv.lock` pins, or the program is not current" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("ams-pins")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        small_checkout(dir.path(), "uharfbuzz 1\n-O3\n-march=x\n")?
+        assert pins_library(dir.path())
+        std.sys.write_text("${dir.path()}/uv.lock", "hash = \"sha256:2\"")?
+        assert !pins_library(dir.path())
+        std.sys.Fs.remove("${dir.path()}/engine/$HARFBUZZ_FILE")?
+        assert !pins_library(dir.path())
+    }
+}
+
+/// The compiler's answer that lists these definitions.
+priv fn listing(names: [str]) -> str {
+    let items: Vec<str> = []
+    for name in names { items.push("{\"name\":\"$name\",\"hash\":\"1\",\"file\":\"build-blood/x.blood\"}") }
+    std.text.join(items, ",")
+}
+
+test "the code is read whole, and not at all while a test does not compile" {
+    let every: Vec<str> = []
+    for list in [TABLE_ENTRIES.to_vec(), TABLE_HOMES.to_vec(), SWEEP_ENTRIES.to_vec(), SWEEP_HOMES.to_vec()] { for name in list { if !every.contains(name) { every.push(name.clone()) } } }
+    every.push("ams_build.never")
+    let shown = "{\"ok\":true,\"items\":[${listing(every)}]}"
+    let reached = "{\"dead\":{\"dead\":[{\"name\":\"ams_build.never\"}],\"test_only\":[]}}"
+    let refused = "{\"ok\":false,\"diagnostics\":[\"type_mismatch\"]}"
+    let whole = read_code([ams_kernel.parse_json(shown)?, ams_kernel.parse_json("[]")?, ams_kernel.parse_json(reached)?, ams_kernel.parse_json(reached)?])?
+    let .Some(code) = move whole else { assert false }
+    assert code.definitions.len() == every.len() && code.past_tables.contains("ams_build.never") && code.past_sweep.len() == 1
+    // A type error in a test leaves the list of definitions and takes away what is reached.
+    assert read_code([ams_kernel.parse_json(shown)?, ams_kernel.parse_json("[]")?, ams_kernel.parse_json(refused)?, ams_kernel.parse_json(refused)?])? is .None
+    let _ = every.pop()?
+    let _ = every.pop()?
+    let lacks = try read_code([ams_kernel.parse_json("{\"ok\":true,\"items\":[${listing(every)}]}")?, ams_kernel.parse_json("[]")?, ams_kernel.parse_json(reached)?, ams_kernel.parse_json(reached)?])
+    assert lacks is .Err(BuildError { message }) && message.ends_with(", which the packages do not define")
+}
+
+test "the sources' digest is that of what `sha256sum` prints of them, tests aside" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("ams-sources")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        small_checkout(dir.path(), "uharfbuzz 1\n-O3\n-march=x\n")?
+        let printed = ""
+        let tests = "${ams_kernel.sha256_hex(std.bytes.of_str("test\n"))}  ams-blood/main_tests.blood\n"
+        for (name, text) in [("ams-blood/main.blood", "namespace ams\n"), ("workspace.blood", "w"), ("package.lock", "l"), (HARFBUZZ_FILE, "uharfbuzz 1\n-O3\n-march=x\n"), ("bootstrap.sh", "b")] { printed.push("${ams_kernel.sha256_hex(std.bytes.of_str(text))}  $name\n") }
+        assert program_sources("${dir.path()}/engine", false)? == ams_kernel.sha256_hex(std.bytes.of_str(printed))
+        let at = printed.find("\n")? + 1
+        assert program_sources("${dir.path()}/engine", true)? == ams_kernel.sha256_hex(std.bytes.of_str("${printed[..at]}$tests${printed[at..]}"))
+        let whole = whole_files("${dir.path()}/engine")?
+        assert whole.len() == 1 && whole[0].is_of("ams-blood") && whole[0].hash == ams_kernel.sha256_hex(std.bytes.of_str("namespace ams\n"))
+    }
+}
+
+test "the digests of the code hold the release of HarfBuzz and its flags, and not the host's" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("ams-harfbuzz")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        small_checkout(dir.path(), "uharfbuzz 1\n-O3\n-march=x\n")?
+        assert std.text.join(harfbuzz_lines("${dir.path()}/engine")?, "|") == "uharfbuzz 1|-O3"
+    }
+}

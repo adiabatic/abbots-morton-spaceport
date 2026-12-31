@@ -471,9 +471,9 @@ priv fn gate_combinations(index: ams_kernel.Index) -> Vec<GateCombination> fails
 }
 
 /// One combination's or the table's name with its counts, in the order they are written.
-priv struct GateCounts {
-    config: str,
-    counts: Vec<u64>,
+pub struct GateCounts {
+    pub config: str,
+    pub counts: Vec<u64>,
 }
 
 /// Refuses a count that no summary holds.
@@ -576,10 +576,28 @@ priv fn certificates_text(certificates: [Vec<str>]) -> str fails { BuildError } 
     text
 }
 
-/// What a replay of texts came to: its finding, or each combination's counts.
-priv struct Replayed {
-    finding: Option<str>,
-    counted: Vec<GateCounts>,
+/// The texts one kernel walks.
+pub struct StringWalk {
+    /// The combinations, by their places among the table's.
+    pub combinations: Vec<u64>,
+    /// The families whose texts are walked, or None for every text.
+    pub families: Option<Vec<str>>,
+    /// The place of the symbol that every text ends in, where there is one.
+    pub last: Option<u64>,
+    /// How many combinations are walked at once.
+    pub threads: u64,
+    /// The most windows a walk holds before it lets go of its memos, or None for no limit.
+    pub memo_windows: Option<u64>,
+    /// How long the kernel may take, in nanoseconds.
+    pub limit: u64,
+}
+
+/// What a replay of texts came to: its finding, or each combination's counts, with the kernel's `[t]` lines and its peaks.
+pub struct Replayed {
+    pub finding: Option<str>,
+    pub counted: Vec<GateCounts>,
+    pub lines: Vec<str>,
+    pub peaks: RunPeaks,
 }
 
 /// What the walk of the shipped order came to.
@@ -588,6 +606,7 @@ priv enum OrderWalk {
     Found { finding: str },
 }
 
+/// A replay's counts, in their order: the texts it walked, the windows it settled, and the texts it left out.
 priv const REPLAY_COUNTS: [str; 3] = ["texts", "windows", "skipped"]
 
 /// Reads the spec dump and the table's head, as **The run** says.
@@ -634,7 +653,7 @@ priv fn TableGates.families(gates: TableGates) -> Option<Vec<str>> needs { std.s
     replay_families(gates.closure, record, gates.request.structure, gates.request.runes, gates.combination_names())
 }
 
-priv fn TableGates.combination_names(gates: TableGates) -> Vec<str> {
+pub fn TableGates.combination_names(gates: TableGates) -> Vec<str> {
     let out: Vec<str> = []
     for one in gates.combinations { out.push(one.token.clone()) }
     out
@@ -864,13 +883,13 @@ priv fn read_texts(split: Option<TextSplit>, counts: [u64], narrowed: bool) -> T
     if counts[0] > 0 && counts[1] > 0 { .Right } else { .Wrong }
 }
 
-/// Holds one combination's replay counts, in the order of [`REPLAY_COUNTS`], to how many texts a walk of the ones that name a rune of each of `groups` takes and leaves out. A walk meets a text and settles a window, but on a walk `narrowed` to some families, which may have no text of the combination's own among theirs. Which texts it took is the kernel's word.
-priv fn TableGates.counted_texts(gates: TableGates, config: str, counts: [u64], groups: [Vec<str>], narrowed: bool) fails { BuildError } {
+/// Holds one combination's replay counts, in the order of [`REPLAY_COUNTS`], to how many texts a walk of the ones that name a rune of each of `groups`, and end in `last`, takes and leaves out. A walk meets a text and settles a window, but on a walk `narrowed` to some families, which may have no text of the combination's own among theirs. Which texts it took is the kernel's word.
+priv fn TableGates.counted_texts(gates: TableGates, config: str, counts: [u64], groups: [Vec<str>], last: Option<u64>, narrowed: bool) fails { BuildError } {
     let texts = counts[0]
     let windows = counts[1]
     let skipped = counts[2]
     let longest = gates.request.max_length
-    let split = gates.symbols.split(longest, groups)
+    let split = gates.symbols.split(longest, groups, last)
     match read_texts(split, counts, narrowed) {
         .Right => { return },
         .Idle => fail build_failure("no text of up to $longest symbols names a letter of every set of $config, so a full walk checks nothing of it"),
@@ -880,24 +899,36 @@ priv fn TableGates.counted_texts(gates: TableGates, config: str, counts: [u64], 
     fail build_failure("replay-strings answered $config with texts=$texts windows=$windows skipped=$skipped on a ${if narrowed { "narrowed" } else { "full" }} walk, over ${gates.symbols.count} symbols up to length $longest, which come to $wanted")
 }
 
-/// Walks the texts naming `families`, or every text, of every combination of the stylistic sets against the table, and answers each one's counts, or the finding.
-priv fn TableGates.walk_strings(gates: TableGates, families: Option<Vec<str>>, mut ended: GatesEnded, watch: RunWatch, log: GateLog) -> Replayed needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+/// Walks some texts against the table, and answers each combination's counts, held to what was asked, or the finding.
+pub fn TableGates.walk_strings(gates: TableGates, walk: StringWalk, watch: RunWatch) -> Replayed needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
     let verb = "replay-strings"
     let request = gates.request
-    let configs = gates.combination_names()
-    let words: Vec<str> = [request.directory.clone(), "--configs=${std.text.join(configs, ",")}", "--max-length=${request.max_length}", "--threads=${request.threads.replay}", "--answer-groups", gates.held()]
-    if families is .Some(held) { words.push("--families=${std.text.join(held, ",")}") }
+    let configs: Vec<str> = []
+    for place in walk.combinations { configs.push(gates.combinations[place].token.clone()) }
+    let words: Vec<str> = [request.directory.clone(), "--configs=${std.text.join(configs, ",")}", "--max-length=${request.max_length}", "--threads=${walk.threads}", "--answer-groups", gates.held()]
+    if walk.families is .Some(held) { words.push("--families=${std.text.join(held, ",")}") }
+    if walk.last is .Some(place) { words.push("--last=${font_data_codepoint(gates.symbols.points[place])}") }
+    if walk.memo_windows is .Some(windows) { words.push("--memo-windows=$windows") }
     words.push("--timings")
     let own = watch.branch()
     defer own.release()
-    let question = gates.question(verb, request.seconds.replay, true, true)
+    let question = gates.question(verb, walk.limit, true, true)
     let tried = try ask_kernel(question, [LabeledInput { label: "the spec", input: .Bytes { bytes: gates.spec.clone() } }], .None, { paths => joined_words([paths[0].clone()], words) }, own)
     let answer = gates.answered(move tried)?
-    if answer.finding is .Some(finding) { return Replayed { finding: .Some(finding.clone()), counted: [] } }
-    let counted = gates.replay_counts(verb, answer.stdout, configs, families) catch { BuildError { message } => fail run_failure(message) }
-    log.forward(watch, answer.lines)?
-    ended.replay = .Some(ReplayPeaks { walks: std.num.min(request.threads.replay, configs.len()), peaks: answer.peaks })
-    Replayed { finding: .None, counted }
+    if answer.finding is .Some(finding) { return Replayed { finding: .Some(finding.clone()), counted: [], lines: [], peaks: answer.peaks } }
+    let counted = gates.replay_counts(verb, answer.stdout, walk) catch { BuildError { message } => fail run_failure(message) }
+    Replayed { finding: .None, counted, lines: answer.lines.clone(), peaks: answer.peaks }
+}
+
+/// The build's own walk: every combination at once, over the texts naming `families` or over every text.
+priv fn TableGates.walk_build(gates: TableGates, families: Option<Vec<str>>, mut ended: GatesEnded, watch: RunWatch, log: GateLog) -> Replayed needs { std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Process, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+    let request = gates.request
+    let every: Vec<u64> = Vec.from_fn(gates.combinations.len()) { at => at }
+    let walked = gates.walk_strings(StringWalk { combinations: every, families: families.clone(), last: .None, threads: request.threads.replay, memo_windows: .None, limit: request.seconds.replay }, watch)?
+    if walked.finding.is_some() { return walked }
+    log.forward(watch, walked.lines)?
+    ended.replay = .Some(ReplayPeaks { walks: std.num.min(request.threads.replay, gates.combinations.len()), peaks: walked.peaks })
+    walked
 }
 
 /// The answer of a kernel that reads the settlement table, or its failure as [`TableGates.written_over`] tells it.
@@ -909,21 +940,23 @@ priv fn TableGates.answered(gates: TableGates, move tried: Result<KernelAnswer, 
 }
 
 /// The counts of the replay's answer, held to what was asked.
-priv fn TableGates.replay_counts(gates: TableGates, verb: str, stdout: str, configs: Vec<str>, families: Option<Vec<str>>) -> Vec<GateCounts> fails { BuildError } {
+priv fn TableGates.replay_counts(gates: TableGates, verb: str, stdout: str, walk: StringWalk) -> Vec<GateCounts> fails { BuildError } {
+    let configs: Vec<str> = []
+    for place in walk.combinations { configs.push(gates.combinations[place].token.clone()) }
     let answers = json_lines(verb, stdout, ["config", "texts", "windows", "skipped", "symbols", "groups"])?
     check_answered(verb, answers, configs)?
     let counted: Vec<GateCounts> = []
     for at in 0..configs.len() {
         let doc = answers[at]
         let counts = counts_at(verb, doc, REPLAY_COUNTS)?
-        let groups: Vec<Vec<str>> = gates.combinations[at].groups.clone()
-        if families is .Some(held) { groups.push(held.clone()) }
+        let groups: Vec<Vec<str>> = gates.combinations[walk.combinations[at]].groups.clone()
+        if walk.families is .Some(held) { groups.push(held.clone()) }
         let symbols = ams_sweep.field_of(doc, doc.root, "symbols")
         let listed = ams_sweep.field_of(doc, doc.root, "groups")
         if !is_the_count(doc, symbols, gates.symbols.count) || !gates.symbols.reads_as(doc, listed, groups) {
             fail build_failure("replay-strings answered ${configs[at]} for texts that name other letters than it was asked to walk: symbols=${ams_sweep.json_value_text_of_build(doc, symbols)} groups=${ams_sweep.json_value_text_of_build(doc, listed)}")
         }
-        gates.counted_texts(configs[at], counts, groups, families.is_some())?
+        gates.counted_texts(configs[at], counts, groups, walk.last, walk.families.is_some())?
         counted.push(GateCounts { config: configs[at].clone(), counts })
     }
     counted
@@ -938,7 +971,7 @@ priv fn TableGates.replay(gates: TableGates, mut ended: GatesEnded, watch: RunWa
     let error: Option<str> = .None
     let counted: Vec<GateCounts> = []
     if walks {
-        let first = gates.walk_strings(families, mut ended, watch, log)?
+        let first = gates.walk_build(families, mut ended, watch, log)?
         error = first.finding.clone()
         counted = first.counted
     }

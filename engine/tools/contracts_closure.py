@@ -12,7 +12,7 @@ Selection runs a test whenever skipping it cannot be shown safe. A test with no 
 
 The record is stored beside the roster key in the contracts green record. `prepare_run`, `start_run`, and `finish_run` own the selection snapshot, its recorder files, and publication for both `engine_gate` and the artifact cycle. `files` is the per-label digest map the selection diffs against: the lane's roster plus any path a test read outside it. `closures` holds `format` (`CLOSURES_FORMAT`), `static` (module file to its import closure), `module_reads` (module file to what its body reads when imported), `entries` (the distinct test entries, each a test's reads, its dynamically imported modules, the groups of commands it spawned, and whether its inputs are untraced), and `index` (test id to the index of its entry in `entries`, `closure_record.pack_tests`). A `closures` without that `format` counts as no closures, so the whole lane runs once and its green records closures of this shape. The record holds no `tests` key, so code that predates this shape and reads `closures["tests"]` finds no tests: it skips none, names no extra path, and keeps no previous entry, and the whole lane runs. The sidecar stores the same table under `entries` and the index map under `tests`; its `SIDECAR_FORMAT` makes older readers refuse it. A narrowed run merges its sidecar into the previous record: tests that ran replace their entries, tests the selection skipped keep theirs, and ids the run did not collect are dropped.
 
-The recorder's helpers (read normalization, the two spawn checks, and the selection and sidecar files) are defined in `engine.tools.closure_record` and re-exported here. The conftests import that leaf module, not this one, because the suite's key here reaches engine/pipeline/ (`_closure_digest`, and `engine.tools.skip_keys`, which the selection compares records with); `engine.tools.cycle_paths` says why a conftest may import only leaf modules, and `TestTheConftestsStayLeaves` in engine/test_contracts_closure.py checks it.
+The recorder's helpers (read normalization, the two spawn checks, and the selection and sidecar files) are defined in `engine.tools.closure_record` and re-exported here. The conftests import that leaf module, not this one, because the suite's key here reaches engine/pipeline/ (`_closure_digest`, and `engine.pipeline.fingerprint`, which its digests come from); `engine.tools.cycle_paths` says why a conftest may import only leaf modules, and `TestTheConftestsStayLeaves` in engine/test_contracts_closure.py checks it.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, TypeGuard
 
-from engine.tools import blood_build, cycle_paths
+from engine.tools import cycle_paths
 from engine.tools.closure_record import (
     CLOSURES_FORMAT,
     PROGRAMS,
@@ -42,24 +42,23 @@ from engine.tools.closure_record import (
     write_sidecar,
 )
 from engine.tools.green_record import (
+    capped_labels,
+    moved_input_labels,
     _digest_lines,
     _sha256_path,
     clear_contradicted_green,
     read_green_record,
     record_green,
 )
-from engine.tools.skip_keys import capped_labels, moved_input_labels
 
 CONFTEST_PATHS = ("conftest.py", "engine/conftest.py")
 GLOBAL_LABELS = frozenset((*CONFTEST_PATHS, "pyproject.toml", "uv.lock", ".python-version"))
 
 
 def program_inputs(files: dict[str, str]) -> dict[str, frozenset[str]]:
-    """Return the inputs of each entry of `PROGRAMS` among a record's labels, by its name, which a test that spawned one of its commands depends on beyond its own reads: the code the commands run (`blood_build.labels`: the compiler version, the workspace's own files, and every file but the Blood tests of the packages `blood_build.GROUPS` gives their group) and what they read from the tree (`Program.inputs`). An input added since the record counts as an added input, so it runs the whole lane before these sets are used."""
+    """Return the inputs of each entry of `PROGRAMS` among a record's labels, by its name, which a test that spawned one of its commands depends on beyond its own reads: the code the commands run and what they read from the tree (`Program.inputs`). An input added since the record counts as an added input, so it runs the whole lane before these sets are used."""
     return {
-        program.group: blood_build.labels(files, program.code or program.group)
-        | frozenset(label for label in files if program.inputs(label))
-        for program in PROGRAMS
+        program.group: frozenset(label for label in files if program.inputs(label)) for program in PROGRAMS
     }
 
 
@@ -489,13 +488,10 @@ def engine_gate_closure_files(root: Path) -> list[str] | None:
 
 
 def contracts_closure(root: Path) -> tuple[str | None, dict[str, str] | None]:
-    """Return the engine suite's input closure as the key and the per-label digest map the key is computed from. One pass over the files produces both, and because the map is the key's only source, every input that can change the key is a label the per-test selection can see change. The closure covers the repo files from `engine_gate_closure_files`, which has already dropped the exempt paths, so a contact-signature bless changes nothing here. The closure contains no build artifact (the audit guard in engine/conftest.py keeps every test off the site fonts too), so an artifact-only cycle re-runs nothing here, and a rebuild, which writes only under engine/out, cannot change the key during a pass. A version bump re-runs the whole lane through pyproject.toml, which is hashed raw. The harness list is included because the suite reads those files outside engine/ and glyph_data/. The rune files get prose-insensitive hashes, because the tests that load the live spec read structure, not prose. The program's lines follow (`blood_build.key_lines`), and a package's source among the files keeps the digest of its bytes, because a test can read a comment. The verdict store is not in the closure (the suite uses it only through fixtures), so a verdict leaves the suite's key as it was. None when git is unavailable, in which case the caller must run the suite."""
+    """Return the engine suite's input closure as the key and the per-label digest map the key is computed from. One pass over the files produces both, and because the map is the key's only source, every input that can change the key is a label the per-test selection can see change. The closure covers the repo files from `engine_gate_closure_files`, which has already dropped the exempt paths, so a contact-signature bless changes nothing here. The closure contains no build artifact (the audit guard in engine/conftest.py keeps every test off the site fonts too), so an artifact-only cycle re-runs nothing here, and a rebuild, which writes only under engine/out, cannot change the key during a pass. A version bump re-runs the whole lane through pyproject.toml, which is hashed raw. The harness list is included because the suite reads those files outside engine/ and glyph_data/. The rune files get prose-insensitive hashes, because the tests that load the live spec read structure, not prose. The program's sources, with the script that compiles it and the lock that names the compiler, are among the files, and `uv.lock` pins the HarfBuzz it links, so the key needs nothing of the program on disk; a source keeps the digest of its bytes, because a test can read a comment. The verdict store is not in the closure (the suite uses it only through fixtures), so a verdict leaves the suite's key as it was. None when git is unavailable, in which case the caller must run the suite."""
 
     files = engine_gate_closure_files(root)
     if files is None:
         return None, None
     labels = {rel: _closure_digest(root, rel) for rel in files}
-    for line in blood_build.key_lines(root):
-        label, digest = line.split("\t", 1)
-        labels.setdefault(label, digest)
     return _digest_lines([f"{label}\t{digest}" for label, digest in labels.items()]), labels

@@ -28,25 +28,34 @@ IGNORED_PREFIXES = (
 HERMETIC_GIT_SUBCOMMANDS = frozenset(("rev-parse", "cat-file", "archive"))
 
 
-# The name of the binary every group's commands run in (`blood_build.PROGRAM`).
+# The name of the binary every group's commands run in, and of the script that has it compiled (`ams_program.BOOTSTRAP`).
 PROGRAM_NAME = "ams"
+SCRIPT_NAME = "bootstrap.sh"
+# The packages of the program, by their folders under engine/, and what all of them are compiled with.
+PACKAGES = ("ams-blood", "build-blood", "kernel-blood", "spec-blood", "sweep-blood")
+WORKSPACE_FILES = ("engine/workspace.blood", "engine/package.lock", "engine/bootstrap.sh")
+# What names a file that Blood compiles for `blood test` alone.
+TEST_SUFFIX = "_tests.blood"
 
 
 @dataclass(frozen=True)
 class Program:
-    """A group of the commands of `ams` that a test may spawn (`blood_build.GROUPS`): its name, and what it reads from the tree that its parent names without reading it itself (`reads`: files, and directories that end in `/`), under a name of its own where some commands of a group read more than the rest (`code` is then the group). Beyond those it reads the files its argv names, which its parent wrote to a scratch directory or read itself, its standard input, and the code of the Blood packages its commands run (`blood_build.labels`). A file of another package that its parent names is in `reads`, or its parent reads it."""
+    """A group of the commands of `ams` that a test may spawn: its name, the packages whose code the commands run, and what they read from the tree that their parent names without reading it itself (`reads`: files, and directories that end in `/`), under a name of its own where some commands of a group read more than the rest. Beyond those they read the files their argv names, which their parent wrote to a scratch directory or read itself, and their standard input. A file of another package that their parent names is in `reads`, or their parent reads it."""
 
     group: str
+    packages: tuple[str, ...]
     reads: tuple[str, ...] = ()
-    code: str | None = None
 
     def inputs(self, label: str) -> bool:
-        """Whether a repo-relative label is one `reads` names, or a file under a directory it names."""
+        """Whether what a repo-relative label names can change what the commands do: one of `WORKSPACE_FILES`, a file of the packages other than their tests, their fixtures among them, since a test that names one hands the program a file it may not read itself, or a file `reads` names or that is under a directory it names. The one binary is compiled from every package, and an edit to another package than the group's makes another binary and changes nothing these commands do."""
+        homes = tuple(f"engine/{package}/" for package in self.packages)
+        if label in WORKSPACE_FILES or (label.startswith(homes) and not label.endswith(TEST_SUFFIX)):
+            return True
         return any(label.startswith(read) if read.endswith("/") else label == read for read in self.reads)
 
 
-# The builder's commands that read a checkout by its root: a build, gate:conform's sweep, the build of Mono and Junior, and how texts settle.
-CHECKOUT_COMMANDS = frozenset(("build", "conform", "explain", "fonts", "probe"))
+# The builder's commands that read a checkout by its root: a build, the sweeps of its font, the deep replay of its table, the shipped fonts, how texts settle, and what of the checkout is current.
+CHECKOUT_COMMANDS = frozenset(("build", "conform", "explain", "fonts", "probe", "replay", "status"))
 # What a load of the checkout's runes and the digests of its data read, the contact allow-list aside, which is no input of the suite.
 SPEC_READS = (
     "glyph_data/",
@@ -58,10 +67,15 @@ SPEC_READS = (
 
 # Every group of commands whose child leaves a test's inputs traced (`program_child`): the kernel's; those of the sweeps and of the review, whose corpus build (`review-corpus`) copies the review app's files from the directory its request names, `engine/review/static/` in the checkout, and whose pin checks (`check-pins`, `check-texts`) read the glyph-name map their argv names, `postscript_glyph_names.yaml` in the checkout, without its caller reading them; the font builder's, whose font compile (`compile`) reads the glyph files and the glyph-name map its request names, the ones `fingerprint.font_data_paths` lists, and for Mono Departure Mono (`reference/DepartureMono-Regular.otf`), which its tests read too, and whose kern inventory (`kern-inventory`, and the last phase of `after-tables`) reads the Manual pages its request names, `kern_inventory.MANUAL_PAGES` in the checkout, and the glyph-name map; the builder's that read a whole checkout, which their argv names by its root or which is the one the program stands in (`CHECKOUT_COMMANDS`); and the spec loader's, which read the rune store their argv names, where `spec_load.load_arguments` names the checkout's own (the rune files under glyph_data/runes/, the registry, the kern glyph file, the schemas under engine/schema/ and the ligature-omission ledger) without their caller reading them, and whose digests (`digests`) are of the data files under the root their argv names: those but the ledger, the other glyph files, the glyph-name map, and the contact allow-list, which is no input of the suite (`cycle_paths.ENGINE_GATE_EXEMPT_PREFIXES`); the texts `read-yaml` reads come on its standard input, read by its parent. The sweeps' commands and the builder's also run a HarfBuzz library compiled from the source `uv.lock` pins.
 PROGRAMS = (
-    Program("kernel"),
-    Program("sweep", ("uv.lock", "postscript_glyph_names.yaml", "engine/review/static/")),
+    Program("kernel", ("ams-blood", "kernel-blood")),
+    Program(
+        "sweep",
+        ("ams-blood", "kernel-blood", "sweep-blood"),
+        ("uv.lock", "postscript_glyph_names.yaml", "engine/review/static/"),
+    ),
     Program(
         "build",
+        PACKAGES,
         (
             "uv.lock",
             "glyph_data/composites.yaml",
@@ -80,6 +94,7 @@ PROGRAMS = (
     ),
     Program(
         "checkout",
+        PACKAGES,
         (
             "uv.lock",
             *SPEC_READS,
@@ -87,9 +102,8 @@ PROGRAMS = (
             "site/the-manual.html",
             "site/index.html",
         ),
-        code="build",
     ),
-    Program("spec", SPEC_READS),
+    Program("spec", ("ams-blood", "kernel-blood", "spec-blood"), SPEC_READS),
 )
 
 
@@ -110,7 +124,7 @@ def hermetic_child(argv: object) -> bool:
 
 
 def program_child(argv: object) -> Program | None:
-    """The group of commands of `PROGRAMS` that a spawned command is one of, or None for a command that is not `ams`: the group whose name is the first word after the binary's, or the builder's, by the entry of `PROGRAMS` that holds what the command reads. A test that spawns one has traced inputs once the group's inputs (`contracts_closure.program_inputs`) are added to its closure, which `closure_of` does for every group its entry names. A build of the program starts no child while the binary is current (`blood_build.build`), and one that compiles leaves the test's inputs untraced."""
+    """The group of commands of `PROGRAMS` that a spawned command is one of, or None for a command that is not `ams`: the group whose name is the first word after the binary's, or the builder's, by the entry of `PROGRAMS` that holds what the command reads. A test that spawns one has traced inputs once the group's inputs (`contracts_closure.program_inputs`) are added to its closure, which `closure_of` does for every group its entry names. The script that has the program compiled, run with no arguments, counts as a command of the builder's: what it leaves is a binary of every package, whether or not it compiles one. With arguments it runs any command, so the test's inputs are untraced."""
     if not isinstance(argv, (list, tuple)) or not argv:
         return None
     try:
@@ -118,7 +132,7 @@ def program_child(argv: object) -> Program | None:
         word = os.fsdecode(argv[1]) if len(argv) > 1 else ""  # pyright: ignore[reportArgumentType]
     except TypeError, ValueError:
         return None
-    if head != PROGRAM_NAME:
+    if head != PROGRAM_NAME and (head != SCRIPT_NAME or word):
         return None
     named = {program.group: program for program in PROGRAMS}
     return named["checkout"] if word in CHECKOUT_COMMANDS else named.get(word, named["build"])

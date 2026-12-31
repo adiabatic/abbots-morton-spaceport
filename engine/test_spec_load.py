@@ -13,7 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import conform, fixtures, kernel_io, model, spec_exec, spec_load
+from engine.fixtures import spec_facts
+from engine.pipeline import fixtures, kernel_io, labels, model, spec_exec, spec_load
 from engine.pipeline.model import Condition, PolicyRecord
 from engine.pipeline.spec_load import SpecError, SpecWarning, load_default_spec, load_spec
 from engine.tools import ams_program
@@ -370,41 +371,6 @@ def test_every_except_entry_names_only_its_parents_families(spec):
         assert not parent.family or set(atom.family) <= set(parent.family), name
 
 
-class TestStructureDigest:
-    def test_stable_over_an_unchanged_spec(self):
-        assert spec_load.spec_structure_digest(MINI_SPEC) == spec_load.spec_structure_digest(MINI_SPEC)
-
-    def test_moves_when_the_alphabet_shrinks(self):
-        smaller = replace(
-            MINI_SPEC, runes={name: MINI_SPEC.runes[name] for name in list(MINI_SPEC.runes)[:-1]}
-        )
-        assert spec_load.spec_structure_digest(smaller) != spec_load.spec_structure_digest(MINI_SPEC)
-
-    def test_moves_when_a_predicate_class_gains_a_member(self):
-        classes = dict(MINI_SPEC.registry.predicate_classes)
-        name, members = next(iter(classes.items()))
-        classes[name] = frozenset(members | {"qsSole"})
-        widened = replace(MINI_SPEC, registry=replace(MINI_SPEC.registry, predicate_classes=classes))
-        assert spec_load.spec_structure_digest(widened) != spec_load.spec_structure_digest(MINI_SPEC)
-
-
-class TestRuneClosure:
-    def test_every_rune_closes_over_itself(self):
-        closure = spec_load.rune_closure(MINI_SPEC)
-        assert set(closure) == set(MINI_SPEC.runes)
-        assert all(name in names for name, names in closure.items())
-
-    def test_a_resolve_against_reference_joins_the_closure(self):
-        target = sorted(MINI_SPEC.runes)[0]
-        owner = sorted(MINI_SPEC.runes)[1]
-        rune = MINI_SPEC.runes[owner]
-        record = PolicyRecord(kind="resolve", against=(target, None))
-        patched = replace(rune, policy=replace(rune.policy, resolve=(record,)))
-        spec = replace(MINI_SPEC, runes={**MINI_SPEC.runes, owner: patched})
-        baseline = spec_load.rune_closure(MINI_SPEC)
-        assert spec_load.rune_closure(spec)[owner] == baseline[owner] | baseline[target]
-
-
 def _unlocked(stance: model.Stance, features: frozenset[str]) -> model.Stance:
     """Returns the stance with every unlock whose feature is in `features` applied to its rows, as the engine reads them: an unlocked entry height becomes a selectable row whether or not one is declared, an unlocked exit height becomes a row where none is declared, and a pairing unlock changes no row."""
     entries = dict(stance.surface.entries)
@@ -425,7 +391,7 @@ def _unlocked(stance: model.Stance, features: frozenset[str]) -> model.Stance:
 
 
 def _capability_powerset(spec: model.ResolvedSpec) -> list[frozenset[str]]:
-    features = spec_load.capability_features(spec)
+    features = spec_facts.capability_features(spec)
     return [
         frozenset(subset)
         for size in range(len(features) + 1)
@@ -435,7 +401,7 @@ def _capability_powerset(spec: model.ResolvedSpec) -> list[frozenset[str]]:
 
 def _configurations(spec: model.ResolvedSpec) -> dict[str, frozenset[str]]:
     """Maps each acceptance configuration's token, and the token for each subset of the capability features, to its feature set."""
-    configurations = {config: conform.features_for_config(config) for config in conform.ACCEPTANCE_CONFIGS}
+    configurations = {config: labels.features_for_config(config) for config in labels.ACCEPTANCE_CONFIGS}
     for subset in _capability_powerset(spec):
         configurations.setdefault("+".join(sorted(subset)) or "default", subset)
     return configurations
@@ -494,7 +460,7 @@ class TestConfigurationBlindness:
     def test_predicate_class_membership_is_identical_under_every_configuration(self, spec):
         """The loader's predicate-class evaluation (`engine/spec-blood/resolve.blood`) reads only declared rows, never unlocks. This test checks that applying the active unlocks, under each acceptance configuration and each subset of the capability features, derives the same classes. A configuration can change one stance's surface (qsTea.full gains an x-height entry under ss03), but classes are sets of runes and qsTea.half already declares that row, so no rune's membership changes. The test fails if an unlock gives a rune a height that none of its stances declares."""
         declared = spec_load.yaml_value(spec_load.DEFAULT_REGISTRY_PATH.read_text())["predicate_classes"]
-        everything = frozenset(spec_load.capability_features(spec))
+        everything = frozenset(spec_facts.capability_features(spec))
         assert any(
             _unlocked(stance, everything) != stance
             for rune in spec.runes.values()
@@ -535,11 +501,15 @@ class TestConfigurationBlindness:
         assert not hasattr(Condition(), "feature")
 
     def test_every_feature_gated_record_is_confined_to_the_runes_its_feature_renames(self, spec):
-        """`make conform-deep` shapes ss03, ss05 and ss03+ss05 only over the texts that name ·Tea, ss04 only over the texts that name ·It, and ss07 only over the texts that name ·Owe, the runes each renames (`deep_sweep.sweep_triggers`), because in a text without that rune they settle and shape as `default` does. That holds while every record gated on a feature belongs to a rune the feature renames or is confined to one by its right slot (`conform.unconfined_feature_records`). The sweep checks it at plan time and shapes every text of a configuration that fails it; this pins it on the real spec, so a record that breaks it fails here instead of slowing the sweep."""
+        """`make conform-deep` shapes ss03, ss05 and ss03+ss05 only over the texts that name ·Tea, ss04 only over the texts that name ·It, and ss07 only over the texts that name ·Owe, the runes each renames (`sweep_texts` in `engine/build-blood/conform_plan.blood`), because in a text without that rune they settle and shape as `default` does. That holds while every record gated on a feature belongs to a rune the feature renames or is confined to one by its right slot (`spec_facts.unconfined_records`). The sweep checks it at plan time and shapes every text of a configuration that fails it; this pins it on the real spec, so a record that breaks it fails here instead of slowing the sweep."""
         assert _feature_conditioned_records(spec)
-        for config in conform.SETTLEMENT_CONFIGS:
-            assert conform.unconfined_feature_records(spec, config) == (), config
-        assert {config: conform.renamed_runes(spec, config) for config in conform.SETTLEMENT_CONFIGS} == {
+        for config in labels.SETTLEMENT_CONFIGS:
+            assert spec_facts.unconfined_records(spec, labels.features_for_config(config)) == [], config
+        renamed = {
+            config: spec_facts.renamed_runes(spec, labels.features_for_config(config))
+            for config in labels.SETTLEMENT_CONFIGS
+        }
+        assert renamed == {
             "default": frozenset(),
             "ss03": {"qsTea"},
             "ss04": {"qsIt"},
@@ -560,19 +530,19 @@ class TestConfigurationBlindness:
         unlocking = _unlocking_runes(spec)
         scoped = _feature_scoped_runes(spec)
         capability = [tag for tag, info in spec.registry.features.items() if info.kind == "capability"]
-        assert set(unlocking) <= set(spec_load.capability_features(spec)) <= set(capability)
+        assert set(unlocking) <= set(spec_facts.capability_features(spec)) <= set(capability)
         assert spec.registry.interactions
         for group in spec.registry.interactions:
             assert all(member in unlocking for member in group), group
             token = "+".join(sorted(group))
-            assert token in conform.ACCEPTANCE_CONFIGS
-            assert conform.features_for_config(token) == frozenset(group)
+            assert token in labels.ACCEPTANCE_CONFIGS
+            assert labels.features_for_config(token) == frozenset(group)
             assert _scoped_under(spec, frozenset(group)) == frozenset().union(
                 *(scoped[member] for member in group)
             )
             assert frozenset.intersection(*(unlocking[member] for member in group)), group
-        for config in conform.ACCEPTANCE_CONFIGS:
-            features = conform.features_for_config(config)
+        for config in labels.ACCEPTANCE_CONFIGS:
+            features = labels.features_for_config(config)
             assert _scoped_under(spec, features) == frozenset().union(
                 *(scoped.get(feature, frozenset()) for feature in features)
             ), config
@@ -635,7 +605,7 @@ def test_a_set_only_a_when_names_is_a_capability_feature(tmp_path):
     named = model.When(feature="ss04")
 
     def features(rune: model.Rune) -> list[str]:
-        return spec_load.capability_features(replace(spec, runes={"qsIt": rune}))
+        return spec_facts.capability_features(replace(spec, runes={"qsIt": rune}))
 
     assert features(it) == []
     for kind in ("refuse", "prefer", "extend", "contract", "resolve"):

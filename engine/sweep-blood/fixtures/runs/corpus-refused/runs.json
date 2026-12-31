@@ -131,7 +131,7 @@
   ],
   "expect": {
    "status": 1,
-   "refused": "ams sweep: @AT@/new/kern.tsv line 1: a kern row holds 1 fields, not the eight `kern.TSV_COLUMNS` names; rebuild it with `uv run python -m engine.pipeline.run_build`"
+   "refused": "ams sweep: @AT@/new/kern.tsv line 1: a kern row holds 1 fields, not the eight `kern.TSV_COLUMNS` names; rebuild it with `make build`"
   }
  }
 ]

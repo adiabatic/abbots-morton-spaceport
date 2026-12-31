@@ -81,9 +81,8 @@ def check(
             canned = directory / "answers.json"
             canned.write_text(json.dumps({"format": "ams-outgoing-answers/1", "answers": answers}))
             arguments.append(f"--settle-answers={canned}")
-        lines: list[str] = []
-        ran = build_exec.follow(arguments, say=lines.append, timeout=900, grace=60)
-    assert (ran.status, ran.message, lines) == (0, "", [])
+        ran = build_exec.invoke(arguments, timeout=900)
+    assert (ran.returncode, ran.stderr) == (0, b"")
     answer = json.loads(ran.stdout)
     refused = answer["refused"]
     if refused is None:

@@ -8,7 +8,7 @@ A snapshot directory holds the build's one table, `every-set` (`table.TABLE`), w
 
 and once: `Senior-Regular.otf`, the Regular font the tables shipped in, `kern.tsv.gz`, the build's kern table, and `snapshot.json`. That record holds the format, the digest, when the snapshot was taken (`taken_at`), the version of the Python whose checkout took it (`python`, `platform.python_version()`), the tables' stamp (the `inputs` stamp the windows head records), the directory it was taken from, the sha256 and length of each file's content, a gzipped file's unpacked bytes and any other file's own, and the table's windows (`windows`, keyed by the table's name): the `table_digest` stamp its head records, the kernel's digest of the table's rules, window rows and join rows with their masks and of its head's combinations, the settlement sets and every mask beside them (`table.table_digest`). No packed byte is recorded, since two packers pack the same bytes differently: the binary packs with Blood's standard library (`engine/sweep-blood/gzip.blood`), and the snapshots under the home that Python's zlib packed read as the binary's own. The windows rows are gigabytes unpacked, so `load` checks them by their head instead of hashing them.
 
-The digest is the sha256 of the format, the tables' stamp, each file's content sha256 and the windows `table_digest`, written as canonical JSON. It leaves out when the snapshot was taken, where from and under which Python, so the same build taken again, in this checkout, in a tree exported from a commit, or on a machine whose Python links another zlib, gives the same digest, and its first `DIGEST_NAME_LENGTH` hex digits name the directory. No Python is in the tables' stamp (`fingerprint.tables_value`), so a build gives one digest whatever Python starts it. A remake builds with the code of the commit it exports, though, and a commit whose tables' stamp hashes its Python code gives another stamp, and so another digest, under another minor version, so the recorded `python` lets a remake that misses say which Python took the snapshot. `take` keeps the snapshot it writes and, when `current` named a snapshot that is there, that one, and deletes every other snapshot directory under the home; `install` does the same for a snapshot taken elsewhere, which the remake (`engine/review/accept.py`) takes in an exported tree and a pass takes of engine/out/build in a scratch home (`accept.install_built`), and `make_current` for one the home already holds, all three in the binary, the one place a snapshot directory is deleted.
+The digest is the sha256 of the format, the tables' stamp, each file's content sha256 and the windows `table_digest`, written as canonical JSON. It leaves out when the snapshot was taken, where from and under which Python, so the same build taken again, in this checkout, in a tree exported from a commit, or on a machine whose Python links another zlib, gives the same digest, and its first `DIGEST_NAME_LENGTH` hex digits name the directory. No Python is in the tables' stamp (`BuildStamps` in `engine/build-blood/build_stamps.blood`), so a build gives one digest whatever Python starts it. A remake builds with the code of the commit it exports, though, and a commit whose tables' stamp hashes its Python code gives another stamp, and so another digest, under another minor version, so the recorded `python` lets a remake that misses say which Python took the snapshot. `take` keeps the snapshot it writes and, when `current` named a snapshot that is there, that one, and deletes every other snapshot directory under the home; `install` does the same for a snapshot taken elsewhere, which the remake (`engine/review/accept.py`) takes in an exported tree and a pass takes of engine/out/build in a scratch home (`accept.install_built`), and `make_current` for one the home already holds, all three in the binary, the one place a snapshot directory is deleted.
 
 The `current` file names the current snapshot by its directory's name. Python reads it here (`read_current`) as the binary reads it before a take or an install (`current_snapshot` in `snapshot.blood`), and the two are held to one table of cases (`engine/sweep-blood/fixtures/current-cases.json`): a missing file means no snapshot is current; a snapshot directory's name, twelve lowercase hex digits with spaces, tabs and line ends around it allowed, names the current snapshot when that directory holds a record and is dangling when it does not, the snapshot it named being gone; and anything else, a file that does not read, is not UTF-8 or holds no such name, is refused with one message naming the file and what mends it, pointing it at a snapshot directory or deleting it, and nothing is deleted on its word. A take or an install deletes older snapshot directories only over a `current` that names a snapshot that is there (`Current.prunes`); with `current` missing or dangling it deletes none, since nothing says what a lost name kept, so deleting a `current` as its refusal says loses no snapshot, and the next take or install over a `current` that names a snapshot prunes as usual, so the home does not grow without bound.
 
@@ -41,6 +41,7 @@ from engine.tools import ams_program, cycle_paths
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 BUILD_DIR = REPO_ROOT / "engine" / "out" / "build"
+BUILD_REMEDY = "run `make build` or `make artifact-cycle`"
 DEFAULT_HOME = REPO_ROOT / "var" / "keep" / "review-snapshot"
 POINTER_RELATIVE = "engine/review-snapshot.json"
 POINTER_PATH = REPO_ROOT / POINTER_RELATIVE
@@ -314,6 +315,18 @@ def reading(tables_dir: Path) -> AbstractContextManager[None]:
     return build_lock.reading(tables_dir)
 
 
+def unsettled(tables_dir: Path) -> str | None:
+    """Why the build in `tables_dir` is no green build of the sources on disk (the `font` section of `ams_program.status`), for the ways to take a snapshot that compare it with no corpus: `take` by hand, the accept's `--retake`, and a pass that takes one in the remake's place. None when it is one, and when `tables_dir` is another directory than the build's own, for which nothing keeps records. The tables' stamp does not say it: a build that went red or was killed after its tables, and before its font, leaves this tree's stamp over the font of the build before, and an edit to a kern line moves no stamp. An ordinary accept needs none of it, since it takes only the build whose font and tables' stamp the reviewed corpus records."""
+    if Path(tables_dir).resolve() != cycle_paths.BUILD_OUT.resolve():
+        return None
+    told = ams_program.status()["font"]["told"]
+    return (
+        f"{tables_dir} is not the green build of these sources, since {told}; {BUILD_REMEDY}"
+        if told
+        else None
+    )
+
+
 def tables_stamp(tables_dir: Path) -> str | None:
     """The tables' stamp of the build in `tables_dir`: the `inputs` stamp the table's windows head records, or None when the head or the head file it records does not read (`table.read_head_line`), as after a table build that stopped once its kernel had started, or when it is the stamp of sources no fingerprint names (`table.UNNAMED_INPUTS`). The table-diff manifest copies it as its `tables` component, and the accept compares it with the corpus's."""
     try:
@@ -354,10 +367,8 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     try:
         if args.command == "take":
-            from engine.review import settled_build
-
             with reading(args.tables):
-                refusal = settled_build.refusal(args.tables)
+                refusal = unsettled(args.tables)
                 if refusal is not None:
                     raise SnapshotError(f"a snapshot would take the files of no one green build: {refusal}")
                 snapshot = take(args.tables, args.home)

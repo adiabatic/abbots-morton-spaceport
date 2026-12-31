@@ -13,7 +13,7 @@ import uharfbuzz as hb
 from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
 from fontTools.ttLib import TTFont
 
-from engine.pipeline import conform
+from engine.pipeline import labels
 from engine.pipeline.alphabet import ALPHABET
 from engine.pipeline.coretext_smoke import FEATURE_CONFIGURATIONS
 from engine.tools import nested_lookup_kit as kit
@@ -253,7 +253,7 @@ class TestTheKit:
         assert content.endswith(b"\n")
 
     def test_the_feature_settings_are_the_smoke_configurations(self, written):
-        """`features.tsv` is `coretext_smoke.FEATURE_CONFIGURATIONS` and no list of the tool's own: one row a configuration, in order, the configuration with no features asking for none, and every other naming the font's standing features ahead of its own. The configurations are every one the font is accepted under (`conform.ACCEPTANCE_CONFIGS`)."""
+        """`features.tsv` is `coretext_smoke.FEATURE_CONFIGURATIONS` and no list of the tool's own: one row a configuration, in order, the configuration with no features asking for none, and every other naming the font's standing features ahead of its own. The configurations are every one the font is accepted under (`labels.ACCEPTANCE_CONFIGS`)."""
         rows = [
             tuple(line.split("\t"))
             for line in (written / kit.FEATURES_FILE).read_text(encoding="ascii").splitlines()
@@ -264,7 +264,7 @@ class TestTheKit:
             (label, ",".join((*standing, *tags)) if tags else kit.NONE)
             for label, tags in FEATURE_CONFIGURATIONS
         ]
-        assert sorted(label for label, _ in rows) == sorted(conform.ACCEPTANCE_CONFIGS)
+        assert sorted(label for label, _ in rows) == sorted(labels.ACCEPTANCE_CONFIGS)
         assert [features for label, features in rows if label == "default"] == [kit.NONE]
 
     def test_a_stylistic_set_is_never_asked_for_alone(self, tmp_path):
@@ -392,7 +392,7 @@ class TestTheKit:
         """The tool copies a built font and builds none, so a missing one stops it with the path and the build's command, and an earlier kit at the output directory stays."""
         out = kit.write_kit(MINI_FONT, tmp_path / KIT_NAME, texts=3, seed=SEED)
         before = _files(out)
-        with pytest.raises(kit.KitError, match="Missing.otf.*engine.pipeline.run_build"):
+        with pytest.raises(kit.KitError, match="Missing.otf.*make build"):
             kit.write_kit(tmp_path / "Missing.otf", out, texts=3, seed=SEED)
         assert _files(out) == before
         with pytest.raises(SystemExit, match="nested-lookup kit: no font at"):

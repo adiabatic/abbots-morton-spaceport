@@ -117,9 +117,8 @@ def watched(process: subprocess.Popen, stop: threading.Event, killed: list[str])
 
 
 def spawn(argv: list[str]):
-    """Start a land, holding the relink lock for the spawn as every spawn of the program does (`ams_program.spawn_held`), under a watchdog; returns the process, the event that stops the watch, and the kills it made."""
-    with ams_program.spawn_held():
-        process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    """Start a land under a watchdog; returns the process, the event that stops the watch, and the kills it made."""
+    process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     stop, killed = threading.Event(), []
     watched(process, stop, killed)
     return process, stop, killed
@@ -578,8 +577,6 @@ def test_the_code_digest_moves_with_a_protocol_served_or_status_module_only(tmp_
     engine_dir = Path(landing.__file__).resolve().parent.parent
     assert all((engine_dir / name).is_file() for name in landing.STATUS_MODULES)
     assert all((engine_dir / "tools" / name).is_file() for name in landing.STATUS_TOOL_MODULES)
-    store = [f"sweep-blood/{name}.blood" for name in ("land", "store_lock", "verdict_store")]
-    assert all((engine_dir / name).is_file() for name in store)
     assert all((engine_dir / "review" / name).is_file() for name in landing.PROTOCOL_MODULES)
     assert all((engine_dir / "review" / name).is_file() for name in landing.SERVED_MODULES)
     engine = tmp_path / "engine"
@@ -588,7 +585,6 @@ def test_the_code_digest_moves_with_a_protocol_served_or_status_module_only(tmp_
     watched_paths += [review / name for name in landing.SERVED_MODULES]
     watched_paths += [engine / name for name in landing.STATUS_MODULES]
     watched_paths += [engine / "tools" / name for name in landing.STATUS_TOOL_MODULES]
-    watched_paths += [engine / name for name in store]
     watched_paths += [
         engine / "pipeline" / "kern.py",
         engine / "pipeline" / "spec_load.py",
@@ -596,7 +592,6 @@ def test_the_code_digest_moves_with_a_protocol_served_or_status_module_only(tmp_
     others = [
         review / "build.py",
         engine / "tools" / "artifact_cycle.py",
-        engine / "sweep-blood" / "snapshot_tests.blood",
     ]
     for path in (*watched_paths, *others):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -616,17 +611,8 @@ ROUTE_IMPORTS_OUTSIDE_THE_DIGEST = {
     "engine/review/__init__.py": "an empty package file",
     "engine/review/snapshot.py": "the snapshot's reader, which the digest covers by `STATUS_MODULES`",
     "engine/review/store_lock.py": "a land-protocol module, which the digest covers by `PROTOCOL_MODULES`",
-    "engine/tools/blood_build.py": "the build of the program, which the digest covers by `STATUS_TOOL_MODULES`",
-    "engine/tools/ams_program.py": "the program's build and start, which the digest covers by `STATUS_TOOL_MODULES`",
-    "engine/tools/console.py": "the build's terminal lines",
-    "engine/tools/cycle_paths.py": "the cycle's own paths, read by build and gate functions the routes never call",
-    "engine/tools/cycle_timings.py": "the timings journal",
-    "engine/tools/green_record.py": "the cycle's green records, read by build and gate functions the routes never call",
-    "engine/tools/harfbuzz_source.py": "the HarfBuzz pin, which the review corpus's fingerprint reads and the program's build fetches, neither of which the routes run",
-    "engine/tools/lock_digest.py": "uv.lock's line of the run_build key, which the routes never compute",
-    "engine/tools/cores.py": "pool widths",
+    "engine/tools/ams_program.py": "the program's start, which the digest covers by `STATUS_TOOL_MODULES`",
     "engine/tools/peak_rss.py": "memory telemetry",
-    "engine/tools/skip_keys.py": "the build's skip keys, read by build and gate functions the routes never call",
 }
 
 
@@ -686,15 +672,11 @@ def test_the_code_digest_covers_every_module_the_kerning_routes_run():
 STATUS_IMPORTS_OUTSIDE_THE_DIGEST = {
     "engine/review/__init__.py": "an empty package file",
     "engine/review/enrich.py": "the spec loader `snapshot_exec.write_spec` uses for a take or a sweep, neither of which /status runs",
-    "engine/review/settled_build.py": "whether a green build stands, which `snapshot take` and a retake ask and /status never does",
     "engine/tools/console.py": "the build's terminal lines",
     "engine/tools/cycle_paths.py": "the cycle's own paths, read by build and gate functions /status never calls",
-    "engine/tools/cycle_timings.py": "the timings journal",
-    "engine/tools/green_record.py": "the cycle's green records, read by build and gate functions /status never calls",
-    "engine/tools/lock_digest.py": "uv.lock's line of the run_build key, which /status never computes",
-    "engine/tools/cores.py": "pool widths",
-    "engine/tools/peak_rss.py": "memory telemetry, which /status never calls",
-    "engine/tools/skip_keys.py": "the build's skip keys, read by build and gate functions /status never calls",
+    "engine/tools/lock_digest.py": "a digest of uv.lock that leaves the project's own version out, which /status never computes",
+    "engine/tools/closure_record.py": "the name of the audit event that tells the engine suite what a test read",
+    "engine/tools/cycle_stop.py": "the stop signals of a run of the program, which are taken over on the main thread alone and never on a request's",
 }
 
 

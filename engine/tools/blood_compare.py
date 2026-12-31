@@ -1,15 +1,15 @@
 """Make a whole build of the current sources twice, with the program (`ams`) of another Blood version or commit and with today's, and compare every file the two leave: `make blood-compare ARGS=0.0.21`. It is the check on a move to another version of Blood, and on a change to the packages that is meant to change no output.
 
-The builds go into folders of their own under `HOME`, one after the other, and nothing under engine/out/ is read or written. Each is made in a child of its own, as a build of candidate rune files (`run_build.build_candidates`) over this checkout's: every stage and gate of a build over tables made from scratch, and then Mono and Junior (`build_fonts.build_mono_and_junior`). No command of the sweeps and of the review is part of it. `AMS_RUNES` narrows both builds to a small alphabet, without Mono and Junior, which hold every rune. The files of such a build carry a stamp that names no sources and is the same whatever program made them, so a difference is one between what the two programs write.
+The builds go into folders of their own under `HOME`, one after the other, and nothing under engine/out/ is read or written. Each is made in a child of its own, as a build of candidate rune files, which are this checkout's own (`ams build --rune-files`): every stage and gate of a build over tables made from scratch, and then Mono and Junior (`ams fonts`). No command of the sweeps and of the review is part of it. `AMS_RUNES` narrows both builds to a small alphabet, without Mono and Junior, which hold every rune. The files of such a build carry a stamp that names no sources and is the same whatever program made them, so a difference is one between what the two programs write.
 
 A file that differs is named, and so, apart from those, is one that differs only where it records the folder it was built in. The command exits 1 when a file differs otherwise or only one build has it, 2 when a build failed or the sources moved between the two, and 0 when they agree. It ends with the largest process of each table build. The verdict names the two builds, and the alphabet where `AMS_RUNES` narrows it. Both folders stay for a look until the next run, which deletes what `MADE` lists, apart from the checkouts it keeps, what stands where its sides' builds or runs go, with `--runs` `INPUTS` and `WORK` too, its own checkout where `MADE` does not list it, and `GONE`, and nothing else under `HOME` outside a checkout it keeps, where `_make_checkout` says what it deletes.
 
 The argument is a Blood version or a commit. A build with that one is made first, and then a build with today's packages and the version `engine/package.lock` pins:
 
-- A version, such as `0.0.21`, compiles today's packages, with their lock made again for that version. It has to be installed beside the pinned one, and a line says how to install it when it is not. The HarfBuzz library both builds link is compiled with the command of the Blood release `blood_harfbuzz.COMMAND_BLOOD` names, so the comparison does not cover how the other version compiles a C source.
-- A commit, for packages that only one of the two versions compiles, gives the first build that commit's packages and the version its lock pins. The Python, the glyph data and the HarfBuzz source are today's in both builds, so a difference can come from the packages' own changes as well as from the compiler. The commit must hold the packages that `blood_build.PACKAGES` names, and its program must take the command lines that today's Python gives it, `ams build` and `ams fonts` for a whole build, since today's Python starts both sides. A commit that lacks one of the packages is refused, and so is one whose packages and lock are today's. One that differs in the packages alone is a check of that change, with one compiler on both sides, and the verdict says so.
+- A version, such as `0.0.21`, compiles today's packages, with their lock made again for that version. It has to be installed beside the pinned one, and a line says how to install it when it is not. The HarfBuzz library both builds link is compiled by the one command `engine/bootstrap.sh` has, so the comparison does not cover how the other version compiles a C source.
+- A commit, for packages that only one of the two versions compiles, gives the first build that commit's packages, its `engine/bootstrap.sh` where it has one, and the version its lock pins. The Python, the glyph data and the HarfBuzz source are today's in both builds, so a difference can come from the packages' own changes as well as from the compiler. The commit must hold the packages that `closure_record.PACKAGES` names, and its program must take the command lines that today's Python gives it, `ams build` and `ams fonts` for a whole build, since today's Python starts both sides. A commit that lacks one of the packages is refused, and so is one whose packages and lock are today's. One that differs in the packages alone is a check of that change, with one compiler on both sides, and the verdict says so.
 
-The build with the other version is made in a checkout of its own under `HOME`, named by the version and what it is made from (`_checkout_name`): a copy of this checkout's files, with its own lock, compiler's store and `engine/blood-target`, and compiled without Blood's object cache. So nothing the other version compiles there stands where a build of this checkout looks for the program. That holds for the other version's checkout alone: the machine's `~/.cache/blood`, where the compiler keeps this checkout's store too, can hold work of both versions, from the compiles made here before and after a move, and the build with the pinned version uses them as any build here does. Each build's child says which version its program was compiled with, and any but the one meant fails it. A run keeps the checkout for the next one that compiles the same packages, a commit's or today's, with the same version, and brings its files to what a copy made anew would hold (`_make_checkout`), so a repeat with no edit between compiles nothing there, by the same currency check as every build here. `MADE` lists the kept checkouts, and a run keeps its own and the one used last before it, if a run used that within `KEPT_DAYS` days. Under Blood 0.0.25 and later, a checkout's store is in the Blood cache, and the pruning that Blood does on its own covers the stores of deleted worktrees, so deleting a checkout here takes no step for its store.
+The build with the other version is made in a checkout of its own under `HOME`, named by the version and what it is made from (`_checkout_name`): a copy of this checkout's files, with its own lock, compiler's store and `engine/blood-target`, and compiled without Blood's object cache. So nothing the other version compiles there stands where a build of this checkout looks for the program. That holds for the other version's checkout alone: the machine's `~/.cache/blood`, where the compiler keeps this checkout's store too, can hold work of both versions, from the compiles made here before and after a move, and the build with the pinned version uses them as any build here does. The script compiles with the version the checkout's lock names and no other. A run keeps the checkout for the next one that compiles the same packages, a commit's or today's, with the same version, and brings its files to what a copy made anew would hold (`_make_checkout`), so a repeat with no edit between compiles nothing there, by the same currency check as every compile here, or next to nothing for a commit whose program keeps no record of its sources, which Blood is asked to compile again (`_compile`). `MADE` lists the kept checkouts, and a run keeps its own and the one used last before it, if a run used that within `KEPT_DAYS` days. Under Blood 0.0.25 and later, a checkout's store is in the Blood cache, and the pruning that Blood does on its own covers the stores of deleted worktrees, so deleting a checkout here takes no step for its store.
 
 Nothing is downloaded for the other version but the HarfBuzz source, where this checkout has none yet either: a compiler or a package that this machine lacks stops the run with the command that gets it.
 
@@ -39,15 +39,15 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from engine.tools import ams_program, blood_build, blood_harfbuzz, build_record, harfbuzz_source
+from engine.tools import ams_program, closure_record
 from engine.tools.peak_rss import format_gb
 
 ROOT = Path(__file__).resolve().parents[2]
 HOME = ROOT / "tmp" / "blood-compare"
 # The variable that turns off, at `0`, the store of compiled objects that every Blood version on the machine shares.
 OBJECT_CACHE_ENV = "BLOOD_OBJ_CACHE"
-# The exit status of a child whose program did not compile.
-UNCOMPILED = 3
+# How long, in seconds, `blood` may take to say its version or to find the packages of a lock.
+BLOOD_TIMEOUT = 600
 # What stands for a build's own folder when two files are compared again without it.
 FOLDER = b"<the build's folder>"
 # A Blood version, as the argument states it.
@@ -61,22 +61,14 @@ CHECKOUT = "checkout-"
 # How many checkouts a run keeps at most, its own among them, and for how many days it keeps another that no run has used.
 KEPT_CHECKOUTS = 2
 KEPT_DAYS = 7
-# What a checkout keeps of what its compiles leave, which no copy of the files gives. `.blood` is the folder where Blood keeps a workspace's store in a version such as 0.0.21; 0.0.25 and later keep it in the Blood cache instead, under the path and identity of the checkout's `engine` folder, which `_make_checkout` therefore never makes anew. `blood_build.TARGET` holds the program, with the record of its sources that a compile checks before it uses it. The HarfBuzz source's download (`harfbuzz_source.STORE`) is used where its stamp names the hash `uv.lock` pins, and the package's copy of it, its `src` and its stamp, where its stamp holds that hash and the digest of the path and size of each file of the copy, which it checks by nothing else, and the library compiled from that copy, its folder `lib`, where the stamp beside the library names it (`blood_harfbuzz.ensure_package_source`).
+# What a checkout keeps of what its compiles leave, which no copy of the files gives. `.blood` is the folder where Blood keeps a workspace's store in a version such as 0.0.21; 0.0.25 and later keep it in the Blood cache instead, under the path and identity of the checkout's `engine` folder, which `_make_checkout` therefore never makes anew. The rest is what `engine/bootstrap.sh` makes, which it checks before it uses it.
 KEPT_FOLDERS = frozenset({".blood"})
-KEPT_PATHS = frozenset(
-    path.as_posix()
-    for path in (
-        blood_build.TARGET,
-        harfbuzz_source.STORE,
-        blood_harfbuzz.PACKAGE_HOME / "src",
-        blood_harfbuzz.PACKAGE_HOME / blood_harfbuzz.LIB_DIR,
-    )
-)
-KEPT_FILES = frozenset({(blood_harfbuzz.PACKAGE_HOME / harfbuzz_source.STAMP_NAME).as_posix()})
-# What a checkout takes from the commit the argument names.
+KEPT_PATHS = frozenset(path.as_posix() for path in ams_program.MADE)
+SCRIPT = ams_program.BOOTSTRAP.as_posix()
+# What a checkout takes from the commit the argument names, beside the script where the commit has one (`_taken`).
 PACKAGES = (
-    *(path.as_posix() for path in blood_build.WORKSPACE_FILES),
-    *((blood_build.WORKSPACE / package).as_posix() for package in blood_build.PACKAGES),
+    *(name for name in closure_record.WORKSPACE_FILES if name != SCRIPT),
+    *(f"engine/{package}" for package in closure_record.PACKAGES),
 )
 # The modules whose `program_runs(scratch: Path) -> list[ProgramRun]` gives the runs that `--runs` compares (`engine/fixtures/program_runs.py`). `program_runs` gives the runs of the case folders of its `LAID_HERE`, which need no build; `large_layouts` gives the compiles of layout tables past 64 KB; `output_runs` gives the runs of glyph-chain, the emission, kern-inventory, explain, probe, check-pins and the spec loader over the fixtures of their Blood tests. `make_readback_fixtures` gives the read-back of each read-back case over fonts that this tree's program builds, the same fonts for both sides, `readback_sources` the read-back of each font compiled otherwise than its sources say or edited since, made the same way, `sweep_cases` gives the sweep driver's runs over its session build `sweep-mini`, `sweep_commands` the runs of the other `ams sweep` commands in the case folders of `engine/sweep-blood/fixtures/runs/` and the driver's plans, over `sweep-mini`, its own session build `sweep-commands` and the pairs of builds of `sweep_corpora`'s session build `sweep-corpora`, and `mini_build` the run of `after-tables` over the mini build of `engine/build-blood/fixtures/mini-build/`: one that has no `program_runs`, or does not exist, gives no runs, and a line of the report names it. An output that no run of these makes has no byte check.
 RUN_SOURCES = (
@@ -85,7 +77,6 @@ RUN_SOURCES = (
     "engine.fixtures.large_layouts",
     "engine.fixtures.make_readback_fixtures",
     "engine.fixtures.readback_sources",
-    "engine.fixtures.sweep_cases",
     "engine.fixtures.sweep_commands",
     "engine.fixtures.mini_build",
 )
@@ -94,7 +85,7 @@ INPUTS = "inputs"
 RUNS = "runs.json"
 # The folder under `HOME` where each side's runs go on, one side after the other.
 WORK = "work"
-# The groups of commands (`blood_build.GROUPS`) whose runs are told to count what they copy, in `counts.tsv` of the run's folder, which a command writes to only where a case has the file.
+# The groups of commands (`ams_program.command`) whose runs are told to count what they copy, in `counts.tsv` of the run's folder, which a command writes to only where a case has the file.
 COUNTED = frozenset({"sweep"})
 # The variables a run does not take from this process: a cycle's counts file and its run id.
 UNINHERITED = ("AMS_OUTPUT_COUNTS", "AMS_CYCLE_RUN")
@@ -102,6 +93,10 @@ UNINHERITED = ("AMS_OUTPUT_COUNTS", "AMS_CYCLE_RUN")
 RUN_TIMEOUT = 600
 # What the first bytes of a font are.
 FONT_TAGS = (b"OTTO", b"\x00\x01\x00\x00", b"true")
+
+
+class CompareError(RuntimeError):
+    """The two sides cannot be made. The message says why."""
 
 
 @dataclass(frozen=True)
@@ -232,29 +227,29 @@ def _compared(sides: tuple[Side, Side], runs: bool = False) -> tuple[str, str]:
     return f" ({first.what}, and {second.what}{alphabet})", note
 
 
-def compile_programs() -> None:
-    """Compile the program this process runs, unless the binary on disk is current. Raises `RuntimeError` when it does not compile."""
-    ams_program.ensure_built()
-
-
-def _compiler() -> str:
-    """The Blood version that compiled the program this process runs. It is the version this checkout's lock pins: a compile starts only after `blood` has answered with that version in the environment the compile gets, and a binary from an earlier compile is current only for the lock it was compiled under (`blood_build.build`). `blood` is asked once more here, since the binary may be current."""
-    blood_build.find_compiler(ROOT)
-    return blood_build.pinned_version(ROOT)
-
-
 def build(directory: Path) -> dict:
-    """Make a whole build of the sources on disk into `directory` with the program `compile_programs` left, and return its seconds, the program's own compile left out, and its table build's peaks. Raises `SystemExit` with the reason when the build is red."""
-    from engine.pipeline import run_build, spec_load
-    from engine.tools import build_fonts
+    """Make a whole build of the sources on disk into `directory` with the program `_compile` left, and return its seconds and its table build's peaks. Raises `SystemExit` with the reason when the build is red."""
+    from engine.pipeline import spec_load
 
     started = time.perf_counter()
-    answer = run_build.build_candidates(spec_load.DEFAULT_RUNES_DIR, directory)
-    if answer.red is not None:
-        raise SystemExit(answer.red.message)
-    if spec_load.alphabet_token() is None:
-        build_fonts.build_mono_and_junior(directory)
-    return {"seconds": time.perf_counter() - started, "peaks": answer.peaks}
+    alphabet = spec_load.alphabet_token()
+    answer = ams_program.answer(
+        [
+            "build",
+            f"--root={ROOT}",
+            f"--rune-files={spec_load.DEFAULT_RUNES_DIR}",
+            f"--directory={directory}",
+            *([] if alphabet is None else [f"--runes={alphabet}"]),
+            "--answer",
+        ]
+    )
+    if answer["red"] is not None:
+        raise SystemExit(answer["red"]["message"])
+    if alphabet is None:
+        fonts = ams_program.run(["fonts", f"--root={ROOT}", f"--out={directory}", "--only=mono,junior"])
+        if fonts.returncode != 0:
+            raise SystemExit(ams_program.failure(fonts))
+    return {"seconds": time.perf_counter() - started, "peaks": answer["peaks"]}
 
 
 def _sources() -> str:
@@ -266,26 +261,35 @@ def _sources() -> str:
         capture_output=True,
         check=True,
     ).stdout.decode()
-    return build_record.digest(ROOT, [ROOT / name for name in sorted(set(listed.split("\0")) - {""})])
+    digest = hashlib.sha256()
+    for name in sorted(set(listed.split("\0")) - {""}):
+        try:
+            with (ROOT / name).open("rb") as file:
+                held = hashlib.file_digest(file, "sha256").hexdigest()
+        except OSError:
+            held = "-"
+        digest.update(f"{name}\t{held}\n".encode())
+    return digest.hexdigest()
 
 
 def _versions(against: str, command: str, runs: bool = False) -> tuple[Side, Side]:
-    """The two sides of a comparison, of builds or of `runs`, the one `against` names first; `command` is the `blood` command. Raises `BloodError` when `against` names nothing to compare, or a version this machine lacks."""
-    pinned = blood_build.pinned_version(ROOT)
+    """The two sides of a comparison, of builds or of `runs`, the one `against` names first; `command` is the `blood` command. Raises `CompareError` when `against` names nothing to compare, or a version this machine lacks."""
+    pinned = ams_program.pinned_blood((ROOT / ams_program.PACKAGE_LOCK).read_text(encoding="utf-8"))
     commit = None
     whose = "today's"
     if named := VERSION.fullmatch(against):
         name = version = named[1]
         if version == pinned:
-            raise blood_build.BloodError(
-                f"{blood_build.LOCK_FILE} pins Blood {pinned} itself: name another version, or a commit"
+            raise CompareError(
+                f"{ams_program.PACKAGE_LOCK} pins Blood {pinned} itself: name another version, or a commit"
             )
     else:
         commit = name = _commit(against, runs)
         whose = f"commit {commit}'s"
-        lock = f"{commit}:{blood_build.LOCK_FILE.as_posix()}"
-        version = blood_build.locked_version(_git("show", lock).decode(), lock)
-    environment = {blood_build.TOOLCHAIN_ENV: version, OBJECT_CACHE_ENV: "0"}
+        version = ams_program.pinned_blood(
+            _git("show", f"{commit}:{ams_program.PACKAGE_LOCK.as_posix()}").decode()
+        )
+    environment = {"BLOOD_TOOLCHAIN": version, OBJECT_CACHE_ENV: "0"}
     _check_installed(command, version, environment)
     checkout = HOME / _checkout_name(version, commit)
     return (
@@ -298,67 +302,73 @@ def _checkout_name(version: str, commit: str | None) -> str:
     """The name under `HOME` of the checkout where Blood `version` compiles the packages of `commit`, or today's when it names none. A commit's checkout is named by a digest of the packages' entries in it, so two commits whose packages differ never share a checkout or its store, and two whose packages agree do."""
     if commit is None:
         return f"{CHECKOUT}{version}-today"
-    entries = _git("ls-tree", "-z", commit, "--", *PACKAGES)
+    entries = _git("ls-tree", "-z", commit, "--", *PACKAGES, SCRIPT)
     return f"{CHECKOUT}{version}-{hashlib.sha256(entries).hexdigest()[:12]}"
 
 
+def _taken(commit: str) -> tuple[str, ...]:
+    """What a checkout takes from `commit`, as paths from the root: its packages, and the script that compiles them where it has one."""
+    return (*PACKAGES, SCRIPT) if _git("ls-tree", "--name-only", commit, "--", SCRIPT) else PACKAGES
+
+
 def program_source(name: str) -> bool:
-    """Whether the path `name`, from the root, is one of the files the program is compiled from (`blood_build.source_paths`) where a checkout takes it from a commit: the workspace's manifest and lock, and the packages' Blood sources and manifests, their tests and the HarfBuzz source aside."""
-    if name in {path.as_posix() for path in blood_build.WORKSPACE_FILES}:
-        return True
-    vendored = f"{(blood_harfbuzz.PACKAGE_HOME / 'src').as_posix()}/"
-    return (
-        name.endswith(".blood")
-        and not name.endswith(blood_build.TEST_SUFFIX)
-        and not name.startswith(vendored)
+    """Whether the path `name`, from the root, is one of the files the program is compiled from and by where a checkout takes it from a commit: the workspace's manifest and lock, the script, and the packages' Blood sources and manifests, their tests aside."""
+    return name in closure_record.WORKSPACE_FILES or (
+        name.endswith(".blood") and not name.endswith(closure_record.TEST_SUFFIX)
     )
 
 
 def _commit(against: str, runs: bool = False) -> str:
-    """The short id of the commit `against` names. Raises `BloodError` when it names none, or one without the Blood packages, or, for a comparison of builds, one whose program has no `ams build`, or one whose packages and lock are today's, or, for `runs`, whose program's sources and lock are today's (`program_source`), since its program's runs cannot differ from today's."""
+    """The short id of the commit `against` names. Raises `CompareError` when it names none, or one without the Blood packages, or, for a comparison of builds, one whose program has no `ams build --answer`, or one whose packages and lock are today's, or, for `runs`, whose program's sources and lock are today's (`program_source`), since its program's runs cannot differ from today's."""
     try:
         commit = _git("rev-parse", "--short", "--verify", f"{against}^{{commit}}").decode().strip()
-    except blood_build.BloodError as error:
-        raise blood_build.BloodError(f"{against} names no Blood version and no commit: {error}") from None
+    except CompareError as error:
+        raise CompareError(f"{against} names no Blood version and no commit: {error}") from None
     held = _git("ls-tree", "-z", "--name-only", commit, "--", *PACKAGES).decode().split("\0")
     if missing := [path for path in PACKAGES if path not in held]:
-        raise blood_build.BloodError(
+        raise CompareError(
             f"commit {commit} does not hold the Blood packages: it has no {', '.join(missing)}"
         )
     command = "engine/build-blood/build_command.blood"
-    if not runs and not _git("ls-tree", "--name-only", commit, "--", command):
-        raise blood_build.BloodError(
-            f"commit {commit}'s program has no `ams build` to make a build with: it has no {command}; `--runs` compares the two over the test inputs"
+    has_command = bool(_git("ls-tree", "--name-only", commit, "--", command))
+    if not runs and not (has_command and b'"--answer"' in _git("show", f"{commit}:{command}")):
+        raise CompareError(
+            f"commit {commit}'s program has no `ams build --answer` to make a build with; `--runs` compares the two over the test inputs"
         )
-    edited = _git("diff", "--name-only", commit, "--", *PACKAGES)
+    edited = _git("diff", "--name-only", commit, "--", *_taken(commit))
     edited += _git("ls-files", "--others", "--exclude-standard", "--", *PACKAGES)
     if runs and not any(program_source(name) for name in edited.decode().splitlines()):
-        raise blood_build.BloodError(
+        raise CompareError(
             f"commit {commit} has today's program sources and lock, so the programs' runs cannot differ: name a commit whose packages differ from today's outside their tests and fixtures"
         )
     if not edited:
-        raise blood_build.BloodError(
-            f"commit {commit} has today's Blood packages and lock, so there is nothing to compare: name the commit before the one that moved {blood_build.LOCK_FILE} to another version"
+        raise CompareError(
+            f"commit {commit} has today's Blood packages and lock, so there is nothing to compare: name the commit before the one that moved {ams_program.PACKAGE_LOCK} to another version"
         )
     return commit
 
 
 def _git(*arguments: str) -> bytes:
-    """What a git command says about this repository. Raises `BloodError` with git's own first line when it fails."""
+    """What a git command says about this repository. Raises `CompareError` with git's own first line when it fails."""
     ran = subprocess.run(["git", *arguments], cwd=ROOT, capture_output=True)
     if ran.returncode != 0:
         said = ran.stderr.decode(errors="replace").strip().partition("\n")[0]
-        raise blood_build.BloodError(f"`git {' '.join(arguments)}`: {said}")
+        raise CompareError(f"`git {' '.join(arguments)}`: {said}")
     return ran.stdout
 
 
+def _command() -> str:
+    """The `blood` command: the one on the PATH, or the one Blood's installer leaves."""
+    return shutil.which("blood") or str(Path.home() / ".blood" / "bin" / "blood")
+
+
 def _check_installed(command: str, version: str, environment: Mapping[str, str]) -> None:
-    """Raise `BloodError`, with the command that installs `version`, unless `command` runs as that version under `environment`."""
+    """Raise `CompareError`, with the command that installs `version`, unless `command` runs as that version under `environment`."""
     ran = _blood(command, ROOT, environment, "--version")
     found = re.match(r"blood (\d\S*)", ran.stdout)
     if found is None or found[1] != version:
         said = " ".join(ran.stdout.split()) or f"nothing, and exits {ran.returncode}"
-        raise blood_build.BloodError(
+        raise CompareError(
             f"{command} does not run as Blood {version} (it says: {said}): run `{command} toolchain install {version}`"
         )
 
@@ -366,25 +376,26 @@ def _check_installed(command: str, version: str, environment: Mapping[str, str])
 def _blood(
     command: str, checkout: Path, environment: Mapping[str, str], *arguments: str
 ) -> subprocess.CompletedProcess[str]:
-    """Run `blood` in `checkout`'s workspace as a compile there does (`blood_build.build_environment`), its two outputs in one. Raises `BloodError` when it does not start or gives no answer."""
+    """Run `blood` in `checkout`'s workspace with this checkout's own store, its two outputs in one. Raises `CompareError` when it does not start or gives no answer."""
+    own = {**os.environ, **environment, "BLOOD_TOOLCHAIN_AUTO": "0"}
     try:
         return subprocess.run(
             [command, *arguments],
-            cwd=checkout / blood_build.WORKSPACE,
-            env=blood_build.build_environment({**os.environ, **environment}),
+            cwd=checkout / "engine",
+            env={name: value for name, value in own.items() if name != "BLOOD_DB"},
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
             errors="replace",
-            timeout=blood_build.FETCH_TIMEOUT,
+            timeout=BLOOD_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
-        raise blood_build.BloodError(
-            f"`blood {' '.join(arguments)}` gave no answer within {blood_build.FETCH_TIMEOUT} seconds"
+        raise CompareError(
+            f"`blood {' '.join(arguments)}` gave no answer within {BLOOD_TIMEOUT} seconds"
         ) from None
     except OSError as error:
-        raise blood_build.BloodError(f"`blood {' '.join(arguments)}` did not run: {error}") from None
+        raise CompareError(f"`blood {' '.join(arguments)}` did not run: {error}") from None
 
 
 def _start(sides: Sequence[Side], runs: bool = False) -> None:
@@ -441,9 +452,8 @@ def _kept_place(name: str) -> bool:
 
 
 def _clear(checkout: Path, wanted: set[str]) -> None:
-    """Delete from `checkout` every symbolic link, every folder, with all it holds, that stands where `wanted` or `KEPT_FILES` names a file by its path from the root, and every file that neither of them names, outside the folders that `_kept_place` keeps, and then every folder that this leaves empty, outside those too."""
+    """Delete from `checkout` every symbolic link, every folder, with all it holds, that stands where `wanted` names a file by its path from the root, and every file that it does not name, outside the folders that `_kept_place` keeps, and then every folder that this leaves empty, outside those too."""
     folders: list[Path] = []
-    keep = wanted | KEPT_FILES
     for directory, below, files in os.walk(checkout):
         here = Path(directory)
         stay = []
@@ -451,7 +461,7 @@ def _clear(checkout: Path, wanted: set[str]) -> None:
             path = here / name
             if path.is_symlink():
                 path.unlink()
-            elif (place := path.relative_to(checkout).as_posix()) in keep:
+            elif (place := path.relative_to(checkout).as_posix()) in wanted:
                 shutil.rmtree(path)
             elif not _kept_place(place):
                 stay.append(name)
@@ -459,7 +469,7 @@ def _clear(checkout: Path, wanted: set[str]) -> None:
         below[:] = stay
         for name in files:
             path = here / name
-            if path.is_symlink() or path.relative_to(checkout).as_posix() not in keep:
+            if path.is_symlink() or path.relative_to(checkout).as_posix() not in wanted:
                 path.unlink()
     for folder in sorted(folders, reverse=True):
         if not any(folder.iterdir()):
@@ -498,20 +508,21 @@ def _member_bytes(archive: tarfile.TarFile, member: tarfile.TarInfo) -> bytes:
 
 
 def _make_checkout(side: Side) -> None:
-    """Make `side`'s checkout, or bring the one a run before kept to what a copy made anew would hold: every file of this checkout that git does not ignore, with the Blood packages and their lock from the commit `side` names, if it names one. A file there with the permission bits and bytes of its source and no other hard link to it stays (`_same_file`), and every other is deleted and copied again, or for a commit's package file deleted and extracted again (`_unpacked`), so nothing is written through a link into another place. Every symbolic link, every folder where a source file goes and every file that neither this checkout nor the commit gives is deleted (`_clear`), apart from what the compiles there left (`_kept_place`, `KEPT_FILES`), which the next compile there reuses where its sources or stamp say it is current. The checkout's folder and its `engine` folder stay where they are, and the checkout's folder takes the time of the run as its modification time, which marks it used (`_kept`). Raises `BloodError` when the copy fails, on a full disk among others."""
+    """Make `side`'s checkout, or bring the one a run before kept to what a copy made anew would hold: every file of this checkout that git does not ignore, with the Blood packages and their lock from the commit `side` names, if it names one. A file there with the permission bits and bytes of its source and no other hard link to it stays (`_same_file`), and every other is deleted and copied again, or for a commit's package file deleted and extracted again (`_unpacked`), so nothing is written through a link into another place. Every symbolic link, every folder where a source file goes and every file that neither this checkout nor the commit gives is deleted (`_clear`), apart from what the compiles there left (`_kept_place`), which the next compile there reuses where it is current. The checkout's folder and its `engine` folder stay where they are, and the checkout's folder takes the time of the run as its modification time, which marks it used (`_kept`). Raises `CompareError` when the copy fails, on a full disk among others."""
     listed = _git("ls-files", "-z", "--cached", "--others", "--exclude-standard").decode()
     try:
         packed = None
         wanted: set[str] = set()
+        taken = _taken(side.commit) if side.commit else ()
         if side.commit:
-            packed = _git("archive", "--format=tar", side.commit, *PACKAGES)
+            packed = _git("archive", "--format=tar", side.commit, *taken)
             with tarfile.open(fileobj=io.BytesIO(packed)) as archive:
                 wanted = {member.name for member in archive.getmembers() if not member.isdir()}
         copied = [
             name
             for name in sorted(set(listed.split("\0")) - {""})
             # A file deleted in the work tree is listed until the deletion is committed.
-            if not (side.commit and name.startswith(PACKAGES)) and (ROOT / name).is_file()
+            if not name.startswith(taken) and (ROOT / name).is_file()
         ]
         side.checkout.mkdir(parents=True, exist_ok=True)
         _clear(side.checkout, wanted | set(copied))
@@ -532,20 +543,49 @@ def _make_checkout(side: Side) -> None:
                 archive.extractall(side.checkout, members=changed, filter="data")
         os.utime(side.checkout)
     except (OSError, tarfile.TarError) as error:
-        raise blood_build.BloodError(
+        raise CompareError(
             f"the checkout {side.checkout.relative_to(ROOT)} could not be made: {error}"
         ) from None
-    harfbuzz_source.seed_source(side.checkout, ROOT)
 
 
 def _have_packages(command: str, side: Side) -> None:
-    """Check that this machine holds the packages the lock of `side`'s checkout pins, after making today's lock again for the version `side` compiles with, since a lock pins Blood's own packages at the release of the compiler. Raises `BloodError` with the command that downloads them when it does not."""
+    """Check that this machine holds the packages the lock of `side`'s checkout pins, after making today's lock again for the version `side` compiles with, since a lock pins Blood's own packages at the release of the compiler. Raises `CompareError` with the command that downloads them when it does not, and when the lock then names another version, which `engine/bootstrap.sh` would compile with."""
     verb = "update" if side.commit is None else "fetch"
     ran = _blood(command, side.checkout, side.environment, "pkg", verb, "--offline")
     if ran.returncode != 0:
-        raise blood_build.BloodError(
-            f"`blood pkg {verb} --offline` failed under Blood {side.blood} (it says: {' '.join(ran.stdout.split())}): if this machine lacks the packages of that version, run `cd {side.checkout / blood_build.WORKSPACE} && env {blood_build.TOOLCHAIN_ENV}={side.blood} {command} pkg {verb}`, which downloads them"
+        raise CompareError(
+            f"`blood pkg {verb} --offline` failed under Blood {side.blood} (it says: {' '.join(ran.stdout.split())}): if this machine lacks the packages of that version, run `cd {side.checkout / 'engine'} && env BLOOD_TOOLCHAIN={side.blood} {command} pkg {verb}`, which downloads them"
         )
+    held = ams_program.pinned_blood((side.checkout / ams_program.PACKAGE_LOCK).read_text(encoding="utf-8"))
+    if held != side.blood:
+        raise CompareError(
+            f"the lock of {side.checkout.relative_to(ROOT)} pins Blood {held} after `blood pkg {verb}`, not {side.blood}"
+        )
+
+
+def _compile(side: Side) -> None:
+    """Compile this checkout's program where it is not current, and then the one of `side`'s checkout, which is lent what this one has compiled (`ams_program.lend`). A commit with no such script holds a program that does not take its own record (`ams record`), so today's script only runs `blood build` over it. Raises `CompareError` when it does not compile, which the compiler's own output explains."""
+    ams_program.ensure_built()
+    try:
+        ams_program.lend(side.checkout, ROOT)
+    except OSError as error:
+        raise CompareError(
+            f"what this checkout has compiled could not be copied into {side.checkout.relative_to(ROOT)}: {error}"
+        ) from None
+    plain = side.commit is not None and SCRIPT not in _taken(side.commit)
+    arguments = ["blood", "build", "ams.main", "-o", "blood-target/ams"] if plain else []
+    compiled = subprocess.run(
+        [side.checkout / SCRIPT, *arguments],
+        cwd=side.checkout / "engine",
+        env={**os.environ, **side.environment},
+    )
+    if compiled.returncode != 0:
+        hint = (
+            ". Name a commit whose packages do, such as the one before the lock moved"
+            if side.commit is None
+            else ""
+        )
+        raise CompareError(f"{side.what} do not compile{hint}")
 
 
 def _made(side: Side, inputs: Path | None = None) -> dict | None:
@@ -562,15 +602,9 @@ def _made(side: Side, inputs: Path | None = None) -> dict | None:
         cwd=side.checkout,
         env={**os.environ, **side.environment},
     ).returncode
-    made = json.loads(answer.read_text()) if status == 0 else None
-    if made is not None and made["blood"] == side.blood:
-        return made
-    why = ""
-    if made is not None:
-        why = f": its programs were compiled with Blood {made['blood']}, not {side.blood}"
-    elif status == UNCOMPILED and side.other and side.commit is None:
-        why = f": today's packages do not compile with Blood {side.blood}. Name a commit whose packages do, such as the one before the lock moved"
-    print(f"blood-compare: the {side.name} {what} failed, so nothing was compared{why}", file=sys.stderr)
+    if status == 0:
+        return json.loads(answer.read_text())
+    print(f"blood-compare: the {side.name} {what} failed, so nothing was compared", file=sys.stderr)
     return None
 
 
@@ -824,12 +858,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             # Python can be told to look for modules elsewhere first, and both builds would then run one checkout's program.
             print(f"blood-compare: a build in {Path.cwd()} runs the code of {ROOT}", file=sys.stderr)
             return 1
-        try:
-            compile_programs()
-            compiler = _compiler()
-        except RuntimeError as error:
-            print(f"blood-compare: {error}", file=sys.stderr)
-            return UNCOMPILED
+        # `_compile` left the program.
+        ams_program.adopt_parent_build()
         try:
             if args.build is not None:
                 made = build(directory)
@@ -837,7 +867,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 started = time.perf_counter()
                 count = run_inputs(args.run_inputs[0], directory)
                 made = {"runs": count, "seconds": time.perf_counter() - started}
-            answer.write_text(json.dumps({**made, "blood": compiler}))
+            answer.write_text(json.dumps(made))
         except (RuntimeError, ValueError, OSError) as error:
             print(f"blood-compare: {error}", file=sys.stderr)
             return 1
@@ -858,13 +888,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     except store_lock.LockBusy:
         print(f"blood-compare: another run is using {HOME.relative_to(ROOT)}", file=sys.stderr)
         return 2
-    except (blood_build.BloodError, harfbuzz_source.HarfBuzzSourceError, ValueError) as error:
+    except (CompareError, ams_program.BuildError, ValueError) as error:
         print(f"blood-compare: {error}", file=sys.stderr)
         return 2
 
 
 def _compare_runs(against: str) -> int:
-    command = blood_build.find_compiler(ROOT)
+    command = _command()
     before = _sources()
     sides = _versions(against, command, runs=True)
     _start(sides, runs=True)
@@ -876,6 +906,7 @@ def _compare_runs(against: str) -> int:
         if side.other:
             _make_checkout(side)
             _have_packages(command, side)
+            _compile(side)
     made: dict[str, dict] = {}
     for side in sides:
         answer = _made(side, HOME / INPUTS)
@@ -899,7 +930,7 @@ def _compare_runs(against: str) -> int:
 
 
 def _compare(against: str) -> int:
-    command = blood_build.find_compiler(ROOT)
+    command = _command()
     before = _sources()
     sides = _versions(against, command)
     _start(sides)
@@ -907,6 +938,7 @@ def _compare(against: str) -> int:
         if side.other:
             _make_checkout(side)
             _have_packages(command, side)
+            _compile(side)
     made: dict[str, dict] = {}
     for side in sides:
         answer = _made(side)

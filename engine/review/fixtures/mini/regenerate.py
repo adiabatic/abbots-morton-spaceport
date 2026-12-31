@@ -2,11 +2,9 @@
 
 The bundle gives the contracts lane a frozen workload without reading `engine/out/`. The tests that read it (the ink comparator's readings of a placed run, the conformance sweep's comparisons) make claims about the code that reads a workload, not about the current build, so a frozen one tests them as well as the live one and takes seconds instead of minutes.
 
-The bundle holds `Senior-Regular.otf`, a copy of the live build's font.
+The bundle holds `Senior-Regular.otf`, a copy of the live build's font, which is copied only while it is what the sources on disk make (`ams_program.status`).
 
-Two checks make the live font safe to freeze. A passing `run_build` must have recorded the inputs of `engine/out/build`, and its recorded `data` fingerprint must equal the one the tree hashes to now, so the frozen font is a passing build of the spec on disk.
-
-Run it after `run_build` has written a fresh `engine/out/build`:
+Run it after `make build`:
 
     uv run python engine/review/fixtures/mini/regenerate.py
 """
@@ -19,32 +17,24 @@ HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
-from engine.pipeline import fingerprint  # noqa: E402
+from engine.pipeline import build_lock  # noqa: E402
+from engine.tools import ams_program  # noqa: E402
 
 LIVE = REPO_ROOT / "engine" / "out" / "build"
 FILES = ("Senior-Regular.otf",)
 
 
 def main() -> int:
-    absent = [name for name in FILES if not (LIVE / name).is_file()]
-    if absent:
-        print(f"the live build has no {', '.join(absent)} under {LIVE}; run run_build first", file=sys.stderr)
-        return 1
-    recorded = fingerprint.read_stage_a(LIVE)
-    if recorded is None:
-        print(
-            "no passing run_build has recorded the inputs of engine/out/build; run run_build first",
-            file=sys.stderr,
-        )
-        return 1
-    if recorded != fingerprint.tables_stamp(REPO_ROOT):
-        print(
-            "engine/out/build was not built from the spec as it stands on disk; run run_build first",
-            file=sys.stderr,
-        )
-        return 1
-    for name in FILES:
-        shutil.copyfile(LIVE / name, HERE / name)
+    with build_lock.reading(LIVE):
+        told = ams_program.status()["font"]["told"]
+        if told:
+            print(
+                f"the font in {LIVE} is not what the sources make: {told}; run `make build` first",
+                file=sys.stderr,
+            )
+            return 1
+        for name in FILES:
+            shutil.copyfile(LIVE / name, HERE / name)
     print(f"{', '.join(FILES)} copied", flush=True)
     return 0
 

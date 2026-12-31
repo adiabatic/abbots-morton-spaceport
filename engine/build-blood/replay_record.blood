@@ -1,0 +1,250 @@
+// The deep replay's record ([`ReplayRecord`]), which says how deep every rune's texts were walked: what a walk leaves in it ([`ReplayRecord.walked`]), what a walk that disagrees takes out of it ([`ReplayRecord.withdrawn`]), and which texts the next walk has to take ([`replay_due`]).
+//
+// It is a [`GreenRecord`] whose lines are the structure stamp (`BuildStamps.walk`) and each rune's digest, with a depth for each walk, one walk a combination of the stylistic sets. `depth` is that of every walk that `walks` does not name.
+//
+// **Depths.** A walk covers some runes and carries the rest, so the record holds each combination at the least depth over its runes: a walk of one rune's texts at six beside runes walked to five leaves five, and one at five over runes the record holds at six leaves six. A rune whose digest is not the record's has the depth of this walk or none, and one rune without a depth leaves that combination none. A record under another structure stamp says nothing of any text and lends no depth.
+namespace ams_build
+
+pub const DEEP_REPLAY_GREEN: str = "deep-replay-every-set-green.json"
+/// How deep the deep replay goes unless it is asked for more: a letter past the build's own replay, where a text first puts a letter in the third lookahead slot behind a letter on the left.
+pub const DEEP_REPLAY_LENGTH: u64 = 5
+priv const STRUCTURE_LINE: str = "structure"
+
+/// The depth each combination is held at.
+pub struct ReplayDepths {
+    /// That of every combination `walks` does not name.
+    pub base: Option<u64>,
+    pub walks: Vec<WalkDepth>,
+}
+
+pub struct ReplayRecord {
+    pub structure: str,
+    pub runes: Vec<NamedText>,
+    pub depths: ReplayDepths,
+}
+
+pub fn ReplayDepths.of(depths: ReplayDepths, config: str) -> Option<u64> {
+    for walk in depths.walks { if walk.config == config { return walk.depth } }
+    depths.base
+}
+
+/// Whether some combination is held at some depth.
+pub fn ReplayDepths.claims(depths: ReplayDepths) -> bool {
+    let any = depths.base.is_some()
+    for walk in depths.walks { any = any || walk.depth.is_some() }
+    any
+}
+
+/// The combinations of `configs` that are held shallower than `max_length`, or at no depth.
+pub fn ReplayDepths.short_of(depths: ReplayDepths, configs: [str], max_length: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for config in configs { if (depths.of(config) ?? 0) < max_length { out.push(config.clone()) } }
+    out
+}
+
+/// How many names a sentence gives before it counts the rest.
+priv const NAMES_SHOWN: u64 = 8
+
+pub fn capped_names(names: [str]) -> str {
+    let shown = std.text.join(names[..std.num.min(names.len(), NAMES_SHOWN)].to_vec(), ", ")
+    if names.len() > NAMES_SHOWN { "$shown and ${names.len() - NAMES_SHOWN} more" } else { shown }
+}
+
+/// The depths in words: that of the combinations no other is given for, then each other depth with its combinations.
+pub fn ReplayDepths.told(depths: ReplayDepths) -> str {
+    let parts: Vec<str> = [if depths.base is .Some(length) { "maximum length $length" } else { "no maximum length" }]
+    let others: Vec<Option<u64>> = []
+    for walk in depths.walks { if walk.depth != depths.base && !others.contains(walk.depth) { others.push(walk.depth) } }
+    others.sort_by { a, b => (if a is .Some(length) { length + 1 } else { 0 }).cmp(if b is .Some(length) { length + 1 } else { 0 }) }
+    for depth in others {
+        let configs: Vec<str> = []
+        for walk in depths.walks { if walk.depth == depth { configs.push(walk.config.clone()) } }
+        parts.push("${if depth is .Some(length) { "$length" } else { "none" }} in ${capped_names(sorted_texts(configs))}")
+    }
+    std.text.join(parts, "; ")
+}
+
+/// Which combinations are held shallower than `max_length`, for a line that has no list of them all.
+priv fn ReplayDepths.shortfall(depths: ReplayDepths, max_length: u64) -> str {
+    let deep: Vec<str> = []
+    let shallow: Vec<str> = []
+    for walk in depths.walks { if (walk.depth ?? 0) >= max_length { deep.push(walk.config.clone()) } else { shallow.push(walk.config.clone()) } }
+    if (depths.base ?? 0) >= max_length { return capped_names(sorted_texts(shallow)) }
+    if deep.is_empty() { "every combination" } else { "every combination but ${capped_names(sorted_texts(deep))}" }
+}
+
+/// Reads the record at `path`, or None where there is none that reads.
+pub fn ReplayRecord.read(path: str) -> Option<ReplayRecord> needs { std.sys.Fs } {
+    let .Some(green) = GreenRecord.read(path) else { return .None }
+    let structure: Option<str> = .None
+    let runes: Vec<NamedText> = []
+    for line in green.lines { if line.name == STRUCTURE_LINE { structure = .Some(line.value.clone()) } else { runes.push(line.clone()) } }
+    let .Some(stamp) = structure else { return .None }
+    .Some(ReplayRecord { structure: stamp, runes, depths: ReplayDepths { base: green.depth, walks: green.walks.clone() } })
+}
+
+pub fn ReplayRecord.write(record: ReplayRecord, path: str) needs { ams_sweep.Posix, std.sys.Clock, std.sys.Fs } fails { BuildError } {
+    let lines: Vec<NamedText> = [NamedText { name: STRUCTURE_LINE, value: record.structure.clone() }]
+    for rune in record.runes { lines.push(rune.clone()) }
+    (GreenRecord { lines, depth: record.depths.base, walks: record.depths.walks.clone() }).write(path)?
+}
+
+/// The digest a rune is held at.
+priv fn held_digest(runes: [NamedText], name: str) -> Option<str> {
+    for rune in runes { if rune.name == name { return .Some(rune.value.clone()) } }
+    .None
+}
+
+/// The runes of `runes` whose digest is not the record's, sorted. A rune of the record's that is gone is none, since no text names it.
+pub fn ReplayRecord.moved(record: ReplayRecord, runes: [NamedText]) -> Vec<str> {
+    let out: Vec<str> = []
+    for rune in runes { if held_digest(record.runes, rune.name) != .Some(rune.value.clone()) { out.push(rune.name.clone()) } }
+    out.sort()
+    out
+}
+
+/// What each combination takes of a walk, by its place among the walk's combinations: None for every text, some families' texts, or an empty list for a combination it leaves out.
+pub struct ReplayPlan {
+    pub configs: Vec<str>,
+    pub families: Vec<Option<Vec<str>>>,
+}
+
+/// The same for every combination.
+pub fn ReplayPlan.whole(configs: [str], families: Option<Vec<str>>) -> ReplayPlan { ReplayPlan { configs: configs.to_vec(), families: Vec.filled(configs.len(), families.clone()) } }
+
+/// The runes whose texts some combination takes, or None where one takes every text.
+pub fn ReplayPlan.named(plan: ReplayPlan) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    for families in plan.families {
+        let .Some(names) = families else { return .None }
+        for name in names { if !out.contains(name) { out.push(name.clone()) } }
+    }
+    out.sort()
+    .Some(out)
+}
+
+/// The runes whose texts an edit to `moved` can settle otherwise: those, and every rune whose records read one of them.
+pub fn with_readers(closure: [RuneReads], moved: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for entry in closure {
+        let reads = false
+        for name in entry.reads { reads = reads || moved.contains(name) }
+        if reads { out.push(entry.rune.clone()) }
+    }
+    out
+}
+
+/// What a walk to `max_length` that is asked for no runes takes, and the sentence that says why where that is not the moved runes' texts alone. Only a walk over every text of a combination raises the depth its record holds, so a combination held shallower takes every text whether or not a rune moved. The others take the texts of the runes that moved and of those whose records read one.
+pub fn replay_due(record: Option<ReplayRecord>, closure: [RuneReads], configs: [str], structure: str, runes: [NamedText], max_length: u64) -> (ReplayPlan, str) {
+    let every = ReplayPlan.whole(configs, .None)
+    let .Some(held) = record else { return (every, "there is no record to cut a delta against, so this walk covers every text") }
+    let told = held.depths.told()
+    let shallow = held.depths.short_of(configs, max_length)
+    if shallow.len() == configs.len() { return (every, "the record holds $told, so raising it to $max_length walks every text") }
+    if held.structure != structure { return (every, "the kernel, the cross-rune structure or the capability features moved since the last walk, so this walk covers every text") }
+    let families = with_readers(closure, held.moved(runes))
+    let plan = ReplayPlan.whole(configs, .Some(families.clone()))
+    if shallow.is_empty() { return (plan, if families.is_empty() { "nothing moved since the last walk at $told" } else { "" }) }
+    for at in 0..configs.len() { if shallow.contains(configs[at]) { plan.families[at] = .None } }
+    (plan, "the record holds $told, so raising ${capped_names(shallow)} to $max_length walks every text of those")
+}
+
+/// What a walk settled.
+pub struct WalkedTexts {
+    /// The runes whose texts some combination took, at the digests from before the walk.
+    pub runes: Vec<NamedText>,
+    pub max_length: u64,
+    /// The combinations that took fewer runes than those, each with the ones it took.
+    pub covered: Vec<(str, Vec<str>)>,
+    /// The combinations taken to another depth.
+    pub lengths: Vec<WalkDepth>,
+}
+
+/// The record after a green walk, as **Depths** says. `current` are every rune's digests from before the walk: the claims of `held`, the record from before it, for the ones that it took no text of stay at the digests that `held` has.
+pub fn ReplayRecord.walked(held: Option<ReplayRecord>, walk: WalkedTexts, structure: str, current: [NamedText]) -> ReplayRecord {
+    let prior = ReplayRecord { structure: structure.clone(), runes: [], depths: ReplayDepths { base: .None, walks: [] } }
+    if held is .Some(record) && record.structure == structure && record.depths.claims() { prior = record.clone() }
+    let runes = walk.runes.clone()
+    for rune in current { if held_digest(walk.runes, rune.name).is_none() && held_digest(prior.runes, rune.name) is .Some(digest) { runes.push(NamedText { name: rune.name.clone(), value: digest }) } }
+    runes.sort_by { a, b => a.name.cmp(b.name) }
+    let base = depth_after(prior, walk, runes, .None)
+    let named: Vec<str> = []
+    for one in prior.depths.walks { named.push(one.config.clone()) }
+    for one in walk.covered { named.push(one.0.clone()) }
+    for one in walk.lengths { named.push(one.config.clone()) }
+    named.sort()
+    named.dedup()
+    let walks: Vec<WalkDepth> = []
+    for config in named {
+        let depth = depth_after(prior, walk, runes, .Some(config.clone()))
+        if depth != base { walks.push(WalkDepth { config: config.clone(), depth }) }
+    }
+    ReplayRecord { structure: structure.clone(), runes, depths: ReplayDepths { base, walks } }
+}
+
+/// The least depth over the runes of a combination, or of the ones nothing names.
+priv fn depth_after(prior: ReplayRecord, walk: WalkedTexts, runes: [NamedText], config: Option<str>) -> Option<u64> {
+    let before = prior.depths.base
+    let length = walk.max_length
+    let only: Option<Vec<str>> = .None
+    if config is .Some(name) {
+        before = prior.depths.of(name)
+        for one in walk.lengths { if one.config == name { length = one.depth ?? length } }
+        for one in walk.covered { if one.0 == name { only = .Some(one.1.clone()) } }
+    }
+    let least: Option<u64> = .None
+    for rune in runes {
+        let same: Option<u64> = if held_digest(prior.runes, rune.name) == .Some(rune.value.clone()) { before } else { .None }
+        let took = held_digest(walk.runes, rune.name).is_some()
+        if only is .Some(names) { took = took && names.contains(rune.name) }
+        let own = if took { std.num.max(length, same ?? 0) } else if same is .Some(depth) { depth } else { return .None }
+        least = .Some(std.num.min(own, least ?? own))
+    }
+    .Some(least ?? length)
+}
+
+/// The record after a green deep sweep to `max_length`, which took the combinations that no settlement configuration names to `combined`: it settled every text up to those depths that names any rune, in `default` alone where another configuration settles it the same.
+pub fn ReplayRecord.swept(held: Option<ReplayRecord>, structure: str, runes: [NamedText], max_length: u64, combined: u64) -> ReplayRecord {
+    let lengths: Vec<WalkDepth> = []
+    for config in SETTLEMENT_CONFIGS { lengths.push(WalkDepth { config: config.clone(), depth: .Some(max_length) }) }
+    ReplayRecord.walked(held, WalkedTexts { runes: runes.to_vec(), max_length: combined, covered: [], lengths }, structure, runes)
+}
+
+/// The record after a walk by `plan` that disagrees, or None where nothing of it stands: without the digests of the runes that some combination took, so that they are due, and with no depth for a combination that took every text.
+pub fn ReplayRecord.withdrawn(record: ReplayRecord, plan: ReplayPlan) -> Option<ReplayRecord> {
+    let every = true
+    let taken: Vec<str> = []
+    let walks = record.depths.walks.clone()
+    for at in 0..plan.configs.len() {
+        let config = plan.configs[at]
+        if plan.families[at] is .Some(names) {
+            every = false
+            for name in names { taken.push(name.clone()) }
+            continue
+        }
+        walks.retain { walk => walk.config != config }
+        walks.push(WalkDepth { config: config.clone(), depth: .None })
+    }
+    if every || !record.depths.claims() { return .None }
+    let runes: Vec<NamedText> = []
+    for rune in record.runes { if !taken.contains(rune.name) { runes.push(rune.clone()) } }
+    walks.sort_by { a, b => a.config.cmp(b.config) }
+    .Some(ReplayRecord { structure: record.structure.clone(), runes, depths: ReplayDepths { base: record.depths.base, walks } })
+}
+
+/// The command that walks to a depth.
+priv fn replay_command_at(max_length: u64) -> str { if max_length > DEEP_REPLAY_LENGTH { "`make replay-deep ARGS=--max-length=$max_length`" } else { "`make replay-deep`" } }
+
+/// Where the deep replay stands at a depth. Whatever makes it due, the walk that the line names makes it current.
+pub fn replay_standing(record: Option<ReplayRecord>, structure: str, runes: [NamedText], max_length: u64) -> Standing {
+    let command = replay_command_at(max_length)
+    let .Some(held) = record else { return lapsed("never-run", "no deep replay has been recorded; run $command, which walks every text") }
+    let told = held.depths.told()
+    if held.structure != structure { return lapsed("due", "the kernel, the cross-rune structure or the capability features moved since the last walk, at $told; run $command, which walks every text") }
+    let moved = held.moved(runes)
+    if !moved.is_empty() { return lapsed("due", "${capped_names(moved)} moved since the last walk, at $told; run $command") }
+    let reaches = (held.depths.base ?? 0) >= max_length
+    for walk in held.depths.walks { reaches = reaches && (walk.depth ?? 0) >= max_length }
+    if !reaches { return lapsed("due", "the recorded deep replay reached $told, shorter than $max_length in ${held.depths.shortfall(max_length)}, which only a walk over every text of those raises; run $command") }
+    current_as(told)
+}

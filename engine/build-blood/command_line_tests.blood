@@ -345,7 +345,7 @@ test "a usage mistake exits 2 with the usage" {
         assert_misused(command_run(["fonts"]), places)
         assert_misused(command_run(["fonts", "--root=.", "--out=o", "mono"]), "")
         assert_misused(command_run(["fonts", "--root=.", "--out=o", "--timings"]), "unknown flag --timings")
-        for (only, named) in [("senior", "senior"), ("", ""), ("mono,", ""), ("junior, mono", " mono")] { assert_misused(command_run(["fonts", "--root=.", "--out=o", "--only=$only"]), "--only= takes mono, junior or both with a comma between them, not \"$named\"") }
+        for (only, named) in [("departure", "departure"), ("", ""), ("mono,", ""), ("junior, mono", " mono")] { assert_misused(command_run(["fonts", "--root=.", "--out=o", "--only=$only"]), "--only= takes senior, mono and junior with commas between them, not \"$named\"") }
     }
 }
 

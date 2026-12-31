@@ -17,7 +17,7 @@ test "a build that passes leaves its records, and takes the last one's back befo
         let first = bench.pass(["--commit=abc1234"])?
         assert first.status == 0 && first.replaced()
         let stamps = bench.stamps(.None)?
-        assert bench.built(STAGE_A_RECORD) == stamps.stage_a_text() && bench.is_stamped(bench.out, stamps.tables)
+        assert bench.built(STAGE_A_RECORD) == stage_a_text(stamps.tables) && bench.is_stamped(bench.out, stamps.tables)
         let doc = first.doc()
         let held = ams_kernel.parse_json(bench.built("pipeline_summary.json"))?
         assert ams_sweep.json_value_text(doc, at_key(doc, doc.root, "summary")) == ams_sweep.json_value_text(held, held.root)
@@ -40,7 +40,7 @@ test "a build that passes leaves its records, and takes the last one's back befo
         // Another program of the same code, by its record, takes the tables too, and one of other code stamps its own.
         bench.write_record("other code")?
         let other = bench.pass([])?
-        assert bench.built(STAGE_A_RECORD) == bench.stamps(.None)?.stage_a_text() && bench.built(STAGE_A_RECORD) != stamps.stage_a_text() && !bench.is_stamped(bench.out, stamps.tables)
+        assert bench.built(STAGE_A_RECORD) == stage_a_text(bench.stamps(.None)?.tables) && bench.built(STAGE_A_RECORD) != stage_a_text(stamps.tables) && !bench.is_stamped(bench.out, stamps.tables)
         assert other.errors.contains("reused=true") && bench.pass(["--fresh-tables"])?.errors.contains("running the kernel: --fresh-tables asks for it")
     }
 }
@@ -59,7 +59,7 @@ test "data edited while the build runs leaves no record, whatever the edit, and 
             let end = bench.run("build", [])?
             assert end.red() == "-"
             assert end.replaced() && !end.settled() && !bench.has(STAGE_A_RECORD) && !bench.has(REUSE_FILENAME) && bench.has("pipeline_summary.json")
-            assert end.errors.contains("[warn] run_build: the data changed while the build ran")
+            assert end.errors.contains("[warn] build: the data changed while the build ran")
             bench.hook("derive-spec", "")?
             std.sys.Fs.remove("${bench.root}/glyph_data/script.yaml")?
             bench.write("checkout/glyph_data/script.yaml", registry)?
@@ -68,7 +68,7 @@ test "data edited while the build runs leaves no record, whatever the edit, and 
         bench.hook("derive-spec", "sed -i.was 's/by: 1}/by: 2}/' \"$$root/glyph_data/runes/qsPea.yaml\"\n")?
         let kerned = bench.run("build", [])?
         assert kerned.red() == "-" && !kerned.settled() && !bench.has(STAGE_A_RECORD) && bench.has(REUSE_FILENAME)
-        assert kerned.errors.contains("[warn] run_build: an input changed while the build ran")
+        assert kerned.errors.contains("[warn] build: an input changed while the build ran")
         bench.hook("derive-spec", "")?
         assert bench.pass([])?.errors.contains("reused=true")
         // A gate that goes red over data that moved settles nothing.
@@ -89,7 +89,7 @@ test "a program that is built again while the build runs vouches for nothing, wh
         bench.hook("replay-strings", "cp -p \"$$here/kernel.sh\" \"$$here/again\"\nmv \"$$here/again\" \"$$here/kernel.sh\"\n")?
         let end = bench.run("build", [])?
         assert end.red() == "-" && end.replaced() && !end.settled()
-        assert end.errors.contains("[warn] run_build: the program was built again while the build ran")
+        assert end.errors.contains("[warn] build: the program was built again while the build ran")
         // The kernel that makes the tables is held to the program's bytes, and the replay is not.
         assert !bench.has(STAGE_A_RECORD) && !bench.has(REPLAY_SUMMARY) && bench.has(REUSE_FILENAME)
         bench.hook("replay-strings", "")?
@@ -118,7 +118,7 @@ test "a red of the run's own leaves no record, and the build after it runs the k
             assert end.replaced() && !end.settled() && value_at(end.doc(), end.doc().root, "summary") == "null"
             assert !bench.has(STAGE_A_RECORD) && !bench.has(REUSE_FILENAME) && !bench.has("pipeline_summary.json") && bench.has("Senior-Regular.otf")
             // The gates that follow the run never began, so the last run's pins stand.
-            assert !end.errors.contains("run_manual_pin_gate") && bench.has(PIN_SUMMARY)
+            assert !end.errors.contains("run_manual_pin_gate") && bench.has(PINS_SUMMARY)
             bench.hook(verb, "")?
             assert bench.pass([])?.errors.contains("running the kernel: no green build recorded the tables on disk")
         }
@@ -150,7 +150,7 @@ test "a gate's red keeps the run's files and lets the next build reuse the table
         bench.edit("site/the-manual.html", "·Tea | ·Pea", "·Tea ~b~ ·Pea")?
         let pins = bench.run("build", [])?
         assert pins.red() == "found pins: Manual-pin gate failed (1 disagreements); see manual_pins_summary.json"
-        assert pins.errors.contains("reused=true") && !pins.errors.contains("kern_inventory_check") && bench.built(PIN_SUMMARY).contains("\"pass\": false")
+        assert pins.errors.contains("reused=true") && !pins.errors.contains("kern_inventory_check") && bench.built(PINS_SUMMARY).contains("\"pass\": false")
         assert pins.replaced() && !pins.settled() && !bench.has(STAGE_A_RECORD) && bench.has(REUSE_FILENAME)
         bench.write("checkout/site/the-manual.html", "<p>No pins.</p>\n")?
         assert bench.run("build", [])?.red() == "found pins: Manual-pin gate passed with no pins in scope, which proves nothing about the font; see manual_pins_summary.json"
@@ -162,7 +162,7 @@ test "a gate's red keeps the run's files and lets the next build reuse the table
         std.sys.write_text("${bench.out}/$KERN_INVENTORY", inventory.replace("\"x\":[0,2]", "\"x\":[0,3]"))?
         let held = bench.run("build", [])?
         assert held.red().starts_with("found inventory: ") && held.red().contains(" kern inventory text(s) disagree with HarfBuzz on ${bench.out}/Senior-Regular.otf with kern off: ")
-        assert held.errors.contains("kept=true") && held.replaced() && !held.settled() && !bench.has(STAGE_A_RECORD) && bench.has(REUSE_FILENAME) && bench.built(PIN_SUMMARY).contains("\"pass\": true")
+        assert held.errors.contains("kept=true") && held.replaced() && !held.settled() && !bench.has(STAGE_A_RECORD) && bench.has(REUSE_FILENAME) && bench.built(PINS_SUMMARY).contains("\"pass\": true")
     }
 }
 
@@ -230,7 +230,7 @@ test "sources that are refused are a red of the load, which changes nothing, and
         assert files_moved(before, bench.files()?) == ""
         let gone = "${dir.path()}/none"
         let missing = bench.run("build", ["--root=$gone"])?
-        assert missing.red().starts_with("found load: ") && !std.sys.Fs.exists(gone)?
+        assert missing.red() == "exit 1: ams: there are no rune files at $gone/glyph_data/runes\n" && !std.sys.Fs.exists(gone)?
         bench.edit("glyph_data/runes/qsTea.yaml", "baseline: {x: 0}\n", "baseline: {x: 0}\n      pairings: {never: [{entry: top, exit: none}]}\n")?
         assert bench.pass([])?.errors.contains("[t] spec_load 0.0s\n[warn] glyph_data/runes/qsTea.yaml: stances.sole.surface.pairings.never[0] names entry 'top', which 'sole' never declares; the pairing is vacuous\n")
     }
@@ -293,26 +293,26 @@ test "candidate rune files are built beside the checkout's build, held to every 
         bench.write("checkout/engine/ligature-omissions.yaml", "- not an omission\n")?
         assert bench.run("build", [])?.red().starts_with("found load: ")
         let clean = bench.run("build", asked)?
-        assert clean.candidates_red() == "-"
+        assert clean.red() == "-"
         assert clean.replaced() && !clean.settled()
         assert std.sys.Fs.read("$out/Senior-Regular.otf")? == std.sys.Fs.read("${bench.out}/Senior-Regular.otf")?
         assert bench.is_stamped(out, "unnamed-sources")
         put_text("$out/runes/qsPea.yaml", bench.read("checkout/glyph_data/runes/qsPea.yaml").replace(SMALL_KERN, CLASHING_KERN))?
         let red = bench.run("build", asked)?
-        assert red.candidates_red().starts_with("found defects: ") && red.candidates_red().contains(" defect-gate error(s): E-CONTACT ") && red.replaced() && !red.settled()
+        assert red.red().starts_with("found defects: ") && red.red().contains(" defect-gate error(s): E-CONTACT ") && red.replaced() && !red.settled()
         put_text("$out/runes/qsPea.yaml", bench.read("checkout/glyph_data/runes/qsPea.yaml"))?
         // Nothing an earlier build of other candidates left is taken for this one's, though its stamps are the same.
         put_text("$out/runes/qsNo.yaml", small_rune("qsNo", "0xE666", armed_stroke(6, 4), ""))?
         let wider = bench.run("build", asked)?
-        assert wider.candidates_red() == "-" && wider.errors.contains("scope=full") && !wider.errors.contains("kept=true")
+        assert wider.red() == "-" && wider.errors.contains("scope=full") && !wider.errors.contains("kept=true")
         // A rune that the checkout has none of is a candidate like any other.
         std.sys.Fs.remove("${bench.root}/glyph_data/runes/qsTea_qsOy.yaml")?
-        assert bench.run("build", asked)?.candidates_red() == "-"
+        assert bench.run("build", asked)?.red() == "-"
         bench.edit("site/the-manual.html", "·Tea | ·Pea", "·Tea ~b~ ·Pea")?
-        assert bench.run("build", asked)?.candidates_red().starts_with("found pins: ")
+        assert bench.run("build", asked)?.red().starts_with("found pins: ")
         for name in [STAGE_A_RECORD, REUSE_FILENAME] { assert !std.sys.Fs.exists("$out/$name")? }
         put_text("$out/runes/qsNo.yaml", "rune: qsNo\n")?
-        assert bench.run("build", asked)?.candidates_red().starts_with("found load: the rune files do not load: ")
+        assert bench.run("build", asked)?.red().starts_with("found load: the rune files do not load: ")
         // The live build's directory and any under it are refused before anything is built or made.
         for (directory, why) in [(bench.out.clone(), "overwrites the live table"), ("$out/../checkout/engine/out/build/candidates", "in the directory that holds the live build")] {
             let refused = bench.run("build", ["--rune-files=$out/runes", "--directory=$directory"])?
@@ -347,15 +347,18 @@ test "a build of a few runes says so in its stamps" {
         let bench = BuildBench.new(dir.path())?
         let _ = bench.pass([])?
         let whole = bench.stamps(.None)?
-        let few = bench.pass(["--runes=$SMALL_ALPHABET"])?
+        let before = bench.files()?
+        let refused = bench.run("make", ["--runes=$SMALL_ALPHABET"])?
+        assert refused.status == 1 && refused.errors.starts_with("ams: a build of a few runes takes a --directory of its own, ") && files_moved(before, bench.files()?) == ""
+        let few = bench.pass_few()?
         let stamps = bench.stamps(.Some(SMALL_ALPHABET.clone()))?
         assert stamps.tables.starts_with("${whole.tables}+alphabet=qs") && !stamps.tables.contains("qsNo")
         assert bench.is_stamped(bench.out, stamps.tables) && !bench.is_stamped(bench.out, whole.tables)
-        assert bench.built(STAGE_A_RECORD) == stamps.stage_a_text() && bench.built(STAGE_A_RECORD).contains("\"${stamps.tables}\"")
+        assert bench.built(STAGE_A_RECORD) == stage_a_text(stamps.tables) && bench.built(STAGE_A_RECORD).contains("\"${stamps.tables}\"")
         assert few.errors.contains(" runes=6 ")
         // The record is of those runes, so no pass over the whole alphabet stands on it.
-        assert bench.run("build", ["--kern-only"])?.red().starts_with("refused kern_only: ") && bench.run("build", ["--kern-only", "--runes=$SMALL_ALPHABET"])?.red() == "-"
-        assert bench.run("build", ["--runes=qsPea,qsNever"])?.red().starts_with("found load: ")
+        assert bench.run("build", ["--kern-only"])?.red().starts_with("refused kern_only: ") && bench.run_set(["AMS_CYCLE_RUN=fault-kit"], "make", ["--kern-only", "--runes=$SMALL_ALPHABET"])?.status == 0
+        assert bench.run("build", ["--runes=qsPea,qsNever", "--directory=${dir.path()}/few"])?.red().starts_with("found load: ")
     }
 }
 
@@ -372,8 +375,8 @@ test "a build is asked for from anywhere, its own directory among them" {
         assert bench.run("build", ["--directory=${bench.home}/", "--kern-only"])?.red() == "-" && !std.sys.Fs.exists("${bench.home}/-kern-only")?
         assert bench.run("build", ["--directory=${bench.home}", "--kernel-threads=0"])?.status == 2
         // Nothing is built by a program that no record vouches for.
-        bench.write("program/.kernel.sh.sources", "binary another\n")?
+        bench.write("program/kernel.sh", "${bench.read("program/kernel.sh")}\n")?
         let other = bench.run("build", [])?
-        assert other.status == 1 && other.answer == "" && other.errors.ends_with("build the program again with `make ams`\n") && !std.sys.Fs.exists(bench.out)?
+        assert other.status == 1 && other.answer == "" && other.errors.ends_with(" says what this program was compiled from; run `make ams`\n") && !std.sys.Fs.exists(bench.out)?
     }
 }

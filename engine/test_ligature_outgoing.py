@@ -560,7 +560,6 @@ def test_full_stance_exception_keeps_local_policy_and_scope(tmp_path, runes):
     spec = _load(tmp_path, runes)
     assert spec.runes["qsDay_qsIt"].policy.refuse == ()
     assert spec.runes["qsDay_qsIt"].stances["sole"].surface.exits == {}
-    assert spec_load.rune_closure(spec)["qsDay_qsIt"] == {"qsDay_qsIt", "qsIt"}
 
 
 def test_source_groups_keep_membership_despite_a_local_name_collision(tmp_path, runes):
@@ -578,12 +577,3 @@ def test_source_groups_keep_membership_despite_a_local_name_collision(tmp_path, 
     assert ligature.policy.groups[inherited.when.right.klass[0]] == {"qsDay"}
     scope = ligature.stances["sole"].surface.exits["baseline"].scope[0]
     assert ligature.policy.groups[scope.klass[0]] == {"qsDay"}
-
-
-def test_trailing_dependencies_are_transitive(tmp_path, runes):
-    outer = deepcopy(runes["qsDay_qsIt"])
-    outer["rune"] = "qsMay_qsDay_qsIt"
-    outer["sequence"] = ["qsMay", "qsDay_qsIt"]
-    runes[outer["rune"]] = outer
-    spec = _load(tmp_path, runes)
-    assert spec_load.rune_closure(spec)[outer["rune"]] == {"qsMay_qsDay_qsIt", "qsDay_qsIt", "qsIt"}

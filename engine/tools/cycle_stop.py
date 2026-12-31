@@ -1,4 +1,4 @@
-"""The stop signals a pass, a deep sweep or the fault kit turns into `CycleStopped` while it runs (`stop_signals`), and the exception itself, which a sweep runner also raises when the sweep driver reports that a stop signal ended it (`sweep_run_exec`), in a module that imports nothing from the repo."""
+"""The stop signals a pass, the fault kit or a run of the program (`ams_program.run`) turns into `CycleStopped` while it goes (`stop_signals`), and the exception itself, in a module that imports nothing from the repo."""
 
 from __future__ import annotations
 
@@ -18,27 +18,33 @@ class CycleStopped(KeyboardInterrupt):
         self.signum = signum
 
 
+class _Stop:
+    """The handler `stop_signals` installs, a class of its own so that a block inside another knows it."""
+
+    def __init__(self) -> None:
+        self._caught = False
+
+    def __call__(self, signum: int, _frame: object) -> None:
+        if self._caught:
+            return
+        self._caught = True
+        raise CycleStopped(signum)
+
+
 @contextlib.contextmanager
 def stop_signals() -> Iterator[None]:
-    """Turn SIGINT, SIGTERM and SIGHUP into `CycleStopped` for the length of a pass. Every child but the land stays in the cycle's process group, so a signal sent to the group reaches them directly; the land runs in its own session and is waited for (`artifact_cycle._ChildRegistry`). The handler is for a signal that reaches only the driver, such as `kill` on `make`, which passes SIGTERM to its recipe, whose `uv run` passes it on. Without the handler the driver would exit and leave its children running.
+    """Turn SIGINT, SIGTERM and SIGHUP into `CycleStopped` for the length of the block, a pass's say. Every child but the land stays in the cycle's process group, so a signal sent to the group reaches them directly; the land runs in its own session and is waited for (`artifact_cycle._ChildRegistry`). The handler is for a signal that reaches only the driver, such as `kill` on `make`, which passes SIGTERM to its recipe, whose `uv run` passes it on. Without the handler the driver would exit and leave its children running.
 
-    Only the first signal raises and later ones are ignored, because a group signal can arrive more than once (directly, and again as `uv run` forwards it, which it does for every signal but a first SIGINT) and a repeat must not interrupt the cleanup the first started. A signal that was ignored when the pass started stays ignored, so a pass under `nohup` outlives its shell. Only the main thread can install handlers, so on any other thread this installs none. The previous handlers are restored on exit.
+    Only the first signal raises and later ones are ignored, because a group signal can arrive more than once (directly, and again as `uv run` forwards it, which it does for every signal but a first SIGINT) and a repeat must not interrupt the cleanup the first started. A signal that was ignored when the block started stays ignored, so a pass under `nohup` outlives its shell. A block inside another, such as a run of the program that a pass waits for, leaves the outer one's handler in place, so that what the pass caught in it is the pass's first. Any other handler is taken over for the length of the block, such as the one a detached pass starts under (`cycle_control.run`). Only the main thread can install handlers, so on any other thread this installs none. The previous handlers are restored on exit.
     """
     if threading.current_thread() is not threading.main_thread():
         yield
         return
-    caught: list[int] = []
-
-    def stop(signum: int, _frame) -> None:
-        if caught:
-            return
-        caught.append(signum)
-        raise CycleStopped(signum)
-
+    stop = _Stop()
     previous = {}
     for signum in STOP_SIGNALS:
         handler = signal.getsignal(signum)
-        if handler == signal.SIG_IGN:
+        if handler == signal.SIG_IGN or isinstance(handler, _Stop):
             continue
         previous[signum] = signal.SIG_DFL if handler is None else handler
         signal.signal(signum, stop)

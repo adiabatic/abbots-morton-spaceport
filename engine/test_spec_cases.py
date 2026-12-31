@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.tools import blood_build, blood_harfbuzz, spec_cases
+from engine.tools import ams_program, spec_cases
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -108,14 +108,14 @@ def test_the_writing_test_is_run_by_name_with_the_cases_in_its_variable(root, mo
         ran.append((command, options["cwd"], options["env"][spec_cases.VARIABLE]))
         return subprocess.CompletedProcess(command, status, "what it said\n")
 
-    monkeypatch.setattr(blood_build, "find_compiler", lambda root: "blood")
-    monkeypatch.setattr(blood_build, "pinned_version", lambda root: "0.0.1")
-    monkeypatch.setattr(blood_build, "_ensure_packages", lambda command, root: None)
-    monkeypatch.setattr(blood_harfbuzz, "ensure_package_source", lambda root: None)
     monkeypatch.setattr(spec_cases.subprocess, "run", run)
     spec_cases._run_writer(root, ["a_case", "c_case"])
     assert ran == [
-        (["blood", "test", "--exact", "-k", spec_cases.TEST], root / spec_cases.PACKAGE, "a_case\nc_case")
+        (
+            [str(root / ams_program.BOOTSTRAP), "blood", "test", "--exact", "-k", spec_cases.TEST],
+            root / spec_cases.PACKAGE,
+            "a_case\nc_case",
+        )
     ]
     for status, outcome in ((1, "failed: some answers may be"), (2, "did not run: nothing is")):
         with pytest.raises(spec_cases.CaseError, match=f"what it said\nthe writing test {outcome} written"):

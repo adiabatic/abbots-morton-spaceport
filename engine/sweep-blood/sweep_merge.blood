@@ -1,14 +1,9 @@
-// What the units of `sweep-run` answer, merged: each configuration's units in unit order, then the configurations in the request's order, the summary file and the answer. So neither depends on how many units ran at once or on the order they ended in.
+// What the units of a sweep answer, merged: each configuration's units in unit order, then the configurations in the request's order, and the summary file. So neither the results nor the file depends on how many units ran at once or on the order they ended in.
 //
 // Every sum of counts is checked. One that passes 64 bits, or a summary's that passes 63, fails the run with the unit and the field it names.
 //
 // **The summary file** is an indented JSON object: `font`, `sequences`, `shaping_runs`, `divergences`, `divergences_by_kind`, `pass` and `notes`, the comparison modes that the units used. Every configuration of an exhaustive sweep is counted as sweeping the same texts, so `sequences` is the first one's; in the targeted mode it is the sum.
-//
-// **The answer** is one line of JSON. `summary` is the summary file's `sequences`, `shaping_runs`, `divergences`, `pass` and `notes`, with the kept divergences as lines in `divergence_exemplars` where there are any. `sequences_by_config` and `results` give each configuration's own count and merged result, a result as a unit answers it ([`UnitResult.json`]) with an empty `notes`. `peaks` is each configuration's highest unit peak and `driver_peak` the driver's `footprint` and `resident`, all in bytes. `units` and `width` are how many units ran, and how many at once. `targeted` is as a plan answers it (`sweep_request.blood`).
 namespace ams_sweep
-
-/// The `format` of a run's answer.
-priv const RUN_ANSWER_FORMAT: str = "ams-sweep-run/1"
 
 /// A kind of divergence and how many there are.
 @derive(Eq)
@@ -252,11 +247,20 @@ pub fn summarize_results(font: str, results: [ConfigResult], targeted: bool) -> 
     summary
 }
 
-/// Writes the summary as an answer gives it, the kept divergences as lines in `divergence_exemplars` where there are any.
-pub fn SweepSummary.write(summary: SweepSummary, mut pen: JsonPen) {
+/// Writes the summary as a run prints it: with how many texts each of `results` shaped, where there are any, and with the kept divergences as lines in `divergence_exemplars`, where there are any.
+pub fn SweepSummary.write(summary: SweepSummary, results: [ConfigResult], mut pen: JsonPen) {
     pen.begin_map()
     pen.key("sequences")
     pen.count(summary.sequences)
+    if !results.is_empty() {
+        pen.key("sequences_by_config")
+        pen.begin_map()
+        for result in results {
+            pen.key(result.config)
+            pen.count(result.sequences)
+        }
+        pen.end_map()
+    }
     pen.key("shaping_runs")
     pen.count(summary.shaping_runs)
     pen.key("divergences")
@@ -327,102 +331,4 @@ pub struct SweptRun {
     pub summary: SweepSummary,
     pub results: Vec<ConfigResult>,
     pub peaks: RunPeaks,
-}
-
-/// The answer of a run, one line.
-pub fn answer_line(request: RunRequest, work: SweepWork, run: SweptRun) -> str {
-    let pen = JsonPen.new(COMPACT)
-    pen.begin_map()
-    pen.key("format")
-    pen.text(RUN_ANSWER_FORMAT)
-    pen.key("summary")
-    run.summary.write(mut pen)
-    pen.key("sequences_by_config")
-    pen.begin_map()
-    for result in run.results {
-        pen.key(result.config)
-        pen.count(result.sequences)
-    }
-    pen.end_map()
-    pen.key("results")
-    pen.begin_list()
-    for result in run.results { write_result(mut pen, result) }
-    pen.end_list()
-    pen.key("peaks")
-    pen.begin_map()
-    for peak in run.peaks.configs {
-        pen.key(request.configs[peak.config].name)
-        pen.count(peak.bytes)
-    }
-    pen.end_map()
-    pen.key("driver_peak")
-    pen.begin_map()
-    pen.key("footprint")
-    pen.count(run.peaks.footprint)
-    pen.key("resident")
-    pen.count(run.peaks.resident)
-    pen.end_map()
-    pen.key("units")
-    pen.count(work.units.len())
-    pen.key("width")
-    pen.count(request.width(work.units.len()))
-    pen.key("targeted")
-    write_targeted(mut pen, work)
-    pen.end_map()
-    "${pen.take()}\n"
-}
-
-/// Writes one merged result. Its `notes`, which no unit gives, are an empty list.
-priv fn write_result(mut pen: JsonPen, result: ConfigResult) {
-    pen.begin_map()
-    pen.key("config")
-    pen.text(result.config)
-    pen.key("sequences")
-    pen.count(result.sequences)
-    pen.key("shaping_runs")
-    pen.count(result.shaping_runs)
-    pen.key("divergences_by_kind")
-    pen.begin_map()
-    for total in result.by_kind {
-        pen.key(total.kind)
-        pen.count(total.count)
-    }
-    pen.end_map()
-    pen.key("first_seen")
-    pen.begin_map()
-    for first in result.first_seen {
-        pen.key(first.kind)
-        pen.begin_list()
-        pen.count(first.length)
-        pen.raw(first.rank.text())
-        pen.count(first.within)
-        pen.end_list()
-    }
-    pen.end_map()
-    pen.key("exemplars")
-    pen.begin_list()
-    for exemplar in result.exemplars {
-        pen.begin_map()
-        pen.key("text")
-        pen.text(exemplar.text)
-        pen.key("position")
-        pen.int(exemplar.position)
-        pen.key("expected")
-        pen.text(exemplar.expected)
-        pen.key("got")
-        pen.text(exemplar.got)
-        pen.key("kind")
-        pen.text(exemplar.kind)
-        pen.key("length")
-        pen.count(exemplar.length)
-        pen.key("rank")
-        pen.raw(exemplar.rank.text())
-        pen.end_map()
-    }
-    pen.end_list()
-    pen.key("notes")
-    pen.texts([])
-    pen.key("modes")
-    pen.texts(result.modes)
-    pen.end_map()
 }

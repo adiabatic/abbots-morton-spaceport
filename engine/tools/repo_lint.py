@@ -588,14 +588,14 @@ def rule_versions(tree: Tree) -> Iterator[Violation]:
 
 def rule_blood_skill(tree: Tree) -> Iterator[Violation]:
     """The Blood skill is the copy that ships with the Blood version `engine/package.lock` pins, by the `.version` file the toolchain keeps beside it. A run over some files checks it only when it includes the lock."""
-    from engine.tools import blood_build
+    from engine.tools import ams_program
 
-    lock = blood_build.LOCK_FILE.as_posix()
+    lock = ams_program.PACKAGE_LOCK.as_posix()
     if lock not in tree.files():
         return
     try:
-        pinned = blood_build.locked_version(tree.text(lock) or "", lock)
-    except blood_build.BloodError as error:
+        pinned = ams_program.pinned_blood(tree.text(lock) or "")
+    except ValueError as error:
         yield Violation(lock, 1, "blood-skill", str(error))
         return
     stamp = f"{BLOOD_SKILL}.version"

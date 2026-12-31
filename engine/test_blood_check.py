@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from engine.tools import blood_build, blood_check, goldens, write_meter
+from engine.tools import ams_program, blood_check, goldens, write_meter
 from engine.tools import cycle_timings as ct
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -52,17 +52,17 @@ def test_a_lint_error_or_a_failed_step_stops_the_gate(monkeypatch, capsys):
     monkeypatch.setattr(
         blood_check,
         "_run",
-        lambda command, *arguments, capture=False: subprocess.CompletedProcess(
-            arguments, int(command == "fails"), said.pop(0) if capture else None
+        lambda *arguments, capture=False: subprocess.CompletedProcess(
+            arguments, int("--fails" in arguments), said.pop(0) if capture else None
         ),
     )
-    blood_check._lint("blood")
+    blood_check._lint()
     with pytest.raises(blood_check.CheckError, match="found errors"):
-        blood_check._lint("blood")
+        blood_check._lint()
     assert "error: d_rule in kernel.walk: a finding" in capsys.readouterr().out
-    blood_check._step("blood", "check")
+    blood_check._step("check")
     with pytest.raises(blood_check.CheckError, match="blood check ended with status 1"):
-        blood_check._step("fails", "check")
+        blood_check._step("check", "--fails")
 
 
 def test_no_step_runs_with_the_goldens_variable(monkeypatch):
@@ -92,24 +92,21 @@ def test_on_darwin_blood_runs_every_test_whatever_the_environment_says(monkeypat
         "run",
         lambda command, *, env, **_: environments.append(env) or subprocess.CompletedProcess(command, 0),
     )
-    blood_check._step("blood", "test", "--all-reaching")
+    blood_check._step("test", "--all-reaching")
     assert [environment.get("BLOOD_NO_VERDICT_CACHE") for environment in environments] == [given]
 
 
 def test_the_workflow_installs_the_compiler_the_lock_pins():
     """A move to another Blood release changes the lock, the workflow's version and the two archive hashes beside it together; the hashes are checked only where the workflow downloads the archives."""
     gate = yaml.safe_load(WORKFLOW.read_text())["jobs"]["gate"]
-    assert gate["env"]["BLOOD_VERSION"] == blood_build.pinned_version(REPO_ROOT)
+    assert gate["env"]["BLOOD_VERSION"] == ams_program.pinned_blood(
+        (REPO_ROOT / ams_program.PACKAGE_LOCK).read_text(encoding="utf-8")
+    )
 
 
 def _stand_in_steps(monkeypatch, steps: list[str]) -> None:
-    monkeypatch.setattr(blood_check.blood_build, "find_compiler", lambda root: "blood")
-    monkeypatch.setattr(blood_check.blood_build, "store_lock", lambda root: contextlib.nullcontext())
-    monkeypatch.setattr(
-        blood_check.blood_harfbuzz, "ensure_package_source", lambda root: steps.append("harfbuzz")
-    )
-    monkeypatch.setattr(blood_check, "_step", lambda command, *arguments: steps.append(" ".join(arguments)))
-    monkeypatch.setattr(blood_check, "_lint", lambda command: steps.append("lint"))
+    monkeypatch.setattr(blood_check, "_step", lambda *arguments: steps.append(" ".join(arguments)))
+    monkeypatch.setattr(blood_check, "_lint", lambda: steps.append("lint"))
     monkeypatch.setattr(blood_check.ams_program, "ensure_built", lambda: steps.append("build ams"))
     monkeypatch.setattr(blood_check, "_pytest", lambda: steps.append("pytest"))
 
@@ -137,8 +134,6 @@ def test_the_gate_builds_the_programs_in_place_and_then_runs_the_pytest_modules(
     assert steps == [
         f"clear {tmp_path}",
         "ram disk",
-        "harfbuzz",
-        "pkg fetch",
         "check",
         "lint",
         "test --all-reaching",
@@ -262,11 +257,11 @@ def test_the_pytest_step_runs_the_modules_the_globs_match_in_the_compile_s_worke
         "pytest",
         "-q",
         "-n",
-        str(blood_build.BUILD_WORKERS),
+        "2",
         *files,
     ]
     assert blood_check.pytest_command(files, {"BLOOD_JOBS": "5"})[5] == "5"
-    assert blood_check.pytest_command(files, {"BLOOD_JOBS": "many"})[5] == str(blood_build.BUILD_WORKERS)
+    assert blood_check.pytest_command(files, {"BLOOD_JOBS": "many"})[5] == "2"
 
 
 def test_the_live_globs_match_the_compile_readings():

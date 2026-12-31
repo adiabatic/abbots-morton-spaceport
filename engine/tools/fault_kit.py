@@ -4,16 +4,16 @@ The manifest, `engine/perf/faults.yaml` (format `ams-fault-kit/1`), is the autho
 
 Selection. `--rows all` selects every row, and a comma-separated id list selects those rows. `--rows auto` reads `--changed`, one repo-relative path per line (both sides of a rename), and selects a row when a changed path is a file its patch modifies, its own patch file, the manifest or this module (the last two select every row), or a path one of its gates covers, reached or not: the gate's `files`, the import closure of its `modules` (`contracts_closure.ImportGraph` walked on the root, kept to the `.py` files under `engine/` and `tools/`, so a candidate's new imports count), for a `kernel` gate, every source of the kernel package but its tests, and the files of the parts its `blood` names. The last two bring the manifests of the packages they stand in, the workspace's manifest and its lock. An empty `--changed` selects nothing. A gate the change touches that no selected step reaches is reported under `unreached` with the selected rows that carry it; under `all`, an id list, or a change to a row's own patch, its patched files, the manifest or this module, every gate of the rows so selected counts as touched.
 
-The tree. A run works in `TREE_PATH` and keeps its controls in `STORE_PATH`, both under this checkout's `var/perf/`. `prepare_tree` makes the tree from this checkout at the start of every run, before anything else reads it: every file git does not ignore, as the work tree holds it, cloned with `cp -c` on Darwin and copied elsewhere, when it or its clone moved since the last run (`SYNC_RECORD` holds what each clone came from) or the tree's index lacks it, since the run's `git clean` deletes such a path before the sync, and stamped with the time of the clone, so the bytecode caches rebuild whatever a clone changed; what the builds would otherwise make from nothing, this checkout's HarfBuzz source and the library compiled from it, and its program, where the sources it was built from are the tree's (`warm_packages`), so neither a compile nor a download starts that need not; and a git repository that borrows this checkout's objects (`objects/info/alternates`), its HEAD detached at this checkout's HEAD when the work tree matches it and otherwise at a commit of the work tree on top of it, so the tree under test is the work tree, uncommitted changes included. It removes whatever else git would not ignore, and refuses a directory there that holds anything but no repository, since it would clean it. Before it starts, it deletes the lock files a git command killed partway leaves in the tree's `.git`, and `_leave_as_found` does too (`clear_git_locks`). The seed, `<store>/seed`, is an empty `engine/out`, and every control starts from it, so every control build is cold. A run holds `<tree>.lock` beside the tree (`var/perf/kit.lock`, `store_lock.hold_flock`) from before it refreshes the tree until it has left the tree as found, and refuses with exit 2 when another run holds it, since two runs would clone over, reset and replace each other's tree and snapshots.
+The tree. A run works in `TREE_PATH` and keeps its controls in `STORE_PATH`, both under this checkout's `var/perf/`. `prepare_tree` makes the tree from this checkout at the start of every run, before anything else reads it: every file git does not ignore, as the work tree holds it, cloned with `cp -c` on Darwin and copied elsewhere, when it or its clone moved since the last run (`SYNC_RECORD` holds what each clone came from) or the tree's index lacks it, since the run's `git clean` deletes such a path before the sync, and stamped with the time of the clone, so the bytecode caches rebuild whatever a clone changed; what the builds would otherwise make from nothing, this checkout's HarfBuzz source, the library compiled from it and its program (`ams_program.lend`), so neither a compile nor a download starts that need not; and a git repository that borrows this checkout's objects (`objects/info/alternates`), its HEAD detached at this checkout's HEAD when the work tree matches it and otherwise at a commit of the work tree on top of it, so the tree under test is the work tree, uncommitted changes included. It removes whatever else git would not ignore, and refuses a directory there that holds anything but no repository, since it would clean it. Before it starts, it deletes the lock files a git command killed partway leaves in the tree's `.git`, and `_leave_as_found` does too (`clear_git_locks`). The seed, `<store>/seed`, is an empty `engine/out`, and every control starts from it, so every control build is cold. A run holds `<tree>.lock` beside the tree (`var/perf/kit.lock`, `store_lock.hold_flock`) from before it refreshes the tree until it has left the tree as found, and refuses with exit 2 when another run holds it, since two runs would clone over, reset and replace each other's tree and snapshots.
 
-Where a tree replaces another (the HarfBuzz home in `warm_packages`, a snapshot's `out` and program in `restore_out`), `mirror_tree` puts it there: on Darwin a delete and an APFS clone, which writes no data; elsewhere, where a copy writes every byte, it copies only the files that differ from the source's and deletes the rest, so a row's restore writes what its build rewrote rather than the whole snapshot. Taking a snapshot makes a new slot, a whole copy off Darwin.
+Where a tree replaces another (a snapshot's `out` and program in `restore_out`), `mirror_tree` puts it there: on Darwin a delete and an APFS clone, which writes no data; elsewhere, where a copy writes every byte, it copies only the files that differ from the source's and deletes the rest, so a row's restore writes what its build rewrote rather than the whole snapshot. Taking a snapshot makes a new slot, a whole copy off Darwin.
 
 The store's slots (the seed and each snapshot) are whole or absent. A slot is built under its `PARTIAL_SUFFIX` name, its `out` filled first and its marker written last, then renamed into place; a slot is deleted by renaming it to its `RETIRED_SUFFIX` name first (`retire_slot`). So a run that a signal or the meter gate stops partway leaves no marker beside a partial `out`, only a name the next run's `prune_store` removes.
 
 A run:
 
 1. It refuses with exit 2 when the write meter's first reading is not in the own basis (the meter gate, below); when the root is this module's own checkout, does not lie under that checkout's `var/perf/`, is not the top of a git work tree, or shows any `git status --porcelain` line; when the store, `--log-dir` or `--out` lies inside the root; when another run holds the tree's lock ("The tree"); when the store holds anything but the snapshots the kit made (each holds `SNAPSHOT_MARKER`) and the partial and retired slots a stopped run left, because the kit replaces them; and when `--base` names no commit of this checkout.
-2. The control runs on each alphabet the selected rows run on. Each distinct step argv of the manifest's rows on that alphabet runs once on the unfaulted tree, from the seed, ordered by the earliest step position each holds, so the bare `run_build` precedes the steps that read its tables. Controls run without a timeout. A control that exits nonzero refuses the run with exit 2, naming the command, since a catch has to be the fault's doing, and so does a control that leaves the tree unclean. It records each control's elapsed time and the raw SHA-256 of every effect file those rows name. An alphabet's control is kept, and a later run reuses it while its key holds (`control_key`: the tree's git tree, the alphabet, the argvs, the effect files, the seed's files and the site fonts), so a control is rebuilt only when the sources move.
+2. The control runs on each alphabet the selected rows run on. Each distinct step argv of the manifest's rows on that alphabet runs once on the unfaulted tree, from the seed, ordered by the earliest step position each holds, so `make build` precedes the steps that read its tables. Controls run without a timeout. A control that exits nonzero refuses the run with exit 2, naming the command, since a catch has to be the fault's doing, and so does a control that leaves the tree unclean. It records each control's elapsed time and the raw SHA-256 of every effect file those rows name. An alphabet's control is kept, and a later run reuses it while its key holds (`control_key`: the tree's git tree, the alphabet, the argvs, the effect files, the seed's files and the site fonts), so a control is rebuilt only when the sources move.
 3. The snapshot copies `<root>/engine/out` to `<store>/tree-<alphabet digest>/out` (`landing.clone_tree`) beside the marker, which holds the control's key and records, and `<root>/engine/blood-target` to `programs` beside them, which every restore of the snapshot puts back too. Before the controls run, the kit deletes the snapshots of alphabets no row of the manifest names, and the partial and retired slots a stopped run left (`prune_store`).
 4. Each selected row runs, the rows whose patch touches only Python first and then the rows whose patch touches the program's sources, each group by id, so each such row builds the program once, and no other row rebuilds it, since the snapshot holds the control's: its alphabet's snapshot replaces `engine/out`, then `git apply --check` (a failure makes the row `stale-patch`), `git apply`, then every step in order, each in its own session with stdout and stderr merged into `<log-dir>/<id>-<k>.log`, `cwd` at the root, under the environment below. A step's timeout is `STEP_TIMEOUT_FACTOR` times its argv's control time or `MIN_STEP_TIMEOUT_S`, whichever is longer; on timeout its session is killed. Then, whatever happened, `git apply -R` reverts the patch, `git status --porcelain` must come back empty, and the snapshot's copy replaces `engine/out` again.
 5. The row's result comes from its steps (`classify`). `caught`: every step exits as expected with every required substring present, and a step expected to exit 0 changed an effect file. Otherwise the first step that misses decides, since a later step can run on outputs an earlier one never rewrote: `wrong-catch` when it timed out, exited nonzero, or exited 0 with an effect file changed but a required substring missing; `inert` when it exited 0 with every effect file equal to the control's, so the fault did nothing on this tree; `missed` when it should have failed and exited 0 with an effect file changed, so the fault took effect and its gate let it through. A row that is not caught and one of whose steps failed because the patched program did not compile (`NOT_BUILT`) is `stale-patch` instead: the patch applies, but to code it no longer fits.
@@ -24,7 +24,7 @@ A run:
 
 The meter gate. A run reads the write meter (`engine/tools/write_meter.py`) first, with the device, and refuses unless that reading is in the own basis, where the kit's resource coalition (Darwin) or cgroup (Linux) holds only the kit, the processes it started and those it runs under; a coalition or group shared with a terminal's other processes would put their writes in the figure and their processes in the stop's reach, and a platform with neither has no figure to cap. `make fault-kit` runs the kit as the own process of a one-shot job (`engine/tools/job_launch.py`): a launchd job on macOS, whose coalition holds nothing else, and a systemd user service on Linux, whose cgroup holds nothing else; each run is its own invocation under the gate. A thread then reads the meter without the device every `WRITE_POLL_S` and takes the logical writes since the first reading. On Linux the figure is the meter's ledger, which every poll moves on, and the meter's docstring says where it is weaker than Darwin's coalition: chiefly, a process reaped outside the group, as an orphan a killed step leaves is, takes out of the figure what it wrote since the poll before it exited. `WRITE_CAP_BYTES` caps them, and the gate stops the run at `WRITE_WATERMARK_BYTES`, the cap less what `WRITE_RATE_MAX_BYTES_S`, the fastest rate the coalition is taken to write at, writes in one poll, so a stop ends under the cap; the records' `peak_rate_bytes_s` revise that rate. At the watermark the gate sends SIGSTOP to every live member of the coalition but the kit and the processes it runs under, scanning again until a scan finds none left running, records the stop, sends each member it stopped SIGKILL, and raises `WriteCapReached` in the main thread, which unwinds the run as a stop signal does and exits with `WRITE_CAP_STATUS`. It signals the members rather than a step's session, because a process a step starts in a new session leaves the step's process group but stays in the coalition or group; on Linux the group's `cgroup.freeze` and `cgroup.kill` would stop the kit too, which shares its group, so the gate signals the members there as well. A poll that raises stops the run through `WriteCapReached` as well, without that stop, since a gate that no longer polls would leave the run uncapped. The gate stops polling before the kit leaves the root as found, so that cleanup runs unwatched and uninterrupted, then reads the meter with the device for the record. Swap is the VM volume's machine-wide figure, so the record reports it beside the cap and never counts it.
 
-Environment: every control and step runs with only `HOME`, `PATH`, `USER`, `LOGNAME`, `LANG` and `TMPDIR` passed through, plus `UV_CACHE_DIR` at this checkout's `.uv-cache`, `AMS_CYCLE_RUN=fault-kit` (`cycle_timings.CYCLE_RUN_ENV`), which keeps run_build's CLI and `--conform-only` from recording check lines or settling greens and lets the entry points that refuse a small alphabet elsewhere run on one (`spec_load.small_alphabet_refusal`), and the row's alphabet in `spec_load.RUNES_ENV`. The kit never sets the switch in its own process. Git runs without the caller's `GIT_*` variables, so an inherited `GIT_DIR` cannot point it at another repository.
+Environment: every control and step runs with only `HOME`, `PATH`, `USER`, `LOGNAME`, `LANG` and `TMPDIR` passed through, plus `UV_CACHE_DIR` at this checkout's `.uv-cache`, `AMS_CYCLE_RUN=fault-kit` (`cycle_timings.CYCLE_RUN_ENV`), which keeps a build and a sweep from writing check lines into the timings journal and lets the entry points that refuse a small alphabet elsewhere run on one (`spec_load.small_alphabet_refusal`), and the row's alphabet in `spec_load.RUNES_ENV`. The kit never sets the switch in its own process. Git runs without the caller's `GIT_*` variables, so an inherited `GIT_DIR` cannot point it at another repository.
 
 The kit leaves the root clean, at the commit it found, with `engine/out` restored to the last tree snapshot a row used, even on failure. SIGINT, SIGTERM and SIGHUP stop a run as they stop a cycle pass (`cycle_stop.stop_signals`): the running step's session is killed, the row is reverted, and the exit status is 128 plus the signal's number. A revert that leaves the tree dirty stops the run with exit 1, after the kit resets the tracked files to the commit it found and removes the untracked files the run made (the tree had none when it started). What a row leaves behind is outside `engine/out` and the tracked files: what its compiles add to the compiler's caches under `~/.cache/blood`, the tree's own store, which the compiler keeps there for the tree's `engine/` directory and starts a new store for a new one, and the objects every checkout shares; the compiler checks both against the sources, so what the compiles add can change how long a later run's compiles take and how much they write, but not what those compiles make; under a `--base` whose lock pins a Blood that keeps its store in the workspace, that store, in a `.blood` directory under the tree's `engine/`, which git ignores and the kit never resets; and whatever `uv run` synced into the root's `.venv`, which git ignores.
 
@@ -56,7 +56,7 @@ import yaml
 from engine.pipeline.spec_load import RUNES_ENV
 from engine.review import store_lock
 from engine.review.landing import clone_tree
-from engine.tools import blood_build, blood_harfbuzz, build_record, harfbuzz_source, write_meter
+from engine.tools import ams_program, closure_record, write_meter
 from engine.tools.contracts_closure import ImportGraph
 from engine.tools.cycle_stop import CycleStopped, stop_signals
 from engine.tools.cycle_timings import CYCLE_RUN_ENV
@@ -69,10 +69,10 @@ KIT_PATH = "engine/tools/fault_kit.py"
 MANIFEST = ROOT / MANIFEST_PATH
 KIT_WIDE_PATHS = frozenset((MANIFEST_PATH, KIT_PATH))
 KERNEL_PACKAGE = "engine/kernel-blood/"
-# The workspace's manifest and lock, which every package is compiled under.
-BLOOD_WORKSPACE = frozenset(path.as_posix() for path in blood_build.WORKSPACE_FILES)
+# What every package is compiled with: the workspace's manifest and lock, and the script.
+BLOOD_WORKSPACE = frozenset(closure_record.WORKSPACE_FILES)
 # The directories that hold the program's sources.
-PROGRAM_HOMES = tuple(f"engine/{package}/" for package in blood_build.PACKAGES)
+PROGRAM_HOMES = tuple(f"engine/{package}/" for package in closure_record.PACKAGES)
 CLOSURE_PREFIXES = ("engine/", "tools/")
 ENV_PASSED = ("HOME", "PATH", "USER", "LOGNAME", "LANG", "TMPDIR")
 CYCLE_RUN_VALUE = "fault-kit"
@@ -86,7 +86,7 @@ SEED = "seed"
 SYNC_RECORD = "fault-kit-sync.json"
 # What a snapshot holds besides `out`: the program its builds ran, with its record, in this folder. `BLOOD_TARGET` is where they stand in the tree.
 KEPT_PROGRAMS = "programs"
-BLOOD_TARGET = blood_build.TARGET.as_posix()
+BLOOD_TARGET = ams_program.TARGET.as_posix()
 BLOOD_KEY = "blood"
 PARTS_KEY = "blood_parts"
 SWITCH_FILE = "engine/pipeline/spec_load.py"
@@ -106,7 +106,7 @@ TREE_IDENTITY = (
 MIN_STEP_TIMEOUT_S = 600.0
 STEP_TIMEOUT_FACTOR = 3.0
 KILL_GRACE_S = 10.0
-# What one run may write, which the meter gate holds it to (the module docstring), argued from what runs wrote on the M5 Pro MacBook Pro by the meter. Every compile rewrites the packed indexes of the compiler's store whole, whatever the edit, 0.07 to 0.1 GB for a compile, and a binary is a few megabytes. The figures of rows are of runs at a commit where the packages made a program for each group of commands (`blood_build.GROUPS`): run one at a time with every control stored, a kernel row, which compiled the spec loader's, the kernel's and the builder's programs, wrote 0.27 to 0.29 GB, or 0.42 GB when a step of it ran the sweeps' program, and a build-package row, which compiled the builder's alone, 0.08 GB. A row that compiles the one program is not measured. A run of every row wrote 3.00 to 3.08 GB with most of the faulted objects in the user's compiler cache from earlier runs, 3.10 GB with that cache empty, and 3.47 GB after edits to the kernel's and the build package's sources, whose clean programs its controls compiled too. On Linux, measured on the HP OmniDesk desktop (Ryzen 7 8700G), every copy writes its bytes and the meter counts pages as they turn dirty: a refresh of a tree a run finished making wrote 0.001 GB, and a first run in a checkout also copies the work tree, the HarfBuzz source and the program, and its compiles make the tree's own compiler store. The figures are of runs whose compiles started in a store that held the checkout's compiles; the writes of runs that compile in the tree's own store, which keeps what earlier runs' faulted compiles add, are not measured. A measured run of every row, the controls included, passes the cap on Linux, so such a run can take two runs: the gate stops the first at the watermark and prints the `--rows` list of the rows it did not finish, which the second runs (the Makefile's comment on `fault-kit`). The poll saw bursts of up to 7.3 GB/s, past `WRITE_RATE_MAX_BYTES_S`, where the ledger credits a process first seen with its writes, so on Linux the watermark's margin holds only while no burst between two polls passes it.
+# What one run may write, which the meter gate holds it to (the module docstring), argued from what runs wrote on the M5 Pro MacBook Pro by the meter. Every compile rewrites the packed indexes of the compiler's store whole, whatever the edit, 0.07 to 0.1 GB for a compile, and a binary is a few megabytes. The figures of rows are of runs at a commit where the packages made a program for each group of commands: run one at a time with every control stored, a kernel row, which compiled the spec loader's, the kernel's and the builder's programs, wrote 0.27 to 0.29 GB, or 0.42 GB when a step of it ran the sweeps' program, and a build-package row, which compiled the builder's alone, 0.08 GB. A row that compiles the one program is not measured. A run of every row wrote 3.00 to 3.08 GB with most of the faulted objects in the user's compiler cache from earlier runs, 3.10 GB with that cache empty, and 3.47 GB after edits to the kernel's and the build package's sources, whose clean programs its controls compiled too. On Linux, measured on the HP OmniDesk desktop (Ryzen 7 8700G), every copy writes its bytes and the meter counts pages as they turn dirty: a refresh of a tree a run finished making wrote 0.001 GB, and a first run in a checkout also copies the work tree, the HarfBuzz source and the program, and its compiles make the tree's own compiler store. The figures are of runs whose compiles started in a store that held the checkout's compiles; the writes of runs that compile in the tree's own store, which keeps what earlier runs' faulted compiles add, are not measured. A measured run of every row, the controls included, passes the cap on Linux, so such a run can take two runs: the gate stops the first at the watermark and prints the `--rows` list of the rows it did not finish, which the second runs (the Makefile's comment on `fault-kit`). The poll saw bursts of up to 7.3 GB/s, past `WRITE_RATE_MAX_BYTES_S`, where the ledger credits a process first seen with its writes, so on Linux the watermark's margin holds only while no burst between two polls passes it.
 WRITE_CAP_BYTES = 4_000_000_000
 WRITE_POLL_S = 0.02
 WRITE_RATE_MAX_BYTES_S = 4_000_000_000
@@ -120,8 +120,8 @@ STALE_PATCH = "stale-patch"
 INERT = "inert"
 NOT_COVERED = "not-covered"
 NOT_COVERED_NOTE = "inert at its alphabet on both sides"
-# How a tool that builds the program says the compiler refused it, in the log of the step that asked for the build.
-NOT_BUILT = re.compile(r"\bthe program did not build \(blood exited ")
+# How `engine/bootstrap.sh` says the compiler refused the program, in the log of the step that asked for it.
+NOT_BUILT = re.compile(r"^bootstrap\.sh: ams does not compile$", re.MULTILINE)
 NOT_BUILT_NOTE = "the patch applies, but the patched program did not compile"
 
 
@@ -438,7 +438,7 @@ def kernel_path(path: str) -> bool:
     return path in BLOOD_WORKSPACE or (
         path.startswith(KERNEL_PACKAGE)
         and path.endswith(".blood")
-        and not path.endswith(blood_build.TEST_SUFFIX)
+        and not path.endswith(closure_record.TEST_SUFFIX)
     )
 
 
@@ -759,40 +759,6 @@ def source_files(source: Path) -> list[str]:
     return sorted(path for path in listed if path and (source / path).is_file())
 
 
-def _stamp(path: Path) -> bytes | None:
-    try:
-        return path.read_bytes()
-    except OSError:
-        return None
-
-
-def warm_packages(source: Path, root: Path) -> None:
-    """Give `root` from `source` what a build of the program there would otherwise make or download: the HarfBuzz home, which holds the source tree and the library the program links, whenever `source` has a tree and `root`'s stamp of the tree, or of a library `source` has, is not `source`'s; and `source`'s binary with its record, when it is the one `root`'s sources build and the binary there is another. The downloaded packages are in the user's cache, which every checkout shares. It holds `source`'s store lock, so no compile through `blood_build` is writing what it copies."""
-    if not (source / BLOOD_TARGET).is_dir():
-        return
-    with blood_build.store_lock(source):
-        home = blood_harfbuzz.PACKAGE_HOME
-        tree, library = (
-            Path(harfbuzz_source.STAMP_NAME),
-            Path(blood_harfbuzz.LIB_DIR) / blood_harfbuzz.ARCHIVE_STAMP_NAME,
-        )
-        held = _stamp(source / home / tree)
-        if held is not None and (
-            held != _stamp(root / home / tree)
-            or _stamp(source / home / library) not in (None, _stamp(root / home / library))
-        ):
-            mirror_tree(source / home, root / home)
-        (root / BLOOD_TARGET).mkdir(parents=True, exist_ok=True)
-        wanted = blood_build.sources_digest(root)
-        held, target = (tree / BLOOD_TARGET / blood_build.PROGRAM for tree in (source, root))
-        if build_record.current(target, build_record.record_path(target), wanted):
-            return
-        if build_record.current(held, build_record.record_path(held), wanted):
-            for path in (target, build_record.record_path(target)):
-                path.unlink(missing_ok=True)
-                _clone_file(held.with_name(path.name), path)
-
-
 def prepare_tree(source: Path, root: Path, store: Path) -> str:
     """Make or refresh the kit's tree at `root` from the checkout at `source`, with its program built where it can be copied, and the seed in `store` (this module's docstring, "The tree"). Returns the commit the tree's HEAD is detached at."""
     if not (root / ".git").is_dir():
@@ -832,7 +798,7 @@ def prepare_tree(source: Path, root: Path, store: Path) -> str:
     finally:
         # Recorded even when a stop cuts the sync short, so that the next run does not copy again the paths this one finished that the tree's index holds. A path the index lacks, which is every path until a run reaches the `git add -A` below and after that each path new to the tree, is deleted by the next run's `git clean` and copied again.
         record.write_text(json.dumps(synced) + "\n")
-    warm_packages(source, root)
+    ams_program.lend(root, source)
     git(root, "add", "-A")
     work = git(root, "write-tree").stdout.strip()
     head = git(source, "rev-parse", "HEAD").stdout.strip()

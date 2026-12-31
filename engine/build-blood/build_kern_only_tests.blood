@@ -19,7 +19,7 @@ test "a kern-only build refuses a build that did not pass, or that is of other s
         let dir = std.r#test.TempDir.with_prefix("ams-kern-refuses")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let bench = BuildBench.new(dir.path())?
-        let record = "refused kern_only: --kern-only makes the font again over a build that passed, and ${bench.out}/$STAGE_A_RECORD is missing or names other sources than the ones on disk; run a full build (`uv run python -m engine.pipeline.run_build`)"
+        let record = "refused kern_only: --kern-only makes the font again over a build that passed, and ${bench.out}/$STAGE_A_RECORD is missing or names other sources than the ones on disk; run a full build (`make build`)"
         let none = bench.run("build", ["--kern-only"])?
         assert none.red() == record && !std.sys.Fs.exists(bench.out)?
         let before = bench.stands()?
@@ -32,16 +32,16 @@ test "a kern-only build refuses a build that did not pass, or that is of other s
         assert bench.run("build", ["--kern-only"])?.red() == record
         bench.write_record("code of the tests")?
         assert files_moved(before, bench.files()?) == ""
-        let pins = bench.built(PIN_SUMMARY)
-        let refusal = "refused kern_only: --kern-only keeps the build's Manual-pin summary, and ${bench.out}/$PIN_SUMMARY does not read; run a full build (`uv run python -m engine.pipeline.run_build`)"
+        let pins = bench.built(PINS_SUMMARY)
+        let refusal = "refused kern_only: --kern-only keeps the build's Manual-pin summary, and ${bench.out}/$PINS_SUMMARY does not read; run a full build (`make build`)"
         for text in ["{", "[]"] {
-            bench.write("checkout/engine/out/build/$PIN_SUMMARY", text)?
+            bench.write("checkout/engine/out/build/$PINS_SUMMARY", text)?
             assert bench.run("build", ["--kern-only"])?.red() == refusal
         }
-        std.sys.Fs.remove("${bench.out}/$PIN_SUMMARY")?
+        std.sys.Fs.remove("${bench.out}/$PINS_SUMMARY")?
         let unread = bench.run("build", ["--kern-only"])?
         assert unread.red() == refusal && !unread.replaced()
-        bench.write("checkout/engine/out/build/$PIN_SUMMARY", pins)?
+        bench.write("checkout/engine/out/build/$PINS_SUMMARY", pins)?
         // A build whose gate went red has no record.
         bench.edit("site/the-manual.html", "·Tea | ·Pea", "·Tea ~b~ ·Pea")?
         assert bench.run("build", [])?.red().starts_with("found pins: ") && bench.run("build", ["--kern-only"])?.red() == record
@@ -126,10 +126,13 @@ test "an edit saved between the load and the font's making overtakes a kern-only
         defer std.r#test.TempDir.close_quiet(move dir)
         let bench = BuildBench.new(dir.path())?
         let before = bench.stands()?
-        let plan = plan_build(["--root=${bench.root}", "--kern-only"])?
+        let plan = plan_build(["--kern-only"])?
+        plan.root = bench.root.clone()
         let watch = RunWatch.over([], -1)
         defer watch.release()
-        let loaded = load_work(plan, .Some("${bench.home}/program/kernel.sh"), watch)?
+        let ready = begin_build(plan, .Some("${bench.home}/program/kernel.sh"))?
+        let .Ok(begun) = move ready else { assert false }
+        let loaded = load_work(plan, begun, watch)?
         let .Ok(work) = move loaded else { assert false }
         bench.edit("glyph_data/runes/qsPea.yaml", SMALL_KERN, "by: 2}")?
         let ended = kern_only_build(plan, work, watch)?
@@ -223,7 +226,7 @@ test "a kern-only build cut off while it replaces files leaves nothing that vouc
         std.sys.Fs.remove("${bench.out}/kern.tsv")?
         std.sys.Fs.make_dir_all("${bench.out}/kern.tsv/held")?
         let end = bench.run("build", ["--kern-only"])?
-        assert end.status == 1 && end.answer == "" && end.errors.contains("ams: ${bench.out}/kern.tsv: ")
+        assert end.red().starts_with("failed run: ${bench.out}/kern.tsv: ") && end.replaced() && !end.settled()
         assert !bench.has(STAGE_A_RECORD) && !bench.has("pipeline_summary.json")
         assert bench.run("build", ["--kern-only"])?.red().starts_with("refused kern_only: ")
         std.sys.Fs.remove_tree("${bench.out}/kern.tsv")?

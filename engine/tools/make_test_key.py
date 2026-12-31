@@ -9,7 +9,7 @@ import posixpath
 import subprocess
 from pathlib import Path
 
-from engine.tools import blood_build, build_fonts, cycle_paths
+from engine.tools import ams_program, cycle_paths, suite_fonts
 from engine.tools.green_record import _sha256_path, read_green_record, record_green
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -36,31 +36,27 @@ MAKE_TEST_EXEMPT_FILES = (
     "site/print.typ",
 )
 MAKE_TEST_EXEMPT_NAME_GLOBS = (("reference", "*.pdf"), ("reference", "*.png"), ("site", "*.svg"))
-# The files under engine/ the font suite runs to check the `data-expect` pins and the any-of and contextual regression checks, which `make_test_exempt` keeps in the closure: the names of the fonts it checks (engine/tools/suite_fonts.py); the module that runs and decodes the pin checker (engine/tools/pins_exec.py), the leaf that starts it (engine/tools/sweep_binary.py), what builds and starts the program (engine/tools/ams_program.py, engine/tools/blood_build.py, engine/tools/blood_harfbuzz.py), the record its build leaves (engine/tools/build_record.py), and the fetch of the HarfBuzz source the program's HarfBuzz library is compiled from (engine/tools/harfbuzz_source.py). The program's sources are in the key through `make_test_font_lines`. The HarfBuzz the lock pins is in the closure through uv.lock, which it holds as a file. engine/test_skip_keys.py holds the Python modules to the root conftest's import closure.
+# The files under engine/ the font suite runs to check the `data-expect` pins and the any-of and contextual regression checks, which `make_test_exempt` keeps in the closure: the names of the fonts it checks (engine/tools/suite_fonts.py); the module that runs and decodes the pin checker (engine/tools/pins_exec.py), the leaf that starts it (engine/tools/sweep_binary.py), and what has the program compiled and starts it (engine/tools/ams_program.py) with the two leaves that imports (engine/tools/closure_record.py, engine/tools/cycle_stop.py). The program's code is in the key through `make_test_font_lines`. The HarfBuzz the lock pins is in the closure through uv.lock, which it holds as a file. engine/test_make_test_key.py holds the Python modules to the root conftest's import closure.
 MAKE_TEST_ENGINE_FILES = (
     "engine/tools/ams_program.py",
-    "engine/tools/blood_build.py",
-    "engine/tools/blood_harfbuzz.py",
-    "engine/tools/build_record.py",
-    "engine/tools/harfbuzz_source.py",
+    "engine/tools/closure_record.py",
+    "engine/tools/cycle_stop.py",
     "engine/tools/pins_exec.py",
     "engine/tools/suite_fonts.py",
     "engine/tools/sweep_binary.py",
 )
-# The files outside those the font suite's own tests read and compare with a page of the site: the review app's preview module, of which site/type-preview.js is a copy, and README.md, whose list of stylistic sets the Overview page repeats (test/test_shared.py). engine/test_skip_keys.py holds every file a test/ module names to the closure.
+# The files outside those the font suite's own tests read and compare with a page of the site: the review app's preview module, of which site/type-preview.js is a copy, and README.md, whose list of stylistic sets the Overview page repeats (test/test_shared.py). engine/test_make_test_key.py holds every file a test/ module names to the closure.
 MAKE_TEST_COMPARED_FILES = ("README.md", "engine/review/static/preview.js")
-# The exempt files a test/ module reads that `make_test_font_lines` keys by their parsed document, key order kept, so every edit a test can see moves the key while a comment-only edit does not: the registry, whose `features:` keys test/test_shared.py checks README's list of stylistic sets against. engine/test_skip_keys.py checks that each is among the font lines' `family_data` lines, that a comment-only edit to the registry leaves its line alone and that a swap of two `features:` keys moves it.
+# The exempt files a test/ module reads that `make_test_font_lines` keys by their parsed document, key order kept, so every edit a test can see moves the key while a comment-only edit does not: the registry, whose `features:` keys test/test_shared.py checks README's list of stylistic sets against. engine/test_make_test_key.py checks that each is among the font lines' `family_data` lines, that a comment-only edit to the registry leaves its line alone and that a swap of two `features:` keys moves it.
 MAKE_TEST_PARSED_FILES = ("glyph_data/script.yaml",)
-# The module that publishes the six fonts the session checks: it picks what is built and what is copied, and gives each its place in site/. The program's sources (`blood_build.key_lines`) and the data decide the bytes of Mono and Junior, which `ams fonts` makes from the checkout, so `make_test_font_lines` hashes this module alone beside those, and none of the modules it imports.
-MAKE_TEST_PUBLISH_CODE = "engine/tools/build_fonts.py"
 MAKE_TEST_RECIPES = ("test",)
 MAKE_TEST_RECIPE_PINS = ("FORCE=",)
 
 
 def make_test_exempt(path: str) -> bool:
-    """Return whether a repo-relative path is outside gate:make-test's input closure. Each exemption follows from what the gate runs: pyright, and pytest test/ site/, whose session publishes the six fonts into site/ before it collects (engine/tools/build_fonts.py).
+    """Return whether a repo-relative path is outside gate:make-test's input closure. Each exemption follows from what the gate runs: pyright, and pytest test/ site/, whose session has the program publish the six fonts into site/ before it collects (`ams fonts`).
 
-    Nothing the gate runs reads the exempt trees as files, apart from `MAKE_TEST_ENGINE_FILES` and `MAKE_TEST_COMPARED_FILES`, which the exemption leaves in the closure, and the inputs of the published fonts, which `make_test_font_lines` covers. test/, site/, tools/ and conftest.py read no rune file; test/test_shared.py reads the registry (glyph_data/script.yaml) to check README's list of stylistic sets, and the registry stays exempt as a file because `make_test_font_lines` keys it by its parsed document (`MAKE_TEST_PARSED_FILES`). They reach the rest of engine/ through the root conftest's imports of engine/tools/ leaf modules (`CONFTEST_EDGES` in engine/test_contracts_closure.py lists them), through the program those leaves build and run, and through the publish, which runs in a child. The leaf modules are blood_scratch for the RAM disk of a direct run over engine/, cores for the pool width, pyright_gate for the type check's own skip, and pytest_guards for the refusals a session raises before it runs a test, none of which can change what the suite asserts, and the pin checker's (`MAKE_TEST_ENGINE_FILES`); the engine suite tests each of them. The publish reads the runes and runs the program, but the fonts it writes change only with what `make_test_font_lines` keys on (the build's Senior, the program and the data Mono and Junior are made from, and the publishing module), so every other edit under engine/ or glyph_data/runes/ or to the registry stays outside the closure; `make_test_font_lines` keys the registry by its parsed document, so a comment in it does not trigger the gate. Markdown is no input of this gate, README.md aside. .vscode/ is editor configuration, which no test reads. .github/ is CI, which runs the suite and is not read by it.
+    Nothing the gate runs reads the exempt trees as files, apart from `MAKE_TEST_ENGINE_FILES` and `MAKE_TEST_COMPARED_FILES`, which the exemption leaves in the closure, and the inputs of the published fonts, which `make_test_font_lines` covers. test/, site/, tools/ and conftest.py read no rune file; test/test_shared.py reads the registry (glyph_data/script.yaml) to check README's list of stylistic sets, and the registry stays exempt as a file because `make_test_font_lines` keys it by its parsed document (`MAKE_TEST_PARSED_FILES`). They reach the rest of engine/ through the root conftest's imports of engine/tools/ leaf modules (`CONFTEST_EDGES` in engine/test_contracts_closure.py lists them), through the program those leaves build and run, and through the publish, which runs in a child. The leaf modules are blood_scratch for the RAM disk of a direct run over engine/, cores for the pool width, pyright_gate for the type check's own skip, and pytest_guards for the refusals a session raises before it runs a test, none of which can change what the suite asserts, and the pin checker's (`MAKE_TEST_ENGINE_FILES`); the engine suite tests each of them. The publish reads the runes and runs the program, but the fonts it writes change only with what `make_test_font_lines` keys on (the build's Senior, and the program and the data Mono and Junior are made from), so every other edit under engine/ or glyph_data/runes/ or to the registry stays outside the closure; `make_test_font_lines` keys the registry by its parsed document, so a comment in it does not trigger the gate. Markdown is no input of this gate, README.md aside. .vscode/ is editor configuration, which no test reads. .github/ is CI, which runs the suite and is not read by it.
 
     reference/csur/ and the reference PDFs and PNGs are human reference material that nothing compiles. reference/DepartureMono-Regular.otf stays in the closure, because the font compile bundles it into Mono (engine/build-blood/departure.blood) and test/test_mono_matches_departure_mono.py shapes against it. site/*.svg are images the served pages load, and site/print.typ is the source `make all` typesets; nothing the gate runs reads any of them. site/'s scripts and site/shared.css stay, because test/test_shared.py and test/test_site_pages.py run or read them. The dotfile configs and the OFL text are read by git, the linters and the formatters, not by the suite.
 
@@ -123,40 +119,34 @@ def make_test_recipe_lines(root: Path) -> list[str] | None:
 
 
 def make_test_font_lines(root: Path = ROOT) -> list[str]:
-    """Return the lines gate:make-test's key carries for the six fonts the session publishes into site/ before it collects (`engine.tools.build_fonts`), so their bytes are not on disk to hash when the key is taken:
+    """Return the lines gate:make-test's key carries for the six fonts the session publishes into site/ before it collects (`ams fonts`), so their bytes are not on disk to hash when the key is taken:
 
     - the Senior the session copies: engine/out/build/Senior-Regular.otf and Senior-Bold.otf by `fingerprint.font_content_digest`, which leaves out the version tables no shaper reads, and the glyph-facts sidecar beside them, which the checker reads in place, raw;
-    - whether that Senior is current (`build_fonts.senior_staleness`), since the session refuses a stale one, so a key taken over a stale Senior never matches a green one;
-    - what Mono and Junior are built from: the program's sources, which load the rune files and compile the fonts, by `blood_build.key_lines`, the spec's data (the rune files, the registry and the schemas) by `fingerprint.data_path_lines`, and the kern records, which Junior's letters are kerned by and the data lines leave out, by `fingerprint.kern_lines`, all prose-insensitive. Their other inputs, the other glyph_data/*.yaml files, postscript_glyph_names.yaml, reference/DepartureMono-Regular.otf and tools/, are in the closure as files;
-    - the module that publishes the six (`MAKE_TEST_PUBLISH_CODE`), by `fingerprint.path_lines`.
+    - whether that Senior is what the sources on disk make, or why not (the `font` section of `ams_program.status`), since the program publishes no other, so a key taken over a stale Senior never matches a green one;
+    - what Mono and Junior are built from: the program, which loads the rune files and compiles the fonts, by the digest of its code (`ams_program.record`), the spec's data (the rune files, the registry and the schemas) by `fingerprint.data_path_lines`, and the kern records, which Junior's letters are kerned by and the data lines leave out, by `fingerprint.kern_lines`, all prose-insensitive. Their other inputs, the other glyph_data/*.yaml files, postscript_glyph_names.yaml, reference/DepartureMono-Regular.otf and tools/, are in the closure as files.
 
-    An edit under engine/ therefore moves these lines only when it is one to the program or to the module that publishes, or changes the fonts the suite checks: one to the rest of the Python or to the review app leaves them alone.
+    An edit under engine/ therefore moves these lines only when it is one to the program or changes the fonts the suite checks: one to the Python or to the review app leaves them alone.
     """
-    from engine.pipeline import fingerprint, glyph_facts
-    from engine.tools import build_fonts
+    from engine.pipeline import fingerprint
 
-    build_out = root / build_fonts.BUILD_OUT
     data = [
         *fingerprint.rune_paths(root),
         *sorted((root / "engine" / "schema").glob("*.json")),
         fingerprint.registry_path(root),
     ]
     lines = []
-    for style, name in build_fonts.SENIOR_SOURCES.items():
-        senior = build_out / name
+    for style in suite_fonts.STYLES:
+        senior = root / "engine" / "out" / "build" / f"Senior-{style}.otf"
         lines.append(
             f"senior {style}\t{fingerprint.font_content_digest(senior) if senior.is_file() else 'missing'}"
         )
     lines += [
-        f"senior_glyph_facts\t{_sha256_path(build_out / glyph_facts.FILE_NAME)}",
-        f"senior_current\t{build_fonts.senior_staleness(root) or 'current'}",
-    ]
-    lines += [
-        f"publish_code {line}" for line in fingerprint.path_lines(root, [root / MAKE_TEST_PUBLISH_CODE])
+        f"senior_glyph_facts\t{_sha256_path(suite_fonts.glyph_facts_path(root))}",
+        f"senior_current\t{ams_program.status(root)['font']['told'] or 'current'}",
     ]
     lines += [f"family_data {line}" for line in fingerprint.data_path_lines(root, data)]
     lines += [f"family_kern {line}" for line in fingerprint.kern_lines(root)]
-    lines += blood_build.key_lines(root)
+    lines.append(f"program\t{ams_program.record()['code']}")
     return lines
 
 

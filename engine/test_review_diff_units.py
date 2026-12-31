@@ -15,7 +15,7 @@ import pytest
 
 from engine.fixtures import chain_runs, compile_runs, table_runs, unit_ids
 from engine.fixtures.contract_stamps import LETTERS
-from engine.pipeline import conform
+from engine.pipeline import labels
 from engine.pipeline import table as table_module
 from engine.review import build, snapshot, sweep_record
 from engine.test_glyph_chain_exec import kernable_spec
@@ -122,7 +122,7 @@ def _junction_unit(shards):
 
 def test_the_manifest_names_its_configurations_its_baseline_and_its_classes(corpus):
     _out, manifest, _shards = corpus
-    assert manifest["configs"] == list(conform.SETTLEMENT_CONFIGS)
+    assert manifest["configs"] == list(labels.SETTLEMENT_CONFIGS)
     assert manifest["baseline"]["present"] is True and manifest["baseline"]["digest"]
     assert [meta["id"] for meta in manifest["classes"]] == ["joins", "provenance-only"]
 
@@ -236,7 +236,7 @@ def test_rows_that_change_with_nothing_visible_are_a_machine_approved_quiet_unit
     (meta,) = manifest["classes"]
     assert (meta["id"], meta["unit_count"], meta["machine_approved_count"]) == ("settlement", 1, 1)
     (unit,) = json.loads((out / meta["shards"][0]).read_text(encoding="utf-8"))
-    assert unit["configs"] == list(conform.SETTLEMENT_CONFIGS) and unit["kinds"] == ["changed"]
+    assert unit["configs"] == list(labels.SETTLEMENT_CONFIGS) and unit["kinds"] == ["changed"]
     assert unit["ink_identical"] is True and unit["cluster"] is None
     assert "no candidate text shows it settled differently" in unit["summary"]
     assert manifest["human_unit_ids"] == []
@@ -382,7 +382,7 @@ def test_a_moved_kern_value_is_a_unit_drawn_with_kerning_on_that_takes_no_verdic
     """A kern edit leaves the tables and every glyph as they were and moves a row of `kern.tsv`: one unit in `kerning`, drawn with kerning on over the kerning inventory's witness of the pair, outside the triage index."""
     accepted, _edited, taken = builds
     new = _copy(accepted, tmp_path / "new")
-    every = ",".join(conform.SETTLEMENT_CONFIGS)
+    every = ",".join(labels.SETTLEMENT_CONFIGS)
     (new / "kern.tsv").write_text(
         _kern_table(
             [("qsTea", "qsTea", "qsMay", "qsMay[loop]", -1, "glyph_data/runes/qsTea.yaml:kern[0]", every, "")]

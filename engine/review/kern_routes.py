@@ -15,7 +15,7 @@
   - `accepted` (`accepted`): the accepted build's values, from its snapshot (`engine/review/kern_changes.py`), against which the view's kerning changes are the facing pairs whose `live` value is another: whether this machine has one (`present`), when it was taken (`taken_at`), each facing pair whose value there is not 0 as `[leading side, following side, by]`, and why they cannot be read, when they cannot (`error`). A facing pair it does not list was at 0, or was not a pair of that build.
   - `approved` (`approved`): the changes the author has approved, from `var/kern/approved.json`: `pairs`, each with its `lead` and `follow` sides, the value approved (`by`), the accepted build's (`was`) and the server's `time`; the keys that name no facing pair of the current build (`stale`); and why they cannot be read, when they cannot (`error`). An approval holds only while the two values are the pair's, which the view checks.
   - `journal` (`kern_writer.Journal.summary`): the journal file's `id`, which changes when the file is deleted or replaced and its `seq`s start over, its last `seq`, how many requests wait for a running pass to end (`pending`), and the newest requests dropped when one ended, with why.
-  - The staleness the view reports: `tables` (the tables' stamp and whether it is the one the sources on disk give, `run_build.tables_inputs`, recomputed at most every `TABLES_TTL_S` seconds), `inventory` (whether the file is there, its stamp, and whether that stamp names these tables, `tables_current`, and the Manual pages and the glyph-name map on disk, `manual_current`, after the stamp's `manual` key, which holds the digest of both, `kern_inventory.sources_digest`), and `pass` (the pid holding the cycle's pass lock, while a pass runs; the server's own short holds are not one).
+  - The staleness the view reports: `tables` (the tables' stamp and whether it is the one of the tables the sources on disk make by the program on disk, `ams_program.status`, asked for at most every `TABLES_TTL_S` seconds), `inventory` (whether the file is there, its stamp, and whether that stamp names these tables, `tables_current`, and the Manual pages and the glyph-name map on disk, `manual_current`, after the stamp's `manual` key, which holds the digest of both, `kern_inventory.sources_digest`), and `pass` (the pid holding the cycle's pass lock, while a pass runs; the server's own short holds are not one).
 - `live_font` gives the corpus's After font with its rune kern lookups recompiled from the `live` values by `ams compile` (`with_live_kern`), which `serve.py` serves to the app's preview box, so a kern edit shows there before a cycle pass builds it. While the live values do not resolve or cannot go into the font, it gives the After font as it is, with why.
 - `POST /kern` takes a delta, `{"sets": [...]}`, every set naming one record of one rune file by its scope (`parse_delta`): `{"scope": "letters", "lead": <leading rune>, "follow": <following rune>}`, the record that names only the two families, or `{"scope": "facing", "lead": <leading side>, "follow": <following side>}`, the record whose own-side and `right` keys are exactly the two sides' keys (`kern_writer.facing_scope`), or `{"scope": "group", "lead": <kern group>, "follow": <following side>}`, the record of the group's list whose `right` keys are exactly the following side's (`kern_writer.group_scope`), a whole rune's or a mark's name among them, with `by`, the value, from -`BY_LIMIT` to `BY_LIMIT` pixels as the schema bounds it, or null to drop the record, `base`, the sha256 of the block the client last saw, and an optional `why`, the author's typed note, stored verbatim (an empty one removes the record's note; none leaves it). An edit whose only fault is that a shape kerned by itself (`kern_writer.kerned_by_itself`) would carry its joined letter into the one across the break is written with a second record that keeps that shape at the nearest value with room (`_holds`); the reply lists it among `changes` with `hold`. The record lives in the leading rune's file, a ligature's own included, or, when a kern glyph or a kern group leads, in its entry of the glyph file; a set names a kern glyph, on either side, as it names a rune, and a pair of two kern glyphs is refused. Every rune a set names, leading or following, must be one the loaded spec holds under exactly that name, and the leading rune's file must be named exactly after it (`_check_runes`, `_block`), whatever the set's value, since a case-insensitive file system would otherwise open another rune's file under a misspelled name.
 - `POST /kern/apart` (`post_apart`) takes `{"pairs": [{"lead": <leading side>, "follow": <following side>}, ...], "apart": bool}` and marks each facing pair as kerned apart from its relatives on purpose, or takes the marks off, in `var/kern/apart.json`, refusing a pair the current build does not have, and marks it cannot read. A mark changes no rune file and is not journaled.
@@ -875,7 +875,7 @@ def _settled(post: Callable[[KernRoutes, object], tuple[int, dict]]) -> Callable
 
 
 class KernRoutes:
-    """The state behind the routes: where to read and write, the cached table, spec, glyphs, resolution, answer and preview font, the time the tables' currency was last computed, the journal, and the thread the writes run on. `tables_inputs` gives the stamp the sources on disk would give the tables (`run_build.tables_inputs` by default)."""
+    """The state behind the routes: where to read and write, the cached table, spec, glyphs, resolution, answer and preview font, the time the tables' currency was last computed, the journal, and the thread the writes run on. `tables_inputs` gives the stamp the sources on disk would give the tables (`ams_program.status`'s by default)."""
 
     def __init__(
         self,
@@ -932,9 +932,7 @@ class KernRoutes:
     def _source_inputs(self) -> str:
         if self._tables_inputs is not None:
             return self._tables_inputs()
-        from engine.pipeline import run_build
-
-        return run_build.tables_inputs()
+        return ams_program.status()["tables"]
 
     def _table_paths(self) -> list[Path]:
         # A table build deletes the head file before its kernel writes a join table, and puts a new one in place just before the head that records it.
@@ -982,27 +980,29 @@ class KernRoutes:
             return spec if runes is None else spec_load.narrowed(spec, runes)
 
     def spec(self) -> tuple[ResolvedSpec | None, tuple, str | None]:
-        """Return the spec the rune files on disk load to, the signature of the files it was loaded from, and the loader's refusal, loading again only when one of those files moved."""
+        """Return the spec the rune files on disk load to, the signature of the files it was loaded from, and the loader's refusal, loading again only when one of those files moved, or when the program did not load them (`PROGRAM_FAILURE`)."""
         key = self._spec_signature()
         if key != self._spec_key:
             self._spec = None
             self._spec_error = None
+            self._spec_key = key
             try:
                 self._spec = self._load(self.runes_dir)
             except Exception as error:
                 self._spec_error = f"the rune files do not load ({type(error).__name__}: {error})"
-            self._spec_key = key
+                if isinstance(error, PROGRAM_FAILURE):
+                    self._spec_key = None
         return self._spec, key, self._spec_error
 
     def live(self) -> dict:
-        """Return the `live` part of the answer: the values the rune files on disk resolve to over the table on disk, or the reason they do not. It is kept until a rune file or the table moves, but for a program's failure (`PROGRAM_FAILURE`: missing, not the one its sources build, killed, no answer in time), which the next call tries again."""
+        """Return the `live` part of the answer: the values the rune files on disk resolve to over the table on disk, or the reason they do not. It is kept until a rune file or the table moves, but for a program's failure (`PROGRAM_FAILURE`: missing, not the one its sources make, killed, no answer in time), which the next call tries again."""
         table, _stamp, table_error = self.table()
         spec, spec_key, spec_error = self.spec()
         key = (self._table_key, spec_key)
         if key == self._live_key and self._live is not None:
             return self._live
         self._resolved = None
-        keep = True
+        keep = self._spec_key is not None
         if table is None or spec is None:
             live = {"values": [], "error": {"message": table_error or spec_error or "", "issues": []}}
         else:
@@ -1045,7 +1045,7 @@ class KernRoutes:
         return live
 
     def live_font(self, source: Path, prepare: Callable[[bytes], bytes] = lambda body: body) -> LiveFont:
-        """Return the font at `source`, the corpus's After font, as the preview box draws it: with its rune kern lookup rebuilt from the live values (`with_live_kern`), or as it is, with why, when the live values do not resolve or cannot go into it; either way passed through `prepare` (the server's namer-dot stand-in). An answer that follows from the inputs, a preview that compiled or one the inputs refuse (the kern code does not compile, the binary refuses the font's shape), is kept until `source`'s inode, mtime or size or the live values' key moves, so it is rebuilt once a kern edit or a land; one the binary or its run failed (`ams_program.RunError`: missing, not the one its sources build, relinking, killed, no answer within `compile_exec.KERN_TIMEOUT_S`) is answered and not kept, so the next request tries again. A request made while the font is built waits for it, at most the kern request's bound."""
+        """Return the font at `source`, the corpus's After font, as the preview box draws it: with its rune kern lookup rebuilt from the live values (`with_live_kern`), or as it is, with why, when the live values do not resolve or cannot go into it; either way passed through `prepare` (the server's namer-dot stand-in). An answer that follows from the inputs, a preview that compiled or one the inputs refuse (the kern code does not compile, the binary refuses the font's shape), is kept until `source`'s inode, mtime or size or the live values' key moves, so it is rebuilt once a kern edit or a land; one the binary or its run failed (`ams_program.RunError`: missing, not the one its sources make, killed, no answer within `compile_exec.KERN_TIMEOUT_S`) is answered and not kept, so the next request tries again. A request made while the font is built waits for it, at most the kern request's bound."""
         with self._font_lock:
             stat = source.stat()
             with self._lock:

@@ -1,0 +1,62 @@
+namespace ams_build
+
+/// A lock taken and let go at once, with what the wait for it said.
+priv fn waited(directory: str, writes: bool) -> str needs { ams_sweep.Posix, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { BuildError } {
+    let said = ""
+    let lock = if writes { BuildLock.writing(directory, "a test", { line => said = line.clone() })? } else { BuildLock.reading(directory, { line => said = line.clone() })? }
+    lock.release(directory)
+    said
+}
+
+test "a writer keeps every other out and says who it is, and readers share" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-lock")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let directory = "${dir.path()}/out/build"
+        assert build_lock_path("$directory/") == "$directory.lock" && waited(directory, true)? == "" && waited(directory, false)? == ""
+        let first = BuildLock.reading(directory, { _ => () })?
+        assert waited(directory, false)? == ""
+        first.release(directory)
+        // Another process holds it for a while, as a writer that told who it is and as readers do.
+        for (kind, writes, said) in [("-x", true, "waiting for a build (process "), ("-x", false, "waiting for a build (process "), ("-s", true, "waiting for the runs that read $directory to finish with it")] {
+            let taken = "$directory.taken"
+            let _ = try std.sys.Fs.remove(taken)
+            let script = "exec 9<>\"$$1.lock\"; flock $kind 9; printf '{\"holder\":{\"what\":\"a build\",\"pid\":%s,\"started\":0}}\\n' $$$$ >\"$$1.lock\"; : >\"$$1.taken\"; sleep 0.4"
+            if !std.os.linux() { continue }
+            let holder = start_kernel("/bin/sh", ["-c", script, "sh", directory.clone()], -1, [], false, -1)?
+            close_file(holder.stdout)
+            close_file(holder.stderr)
+            whole_until { => stat_there(taken).is_some() }
+            assert waited(directory, writes)?.starts_with(said)
+            whole_until { => (try ams_sweep.reap(holder.pid)).ok() is .Some(.Some(_)) }
+        }
+        // One that was killed has left whatever it started running.
+        std.sys.write_text("$directory.lock", "{\"holder\":{\"what\":\"a build\",\"pid\":2147483000,\"started\":0}}\n")?
+        assert waited(directory, true)? == ""
+    }
+}
+
+test "a lock's file that is deleted while its lock is held is not the one the next command takes" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-lock-gone")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let directory = "${dir.path()}/build"
+        let first = BuildLock.writing(directory, "the first", { _ => () })?
+        std.sys.Fs.remove("$directory.lock")?
+        assert waited(directory, true)? == ""
+        first.release(directory)
+        if !std.os.linux() { return }
+        // Nor is it the one that a command goes in by that waited for it, once its holder is gone.
+        let holder = start_kernel("/bin/sh", ["-c", "exec 9<>\"$$1.lock\"; flock -x 9; : >\"$$1.taken\"; sleep 0.4", "sh", directory.clone()], -1, [], false, -1)?
+        close_file(holder.stdout)
+        close_file(holder.stderr)
+        whole_until { => stat_there("$directory.taken").is_some() }
+        let mine = BuildLock.reading(directory, { _line =>
+            let _ = try std.sys.Fs.remove("$directory.lock")
+            let _ = try std.sys.write_text("$directory.lock", "")
+        })?
+        assert shell_says("flock -n -x '$directory.lock' true", -1, [], false)?.2 == 1
+        mine.release(directory)
+        whole_until { => (try ams_sweep.reap(holder.pid)).ok() is .Some(.Some(_)) }
+    }
+}

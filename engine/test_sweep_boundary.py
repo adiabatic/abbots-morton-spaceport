@@ -1,8 +1,6 @@
-"""The sweeps' Python-to-binary boundary, and the mini builds the sweeps' fixtures hold.
+"""The mini builds the sweeps' fixtures hold, the facts written over them, and the bound every test that runs the program over them is held to.
 
-`make conform-deep` runs the sweeps in the program: `ams sweep-facts` writes the facts every unit reads (`engine/tools/sweep_facts_exec.py`), and `ams sweep sweep-run` cuts the units, runs them, merges their results and writes the summary (`engine/tools/sweep_run_exec.py`). The conformance gate makes its own run in one process (`ams conform`). The sweeps' own behavior is the packages' tests' (`sweep_facts_cases_tests.blood` in `engine/build-blood/`, `sweep_unit_tests.blood` and `sweep_run_tests.blood` in `engine/sweep-blood/`, and `engine/test_program_runs_units.py`). This module holds what crosses the boundary: the requests the exec modules write, how they decode the answers and refusals, that every caller reads the answer's `pass` and not the exit status, how a stop reaches the driver and leaves no unit behind, and the constants the Blood code and the Python both spell.
-
-It also builds the two mini fonts `mini` and `leaky`, which `engine/fixtures/sweep_cases.py` builds once a run into the session build `sweep-mini`, over which `engine/test_program_runs_sweep.py` runs the driver. `mini` is the pipeline's mini fixture with the kern lookup, two ligatures, the ZWNJ lock, the space, the namer dot, the ss10 copies and a cosmetic set, compiled from the kernel's own tables as run_build compiles the shipped font, and compiled again with substitutions that double a letter before a space (`_doubling_code`) and that swap one ss10 copy for another before a space (`_swapping_code`). `leaky` shows the leak the ZWNJ lock closes: with a join row shipped ahead of its boundary row (`_misordered`), HarfBuzz settles a letter across a ZWNJ exactly when the lock leaves the rune after the ZWNJ raw (`_without_the_lock_on`).
+It builds the two mini fonts `mini` and `leaky`, which `engine/fixtures/sweep_cases.py` builds once a run into the session build `sweep-mini`, over which `engine/test_program_runs_units.py` runs whole units. `mini` is the pipeline's mini fixture with the kern lookup, two ligatures, the ZWNJ lock, the space, the namer dot, the ss10 copies and a cosmetic set, compiled from the kernel's own tables as run_build compiles the shipped font, and compiled again with substitutions that double a letter before a space (`_doubling_code`) and that swap one ss10 copy for another before a space (`_swapping_code`). `leaky` shows the leak the ZWNJ lock closes: with a join row shipped ahead of its boundary row (`_misordered`), HarfBuzz settles a letter across a ZWNJ exactly when the lock leaves the rune after the ZWNJ raw (`_without_the_lock_on`). The sweeps themselves are the packages' to test (`conform_command_tests.blood` and `sweep_facts_cases_tests.blood` in `engine/build-blood/`, `sweep_run_tests.blood` in `engine/sweep-blood/`).
 """
 
 from __future__ import annotations
@@ -15,13 +13,12 @@ import os
 import re
 import signal
 import subprocess
-import sys
 import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
-from typing import IO, Any, cast
+from typing import Any
 
 import pytest
 from fontTools.ttLib import TTFont
@@ -32,15 +29,15 @@ from engine.fixtures import (
     drawn_glyphs,
     gsub_rules,
     inventory_check,
-    sweep_runs,
+    sweep_facts,
     table_runs,
 )
 from engine.fixtures.inventory_check import SS10_COPY_SUFFIX
-from engine.pipeline import conform, fixtures, kern
+from engine.pipeline import fixtures, kern, labels
 from engine.pipeline.model import Bitmap, CosmeticRecord, FeatureInfo, KernBlock, KernFollower, KernRecord
-from engine.tools import ams_program, cycle_stop, sweep_binary
+from engine.tools import ams_program, cycle_stop
 
-# The settlement configurations the mini font's units sweep.
+# The settlement configurations the leaky font's ordering fault is looked for in.
 CONFIGS = ("default", "ss03")
 STAMP = "sweep-boundary"
 BOUNDARY_GLYPH_NAMES = {"space", "uni200C", "periodcentered", "periodcentered.lowered"}
@@ -153,7 +150,7 @@ def _misordered(spec, emission) -> SimpleNamespace:
     assert row["chain"] == "sub" and row["after"] and "by" not in row
     statements.insert(rows[boundary], {**row, "after": [*row["after"][:-1], ligature]})
     lefts = sorted({_letters(spec, cell) for cell in rule.backtrack or ()}) or [""]
-    befores = ["", *conform.spec_alphabet(spec)] if rule.backtrack else [""]
+    befores = ["", *labels.spec_alphabet(spec)] if rule.backtrack else [""]
     middles = [
         "".join(combo)
         for combo in itertools.product(
@@ -371,18 +368,9 @@ def mini(tmp_path_factory) -> SimpleNamespace:
     return build_mini(tmp_path_factory.mktemp("sweep-mini"))
 
 
-@pytest.fixture(autouse=True)
-def the_acceptance_configurations_alone(monkeypatch) -> None:
-    """Keep the combinations of stylistic sets out of this module's requests and counts (`conform.swept_configs`, `conform.combined_configs`, `conform.combined_triggers`), since the driver's goldens and the configurations its command-line tests hand it are the acceptance configurations'. The combinations' sweeps are engine/test_combined_sweep.py's."""
-    monkeypatch.setattr(conform, "swept_configs", lambda spec: conform.ACCEPTANCE_CONFIGS)
-    monkeypatch.setattr(conform, "combined_configs", lambda spec: ())
-    monkeypatch.setattr(conform, "combined_triggers", lambda spec: {})
-
-
 REPO_ROOT = Path(__file__).resolve().parent.parent
 # Where the Blood code spells what the Python spells too, and what the facts' writer and their reader both spell: the source under engine/ and the constant's name there.
 SPELLED = {
-    "behavior classes": ("build-blood/emit_gsub.blood", "BEHAVIOR_CLASSES_FORMAT"),
     "kern assignment": ("build-blood/kern_stage.blood", "CLASSES_FORMAT"),
     "kern assignment read": ("build-blood/sweep_facts.blood", "FACTS_KERN_FORMAT"),
     "facts written": ("build-blood/sweep_facts.blood", "SWEEP_FACTS_FORMAT"),
@@ -390,14 +378,8 @@ SPELLED = {
     "facts request": ("build-blood/sweep_facts.blood", "SWEEP_FACTS_REQUEST_FORMAT"),
     "facts answer": ("build-blood/sweep_facts.blood", "SWEEP_FACTS_ANSWER_FORMAT"),
     "cosmetic configurations": ("build-blood/sweep_facts.blood", "FACTS_COSMETIC_CONFIGS"),
-    "settlement configurations swept": ("build-blood/build_inputs.blood", "SETTLEMENT_CONFIGS"),
-    "overlay configurations swept": ("build-blood/build_inputs.blood", "OVERLAY_CONFIG"),
-    "cosmetic configurations swept": ("build-blood/build_inputs.blood", "COSMETIC_CONFIGS"),
     "boundary glyphs": ("build-blood/sweep_facts.blood", "FACTS_BOUNDARY_GLYPHS"),
     "staging suffix": ("build-blood/sweep_facts.blood", "FACTS_STAGING_SUFFIX"),
-    "run request": ("sweep-blood/sweep_request.blood", "RUN_REQUEST_FORMAT"),
-    "run answer": ("sweep-blood/sweep_merge.blood", "RUN_ANSWER_FORMAT"),
-    "run plan": ("sweep-blood/sweep_request.blood", "RUN_PLAN_FORMAT"),
 }
 # The longest a test that runs the program may take, and the most its processes may hold resident between them, before every process it started is killed.
 BOUND_SECONDS = 120.0
@@ -481,28 +463,19 @@ def _strings(path: str, name: str) -> list[str]:
 
 
 def test_the_constants_the_programs_and_the_python_both_spell_are_equal():
-    """The behavior classes' format, which the emission writes and the sweeps' keys read; the facts' format, which `ams sweep-facts` writes and the unit reads; the requests' and answers' formats, which the exec modules write and read; the configurations the facts restate from `conform` and the glyph names they restate from the font; the configurations and the lengths that gate:conform sweeps (`engine/build-blood/conform_gate.blood`), which the deep sweep takes from `conform`; the kern assignment's format the facts read from the kern stage's file; and the staging suffix the facts write through, as `output_sink` names it. The Blood code writes the ss10 suffix into the strings that hold a copy's name."""
+    """The facts' format, which `ams sweep-facts` writes and the unit reads; its request's and answer's formats, which the tests' writer writes and reads; the kern assignment's format, the cosmetic configurations and the glyph names the facts restate, and the suffixes of the ss10 copies and of a staging file."""
     from engine.pipeline import output_sink
-    from engine.tools import sweep_facts_exec, sweep_run_exec
-    from engine.tools.skip_keys import BEHAVIOR_CLASSES_FORMAT
 
     spelled = {what: _strings(path, name) for what, (path, name) in SPELLED.items()}
     assert spelled.pop("facts written") == spelled.pop("facts read") != []
     expected = {
-        "behavior classes": [BEHAVIOR_CLASSES_FORMAT],
         "kern assignment": [kern.KERN_CLASSES_FORMAT],
-        "facts request": [sweep_facts_exec.REQUEST_FORMAT],
-        "facts answer": [sweep_facts_exec.ANSWER_FORMAT],
-        "cosmetic configurations": list(conform.COSMETIC_CONFIGS),
-        "settlement configurations swept": list(conform.SETTLEMENT_CONFIGS),
-        "overlay configurations swept": list(conform.OVERLAY_CONFIGS),
-        "cosmetic configurations swept": list(conform.COSMETIC_CONFIGS),
+        "facts request": [sweep_facts.REQUEST_FORMAT],
+        "facts answer": [sweep_facts.ANSWER_FORMAT],
+        "cosmetic configurations": list(labels.COSMETIC_CONFIGS),
         "boundary glyphs": sorted(BOUNDARY_GLYPH_NAMES),
         "ss10 suffix": [inventory_check.SS10_COPY_SUFFIX],
         "staging suffix": [output_sink.STAGING_SUFFIX],
-        "run request": [sweep_run_exec.REQUEST_FORMAT],
-        "run answer": [sweep_run_exec.ANSWER_FORMAT],
-        "run plan": [sweep_run_exec.PLAN_FORMAT],
     }
     expected["kern assignment read"] = expected["kern assignment"]
     for source in ("mint", "sweep_facts"):
@@ -510,39 +483,6 @@ def test_the_constants_the_programs_and_the_python_both_spell_are_equal():
         assert re.findall(r'}(\.\w+)"', text) == expected["ss10 suffix"], source
     del expected["ss10 suffix"]
     assert spelled == expected
-    gate = (REPO_ROOT / "engine" / "build-blood" / "conform_gate.blood").read_text()
-    lengths = {
-        name: int(length)
-        for name, length in re.findall(r"^pub const (\w+_MAX_LENGTH): u64 = (\d+)$", gate, re.M)
-    }
-    assert lengths == {name: getattr(conform, name) for name in lengths} and len(lengths) == 3
-
-
-def _driver_configs() -> list[dict[str, Any]]:
-    """The configurations the package's tests hand the driver (`configs_text` in engine/sweep-blood/sweep_request_tests.blood), each the texts a row gives `config_text`, which sets the flags by the roster."""
-    text = (REPO_ROOT / "engine" / "sweep-blood" / "sweep_request_tests.blood").read_text()
-    found = re.search(r"^pub fn configs_text\(.*?^}$", text, re.DOTALL | re.MULTILINE)
-    assert found is not None
-    rows = [json.loads(f"[{row}]") for row in re.findall(r"^ +config_text\((.*)\),$", found[0], re.MULTILINE)]
-    assert len(rows) == found[0].count("config_text(")
-    return [
-        {
-            "name": name,
-            "roster": roster,
-            "features": json.loads(f"[{features}]"),
-            "settle_features": json.loads(f"[{settled}]"),
-            "cosmetic": roster == "cosmetic",
-            "overlay": roster == "overlay",
-        }
-        for name, roster, features, settled in rows
-    ]
-
-
-def test_the_request_lists_the_configurations_as_the_drivers_tests_read_them():
-    """The configurations the request lists for the mini spec, their rosters, features, settlement features and kinds, are the ones the driver's tests hand it, so those tests run the driver over what the gate and the deep sweep send."""
-    from engine.tools import sweep_run_exec
-
-    assert sweep_run_exec.config_entries(build_mini_spec()) == _driver_configs()
 
 
 def build_mini_spec():
@@ -560,10 +500,9 @@ def build_mini_spec():
 def test_the_facts_requests_fields_are_the_glyph_chains(mini, tmp_path):
     """The facts' request names the cosmetic records as the glyph chain's request does (`minting.spec_extras`), and with no table directory names no table."""
     from engine.pipeline import minting
-    from engine.tools import sweep_facts_exec
 
     font, output = tmp_path / "Senior.otf", tmp_path / "facts.json"
-    ours = sweep_facts_exec.request_document(mini.spec, tmp_path, STAMP, font, None, output)
+    ours = sweep_facts.request_document(mini.spec, tmp_path, STAMP, font, None, output)
     assert ours["cosmetic"] and ours["cosmetic"] == minting.spec_extras(mini.spec)["cosmetic"]
     assert (ours["inputs"], ours["font"], ours["kern_classes"], ours["output"]) == (
         STAMP,
@@ -572,763 +511,63 @@ def test_the_facts_requests_fields_are_the_glyph_chains(mini, tmp_path):
         str(output),
     )
     assert list(ours) == ["format", "inputs", "table", "cosmetic", "font", "kern_classes", "output"]
-    assert sweep_facts_exec.request_document(mini.spec, None, STAMP, font, None, output)["table"] is None
+    assert sweep_facts.request_document(mini.spec, None, STAMP, font, None, output)["table"] is None
 
 
 @pytest.mark.usefixtures("one_driver")
 def test_each_facts_refusal_reaches_the_caller_in_its_words(mini, tmp_path):
     """A kern assignment of another format is refused in the words the facts give it, naming the file; a font that does not read is refused naming the font; one that lacks a minted cell's glyph is refused saying the font and the tables are not one build's; a request out of shape names what is wrong. Each reaches the caller as `SweepFactsRunError` with the binary's one line, and none writes the facts."""
     from engine.test_kern_inventory import write_tables
-    from engine.tools import sweep_facts_exec
 
     build = tmp_path / "build"
     write_tables(build, mini.tables, STAMP)
     output = tmp_path / "facts.json"
 
     def facts(font: Path, kern_classes: Path | None) -> Path:
-        return sweep_facts_exec.sweep_facts(output, font, mini.spec, build, STAMP, kern_classes)
+        return sweep_facts.sweep_facts(output, font, mini.spec, build, STAMP, kern_classes)
 
     other = tmp_path / "kern-classes.json"
     other.write_text(
         json.dumps({"format": "ams-kern-classes/1", "leading": {}, "following": {}, "values": []})
     )
-    with pytest.raises(sweep_facts_exec.SweepFactsRunError) as refused:
+    with pytest.raises(sweep_facts.SweepFactsRunError) as refused:
         facts(mini.font, other)
     assert str(refused.value) == f"{other}: not a ams-kern-classes/2 document"
     broken = tmp_path / "Broken.otf"
     broken.write_bytes(b"not a font")
-    with pytest.raises(sweep_facts_exec.SweepFactsRunError) as refused:
+    with pytest.raises(sweep_facts.SweepFactsRunError) as refused:
         facts(broken, None)
     assert str(refused.value).startswith(f"{broken}: it is not an OpenType font: ")
     from engine.fixtures import make_review_corpus
 
     stranger = tmp_path / "Stranger.otf"
     make_review_corpus.write_font(stranger, taller=True)
-    with pytest.raises(sweep_facts_exec.SweepFactsRunError) as refused:
+    with pytest.raises(sweep_facts.SweepFactsRunError) as refused:
         facts(stranger, None)
     assert str(refused.value) == (
         f"{stranger}: it has no glyph qsDay.full, the glyph a settled cell of this table is minted as: the font and this table are not one build's"
     )
-    request = sweep_facts_exec.request_document(mini.spec, build, STAMP, mini.font, None, output)
-    del request["output"]
-    with pytest.raises(sweep_facts_exec.SweepFactsRunError, match="where it holds exactly"):
-        sweep_facts_exec.run(mini.spec, request)
     assert not output.exists()
     assert facts(mini.font, mini.kern_classes) == output and output.is_file()
 
 
-@pytest.mark.usefixtures("one_driver")
-def test_a_rune_edit_before_the_deep_sweep_loads_the_spec_stops_the_sweep(mini, tmp_path, monkeypatch):
-    """`make conform-deep` reads the rune digests before its checks of the table's stamp and loads the spec only after them, in `deep_sweep.sweep_inputs`, which has the facts written over the tables under the stamp of the sources on disk at that moment. A rune edit in that gap moves the stamp (`run_build.tables_inputs`), so the facts are refused and the sweep stops before it plans, and its refresh of the deep replay's record never names digests the swept spec was not loaded from."""
-    from engine.pipeline import run_build, spec_load
-    from engine.test_kern_inventory import write_tables
-    from engine.tools import deep_sweep, sweep_run_exec
-
-    build = tmp_path / "build"
-    write_tables(build, mini.tables, STAMP)
-    (build / sweep_run_exec.FONT_NAME).write_bytes(mini.font.read_bytes())
-    monkeypatch.setattr(run_build, "OUT_DIR", build)
-    monkeypatch.setattr(spec_load, "load_default_spec", lambda: mini.spec)
-    monkeypatch.setattr(deep_sweep, "build_kern_classes", lambda: mini.kern_classes)
-    monkeypatch.setattr(run_build, "tables_inputs", lambda: STAMP)
-    with deep_sweep.sweep_inputs("ams-deep-sweep-") as inputs:
-        assert inputs.facts.is_file() and inputs.spec is mini.spec
-    monkeypatch.setattr(run_build, "tables_inputs", lambda: f"{STAMP}-edited")
-    with pytest.raises(SystemExit, match="the sweep's facts were refused") as refused:
-        with deep_sweep.sweep_inputs("ams-deep-sweep-"):
-            pytest.fail("the facts were written over tables stamped for other sources")
-    assert f'the head is stamped "{STAMP}" where the build is stamped "{STAMP}-edited"' in str(refused.value)
-
-
-@pytest.mark.parametrize(
-    "stdout",
-    [
-        b"",
-        b"[]\n",
-        b'{"format":"ams-sweep-facts-answer/1","glyphs":1}\n',
-        b'{"format":"ams-sweep-facts-answer/1","glyphs":true,"cells":0}\n',
-        b'{"format":"ams-sweep-facts-answer/1","glyphs":1,"cells":0}',
-        b'{"format":"other","glyphs":1,"cells":0}\n',
-    ],
-)
-def test_a_facts_answer_outside_the_specification_is_refused(stdout):
-    from engine.tools import sweep_facts_exec
-
-    with pytest.raises(sweep_facts_exec.SweepFactsRunError):
-        sweep_facts_exec.decode(stdout)
-    assert sweep_facts_exec.decode(b'{"format":"ams-sweep-facts-answer/1","glyphs":3,"cells":2}\n') == (
-        sweep_facts_exec.Answer(3, 2)
-    )
-
-
-def driver_answer(texts, units: int, targeted=None, divergences=None) -> dict:
-    """A whole answer of the driver's to a run over `texts`, each configuration's count, in `units` units one at a time: with no divergences, or in each configuration `divergences` names that many of one kind, the first kept as its exemplar. `targeted` is the targeted mode's counts, None for the exhaustive mode."""
-    results = []
-    lines = []
-    for config, count in texts.items():
-        found = (divergences or {}).get(config, 0)
-        exemplar = {
-            "text": "\ue650\ue652",
-            "position": 1,
-            "expected": "gap 0",
-            "got": "gap 50",
-            "kind": "gap",
-            "length": 2,
-            "rank": 7,
-        }
-        results.append(
-            {
-                "config": config,
-                "sequences": count,
-                "shaping_runs": 2 * count,
-                "divergences_by_kind": {"gap": found} if found else {},
-                "first_seen": {"gap": [2, 7, 0]} if found else {},
-                "exemplars": [exemplar] if found else [],
-                "notes": [],
-                "modes": [],
-            }
-        )
-        if found:
-            lines.append(f"{config} E650:E652 position 1 [gap] expected gap 0 got gap 50")
-    counts = list(texts.values())
-    total = sum((divergences or {}).values())
-    return {
-        "format": "ams-sweep-run/1",
-        "summary": {
-            "sequences": sum(counts[:1] if targeted is None else counts),
-            "shaping_runs": 2 * sum(counts),
-            "divergences": total,
-            "pass": total == 0,
-            "notes": [],
-            **({"divergence_exemplars": lines} if lines else {}),
-        },
-        "sequences_by_config": dict(texts),
-        "results": results,
-        "peaks": {config: 5 for config in texts},
-        "driver_peak": {"footprint": 1, "resident": 2},
-        "units": units,
-        "width": 1,
-        "targeted": targeted,
-    }
-
-
-ANSWER = driver_answer({"default": 3, "ss03": 1}, 2)
-PLAN = {
-    "format": "ams-sweep-run-plan/3",
-    "width": 1,
-    "units": [{}],
-    "config_texts": {"default": 3},
-    "targeted": None,
-}
-
-
-def _less(document: dict, key: str) -> dict:
-    return {held: value for held, value in document.items() if held != key}
-
-
-@pytest.mark.parametrize(
-    "stdout",
-    [
-        b"",
-        json.dumps(ANSWER).encode(),
-        (json.dumps(ANSWER) + "\n" + json.dumps(ANSWER) + "\n").encode(),
-        b"not json\n",
-        b"[]\n",
-        (json.dumps({**ANSWER, "format": "other"}) + "\n").encode(),
-    ],
-)
-def test_a_driver_answer_that_is_not_one_line_in_its_format_is_refused(stdout):
-    """An answer is one JSON line in the answer's format."""
-    from engine.tools import sweep_run_exec
-
-    with pytest.raises(ams_program.RunError):
-        sweep_run_exec._answer(stdout, sweep_run_exec.ANSWER_FORMAT, plan=False)
-    line = (json.dumps(ANSWER) + "\n").encode()
-    assert sweep_run_exec._answer(line, sweep_run_exec.ANSWER_FORMAT, plan=False) == ANSWER
-
-
-def test_a_plan_out_of_shape_is_refused():
-    """A plan holds exactly the fields the head of `engine/sweep-blood/sweep_request.blood` specifies, each in shape, in either mode and with no unit to run."""
-    from engine.tools import sweep_run_exec
-
-    def planned(plan: dict) -> dict:
-        return sweep_run_exec._answer(
-            (json.dumps(plan) + "\n").encode(), sweep_run_exec.PLAN_FORMAT, plan=True
-        )
-
-    counts = {"default": {"rules": 1, "texts": 3}}
-    for plan in (PLAN, {**PLAN, "units": [], "config_texts": {}}, {**PLAN, "targeted": counts}):
-        assert planned(plan) == plan
-    for plan in (
-        _less(PLAN, "config_texts"),
-        {**PLAN, "units": 1},
-        {**PLAN, "config_texts": {"default": "3"}},
-        {**PLAN, "targeted": {"default": {"rules": 1}}},
-    ):
-        with pytest.raises(ams_program.RunError, match="planned other than its specification says"):
-            planned(plan)
-
-
-def _with_result(answer: dict, **changed) -> dict:
-    """`answer` with the fields in `changed` replaced in its first result."""
-    first, *rest = answer["results"]
-    return {**answer, "results": [{**first, **changed}, *rest]}
-
-
-def _with_summary(answer: dict, **changed) -> dict:
-    return {**answer, "summary": {**answer["summary"], **changed}}
-
-
-RED = driver_answer({"default": 3, "ss03": 1}, 2, divergences={"default": 4})
-TARGETED_COUNTS = {
-    "default": {"rules": 1, "texts": 3},
-    "ss03": {"rules": 1, "texts": 1},
-}
-TARGETED = driver_answer({"default": 3, "ss03": 1}, 2, TARGETED_COUNTS)
-
-REFUSED_ANSWERS = {
-    "each-result-just-its-configuration": (
-        {**ANSWER, "results": [{"config": "default"}, {"config": "ss03"}], "summary": {"pass": True}},
-        "its summary holds",
-    ),
-    "a-result-just-its-configuration": (
-        {**ANSWER, "results": [{"config": "default"}, ANSWER["results"][1]]},
-        "a result holds",
-    ),
-    "a-field-missing": (_less(ANSWER, "peaks"), "it holds the fields"),
-    "a-field-more": ({**ANSWER, "more": 1}, "it holds the fields"),
-    "pass-not-a-boolean": (_with_summary(ANSWER, **{"pass": 1}), "summary's pass is out of shape"),
-    "no-pass": ({**ANSWER, "summary": _less(ANSWER["summary"], "pass")}, "its summary holds"),
-    "no-sequences": ({**ANSWER, "summary": _less(ANSWER["summary"], "sequences")}, "its summary holds"),
-    "a-negative-count": (_with_summary(ANSWER, divergences=-1), "summary's divergences is out of shape"),
-    "a-boolean-count": (_with_result(ANSWER, sequences=True), "sequences is out of shape"),
-    "a-count-in-text": (
-        _with_result(ANSWER, divergences_by_kind={"gap": "4"}),
-        "divergences_by_kind is out of shape",
-    ),
-    "a-short-exemplar": (
-        _with_result(RED, exemplars=[{"text": "a", "kind": "gap"}]),
-        "exemplars is out of shape",
-    ),
-    "a-result-that-diverged-under-a-pass": (
-        {**RED, "summary": ANSWER["summary"]},
-        "the summary's divergences are 0 where its results give 4",
-    ),
-    "a-pass-beside-its-own-divergences": (
-        _with_summary(RED, **{"pass": True}),
-        "the summary's pass are True where its results give False",
-    ),
-    "a-kind-first-seen-and-not-counted": (
-        _with_result(ANSWER, first_seen={"gap": [2, 7, 0]}),
-        "first saw ['gap']",
-    ),
-    "an-exemplar-of-no-divergence": (
-        _with_result(ANSWER, exemplars=RED["results"][0]["exemplars"]),
-        "1 exemplars of 0 divergences",
-    ),
-    "no-exemplar-lines": (
-        {**RED, "summary": _less(RED["summary"], "divergence_exemplars")},
-        "the summary's divergence_exemplars",
-    ),
-    "texts-not-shaped": (_with_result(ANSWER, shaping_runs=2), "2 shaping runs over 3 texts"),
-    "texts-counted-otherwise": (
-        {**ANSWER, "sequences_by_config": {"default": 3, "ss03": 2}},
-        "the texts by configuration",
-    ),
-    "a-summary-over-other-texts": (_with_summary(ANSWER, sequences=4), "the summary's sequences are 4"),
-    "a-summary-over-other-runs": (_with_summary(ANSWER, shaping_runs=9), "the summary's shaping_runs are 9"),
-    "a-note-from-nowhere": (_with_summary(ANSWER, notes=["mode"]), "the summary's notes"),
-    "no-units": ({**ANSWER, "units": 0}, "0 units shaped texts for"),
-    "no-width": ({**ANSWER, "width": 0}, "at a width of 0"),
-    "a-width-past-its-units": ({**ANSWER, "width": 3}, "at a width of 3"),
-    "a-configuration-twice": (
-        {**ANSWER, "results": [ANSWER["results"][0]] * 2},
-        "it answers a configuration twice",
-    ),
-    "targeted-texts-counted-otherwise": (
-        {**TARGETED, "targeted": {**TARGETED_COUNTS, "ss03": {"rules": 1, "texts": 2}}},
-        "the targeted texts",
-    ),
-    "targeted-counts-short-a-field": (
-        {**TARGETED, "targeted": {**TARGETED_COUNTS, "ss03": {"rules": 1}}},
-        "targeted is out of shape",
-    ),
-}
-
-
-@pytest.mark.parametrize("name", REFUSED_ANSWERS)
-def test_a_driver_answer_short_of_the_specification_or_against_itself_is_refused(name):
-    """An answer holds exactly the fields the head of `engine/sweep-blood/sweep_merge.blood` specifies, each of its kind, and its summary and counts are what its own results add up to, so a summary that says `pass` beside results without their counts, or beside a divergence, is refused (`ams_program.RunError`), never read as a green or left to a `KeyError`."""
-    from engine.tools import sweep_run_exec
-
-    answer, named = REFUSED_ANSWERS[name]
-    with pytest.raises(
-        ams_program.RunError, match="sweep-run answered other than its specification says"
-    ) as refused:
-        sweep_run_exec.Answer.of(answer)
-    assert named in str(refused.value)
-
-
-def test_every_shape_of_run_the_driver_answers_decodes():
-    """No run the driver finishes is refused: a clean one and one that diverged, in either mode, a configuration with no text to shape, a targeted run whose tables hold no `settle:bk1-la4` rule, which cuts no unit and answers a width of one, and the merge's notes and modes. Only the summary's `pass` tells the clean one from the diverged, since the driver exits 0 for both."""
-    from engine.tools import sweep_run_exec
-
-    clean = sweep_run_exec.Answer.of(ANSWER)
-    assert clean.passed and clean.units == 2
-    assert list(clean.deep_summary()) == [
-        "sequences",
-        "sequences_by_config",
-        "shaping_runs",
-        "divergences",
-        "pass",
-        "notes",
-    ]
-    red = sweep_run_exec.Answer.of(RED)
-    assert not red.passed and red.summary["divergences"] == 4
-    targeted = sweep_run_exec.Answer.of(TARGETED)
-    assert targeted.passed and targeted.summary["sequences"] == 4
-    textless = driver_answer({"default": 3, "ss03": 0}, 2)
-    assert sweep_run_exec.Answer.of(textless).passed
-    none = {"rules": 0, "texts": 0}
-    ruleless = driver_answer({"default": 3, "ss03": 0}, 1, {"default": {**none, "texts": 3}, "ss03": none})
-    assert sweep_run_exec.Answer.of(ruleless).passed
-    unitless = driver_answer({"default": 0, "ss03": 0}, 0, {"default": none, "ss03": none})
-    assert sweep_run_exec.Answer.of(unitless).passed
-    first, second = ANSWER["results"]
-    noted = _with_summary(
-        {
-            **ANSWER,
-            "results": [{**first, "notes": ["n"], "modes": ["b"]}, {**second, "modes": ["a", "b"]}],
-        },
-        notes=["n", "a", "b"],
-    )
-    assert sweep_run_exec.Answer.of(noted).summary["notes"] == ["n", "a", "b"]
-
-
-@pytest.mark.parametrize("status", [0, 2])
-def test_a_driver_answer_beside_an_error_line_is_refused(monkeypatch, tmp_path, status):
-    """Beside the answers `_answer` refuses, `run` refuses a well-formed answer the binary writes while it also writes an error line (`ams sweep: `): even on exit 0 that is no answer, and `ams_program.RunError` carries the binary's lines, as it does for an exit the module docstring does not name."""
-    from engine.tools import sweep_run_exec
-
-    program = tmp_path / "binary"
-    program.write_text(
-        "#!/bin/sh\ncat > /dev/null\n"
-        f"printf '%s\\n' '{json.dumps(ANSWER)}'\n"
-        "echo '[progress] 1/1 units' >&2\necho 'ams sweep: the summary was not written' >&2\n"
-        f"exit {status}\n"
-    )
-    program.chmod(0o755)
-
-    def spawn(arguments, *, stdin, stderr=subprocess.PIPE, pass_fds=(), lock_timeout=None):
-        return subprocess.Popen(
-            [str(program), *arguments],
-            stdin=stdin,
-            stdout=subprocess.PIPE,
-            stderr=stderr,
-            pass_fds=tuple(pass_fds),
-        )
-
-    monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
-    monkeypatch.setattr(sweep_binary, "spawn", spawn)
-    said: list[str] = []
-    with pytest.raises(ams_program.RunError, match="the summary was not written") as refused:
-        sweep_run_exec.run({"format": sweep_run_exec.REQUEST_FORMAT}, say=said.append)
-    assert f"exited {status}" in str(refused.value)
-    assert said == ["[progress] 1/1 units"]
-
-
-@pytest.mark.parametrize(
-    ("another", "named"),
-    [
-        (
-            lambda texts, units: driver_answer(dict(list(texts.items())[:-1]), units),
-            "it answered results for",
-        ),
-        (
-            lambda texts, units: driver_answer(dict(reversed(texts.items())), units),
-            "it answered results for",
-        ),
-        (
-            lambda texts, units: driver_answer({**texts, "ss10": texts["ss10"] - 1}, units),
-            "it counted the texts shaped as",
-        ),
-        (lambda texts, units: driver_answer(texts, units - 1), "it counted the units as"),
-        (
-            lambda texts, units: {**driver_answer(texts, units), "peaks": {"ss99": 5}},
-            "it answered peaks for ['ss99']",
-        ),
-        (
-            lambda texts, units: driver_answer(
-                texts,
-                units,
-                {config: {"rules": 0, "texts": count} for config, count in texts.items()},
-            ),
-            "it counted the targeted rules",
-        ),
-    ],
-    ids=[
-        "a-configuration-short",
-        "out-of-order",
-        "a-count-short",
-        "a-unit-short",
-        "a-stray-peak",
-        "targeted",
-    ],
-)
-def test_an_answer_to_another_run_is_refused(another, named):
-    """An answer must be for exactly the configurations asked for, in order, each having shaped every text of its lengths as `sweep_run_exec.expected_texts` counts them apart from the driver, in the units asked for, with peaks for none other and no targeted counts in the exhaustive mode (`Answer.held_to`); a whole answer that is not, even one whose summary passed, raises `ams_program.RunError` naming how it differs."""
-    from engine.tools import sweep_run_exec
-
-    spec = build_mini_spec()
-    texts, units = sweep_run_exec.expected_texts(spec, 4), sweep_runs.expected_units(spec)
-    assert list(texts) == list(conform.ACCEPTANCE_CONFIGS)
-    whole = sweep_run_exec.Answer.of(driver_answer(texts, units))
-    assert whole.held_to(texts, units) == whole
-    answered = sweep_run_exec.Answer.of(another(texts, units))
-    assert answered.passed
-    with pytest.raises(
-        ams_program.RunError, match="sweep-run answered a run other than the one asked for"
-    ) as refused:
-        answered.held_to(texts, units)
-    assert named in str(refused.value)
-
-
-def test_the_texts_a_sweep_must_shape_are_counted_apart_from_the_driver():
-    """`sweep_runs.expected_units` counts the units gate:conform's sweep cuts, 75 over the mini spec, as the driver's tests count them, and `sweep_run_exec.expected_texts` counts, from the spec's alphabet, every text of one symbol up to each configuration's maximum length, the overlay's and the cosmetic configurations' their own, and in a configuration given trigger letters only the texts that hold one. `engine/test_program_runs_sweep.py` holds the driver's runs over the mini build to these counts."""
-    from engine.tools import sweep_run_exec
-
-    spec = build_mini_spec()
-    size = len(conform.spec_alphabet(spec))
-    assert sweep_runs.expected_units(spec) == 3 + 6 * size == 75
-    counted = sweep_run_exec.expected_texts(spec, 3)
-    assert list(counted) == list(conform.ACCEPTANCE_CONFIGS)
-    assert counted["default"] == size + size**2 + size**3
-    assert counted["ss10"] == size + size**2
-    tea = {"ss03": (frozenset("\ue652"),)}
-    assert sweep_run_exec.expected_texts(spec, 3, tea) == {
-        **counted,
-        "ss03": sum(size**n - (size - 1) ** n for n in (1, 2, 3)),
-    }
-
-
-def _stand_in(directory: Path, body: str) -> Path:
-    program = directory / "unit"
-    program.write_text(f"#!/bin/sh\n{body}\n")
-    program.chmod(0o755)
-    return program
-
-
-@pytest.fixture(scope="module")
-def mini_facts(mini, tmp_path_factory) -> Path:
-    """The facts the font builder writes for `mini`'s font over its tables and its kern assignment."""
-    from engine.test_kern_inventory import write_tables
-    from engine.tools import sweep_facts_exec
-
-    directory = tmp_path_factory.mktemp("sweep-mini-facts")
-    write_tables(directory / "build", mini.tables, STAMP)
-    return sweep_facts_exec.sweep_facts(
-        directory / "facts.json", mini.font, mini.spec, directory / "build", STAMP, mini.kern_classes
-    )
-
-
-def _request(facts: Path, tmp_path: Path, program: Path, jobs: int) -> dict:
-    """A conform request over the mini facts `facts`, whose units `program` runs in place of `sweep-font`."""
-    from engine.tools import sweep_run_exec
-
-    return sweep_run_exec.request_document(
-        build_mini_spec(),
-        facts,
-        tmp_path / "Senior-Regular.otf",
-        tmp_path / "summary.json",
-        driver="conform",
-        jobs=jobs,
-        texts=sweep_run_exec.exhaustive_texts(3),
-        unit_program=program,
-    )
-
-
-@pytest.mark.usefixtures("one_driver")
-def test_a_failing_unit_raises_the_drivers_error_naming_the_unit(mini_facts, tmp_path):
-    """A unit that fails, here the ss06+ss07 unit, ends the run with `ams_program.RunError` carrying the binary's message, the unit it names first; no summary is written and no unit is left running."""
-    from engine.tools import sweep_run_exec
-
-    program = _stand_in(
-        tmp_path,
-        "case \"$*\" in *--config=ss06+ss07*) echo 'ams sweep: boom' >&2; exit 1;; esac\nexec sleep 30",
-    )
-    with pytest.raises(ams_program.RunError) as failed:
-        sweep_run_exec.run(_request(mini_facts, tmp_path, program, 4), say=None)
-    assert (
-        str(failed.value)
-        == "unit 3 of 75 (ss06+ss07, swept whole): the program exited 1 on sweep-font: ams sweep: boom"
-    )
-    assert not (tmp_path / "summary.json").exists()
-
-
-@pytest.mark.usefixtures("one_driver")
-def test_a_stop_signal_to_the_binary_raises_cycle_stopped_and_leaves_no_unit(mini_facts, tmp_path):
-    """SIGTERM sent to the binary while its units run kills every unit's process and ends the run with 128 plus the signal's number, which the exec raises as `cycle_stop.CycleStopped`, as `deep_sweep.main` catches it."""
-    from engine.tools import sweep_run_exec
-    from engine.tools.cycle_stop import CycleStopped
-
-    parents = tmp_path / "parents"
-    program = _stand_in(tmp_path, f'echo "$PPID" >> "{parents}"\nexec sleep 30')
-
-    def stop() -> None:
-        deadline = time.monotonic() + 30
-        while not parents.exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        time.sleep(0.2)
-        os.kill(int(parents.read_text().split()[0]), signal.SIGTERM)
-
-    stopper = threading.Thread(target=stop)
-    stopper.start()
-    with pytest.raises(CycleStopped) as stopped:
-        sweep_run_exec.run(_request(mini_facts, tmp_path, program, 3), say=None)
-    stopper.join()
-    assert stopped.value.signum == signal.SIGTERM
-
-
-@pytest.mark.usefixtures("one_driver")
-def test_a_stop_while_a_plan_waits_ends_it_at_once_and_leaves_no_process(monkeypatch, mini_facts, tmp_path):
-    """A stop that ends the wait for a plan (`KeyboardInterrupt`, raised here as the request is written, so the plan still waits for it on its standard input) closes the plan's lifeline and then its standard input, which ends the plan at once with the lifeline's 3, well inside `STOP_GRACE_SECONDS`: the caller is not held for the grace, the plan is not killed, and no process is left."""
-    from engine.tools import sweep_run_exec
-
-    class Interrupted:
-        def __init__(self, pipe) -> None:
-            self.pipe = pipe
-
-        def write(self, data: bytes) -> int:
-            raise KeyboardInterrupt
-
-        @property
-        def raw(self):
-            return self.pipe.raw
-
-    spawned: list[tuple[subprocess.Popen, object]] = []
-    spawn = sweep_binary.spawn
-
-    def interrupted(arguments, **kwargs):
-        process = spawn(arguments, **kwargs)
-        spawned.append((process, process.stdin))
-        cast(Any, process).stdin = Interrupted(process.stdin)
-        return process
-
-    monkeypatch.setattr(sweep_binary, "spawn", interrupted)
-    request = _request(mini_facts, tmp_path, _stand_in(tmp_path, "exit 0"), 1)
-    started = time.monotonic()
-    with pytest.raises(KeyboardInterrupt):
-        sweep_run_exec.plan(request)
-    took = time.monotonic() - started
-    ((process, pipe),) = spawned
-    assert cast(IO[bytes], pipe).closed
-    assert process.returncode == 3
-    assert took < 2, took
-    assert not _alive(process.pid)
-
-
-# A driver that reads nothing until `go` is there, then its standard input to the end, whatever its lifeline does, and says in `ended` that it met that end.
-DEAF_DRIVER = """while [ ! -e "{go}" ]; do sleep 0.05; done
-cat > /dev/null
-echo ended > "{ended}"
-exit 3"""
-
-
-def _standing_in(monkeypatch, program: Path) -> list[subprocess.Popen]:
-    """Have `sweep_binary.spawn` start `program` in the binary's place, and return the list each process it starts joins."""
-
-    started: list[subprocess.Popen] = []
-
-    def spawn(arguments, *, stdin, pass_fds=(), **_):
-        process = subprocess.Popen(
-            [str(program)],
-            stdin=stdin,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            pass_fds=tuple(pass_fds),
-        )
-        started.append(process)
-        return process
-
-    monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
-    monkeypatch.setattr(sweep_binary, "spawn", spawn)
-    return started
-
-
-def _end(started: list[subprocess.Popen]) -> None:
-    for process in started:
-        if process.poll() is None:
-            process.kill()
-            process.wait()
-
-
-def test_a_stop_is_not_lost_to_a_request_its_driver_never_read(monkeypatch, tmp_path):
-    """A stop that comes once the request is buffered, over a driver that has ended without reading it, stays the stop: the cleanup closes the pipe without writing what is buffered for it, which would raise `BrokenPipeError` in the stop's place."""
-    from engine.tools import sweep_run_exec
-
-    started = _standing_in(monkeypatch, _stand_in(tmp_path, "exit 3"))
-    spawn = sweep_binary.spawn
-
-    class Interrupted:
-        def __init__(self, process) -> None:
-            self.process, self.pipe, self.raw = process, process.stdin, process.stdin.raw
-
-        def write(self, data: bytes) -> int:
-            self.pipe.write(data)
-            self.process.wait()
-            raise KeyboardInterrupt
-
-        def close(self) -> None:
-            self.pipe.close()
-
-    def interrupted(arguments, **kwargs):
-        process = spawn(arguments, **kwargs)
-        cast(Any, process).stdin = Interrupted(process)
-        return process
-
-    monkeypatch.setattr(sweep_binary, "spawn", interrupted)
-    try:
-        with pytest.raises(KeyboardInterrupt):
-            sweep_run_exec.run({"small": 1}, say=None)
-    finally:
-        _end(started)
-
-
-def test_a_stop_ends_the_request_of_a_driver_that_reads_no_lifeline(monkeypatch, tmp_path):
-    """A stop that ends the write of the request, here while the pipe is full and the driver reads nothing, closes the driver's standard input as well as its lifeline, before the grace starts: a driver that watches no lifeline and reads its request to the end reaches that end and exits by itself inside `STOP_GRACE_SECONDS`, and is not killed."""
-    from engine.tools import sweep_run_exec
-
-    go, ended = tmp_path / "go", tmp_path / "ended"
-    program = _stand_in(tmp_path, DEAF_DRIVER.format(go=go, ended=ended))
-    started = _standing_in(monkeypatch, program)
-
-    def interrupted(signum, frame):
-        go.touch()
-        raise KeyboardInterrupt
-
-    before = signal.signal(signal.SIGALRM, interrupted)
-    began = time.monotonic()
-    try:
-        signal.setitimer(signal.ITIMER_REAL, 0.5)
-        with pytest.raises(KeyboardInterrupt):
-            sweep_run_exec.run({"padding": "x" * (1 << 20)}, say=None)
-        took = time.monotonic() - began
-        (process,) = started
-        assert process.returncode == 3
-        assert ended.exists()
-        assert took < sweep_run_exec.STOP_GRACE_SECONDS, took
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, before)
-        _end(started)
-
-
-STOPPED_RUN = """
-import json, sys
-from pathlib import Path
-sys.path.insert(0, sys.argv[1])
-from engine.tools import sweep_run_exec
-from engine.tools.cycle_stop import CycleStopped, stop_signals
-
-request = json.loads(Path(sys.argv[2]).read_text())
-with stop_signals():
-    try:
-        sweep_run_exec.run(request, say=None)
-    except CycleStopped as stopped:
-        print(f"stopped by {stopped.signum}", flush=True)
-        sys.exit(128 + stopped.signum)
-sys.exit(0)
-"""
-
-
-@pytest.mark.usefixtures("one_driver")
-def test_a_stop_that_reaches_this_process_is_forwarded_to_the_driver_and_leaves_no_unit(mini_facts, tmp_path):
-    """A stop signal that reaches the Python process alone, as `kill` on the deep sweep or a launchd job's stop sends one, raises `CycleStopped` there (`cycle_stop.stop_signals`), and the exec forwards the stop by closing the driver's lifeline: the driver kills every unit, waits for their pipes to close and exits, and the process exits with 128 plus the signal's number, leaving neither the driver nor any unit running."""
-
-    pids = tmp_path / "pids"
-    program = _stand_in(tmp_path, f'echo "$$ $PPID" >> "{pids}"\nexec sleep 30')
-    request = tmp_path / "request.json"
-    request.write_text(json.dumps(_request(mini_facts, tmp_path, program, 3)))
-    script = tmp_path / "run.py"
-    script.write_text(STOPPED_RUN)
-    started = subprocess.Popen(
-        [sys.executable, str(script), str(REPO_ROOT), str(request)],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        start_new_session=True,
-    )
-    try:
-        deadline = time.monotonic() + 30
-        while (not pids.exists() or len(pids.read_text().split("\n")) < 4) and time.monotonic() < deadline:
-            time.sleep(0.05)
-        recorded = [line.split() for line in pids.read_text().splitlines()]
-        units = {int(unit) for unit, _driver in recorded}
-        drivers = {int(driver) for _unit, driver in recorded}
-        assert len(units) == 3 and len(drivers) == 1
-        os.kill(started.pid, signal.SIGTERM)
-        stdout, stderr = started.communicate(timeout=30)
-        assert started.returncode == 128 + signal.SIGTERM, stderr
-        assert stdout.strip() == f"stopped by {int(signal.SIGTERM)}"
-        deadline = time.monotonic() + 5
-        while any(_alive(pid) for pid in units | drivers) and time.monotonic() < deadline:
-            time.sleep(0.05)
-        assert [pid for pid in units | drivers if _alive(pid)] == []
-        listed = subprocess.run(
-            ["pgrep", "-f", str(ams_program.BINARY)], capture_output=True, text=True, check=False
-        )
-        assert not (set(map(int, listed.stdout.split())) & drivers)
-    finally:
-        if started.poll() is None:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(started.pid, signal.SIGKILL)
-            started.wait()
-
-
-def _alive(pid: int) -> bool:
-    """Whether `pid` runs: it answers a null signal and is no zombie."""
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False)
-    return bool(state.stdout.strip()) and not state.stdout.strip().startswith("Z")
-
-
-REPORTED_UNIT = """config=default; n=1; whole=1
-for a; do case "$a" in --config=*) config="${a#--config=}";; --last=*) whole=0;; esac; done
-if [ "$whole" = 1 ]; then case "$config" in ss10) n=156;; *) n=1884;; esac; fi
-sleep 0.1
-printf '[p] shaped %s\\n' "$n" >&2
-printf '{"config":"%s","sequences":%s,"shaping_runs":%s,"divergences_by_kind":{},"first_seen":{},"exemplars":[],"modes":[]}\\n' "$config" "$n" "$n"
-"""
-
-
-@pytest.mark.usefixtures("one_driver")
-def test_the_drivers_progress_and_report_reach_the_caller_as_console_lines(mini_facts, tmp_path):
-    """Each line the driver writes that is not its error reaches `say` as it arrives: a `[progress] <k>/<n> units` line after each unit, and with a report interval the deep sweep's report, whose counter line `console.parse_line` reads as progress and whose other lines are its per-configuration lines, which it reads as none; the run then answers its summary."""
-    from engine.tools import console, sweep_run_exec
-
-    program = _stand_in(tmp_path, REPORTED_UNIT)
-    request = _request(mini_facts, tmp_path, program, 4)
-    request.update(
-        driver="deep",
-        texts=sweep_run_exec.exhaustive_texts(1),
-        memo_windows=7,
-        report_seconds=0.05,
-    )
-    said: list[str] = []
-    answer = sweep_run_exec.Answer.of(sweep_run_exec.run(request, say=said.append))
-    assert answer.passed and answer.units == 75 and answer.width == 4
-    events = [console.parse_line(line) for line in said]
-    units = [event for event in events if isinstance(event, console.Progress) and event.unit == "units"]
-    assert [(event.done, event.total) for event in units] == [(k, 75) for k in range(1, 76)]
-    reports = [line for line in said if line.startswith(console.PROGRESS) and " texts, " in line]
-    assert reports, said
-    assert all(isinstance(console.parse_line(line), console.Progress) for line in reports)
-    others = [line for line in said if not line.startswith(console.PROGRESS)]
-    assert others and all(line.startswith("deep sweep[") for line in others), others
-    assert all(console.parse_line(line) is None for line in others)
+def test_stop_signals_takes_over_a_callers_handler_and_leaves_an_outer_blocks_own(stop_dispositions):
+    """A detached pass starts under a handler of its supervisor's, which knows nothing of the pass's children, so the pass takes it over and gives it back. A run of the program inside the pass is no pass of its own: a stop that the pass has caught is not raised again there."""
+
+    def supervisor(_signum, _frame):
+        pytest.fail("the supervisor's handler ran while the block had the signal")
+
+    signal.signal(signal.SIGTERM, supervisor)
+    with cycle_stop.stop_signals():
+        outer = signal.getsignal(signal.SIGTERM)
+        assert callable(outer)
+        with cycle_stop.stop_signals():
+            assert signal.getsignal(signal.SIGTERM) is outer
+            with pytest.raises(cycle_stop.CycleStopped):
+                outer(signal.SIGTERM, None)
+        assert signal.getsignal(signal.SIGTERM) is outer
+        assert outer(signal.SIGTERM, None) is None
+    assert signal.getsignal(signal.SIGTERM) is supervisor
 
 
 def test_stop_signals_raises_once_leaves_an_ignored_signal_alone_and_restores_the_handlers(

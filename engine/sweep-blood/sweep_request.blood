@@ -1,25 +1,9 @@
-// The request of `sweep-run`, the units it is cut into, and the plan's answer.
+// What a sweep is asked for ([`RunRequest`]), and the units it is cut into ([`cut_request`]).
 //
-// **The request** is one JSON object with exactly the fields of [`REQUEST_FIELDS`]. `engine/tools/sweep_run_exec.py` writes it.
-// - `driver` is `conform` for the sweep of gate:conform or `deep` for `make conform-deep`'s. A `conform` run takes no targeted mode, no trigger groups but a combined configuration's, and null for `memo_windows` and `report_seconds`.
-// - `spec`, `facts` and `font` are the paths of the spec dump, the facts file (`sweep_facts.blood`), whose alphabet the texts are over, and the font. `summary` is where the summary file goes.
-// - `jobs` is how many units run at once. `memo_windows` is the most windows each unit's walk keeps, or null for no limit. `report_seconds` is how often progress is reported, or null for never.
-// - `relink_lock` is the file that is locked shared while a unit starts. `unit_program` is null, or a program that takes the arguments of `sweep-font` and runs in place of this one.
-// - `configs` lists the configurations in the order the results are answered in, each `{name, roster, features, settle_features, cosmetic, overlay}` with a name of its own. `roster` is `settlement`, `overlay`, `cosmetic` or `combined`, and the configurations of one roster stand together, in that order of the rosters. The two feature lists, what HarfBuzz shapes with and what the walk settles under, are sorted and name nothing twice. `cosmetic` says that the two differ, by sets that only redraw settled glyphs, and `overlay` that the isolated overlay is on, under which nothing settles. The units of a configuration with either take every text up to `cosmetic_max_length` or `overlay_max_length`, and one with `overlay` gets neither its settle features nor `memo_windows`.
-// - `overlay_max_length`, `cosmetic_max_length` and `combined_max_length` are the most symbols in a text of such a configuration. A combined one's texts are no longer than the mode's own `max_length` either.
-// - `texts` is the mode. `{"kind": "exhaustive", "max_length", "triggers"}` is every text up to a length. `triggers` gives settlement and combined configurations, by name, their groups of letters, each a list of code points. `{"kind": "targeted", "build", "unit_texts"}` is the texts that the deepest rules of the tables in the directory `build` ask for ([`plan_targeted`]), and a unit takes no more of them once it has `unit_texts`.
+// **The configurations** stand in the order the results come in, those of one [`Roster`] together. The units of the overlay and of the cosmetic configurations take every text up to a length of their own. An overlay's gets neither the features it settles under nor a window ceiling, since nothing settles there.
 //
-// **The units** of the exhaustive mode: each overlay and each cosmetic configuration whole, then one unit for each settlement configuration and symbol, of the texts that end in that symbol, and each combined configuration whole, the largest first and otherwise in the configurations' and then the alphabet's order. A configuration with trigger groups sweeps only the texts that hold a letter of each group. A unit is one `sweep-font` process, and [`unit_arguments`] writes its arguments.
-//
-// **The plan's answer**, one line of JSON, runs nothing: `{"format", "width", "units", "config_texts", "targeted"}`. `width` is how many units would run at once. A unit is `{config, last, texts, triggers, arguments, digest}`: its configuration, the symbol its texts end in or null, how many texts it has, its trigger groups, its arguments without the lifeline's, and for a targeted unit the SHA-256 of what its standard input would get, else null. `config_texts` is how many texts each configuration has. `targeted` is null in the exhaustive mode, and else each configuration's `{rules, texts}`.
+// **The units** of the exhaustive mode: each overlay and each cosmetic configuration whole, then one unit for each settlement configuration and symbol, of the texts that end in that symbol, and each combined configuration whole, the largest first and otherwise in the configurations' and then the alphabet's order. A configuration with trigger groups sweeps only the texts that hold a letter of each group. The targeted mode's units are its plan's ([`plan_targeted`]). A unit is one `sweep-font` process, and [`unit_arguments`] writes its arguments.
 namespace ams_sweep
-
-/// The `format` of a request, and of a plan's answer.
-pub const RUN_REQUEST_FORMAT: str = "ams-sweep-run-request/3"
-priv const RUN_PLAN_FORMAT: str = "ams-sweep-run-plan/3"
-
-/// The most trigger groups a configuration may carry: each is one bit where texts are counted.
-priv const TRIGGER_GROUPS: u64 = 64
 
 /// Which sweep a run is.
 @derive(Copy, Eq)
@@ -28,55 +12,64 @@ pub enum SweepDriver { Conform, Deep }
 /// The sweep's name in the message of a wrong count.
 pub fn SweepDriver.label(driver: SweepDriver) -> str { if driver == .Conform { "conformance sweep" } else { "deep sweep" } }
 
-/// The kind a configuration is listed as. A request lists them in this order.
+/// The kind of a configuration, which decides its units and how long its texts go.
 @derive(Copy, Eq)
 pub enum Roster { Settlement, Overlay, Cosmetic, Combined }
-
-priv fn Roster.place(roster: Roster) -> u64 { match roster { .Settlement => 0, .Overlay => 1, .Cosmetic => 2, .Combined => 3 } }
 
 /// A configuration to sweep.
 pub struct SweepConfig {
     pub name: str,
     pub roster: Roster,
+    /// What HarfBuzz shapes with, sorted.
     pub features: Vec<str>,
+    /// What the walk settles under, sorted.
     pub settle_features: Vec<str>,
+    /// Whether the two differ, by sets that only redraw settled glyphs.
     pub cosmetic: bool,
+    /// Whether the isolated overlay is on, under which nothing settles.
     pub overlay: bool,
 }
 
-/// The groups of letters that every text of a configuration must hold one of each of.
+/// The groups of letters, sixty-four at most, that every text of a configuration must hold one of each of. Each group's code points are sorted.
 pub struct TriggerGroups {
+    /// The configuration's place in the request.
     pub config: u64,
     pub groups: Vec<Vec<u32>>,
 }
 
 /// The mode of a run.
 pub enum SweepTexts {
+    /// Every text of up to `max_length` symbols.
     Exhaustive { max_length: u64, triggers: Vec<TriggerGroups> },
+    /// The texts that the deepest rules of the table in the directory `build` ask for ([`plan_targeted`]). A unit takes no more of them once it has `unit_texts`.
     Targeted { build: str, unit_texts: u64 },
 }
 
 pub struct RunRequest {
     pub driver: SweepDriver,
+    /// The paths of the spec dump, of the facts file (`sweep_facts.blood`), whose alphabet the texts are over, and of the font.
     pub spec: str,
     pub facts: str,
     pub font: str,
+    /// Where the summary file goes.
     pub summary: str,
+    /// How many units run at once.
     pub jobs: u64,
+    /// The most windows each unit's walk keeps, or None for no limit.
     pub memo_windows: Option<u64>,
+    /// How often progress is reported, in seconds, or None for never.
     pub report_seconds: Option<f64>,
+    /// The file that is locked shared while a unit starts.
     pub relink_lock: str,
     /// The program each unit runs in place of this one.
     pub unit_program: Option<str>,
     pub configs: Vec<SweepConfig>,
+    /// The most symbols in a text of such a configuration. A combined one's texts are no longer than the mode's own length either.
     pub overlay_max_length: u64,
     pub cosmetic_max_length: u64,
     pub combined_max_length: u64,
     pub texts: SweepTexts,
 }
-
-priv const REQUEST_FIELDS: [str; 16] = ["format", "driver", "spec", "facts", "font", "summary", "jobs", "memo_windows", "report_seconds", "relink_lock", "unit_program", "configs", "overlay_max_length", "cosmetic_max_length", "combined_max_length", "texts"]
-priv const CONFIG_FIELDS: [str; 6] = ["name", "roster", "features", "settle_features", "cosmetic", "overlay"]
 
 /// Refuses a value that is not an object with exactly these fields.
 pub fn check_run_record(doc: ams_kernel.Json, node: u32, what: str, fields: [str]) fails { SweepError } {
@@ -87,183 +80,6 @@ pub fn check_run_record(doc: ams_kernel.Json, node: u32, what: str, fields: [str
         if !known { fail sweep_failure("$what holds the field ${ams_kernel.debug_str(doc.key(node, at))}, which it does not take") }
     }
     for field in fields { if doc.field(node, field).is_none() { fail sweep_failure("$what has no ${ams_kernel.debug_str(field)}") } }
-}
-
-
-priv fn run_text(doc: ams_kernel.Json, node: u32, what: str) -> str fails { SweepError } {
-    if doc.kind(node) != .String || doc.text(node) == "" { fail sweep_failure("$what is not a non-empty string") }
-    doc.text(node).to_owned()
-}
-
-priv fn run_text_field(doc: ams_kernel.Json, field: str) -> str fails { SweepError } { run_text(doc, field_of(doc, doc.root, field), field)? }
-
-priv fn run_count(doc: ams_kernel.Json, node: u32, what: str) -> u64 fails { SweepError } {
-    let count: Option<u64> = if doc.kind(node) == .Number { try std.num.parse_u64(doc.text(node)) } else { .None }
-    if count is .Some(value) && value >= 1 { return value }
-    fail sweep_failure("$what is not a count of at least one")
-}
-
-priv fn run_count_field(doc: ams_kernel.Json, field: str) -> u64 fails { SweepError } { run_count(doc, field_of(doc, doc.root, field), field)? }
-
-priv fn run_flag(doc: ams_kernel.Json, node: u32, what: str) -> bool fails { SweepError } {
-    match doc.kind(node) {
-        .True => true,
-        .False => false,
-        _ => fail sweep_failure("$what is not true or false"),
-    }
-}
-
-/// A list of names, sorted and distinct.
-priv fn run_names(doc: ams_kernel.Json, node: u32, what: str) -> Vec<str> fails { SweepError } {
-    if doc.kind(node) != .Array { fail sweep_failure("$what is not a list") }
-    let names: Vec<str> = []
-    for at in 0..doc.len(node) { names.push(run_text(doc, doc.item(node, at), what)?) }
-    for at in 1..names.len() { if !(names[at - 1] < names[at]) { fail sweep_failure("$what is not sorted and distinct") } }
-    names
-}
-
-/// A group of trigger letters, sorted and distinct.
-priv fn trigger_group(doc: ams_kernel.Json, node: u32, config: str) -> Vec<u32> fails { SweepError } {
-    if doc.kind(node) != .Array || doc.len(node) == 0 { fail sweep_failure("texts.triggers.$config holds ${json_value_text(doc, node)}, which is no list of letters") }
-    let points: Vec<u32> = []
-    for at in 0..doc.len(node) {
-        let item = doc.item(node, at)
-        let read: Option<u64> = if doc.kind(item) == .Number { try std.num.parse_u64(doc.text(item)) } else { .None }
-        let point = read ?? std.u64.MAX
-        if !is_scalar(point) { fail sweep_failure("texts.triggers.$config holds ${json_value_text(doc, item)}, which is no code point") }
-        points.push(point.to_u32())
-    }
-    points.sort()
-    points.dedup()
-    points
-}
-
-priv fn read_run_configs(doc: ams_kernel.Json, node: u32) -> Vec<SweepConfig> fails { SweepError } {
-    if doc.kind(node) != .Array { fail sweep_failure("configs is not a list") }
-    let configs: Vec<SweepConfig> = []
-    for at in 0..doc.len(node) {
-        let entry = doc.item(node, at)
-        let what = "configs[$at]"
-        check_run_record(doc, entry, what, CONFIG_FIELDS)?
-        let name = run_text(doc, field_of(doc, entry, "name"), "$what.name")?
-        for config in configs { if config.name == name { fail sweep_failure("configs lists $name twice") } }
-        let listed = field_of(doc, entry, "roster")
-        let roster: Roster = match if doc.kind(listed) == .String { doc.text(listed).to_owned() } else { "" } {
-            "settlement" => .Settlement,
-            "overlay" => .Overlay,
-            "cosmetic" => .Cosmetic,
-            "combined" => .Combined,
-            _ => fail sweep_failure("$what.roster is not settlement, overlay, cosmetic or combined"),
-        }
-        if at > 0 && configs[at - 1].roster.place() > roster.place() { fail sweep_failure("configs lists $name after a configuration of a later roster") }
-        configs.push(SweepConfig {
-            name,
-            roster,
-            features: run_names(doc, field_of(doc, entry, "features"), "$what.features")?,
-            settle_features: run_names(doc, field_of(doc, entry, "settle_features"), "$what.settle_features")?,
-            cosmetic: run_flag(doc, field_of(doc, entry, "cosmetic"), "$what.cosmetic")?,
-            overlay: run_flag(doc, field_of(doc, entry, "overlay"), "$what.overlay")?,
-        })
-    }
-    if configs.is_empty() { fail sweep_failure("configs lists no configuration") }
-    configs
-}
-
-priv fn read_run_triggers(doc: ams_kernel.Json, node: u32, configs: [SweepConfig]) -> Vec<TriggerGroups> fails { SweepError } {
-    if doc.kind(node) != .Object { fail sweep_failure("texts.triggers is not an object") }
-    let triggers: Vec<TriggerGroups> = []
-    for at in 0..doc.len(node) {
-        let name = doc.key(node, at).to_owned()
-        let found: Option<u64> = .None
-        for place in 0..configs.len() { if configs[place].name == name && (configs[place].roster == .Settlement || configs[place].roster == .Combined) { found = .Some(place) } }
-        let .Some(config) = found else { fail sweep_failure("texts.triggers names $name, which is no settlement or combined configuration") }
-        let letters = doc.value(node, at)
-        if doc.kind(letters) != .Array { fail sweep_failure("texts.triggers.$name is not a list") }
-        let groups: Vec<Vec<u32>> = []
-        for place in 0..doc.len(letters) { groups.push(trigger_group(doc, doc.item(letters, place), name)?) }
-        if groups.is_empty() || groups.len() > TRIGGER_GROUPS { fail sweep_failure("texts.triggers.$name holds ${groups.len()} groups, not 1 to $TRIGGER_GROUPS") }
-        triggers.push(TriggerGroups { config, groups: move groups })
-    }
-    triggers
-}
-
-priv fn read_run_texts(doc: ams_kernel.Json, node: u32, configs: [SweepConfig]) -> SweepTexts fails { SweepError } {
-    let kind: Option<u32> = if doc.kind(node) == .Object { doc.field(node, "kind") } else { .None }
-    let named = if kind is .Some(held) && doc.kind(held) == .String { doc.text(held).to_owned() } else { "" }
-    match named {
-        "exhaustive" => {
-            check_run_record(doc, node, "texts", ["kind", "max_length", "triggers"])?
-            let triggers = read_run_triggers(doc, field_of(doc, node, "triggers"), configs)?
-            SweepTexts.Exhaustive { max_length: run_count(doc, field_of(doc, node, "max_length"), "texts.max_length")?, triggers: move triggers }
-        },
-        "targeted" => {
-            check_run_record(doc, node, "texts", ["kind", "build", "unit_texts"])?
-            SweepTexts.Targeted { build: run_text(doc, field_of(doc, node, "build"), "texts.build")?, unit_texts: run_count(doc, field_of(doc, node, "unit_texts"), "texts.unit_texts")? }
-        },
-        _ => fail sweep_failure("texts is neither an exhaustive nor a targeted mode"),
-    }
-}
-
-/// A count, or None for null.
-priv fn optional_run_count(doc: ams_kernel.Json, field: str) -> Option<u64> fails { SweepError } {
-    let node = field_of(doc, doc.root, field)
-    if doc.kind(node) == .Null { .None } else { .Some(run_count(doc, node, field)?) }
-}
-
-/// Whether the mode asks of a `conform` run nothing it does not take: it may trigger only combined configurations.
-priv fn SweepTexts.suit_conform(texts: SweepTexts, configs: [SweepConfig]) -> bool {
-    match texts {
-        .Exhaustive { triggers, .. } => {
-            for groups in triggers { if configs[groups.config].roster != .Combined { return false } }
-            true
-        },
-        .Targeted { .. } => false,
-    }
-}
-
-/// Reads a request.
-pub fn parse_run_request(source: str) -> RunRequest fails { SweepError } {
-    let doc = ams_kernel.parse_json(source) catch { ams_kernel.JsonError { message } => fail sweep_failure("the request is not JSON: $message") }
-    check_run_record(doc, doc.root, "the request", REQUEST_FIELDS)?
-    let format = field_of(doc, doc.root, "format")
-    if doc.kind(format) != .String || doc.text(format) != RUN_REQUEST_FORMAT { fail sweep_failure("the request is not an $RUN_REQUEST_FORMAT request") }
-    let driving = field_of(doc, doc.root, "driver")
-    let driver: SweepDriver = match if doc.kind(driving) == .String { doc.text(driving).to_owned() } else { "" } {
-        "conform" => .Conform,
-        "deep" => .Deep,
-        _ => fail sweep_failure("the request's driver is neither conform nor deep"),
-    }
-    let memo_windows = optional_run_count(doc, "memo_windows")?
-    let interval = field_of(doc, doc.root, "report_seconds")
-    let report_seconds: Option<f64> = .None
-    if doc.kind(interval) != .Null {
-        let read: Option<f64> = if doc.kind(interval) == .Number { try std.num.parse_f64(doc.text(interval)) } else { .None }
-        let seconds = read ?? 0.0
-        if !std.f64.is_finite(seconds) || !(seconds > 0.0) { fail sweep_failure("report_seconds is not a positive number of seconds") }
-        report_seconds = .Some(seconds)
-    }
-    let program = field_of(doc, doc.root, "unit_program")
-    let unit_program: Option<str> = if doc.kind(program) == .Null { .None } else { .Some(run_text(doc, program, "unit_program")?) }
-    let configs = read_run_configs(doc, field_of(doc, doc.root, "configs"))?
-    let texts = read_run_texts(doc, field_of(doc, doc.root, "texts"), configs)?
-    if driver == .Conform && (!texts.suit_conform(configs) || memo_windows.is_some() || report_seconds.is_some()) { fail sweep_failure("the conform driver sweeps every text of a settlement configuration, with no triggers, window ceiling or report") }
-    RunRequest {
-        driver,
-        spec: run_text_field(doc, "spec")?,
-        facts: run_text_field(doc, "facts")?,
-        font: run_text_field(doc, "font")?,
-        summary: run_text_field(doc, "summary")?,
-        jobs: run_count_field(doc, "jobs")?,
-        memo_windows,
-        report_seconds,
-        relink_lock: run_text_field(doc, "relink_lock")?,
-        unit_program,
-        configs: move configs,
-        overlay_max_length: run_count_field(doc, "overlay_max_length")?,
-        cosmetic_max_length: run_count_field(doc, "cosmetic_max_length")?,
-        combined_max_length: run_count_field(doc, "combined_max_length")?,
-        texts: move texts,
-    }
 }
 
 /// The alphabet of a facts file's text, the one thing the driver reads of it.
@@ -499,78 +315,3 @@ pub fn describe_unit(request: RunRequest, units: [SweepUnit], slot: u64) -> str 
 
 /// How many units run at once.
 pub fn RunRequest.width(request: RunRequest, units: u64) -> u64 { std.num.max(std.num.min(request.jobs, units), 1) }
-
-/// The answer of `--plan`, one line.
-pub fn plan_line(request: RunRequest, work: SweepWork) -> str fails { SweepError } {
-    let pen = JsonPen.new(COMPACT)
-    pen.begin_map()
-    pen.key("format")
-    pen.text(RUN_PLAN_FORMAT)
-    pen.key("width")
-    pen.count(request.width(work.units.len()))
-    pen.key("units")
-    pen.begin_list()
-    for slot in 0..work.units.len() {
-        let unit = work.units[slot]
-        pen.begin_map()
-        pen.key("config")
-        pen.text(request.configs[unit.config].name)
-        pen.key("last")
-        if unit.last is .Some(last) { pen.count(last.to_u64()) } else { pen.null() }
-        pen.key("texts")
-        pen.count(unit.texts)
-        pen.key("triggers")
-        pen.begin_list()
-        for group in request.groups_of(unit.config) {
-            pen.begin_list()
-            for point in group { pen.count(point.to_u64()) }
-            pen.end_list()
-        }
-        pen.end_list()
-        pen.key("arguments")
-        pen.texts(work.arguments[slot])
-        pen.key("digest")
-        if unit.listed is .Some(slice) && work.targeted is .Some(plan) { pen.text(ams_kernel.sha256_hex(plan.texts_input(slice))) } else { pen.null() }
-        pen.end_map()
-    }
-    pen.end_list()
-    pen.key("config_texts")
-    pen.begin_map()
-    if request.texts is .Exhaustive { max_length, .. } {
-        let counts = config_texts(request, work.alphabet, max_length)?
-        for config in 0..counts.len() {
-            pen.key(request.configs[config].name)
-            pen.count(counts[config])
-        }
-    }
-    if work.targeted is .Some(plan) {
-        for texts in plan.configs {
-            pen.key(texts.config)
-            pen.count(texts.texts)
-        }
-    }
-    pen.end_map()
-    pen.key("targeted")
-    write_targeted(mut pen, work)
-    pen.end_map()
-    "${pen.take()}\n"
-}
-
-/// Writes what the targeted mode planned for each configuration, or null in the exhaustive mode.
-pub fn write_targeted(mut pen: JsonPen, work: SweepWork) {
-    let .Some(plan) = work.targeted else {
-        pen.null()
-        return
-    }
-    pen.begin_map()
-    for texts in plan.configs {
-        pen.key(texts.config)
-        pen.begin_map()
-        pen.key("rules")
-        pen.count(texts.rules)
-        pen.key("texts")
-        pen.count(texts.texts)
-        pen.end_map()
-    }
-    pen.end_map()
-}

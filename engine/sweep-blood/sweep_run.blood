@@ -1,8 +1,8 @@
-// The driver of a sweep, `sweep-run <request> [--lifeline=<path>] [--plan]`: it cuts the request into units ([`cut_request`]), runs each as a `sweep-font` process of this program, `jobs` at a time and started in unit order, merges what they answer ([`ConfigMerge`]), writes the summary file, and answers one JSON line. It exits 0 whether or not the font passed: the answer says that.
+// The driver of a sweep ([`run_and_publish`]): it takes a request cut into units ([`cut_request`]), runs each unit as a `sweep-font` process of this program, `jobs` at a time and started in unit order, merges what they answer ([`ConfigMerge`]) and writes the summary file. A run whose units found divergences ends as one that found none: its summary says whether the font passed. `ams conform` makes every run (`engine/build-blood/conform_gate.blood`).
 //
 // **The run** is one loop in one thread. It sleeps in `poll` until a unit writes or ends, a stop arrives, or a report is due. A unit starts while the relink lock is held shared, and the lock is let go once it has started. The unit's standard error gives `[p] shaped <count>` lines and otherwise the lines of its failure, and its standard output gives its answer. When both have ended, the loop waits for the process to exit, reads its peak, and only then reaps it, so a kill never reaches a pid that is not a unit's. A targeted unit's texts are spelled when it is about to start and written to its standard input as it reads them.
 //
-// **Stops.** SIGINT, SIGTERM, SIGHUP and the closed lifeline are taken from before the request is read. While the request is read and cut there is nothing to clean up, and a watch in a task of its own ends the process at once. While units run, a stop kills every one of them, and the run ends once they are reaped. A signal ends it with 128 and the signal's number, and the lifeline with [`LIFELINE_EXIT`]. A step that fails yields to a stop that is there by then: a caller that stops closes its lifeline before the request it was writing, so a request cut short is the lifeline's stop and not a broken request. A unit's failure is held for [`STOP_GRACE_NS`] first, since a signal to the whole process group ends the units too. The last look for a stop comes just before the summary file is written, or a plan's answer. After it the run goes on to its end, whatever arrives.
+// **Stops.** The caller opens the watch over SIGINT, SIGTERM, SIGHUP and its own caller's lifeline before its process starts a thread, and hands it over. A stop kills every unit, and the run ends once they are reaped: [`stop_status`] is the status the process ends with. A step that fails yields to a stop that is there by then, and a unit's failure is held for [`STOP_GRACE_NS`] first, since a signal to the whole process group ends the units too. The last look for a stop comes just before the summary file is written. After it the run goes on to its end, whatever arrives.
 //
 // Killed outright, the driver cannot kill its units. They end by the units' lifeline ([`UnitLifeline`]), whose write end only the driver holds.
 namespace ams_sweep
@@ -36,34 +36,6 @@ priv const ERROR_LINE_BYTES: u64 = 4096
 /// The variable that names the artifact cycle's counts file for its pass.
 priv const OUTPUT_COUNTS_ENV: str = "AMS_OUTPUT_COUNTS"
 
-/// The arguments of `sweep-run`.
-priv struct RunCommand {
-    request: str,
-    lifeline: Option<str>,
-    plan: bool,
-}
-
-/// Reads the arguments of `sweep-run`, or answers None for a usage error.
-priv fn plan_sweep_run(rest: [str]) -> Option<RunCommand> {
-    let request: Option<str> = .None
-    let lifeline: Option<str> = .None
-    let plan = false
-    for argument in rest {
-        if argument.starts_with("--lifeline=") {
-            if lifeline.is_some() || argument == "--lifeline=" { return .None }
-            lifeline = .Some(argument["--lifeline=".len()..argument.len()].clone())
-        } else if argument == "--plan" && !plan {
-            plan = true
-        } else if argument.starts_with("--") || argument.is_empty() || request.is_some() {
-            return .None
-        } else {
-            request = .Some(argument.clone())
-        }
-    }
-    let .Some(path) = request else { return .None }
-    .Some(RunCommand { request: path, lifeline, plan })
-}
-
 /// How a run ends without an answer.
 pub enum RunEnd {
     Failed { message: str },
@@ -75,105 +47,6 @@ pub fn failed_or_stopped(mut watch: StopWatch, message: str) -> RunEnd needs { P
 
 /// The exit status of a stop.
 pub fn stop_status(cause: StopCause) -> i32 { match cause { .Lifeline => LIFELINE_EXIT, .Signal { number } => 128 + number } }
-
-/// The line a stop is told in. A plan has no units and writes nothing.
-priv fn stop_line(cause: StopCause, plan: bool) -> str {
-    let what = match cause { .Lifeline => "the lifeline closed, so the caller is gone", .Signal { number } => "stopped by signal $number" }
-    if plan { "ams sweep: sweep-run --plan: $what — nothing planned\n" } else { "ams sweep: sweep-run: $what, every unit's process killed — nothing written\n" }
-}
-
-/// The watch over a run that has started no unit yet: it goes to a task, which ends the process at a stop, and comes back when the task is cancelled.
-priv struct EarlyWatch {
-    hand: std.sync.Channel<StopWatch>,
-    back: std.sync.Channel<StopWatch>,
-    kept: std.sync.Latch,
-}
-
-priv fn EarlyWatch.keep(early: EarlyWatch, plan: bool) needs { Posix, std.sys.Poll, std.sys.Clock } {
-    let handed = try early.hand.recv()
-    early.kept.count_down()
-    match move handed {
-        .Ok(watch) => {
-            if watch.next() is .Some(cause) {
-                write_err(stop_line(cause, plan))
-                Posix.exit_now(stop_status(cause))
-            }
-            hand_over(early.back, move watch)
-        },
-        .Err(_) => {},
-    }
-}
-
-/// A request read and cut, and the answer of a plan, which is empty for a run.
-priv struct CutRun {
-    request: RunRequest,
-    work: SweepWork,
-    planned: str,
-}
-
-priv fn read_and_cut(command: RunCommand) -> CutRun needs { std.sys.Host } fails { SweepError } {
-    let request = parse_run_request(read_text_input(command.request)?)?
-    let work = cut_request(request)?
-    let planned = if command.plan { plan_line(request, work)? } else { "" }
-    CutRun { request: move request, work: move work, planned }
-}
-
-/// Runs `sweep-run`, or answers None for a usage error.
-pub fn sweep_run(rest: [str]) -> Option<u8> needs { std.sys.Host, std.tasks.Tasks, Posix } fails { SweepError } {
-    let .Some(command) = plan_sweep_run(rest) else { return .None }
-    default_child_signal()
-    let opened = StopWatch.open(command.lifeline)?
-    let early = EarlyWatch { hand: std.sync.Channel.new(1), back: std.sync.Channel.new(1), kept: std.sync.Latch.new(1) }
-    hand_over(early.hand, move opened)
-    let cut = scope {
-        let watcher = fork { early.keep(command.plan) }
-        defer std.tasks.Task.cancel(move watcher)
-        // The watch is kept before the request is read, so a read that never ends keeps no stop waiting.
-        early.kept.wait()
-        try read_and_cut(command)
-    }
-    let EarlyWatch { hand, back, .. } = early
-    hand.close_drain() { move left => StopWatch.close(move left) }
-    let returned = try back.recv()
-    back.close_drain() { move left => StopWatch.close(move left) }
-    match move returned {
-        .Ok(watch) => {
-            let ended = try finish_command(command, cut, mut watch)
-            watch.close()
-            .Some(end_status(ended, command.plan))
-        },
-        .Err(_) => fail sweep_failure("the stop signals' watch did not come back"),
-    }
-}
-
-/// Tells how a run ended, and answers its exit status.
-priv fn end_status(ended: Result<(), RunEnd>, plan: bool) -> u8 needs { Posix } {
-    let .Err(end) = ended else { return 0 }
-    match end {
-        .Failed { message } => {
-            let told: str = ""
-            for line in message.split("\n") { told.push("ams sweep: $line\n") }
-            write_err(told)
-            1
-        },
-        .Stopped { cause } => {
-            write_err(stop_line(cause, plan))
-            stop_status(cause).to_u8()
-        },
-    }
-}
-
-/// What follows once the request is cut: the units' runs, the summary file and the answer, or a plan's answer alone.
-priv fn finish_command(command: RunCommand, cut: Result<CutRun, SweepError>, mut watch: StopWatch) needs { std.sys.Host, Posix } fails { RunEnd } {
-    match cut {
-        .Err(error) => fail failed_or_stopped(mut watch, error.message),
-        .Ok(run) => {
-            if watch.take() is .Some(cause) { fail RunEnd.Stopped { cause } }
-            let answer = if command.plan { run.planned.clone() } else { answer_line(run.request, run.work, run_and_publish(run.request, run.work, mut watch) { line => write_err(line) }?) }
-            write_answer(answer) catch { SweepError { message } => fail RunEnd.Failed { message } }
-        },
-    }
-}
 
 /// Runs the units and writes the summary file. `say` takes each progress line with its newline.
 pub fn run_and_publish(request: RunRequest, work: SweepWork, mut watch: StopWatch, say: str -> ()) -> SweptRun needs { std.sys.Host, Posix } fails { RunEnd } {

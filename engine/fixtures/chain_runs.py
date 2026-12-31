@@ -15,12 +15,12 @@ from typing import Any
 
 import yaml
 
-from engine.fixtures import builder_runs, compile_runs, table_runs
-from engine.pipeline import conform, kern, kern_inventory, kernel_exec, minting
+from engine.fixtures import builder_runs, compile_runs, spec_facts, sweep_facts, table_runs
+from engine.pipeline import kern, kern_inventory, kernel_exec, labels, minting
 from engine.pipeline.defects import Defect
 from engine.pipeline.model import CellId, GlyphRecord, ResolvedSpec
 from engine.pipeline.table import DecisionTable, JoinTable
-from engine.tools import ams_program, sweep_facts_exec
+from engine.tools import ams_program
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONTACT_ALLOW_YAML = REPO_ROOT / "engine" / "contact-allow.yaml"
@@ -65,12 +65,12 @@ def request_document(
         {"name": record.name, "bitmap": list(record.bitmap), "y_offset": record.y_offset}
         for record in namer_dot_glyphs().values()
     ]
-    tables = sweep_facts_exec.table_field(directory)
+    tables = sweep_facts.table_field(directory)
     document: dict[str, Any] = {
         "format": "ams-glyph-chain-request/2",
         "inputs": inputs,
         "table": tables if joins is None else {**tables, "joins": str(joins)},
-        "configs": list(conform.reported_configs(conform.table_sets(spec)) if configs is None else configs),
+        "configs": list(labels.reported_configs(spec_facts.table_sets(spec)) if configs is None else configs),
         **minting.spec_extras(spec),
         "namer_dots": dots,
         "allow": sorted(set(allow)),

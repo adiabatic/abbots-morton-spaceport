@@ -11,7 +11,7 @@ from engine.pipeline import compile_exec, fixtures, minting
 from engine.pipeline.fixtures import mini_spec
 from engine.pipeline.model import CellId, GlyphRecord
 from engine.pipeline.spec_load import load_default_spec
-from engine.tools import ams_program, build_fonts
+from engine.tools import ams_program, suite_fonts
 
 NAME_IDS = (0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 13, 14, 19)
 LAYOUT_TABLES = ("GDEF", "GSUB", "GPOS")
@@ -277,7 +277,10 @@ def full(tmp_path_factory):
         bold_path=directory / "Senior-Bold.otf",
     )
     mini = compile_runs.build_font(glyphs, NOOP_CODE, directory / "Mini.otf")
-    junior = build_fonts.build_mono_and_junior(directory, ("junior",))[0]
+    made = ams_program.run(
+        ["fonts", f"--root={compile_runs.REPO_ROOT}", f"--out={directory}", "--only=junior"]
+    )
+    assert made.returncode == 0, made.stderr
     return SimpleNamespace(
         spec=spec,
         glyphs=glyphs,
@@ -285,7 +288,7 @@ def full(tmp_path_factory):
         regular=regular,
         bold=directory / "Senior-Bold.otf",
         mini=mini,
-        junior=junior,
+        junior=directory / suite_fonts.font_file_name("junior", "Regular"),
     )
 
 

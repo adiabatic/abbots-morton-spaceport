@@ -1,0 +1,136 @@
+// The deep replay's record: what a walk leaves in it, what a red one takes out, which texts the next walk takes, and what it says of where the replay stands.
+namespace ams_build
+
+/// Runes with these digests, `name=digest` each.
+priv fn runes_at(told: str) -> Vec<NamedText> {
+    let out: Vec<NamedText> = []
+    for word in told.split(" ") {
+        let at = word.find("=") ?? 0
+        if at > 0 { out.push(NamedText { name: word[..at].clone(), value: word[at + 1..].clone() }) }
+    }
+    out
+}
+
+/// A record in words: its depths and then its runes.
+priv fn replay_told(record: ReplayRecord) -> str {
+    let runes: Vec<str> = []
+    for rune in record.runes { runes.push("${rune.name}=${rune.value}") }
+    "${record.depths.told()} | ${std.text.join(runes, " ")}"
+}
+
+priv fn replay_of(base: Option<u64>, walks: [(str, Option<u64>)], runes: str) -> ReplayRecord {
+    let named: Vec<WalkDepth> = []
+    for one in walks { named.push(WalkDepth { config: one.0.clone(), depth: one.1 }) }
+    ReplayRecord { structure: "s", runes: runes_at(runes), depths: ReplayDepths { base, walks: named } }
+}
+
+/// A walk of every combination over some runes.
+priv fn walk_of(runes: str, max_length: u64) -> WalkedTexts { WalkedTexts { runes: runes_at(runes), max_length, covered: [], lengths: [] } }
+
+test "a walk's record holds each combination at the least depth over its runes" {
+    let now = runes_at("a=1 b=1")
+    // Every rune, with nothing before.
+    assert replay_told(ReplayRecord.walked(.None, walk_of("a=1 b=1", 5), "s", now)) == "maximum length 5 | a=1 b=1"
+    // A walk of some runes with no record holds those alone, so the others are due.
+    let some = ReplayRecord.walked(.None, walk_of("a=1", 5), "s", now)
+    assert replay_told(some) == "maximum length 5 | a=1" && some.moved(now) == ["b"]
+    // A deeper walk of one rune stays at the depth the other was walked to, and a shallower one keeps the depth of both.
+    assert replay_told(ReplayRecord.walked(.Some(replay_of(.Some(5), [], "a=1 b=1")), walk_of("a=1", 6), "s", now)) == "maximum length 5 | a=1 b=1"
+    assert replay_told(ReplayRecord.walked(.Some(replay_of(.Some(6), [], "a=1 b=1")), walk_of("a=1 b=1", 5), "s", now)) == "maximum length 6 | a=1 b=1"
+    // A rune that moved has this walk's depth, and one that is carried keeps the digest it was walked at.
+    assert replay_told(ReplayRecord.walked(.Some(replay_of(.Some(6), [], "a=0 b=1")), walk_of("a=1", 5), "s", now)) == "maximum length 5 | a=1 b=1"
+    assert replay_told(ReplayRecord.walked(.Some(replay_of(.Some(5), [], "a=1 b=0")), walk_of("a=1", 5), "s", now)) == "maximum length 5 | a=1 b=0"
+    // Another structure stamp and a record that claims nothing lend nothing.
+    let other = replay_of(.Some(6), [], "a=1 b=1")
+    other.structure = "t"
+    assert replay_told(ReplayRecord.walked(.Some(other), walk_of("a=1", 5), "s", now)) == "maximum length 5 | a=1"
+    assert replay_told(ReplayRecord.walked(.Some(replay_of(.None, [("ss03", .None)], "a=1 b=1")), walk_of("a=1", 5), "s", now)) == "maximum length 5 | a=1"
+}
+
+test "each combination has a depth of its own where a walk took it over other texts or to another length" {
+    let now = runes_at("a=1 b=1")
+    // `default` over every text, and the others over what moved.
+    let mixed = walk_of("a=1 b=1", 6)
+    mixed.covered = [("ss03", ["a"]), ("ss04", [])]
+    assert replay_told(ReplayRecord.walked(.Some(replay_of(.Some(5), [], "a=1 b=1")), mixed, "s", now)) == "maximum length 6; 5 in ss03, ss04 | a=1 b=1"
+    // A combination that leaves out a rune whose digest moved has no depth.
+    assert replay_told(ReplayRecord.walked(.Some(replay_of(.Some(5), [], "a=1 b=0")), mixed, "s", now)) == "maximum length 6; none in ss03, ss04 | a=1 b=1"
+    // What the record named before it names again, unless it comes to the depth of the rest.
+    assert replay_told(ReplayRecord.walked(.Some(replay_of(.Some(5), [("ss07", .Some(6))], "a=1 b=1")), walk_of("a=1", 5), "s", now)) == "maximum length 5; 6 in ss07 | a=1 b=1"
+    assert replay_told(ReplayRecord.walked(.Some(replay_of(.Some(5), [("ss07", .None)], "a=1 b=1")), walk_of("a=1 b=1", 5), "s", now)) == "maximum length 5 | a=1 b=1"
+    // A deep sweep takes the combinations that no settlement configuration names no further than their own length.
+    assert replay_told(ReplayRecord.swept(.None, "s", now, 5, 5)) == "maximum length 5 | a=1 b=1"
+    assert replay_told(ReplayRecord.swept(.None, "s", now, 6, 5)) == "maximum length 5; 6 in default, ss03, ss03+ss05, ss04, ss05, ss07 | a=1 b=1"
+    assert replay_told(ReplayRecord.swept(.Some(replay_of(.Some(7), [], "a=1 b=1")), "s", now, 6, 5)) == "maximum length 7 | a=1 b=1"
+}
+
+test "a red walk takes out of the record what it claimed for the texts that were walked" {
+    let held = replay_of(.Some(5), [("ss07", .Some(6))], "a=1 b=1 c=1")
+    let configs = ["default", "ss03", "ss07"]
+    // Some runes under every combination.
+    let .Some(some) = held.withdrawn(ReplayPlan.whole(configs, .Some(["a", "c"]))) else { assert false }
+    assert replay_told(some) == "maximum length 5; 6 in ss07 | b=1"
+    // Every text of one, and one rune under another.
+    let plan = ReplayPlan { configs: configs.to_vec(), families: [.None, .Some(["b"]), .Some([])] }
+    let .Some(mixed) = held.withdrawn(plan) else { assert false }
+    assert replay_told(mixed) == "maximum length 5; none in default; 6 in ss07 | a=1 c=1" && mixed.depths.of("default") == .None && mixed.depths.of("ss03") == .Some(5)
+    // Nothing stands after every text of every one, or where the record claims nothing.
+    assert held.withdrawn(ReplayPlan.whole(configs, .None)).is_none() && replay_of(.None, [], "a=1").withdrawn(plan).is_none()
+}
+
+/// What each combination takes of the next walk, and why.
+priv fn due_told(record: Option<ReplayRecord>, structure: str, runes: str, max_length: u64) -> str {
+    // The records of `b` read `a`.
+    let closure = [RuneReads { rune: "a", reads: ["a"] }, RuneReads { rune: "b", reads: ["a", "b"] }, RuneReads { rune: "c", reads: ["c"] }]
+    let (plan, why) = replay_due(record, closure, ["default", "ss03"], structure, runes_at(runes), max_length)
+    let out: Vec<str> = []
+    for at in 0..2 { out.push("${plan.configs[at]}=${if plan.families[at] is .Some(names) { std.text.join(names, ",") } else { "every" }}") }
+    "${std.text.join(out, " ")}: $why"
+}
+
+test "the next walk takes the runes that moved with their readers, and every text of what is held too shallow" {
+    let held = replay_of(.Some(5), [], "a=1 b=1 c=1")
+    assert due_told(.None, "s", "a=1 b=1 c=1", 5) == "default=every ss03=every: there is no record to cut a delta against, so this walk covers every text"
+    assert due_told(.Some(held.clone()), "s", "a=1 b=1 c=1", 5) == "default= ss03=: nothing moved since the last walk at maximum length 5"
+    assert due_told(.Some(held.clone()), "s", "a=2 b=1 c=1", 5) == "default=a,b ss03=a,b: " && due_told(.Some(held.clone()), "s", "a=1 b=1 c=2", 4) == "default=c ss03=c: "
+    assert due_told(.Some(held.clone()), "t", "a=1 b=1 c=1", 5) == "default=every ss03=every: the kernel, the cross-rune structure or the capability features moved since the last walk, so this walk covers every text"
+    assert due_told(.Some(held.clone()), "s", "a=1 b=1 c=2", 6) == "default=every ss03=every: the record holds maximum length 5, so raising it to 6 walks every text"
+    let mixed = replay_of(.Some(5), [("default", .Some(6))], "a=1 b=1 c=1")
+    assert due_told(.Some(mixed.clone()), "s", "a=1 b=1 c=1", 6) == "default= ss03=every: the record holds maximum length 5; 6 in default, so raising ss03 to 6 walks every text of those"
+    assert due_told(.Some(mixed.clone()), "s", "a=1 b=1 c=2", 6).starts_with("default=c ss03=every: ")
+}
+
+test "the replay stands where every rune is as it was walked and every combination is deep enough" {
+    let runes = runes_at("a=1 b=1")
+    let held = replay_of(.Some(5), [], "a=1 b=1")
+    assert replay_standing(.None, "s", runes, 5).told == "never-run — no deep replay has been recorded; run `make replay-deep`, which walks every text"
+    let now = replay_standing(.Some(held.clone()), "s", runes, 5)
+    assert now.current && now.told == "current — maximum length 5" && replay_standing(.Some(replay_of(.Some(6), [], "a=1 b=1")), "s", runes, 5).told == "current — maximum length 6"
+    // A rune that is gone is no text's.
+    assert replay_standing(.Some(replay_of(.Some(5), [], "a=1 b=1 z=1")), "s", runes, 5).current
+    assert replay_standing(.Some(held.clone()), "t", runes, 5).told == "due — the kernel, the cross-rune structure or the capability features moved since the last walk, at maximum length 5; run `make replay-deep`, which walks every text"
+    assert replay_standing(.Some(held.clone()), "s", runes_at("a=2 b=1 c=1"), 5).told == "due — a, c moved since the last walk, at maximum length 5; run `make replay-deep`"
+    assert replay_standing(.Some(held.clone()), "s", runes, 6).told == "due — the recorded deep replay reached maximum length 5, shorter than 6 in every combination, which only a walk over every text of those raises; run `make replay-deep ARGS=--max-length=6`"
+    let mixed = replay_of(.Some(5), [("ss03", .Some(6)), ("ss04", .None)], "a=1 b=1")
+    assert replay_standing(.Some(mixed.clone()), "s", runes, 5).told.contains("reached maximum length 5; none in ss04; 6 in ss03, shorter than 5 in ss04, which") && replay_standing(.Some(mixed.clone()), "s", runes, 6).told.contains("shorter than 6 in every combination but ss03, which")
+}
+
+test "a record reads back as it was written, and one of another form is none" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-replay-record")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/$DEEP_REPLAY_GREEN"
+        assert ReplayRecord.read(path).is_none()
+        for held in [replay_of(.Some(5), [], "a=1 b=1"), replay_of(.None, [("ss03", .Some(6)), ("ss04", .None)], "a=1")] {
+            held.write(path)?
+            let .Some(read) = ReplayRecord.read(path) else { assert false }
+            assert replay_told(read) == replay_told(held) && read.structure == "s"
+        }
+        let text = std.sys.Fs.read_text(path)?
+        for (from, to) in [("\"structure\"", "\"other\""), ("ams-green/1", "ams-green/0"), ("\"ss03\": 6", "\"ss03\": \"6\"")] {
+            assert text.contains(from)
+            std.sys.write_text(path, text.replace(from, to))?
+            assert ReplayRecord.read(path).is_none()
+        }
+    }
+}

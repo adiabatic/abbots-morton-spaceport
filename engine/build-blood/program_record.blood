@@ -1,0 +1,342 @@
+// The record of what this program was compiled from, and the command that writes it, `record`. A build names the program's code in the stamps of what it makes, and holds them against the code of the program that runs, so the program has to know its own; `engine/bootstrap.sh`, which compiles it, starts the command.
+//
+//     ams record --root=<checkout> [--check | --install=<path> --sources=<digest> --compiler=<text>]
+//
+// - `--check` ends with status 0 when the sources on disk, byte for byte, are the ones this program was compiled from, and the HarfBuzz it links is the one that `uv.lock` pins, and with 1 when they are not or no record says.
+// - `--install` writes the record of this program, just compiled from the sources on disk, and moves the program to the path, under the lock that a kernel's start shares. `--sources` is the digest of the sources from before the compile ([`program_sources`]), and sources of another digest once the record is made are refused, so no record is over an edit that the compile may have missed. `--compiler` names the C compiler the program was linked with.
+// - With neither, the command prints the record.
+//
+// **The record** ([`ProgramRecord`]) is a JSON object beside the program, in a file named after the start of the program's SHA-256, so the program and its record change places at once. One that runs while another is put in its place does not find its own, so a command that starts more of itself, or reads its record again, first holds the file at its path to the one it began as ([`file_mark`]).
+//
+// **What the code is.** The digests of the code are over its definitions, by the hash the compiler gives each (`blood show --json`), which an edit to a comment or a move to another file leaves alone, and which says nothing of what the definition calls. So a digest is over a set of definitions: all of them but the tests (`code`), or what some entries reach by the compiler's answer (`blood lint --dead`), which are the tables' digest (`driver`, from [`TABLE_ENTRIES`]) and the font's and its sweep's (`sweep`, from [`SWEEP_ENTRIES`]). The entry of the program and what hands it a command reach everything, so of those named in [`TABLE_HOMES`] and [`SWEEP_HOMES`] the two digests take every definition of their files, and not what they reach. The compiler counts an implementation of a trait as reached by nothing and lists none as dead, so every set has them all. Each digest also covers the manifests, the lock, which names the compiler's version, and the HarfBuzz library, by its release and the flags every host compiles it with. The host's own are left out: a digest of the code is in the stamp of the tables, which a snapshot of a build is known by on every machine.
+namespace ams_build
+
+priv const RECORD_FORMAT: str = "ams-record/1"
+/// The record's texts, in the order it holds them.
+priv const RECORD_TEXTS: [str; 8] = ["format", "sources", "binary", "compiler", "code", "driver", "kernel", "sweep"]
+/// The packages by folder, each with its namespace.
+priv const PACKAGES: [(str, str); 5] = [("ams-blood", "ams"), ("build-blood", "ams_build"), ("kernel-blood", "ams_kernel"), ("spec-blood", "ams_spec"), ("sweep-blood", "ams_sweep")]
+/// What the packages share.
+priv const SHARED_FILES: [str; 2] = ["workspace.blood", "package.lock"]
+/// What says which HarfBuzz is linked, which `engine/bootstrap.sh` writes beside the library, with the host's flags on its last line.
+priv const HARFBUZZ_FILE: str = "sweep-blood/harfbuzz/made"
+/// What the sources hold beside the packages and what they share.
+priv const SCRIPT: str = "bootstrap.sh"
+/// How long the compiler has to answer.
+priv const ANSWER_SECONDS: f64 = 600.0
+
+/// What makes the tables: the build of them, and the reading of what a build asks for.
+priv const TABLE_ENTRIES: [str; 3] = ["ams_build.build_telling", "ams_build.build_tables_command", "ams_build.parse_run_request"]
+priv const TABLE_HOMES: [str; 7] = ["ams.main", "ams_build.run", "ams_build.dispatch", "ams_build.run_command", "ams_build.run_whole_build", "ams_build.run_stages", "ams_build.run_branches"]
+/// What makes the font and sweeps it.
+priv const SWEEP_ENTRIES: [str; 8] = [
+    "ams_build.BuildInputs.load", "ams_build.BuildInputs.after_request", "ams_build.run_stages", "ams_build.run_conformance",
+    "ams_sweep.sweep_font", "ams_sweep.open_missing_streams", "ams_kernel.unicode_arguments", "ams_kernel.settle_streams",
+]
+priv const SWEEP_HOMES: [str; 6] = ["ams.main", "ams_build.run", "ams_build.dispatch", "ams_build.conform_command", "ams_sweep.run", "ams_sweep.dispatch"]
+
+/// What this program was compiled from.
+pub struct ProgramRecord {
+    /// The bytes of every source, for `--check`, and of the tests too where one of them did not compile, so that the edit that mends it makes the record again.
+    pub sources: str,
+    /// The SHA-256 of the program.
+    pub binary: str,
+    /// The C compiler, in its own words.
+    pub compiler: str,
+    pub code: str,
+    /// The code that makes the tables.
+    pub driver: str,
+    /// The kernel's package and the program's entry.
+    pub kernel: str,
+    /// The code that makes the font and sweeps it.
+    pub sweep: str,
+}
+
+pub fn ProgramRecord.text(record: ProgramRecord) -> str {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_map()
+    let texts = [RECORD_FORMAT, record.sources.clone(), record.binary.clone(), record.compiler.clone(), record.code.clone(), record.driver.clone(), record.kernel.clone(), record.sweep.clone()]
+    for at in 0..RECORD_TEXTS.len() {
+        pen.key(RECORD_TEXTS[at])
+        pen.text(texts[at])
+    }
+    pen.end_map()
+    pen.take()
+}
+
+/// The record's file for a program of the SHA-256 `binary`.
+pub fn record_path(program: str, binary: str) -> str { ams_sweep.path_in(ams_sweep.parent_path(program) ?? ".", "ams.${binary[..16]}.json") }
+
+/// Reads the record of the program at a path.
+pub fn ProgramRecord.read(program: str) -> ProgramRecord needs { std.sys.Fs } fails { BuildError } {
+    let own = ams_sweep.file_sha256(program) catch { ams_sweep.SweepError { message } => fail build_failure(message) }
+    let path = record_path(program, own)
+    let read = try ams_sweep.read_named_json(path)
+    let .Ok(doc) = move read else { fail build_failure("nothing at $path says what this program was compiled from; run `make ams`") }
+    let texts: Vec<str> = []
+    for key in RECORD_TEXTS { texts.push(text_under(doc, doc.root, key) ?? "") }
+    if texts[0] != RECORD_FORMAT || texts.contains("") || texts[2] != own { fail build_failure("$path is not this program's record; delete it and run `make ams`") }
+    ProgramRecord { sources: texts[1].clone(), binary: texts[2].clone(), compiler: texts[3].clone(), code: texts[4].clone(), driver: texts[5].clone(), kernel: texts[6].clone(), sweep: texts[7].clone() }
+}
+
+/// Adds a folder's sources to `found`, those of the folders in it too, by their paths from `engine`, and with `tests` the tests' files, which the compiler reads for no program.
+priv fn add_sources(home: str, folder: str, tests: bool, mut found: Vec<str>) needs { std.sys.Fs } fails { BuildError } {
+    let listed = std.sys.Fs.list("$home/$folder") catch { std.sys.IoError { kind, .. } => fail build_failure("$home/$folder: ${ams_kernel.io_text(kind)}") }
+    for entry in listed {
+        let name = "$folder/${entry.name}"
+        if entry.name.starts_with(".") { continue }
+        if entry.kind == .Dir {
+            add_sources(home, name, tests, mut found)?
+        } else if name.ends_with(".blood") && (tests || !name.ends_with("_tests.blood")) {
+            found.push(name)
+        }
+    }
+}
+
+/// The digest of every byte the program is compiled from, by what `sha256sum` prints of the files, as `engine/bootstrap.sh` takes it before a compile, and with `tests` of the tests' files too.
+pub fn program_sources(home: str, tests: bool) -> str needs { std.sys.Fs } fails { BuildError } {
+    let files: Vec<str> = []
+    for (folder, _space) in PACKAGES { add_sources(home, folder, tests, mut files)? }
+    files.sort()
+    for name in SHARED_FILES { files.push(name.clone()) }
+    files.push(HARFBUZZ_FILE.clone())
+    files.push(SCRIPT.clone())
+    let printed = ""
+    for name in files {
+        let digest = ams_sweep.file_sha256("$home/$name") catch { ams_sweep.SweepError { message } => fail build_failure(message) }
+        printed.push("$digest  $name\n")
+    }
+    ams_kernel.sha256_hex(std.bytes.of_str(printed))
+}
+
+priv fn file_lines(home: str, files: [str]) -> Vec<str> needs { std.sys.Fs } fails { BuildError } {
+    let lines: Vec<str> = []
+    for name in files {
+        let digest = ams_sweep.file_sha256("$home/$name") catch { ams_sweep.SweepError { message } => fail build_failure(message) }
+        lines.push("$name\t$digest")
+    }
+    lines
+}
+
+/// The lines of [`HARFBUZZ_FILE`] but the last.
+priv fn harfbuzz_lines(home: str) -> Vec<str> needs { std.sys.Fs } fails { BuildError } {
+    let text = std.sys.Fs.read_text("$home/$HARFBUZZ_FILE") catch { std.sys.IoError { kind, .. } => fail build_failure("$home/$HARFBUZZ_FILE: ${ams_kernel.io_text(kind)}"), std.Malformed {} => fail build_failure("$home/$HARFBUZZ_FILE is not UTF-8") }
+    let lines = text.trim().lines()
+    let _ = lines.pop() catch { std.NotFound {} => fail build_failure("$home/$HARFBUZZ_FILE is empty") }
+    lines
+}
+
+/// A definition as the compiler lists it.
+pub struct Definition { pub name: str, pub file: str, pub hash: str }
+
+pub fn Definition.is_of(one: Definition, folder: str) -> bool { one.file.starts_with("$folder/") }
+
+/// The answers of the compiler to some commands, run at once in the workspace. Its exit status is no part of one: a lint with findings, which every lint of the workspace has, ends with 1.
+priv fn ask_compiler(home: str, asked: [Vec<str>]) -> Vec<ams_kernel.Json> needs { std.sys.Process } fails { BuildError } {
+    let commands: Vec<std.sys.Command> = []
+    for arguments in asked {
+        let command = std.sys.command("blood")
+        command.args = ["--json"]
+        for argument in arguments { command.args.push(argument.clone()) }
+        command.cwd = home.clone()
+        command.timeout_ns = span(ANSWER_SECONDS)
+        commands.push(command)
+    }
+    let ended = std.sys.run_batch(commands, asked.len()) catch { std.sys.IoError { kind, .. } => fail build_failure("blood does not run: ${ams_kernel.io_text(kind)}") }
+    let answers: Vec<ams_kernel.Json> = []
+    for at in 0..ended.len() {
+        answers.push(ams_kernel.parse_json(ended[at].stdout) catch { ams_kernel.JsonError { .. } => fail build_failure("`blood ${std.text.join(asked[at], " ")}` gives no JSON: ${ended[at].stderr.trim()}") })
+    }
+    answers
+}
+
+/// The text under a key of an object, or None where there is anything else.
+priv fn text_under(doc: ams_kernel.Json, node: u32, key: str) -> Option<str> {
+    if doc.kind(node) != .Object { return .None }
+    if doc.field(node, key) is .Some(value) && doc.kind(value) == .String { return .Some(doc.text(value).to_owned()) }
+    .None
+}
+
+/// The texts under a key of each object in a list.
+priv fn listed_texts(doc: ams_kernel.Json, list: Option<u32>, key: str) -> Vec<str> fails { BuildError } {
+    let .Some(node) = list else { fail build_failure("the compiler's answer lacks a list of definitions") }
+    if doc.kind(node) != .Array { fail build_failure("the compiler's answer lacks a list of definitions") }
+    let texts: Vec<str> = []
+    for at in 0..doc.len(node) {
+        let .Some(text) = text_under(doc, doc.item(node, at), key) else { fail build_failure("the compiler lists a definition with no $key") }
+        texts.push(text)
+    }
+    texts
+}
+
+/// Whether an answer of the compiler says that it rejects the workspace.
+priv fn is_rejected(doc: ams_kernel.Json) -> bool { doc.kind(doc.root) == .Object && doc.field(doc.root, "ok") is .Some(ok) && doc.kind(ok) == .False }
+
+/// The definitions of the packages' code, tests aside, in the compiler's two answers: every definition, and the tests. None where it rejects the workspace, whose program it has just compiled, so what it rejects is a test.
+priv fn listed_definitions(shown: ams_kernel.Json, mapped: ams_kernel.Json) -> Option<Vec<Definition>> fails { BuildError } {
+    if is_rejected(shown) || is_rejected(mapped) { return .None }
+    let listed = shown.field(shown.root, "items")
+    let names = listed_texts(shown, listed, "name")?
+    let files = listed_texts(shown, listed, "file")?
+    let hashes = listed_texts(shown, listed, "hash")?
+    let tests: Set<str> = Set.new()
+    for name in listed_texts(mapped, .Some(mapped.root), "name")? { let _ = tests.insert(name.clone()) }
+    let definitions: Vec<Definition> = []
+    for at in 0..names.len() { if !files[at].ends_with("_tests.blood") && !tests.contains(names[at]) { definitions.push(Definition { name: names[at].clone(), file: files[at].clone(), hash: hashes[at].clone() }) } }
+    definitions.sort_by() { a, b => a.name.cmp(b.name) }
+    .Some(definitions)
+}
+
+/// A definition for each source of the packages, tests aside: its bytes.
+priv fn whole_files(home: str) -> Vec<Definition> needs { std.sys.Fs } fails { BuildError } {
+    let files: Vec<str> = []
+    for (folder, _space) in PACKAGES { add_sources(home, folder, false, mut files)? }
+    files.sort()
+    let definitions: Vec<Definition> = []
+    for name in files { definitions.push(Definition { name: name.clone(), file: name.clone(), hash: ams_sweep.file_sha256("$home/$name") catch { ams_sweep.SweepError { message } => fail build_failure(message) } }) }
+    definitions
+}
+
+/// The files that define the definitions named.
+priv fn home_files(definitions: [Definition], names: [str]) -> Set<str> {
+    let files: Set<str> = Set.new()
+    for one in definitions { for name in names { if one.name == name { let _ = files.insert(one.file.clone()) } } }
+    files
+}
+
+priv fn reach_question(entries: [str]) -> Vec<str> {
+    let question: Vec<str> = ["lint", "--dead"]
+    for entry in entries { question.push("--entry=$entry") }
+    question
+}
+
+/// The names of what no entry reaches.
+priv fn unreached(doc: ams_kernel.Json, entries: [str]) -> Set<str> fails { BuildError } {
+    let .Some(dead) = doc.field(doc.root, "dead") else { fail build_failure("the compiler does not say what is dead") }
+    let names: Set<str> = Set.new()
+    for key in ["dead", "test_only"] { for name in listed_texts(doc, doc.field(dead, key), "name")? { let _ = names.insert(name.clone()) } }
+    for entry in entries { if names.contains(entry) { fail build_failure("the compiler says that $entry does not reach itself") } }
+    names
+}
+
+/// The digest of some definitions and of what every program of the workspace shares.
+priv fn definitions_digest(shared: [str], definitions: [Definition], has: Definition -> bool) -> str {
+    let lines = shared.to_vec()
+    for one in definitions { if has(one) { lines.push("${one.name}\t${one.hash}") } }
+    lines_sha256(lines)
+}
+
+/// The code as the compiler tells it: its definitions, and the names of those that the tables' entries and the sweep's do not reach.
+priv struct ReadCode {
+    definitions: Vec<Definition>,
+    past_tables: Set<str>,
+    past_sweep: Set<str>,
+}
+
+/// Reads the compiler's four answers about the workspace, or answers None while a test does not compile. A list of definitions stands beside a test whose types are wrong, and what is reached does not.
+priv fn read_code(answers: [ams_kernel.Json]) -> Option<ReadCode> fails { BuildError } {
+    let listed = listed_definitions(answers[0], answers[1])?
+    let .Some(definitions) = move listed else { return .None }
+    let known: Set<str> = Set.new()
+    for one in definitions { let _ = known.insert(one.name.clone()) }
+    for list in [TABLE_ENTRIES.to_vec(), TABLE_HOMES.to_vec(), SWEEP_ENTRIES.to_vec(), SWEEP_HOMES.to_vec()] { for name in list { if !known.contains(name) { fail build_failure("`program_record.blood` names $name, which the packages do not define") } } }
+    let past_tables = try unreached(answers[2], TABLE_ENTRIES)
+    let past_sweep = try unreached(answers[3], SWEEP_ENTRIES)
+    let .Ok(no_tables) = move past_tables else { return .None }
+    let .Ok(no_sweep) = move past_sweep else { return .None }
+    .Some(ReadCode { definitions, past_tables: no_tables, past_sweep: no_sweep })
+}
+
+/// The record of a program of the SHA-256 `binary`, compiled from the sources on disk, whose digest is `sources`. While a test does not compile the compiler says nothing of the code, so its digests are over the bytes of the sources, and all of it counts as reached.
+priv fn ProgramRecord.make(home: str, sources: str, binary: str, compiler: str) -> ProgramRecord needs { std.sys.Fs, std.sys.Process, ams_sweep.Posix } fails { BuildError } {
+    let tested = program_sources(home, true)?
+    let show: Vec<str> = ["show", "--all"]
+    for (_folder, space) in PACKAGES { show.push("$space.*") }
+    let answers = ask_compiler(home, [show, ["map", "--names", "--all", "--kind=test"].to_vec(), reach_question(TABLE_ENTRIES), reach_question(SWEEP_ENTRIES)])?
+    let read = read_code(answers)?
+    let compiles = read is .Some(_)
+    let code_read = read ?? ReadCode { definitions: whole_files(home)?, past_tables: Set.new(), past_sweep: Set.new() }
+    if !compiles {
+        ams_sweep.write_err("[warn] a Blood test does not compile (`engine/bootstrap.sh blood check` says which), so the next build makes every table again, and so does the first one after it compiles\n")
+    }
+    let definitions = code_read.definitions.view_of()
+    let manifests = SHARED_FILES.to_vec()
+    for (folder, _space) in PACKAGES { manifests.push("$folder/package.blood") }
+    let shared = file_lines(home, manifests)?
+    for line in harfbuzz_lines(home)? { shared.push(line.clone()) }
+    let code = definitions_digest(shared, definitions, { _one => true })
+    let driver = code.clone()
+    let sweep = code.clone()
+    if compiles {
+        let table_homes = home_files(definitions, TABLE_HOMES)
+        let sweep_homes = home_files(definitions, SWEEP_HOMES)
+        driver = definitions_digest(shared, definitions, { one => one.is_of("kernel-blood") || table_homes.contains(one.file) || !code_read.past_tables.contains(one.name) })
+        sweep = definitions_digest(shared, definitions, { one => one.is_of("kernel-blood") || sweep_homes.contains(one.file) || !code_read.past_sweep.contains(one.name) })
+    }
+    if program_sources(home, false)? != sources { fail build_failure("the program's sources are not the ones it was compiled from") }
+    ProgramRecord {
+        sources: if compiles { sources.clone() } else { tested }, binary: binary.clone(), compiler: compiler.clone(), code, driver,
+        kernel: definitions_digest(shared, definitions, { one => one.is_of("kernel-blood") || one.is_of("ams-blood") }),
+        sweep,
+    }
+}
+
+/// Moves this program, just compiled, to its place, with its record there before it.
+priv fn install_program(home: str, program: str, target: str, sources: str, compiler: str) needs { std.sys.Host, ams_sweep.Posix } fails { BuildError } {
+    let own = ams_sweep.file_sha256(program) catch { ams_sweep.SweepError { message } => fail build_failure(message) }
+    let record = ProgramRecord.make(home, sources, own, compiler)?
+    let path = record_path(target, own)
+    let _ = replace_output(path, std.bytes.of_str("${record.text()}\n"), .Fresh)?
+    let held = ams_sweep.hold_lock(relink_lock_of(target), { => {} }) catch { ams_sweep.SweepError { message } => fail build_failure(message) }
+    let moved = try ams_sweep.rename_file(program, target)
+    held.release()
+    if moved is .Err(std.os.Errno { code }) { fail build_failure("$target: ${ams_sweep.errno_text(std.os.Errno { code })}") }
+    let place = ams_sweep.parent_path(target) ?? "."
+    for entry in (try std.sys.Fs.list(place)).ok() ?? [] {
+        let left = ams_sweep.path_in(place, entry.name)
+        if entry.name.starts_with("ams.") && entry.name.ends_with(".json") && left != path { let _ = try std.sys.Fs.remove(left) }
+    }
+}
+
+/// Whether the HarfBuzz in the library is the one that `uv.lock` pins, by the hash that its first line names.
+priv fn pins_library(root: str) -> bool needs { std.sys.Fs } {
+    let made = (try std.sys.Fs.read_text("$root/engine/$HARFBUZZ_FILE")).ok() ?? ""
+    let lock = (try std.sys.Fs.read_text("$root/uv.lock")).ok() ?? ""
+    let lines = made.lines()
+    !lines.is_empty() && lines[0].starts_with("uharfbuzz ") && lock.contains("sha256:${lines[0]["uharfbuzz ".len()..]}")
+}
+
+/// Runs `record` over the arguments after its name, and answers its exit status.
+pub fn record_command(rest: [str], runs_by: Option<str>) -> u8 needs { std.sys.Host, ams_sweep.Posix } fails { BuildError, BadUsage } {
+    let root = ""
+    let check = false
+    let install = ""
+    let sources = ""
+    let compiler = ""
+    for argument in rest {
+        if argument == "--check" {
+            check = true
+        } else if argument.starts_with("--root=") {
+            root = argument["--root=".len()..].clone()
+        } else if argument.starts_with("--install=") {
+            install = argument["--install=".len()..].clone()
+        } else if argument.starts_with("--sources=") {
+            sources = argument["--sources=".len()..].clone()
+        } else if argument.starts_with("--compiler=") {
+            compiler = argument["--compiler=".len()..].clone()
+        } else {
+            fail unknown_flag(argument)
+        }
+    }
+    if root.is_empty() || install.is_empty() != compiler.is_empty() || install.is_empty() != sources.is_empty() || (check && !install.is_empty()) { fail BadUsage { line: .Some("record takes --root=<checkout>, and --check, or --install=<path> with --sources=<digest> and --compiler=<text>, or neither") } }
+    let home = "$root/engine"
+    let program = running_program(runs_by)?
+    if !install.is_empty() {
+        install_program(home, program, install, sources, compiler)?
+        return 0
+    }
+    let read = try ProgramRecord.read(program)
+    if check { return if pins_library(root) && read is .Ok(record) && (record.sources == program_sources(home, false)? || record.sources == program_sources(home, true)?) { 0 } else { 1 } }
+    write_answer("${read?.text()}\n")?
+    0
+}

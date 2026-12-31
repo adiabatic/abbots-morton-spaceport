@@ -176,7 +176,7 @@ pub struct RunRed {
     issues: Option<Vec<ams_kernel.KernIssue>>,
 }
 
-/// A finding, by the exception `run_build` raises for it.
+/// A finding, by the name of its kind.
 priv fn found_red(part: RunPart, class: str, message: str) -> RunRed { RunRed { part, class: .Some(class.clone()), bucket: .None, message: message.clone(), issues: .None } }
 
 /// The red of a stage that did not run to its end.

@@ -30,6 +30,7 @@ from engine.pipeline.model import (
 from engine.pipeline.labels import features_for_config
 from engine.fixtures.settlement import cell_label
 from engine.pipeline.table import BESIDE_KEYS, TABLE, Combinations, DecisionTable, JoinRow, JoinTable
+from engine.tools import ams_program
 
 REGISTRY = """\
 heights: {baseline: 0, x-height: 5, y6: 6, top: 8}
@@ -1064,8 +1065,8 @@ def kerning_of(
         directory / "bare.otf",
     )
     path = directory / "kerned.otf"
-    with fixtures.build_binary_held():
-        path.write_bytes(compile_exec.with_kern(bare.read_bytes(), kern.lookup_document(resolution, cells)))
+    ams_program.ensure_built()
+    path.write_bytes(compile_exec.with_kern(bare.read_bytes(), kern.lookup_document(resolution, cells)))
     font = TTFont(str(path))
     typed = {name: chr(0xE000 + at) for at, name in enumerate(sorted(records))}
     for subtable in font["cmap"].tables:

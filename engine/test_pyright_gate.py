@@ -1,6 +1,7 @@
 """Tests for the pyright check's self-skip in `engine/tools/pyright_gate.py`: which files its closure covers, when a matching green record skips the check before anything spawns, what a finished check records, how a second check over the same tree waits for the first, and what abandoning or interrupting a check leaves. The spawn is stubbed, because the suite's own pyright run is the real check. engine/conftest.py's autouse fixture redirects every green record and the type check's lock under tmp_path."""
 
 import os
+import re
 import subprocess
 import sys
 import time
@@ -448,7 +449,9 @@ def _drive_sessionfinish(
 
 
 class TestWhenTheCheckIsJoined:
-    """Drive the root conftest's `pytest_configure`, `pytest_sessionfinish` and `pytest_unconfigure` on the plugin object pytest loaded (the `root_hook` fixture in engine/test_cores.py says why it is not imported). `pyright_gate.begin` is stubbed to return a fake check, the conftest's `subprocess` is stubbed to record the font publish instead of running it, and `ams_program.ensure_built` and `ams_program.adopt_parent_build` to record the program's build and a worker's taking of it. `_deferred_pyright` and `_font_cache` are replaced with fresh containers so the test cannot change the state of the session running it."""
+    """Drive the root conftest's `pytest_configure`, `pytest_sessionfinish` and `pytest_unconfigure` on the plugin object pytest loaded (the `root_hook` fixture in engine/test_cores.py says why it is not imported). `pyright_gate.begin` is stubbed to return a fake check, `ams_program.run` is stubbed to record the font publish instead of running it, and `ams_program.ensure_built` and `ams_program.adopt_parent_build` to record the program's build and a worker's taking of it. `_deferred_pyright` and `_font_cache` are replaced with fresh containers so the test cannot change the state of the session running it."""
+
+    PUBLISH = ["fonts", f"--root={ROOT}", f"--out={ROOT / 'site'}"]
 
     @pytest.fixture
     def root(self, pytestconfig: pytest.Config, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
@@ -462,11 +465,11 @@ class TestWhenTheCheckIsJoined:
     def builds(self, root: ModuleType, monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
         spawned: list[list[str]] = []
 
-        def fake_run(argv, cwd, check, env, **_capture):
-            spawned.append(list(argv))
-            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        def fake_run(arguments):
+            spawned.append(list(arguments))
+            return subprocess.CompletedProcess(arguments, 0, "", "")
 
-        monkeypatch.setattr(root, "subprocess", SimpleNamespace(run=fake_run))
+        monkeypatch.setattr(ams_program, "run", fake_run)
         monkeypatch.setattr(ams_program, "ensure_built", lambda: spawned.append(["blood", "build"]))
         monkeypatch.setattr(ams_program, "adopt_parent_build", lambda: spawned.append(["adopt"]))
         return spawned
@@ -519,14 +522,12 @@ class TestWhenTheCheckIsJoined:
     def test_a_run_that_publishes_the_fonts_still_fast_fails_before_the_workers_spawn(
         self, root: ModuleType, builds: list[list[str]], monkeypatch: pytest.MonkeyPatch
     ):
-        """When the run publishes the fonts (`make test FORCE=1`), the check runs alongside the publish and the program's build, and a red check raises before any worker starts. Nothing is deferred to session end. The publish and the build are the two children the run spawns, and the publish never asks for the Senior's build."""
+        """When the run publishes the fonts (`make test FORCE=1`), the check runs alongside the publish and the program's build, and a red check raises before any worker starts. Nothing is deferred to session end. The publish is the program's `fonts`, which builds no Senior."""
         check = _FakeCheck(1)
         self._begin(monkeypatch, check)
         with pytest.raises(pytest.UsageError):
             root.pytest_configure(_RootStubConfig("test/", "site/"))
-        assert len(builds) == 2 and "engine.tools.build_fonts" in builds[0]
-        assert "--build" not in builds[0]
-        assert builds[1] == ["blood", "build"]
+        assert builds == [self.PUBLISH, ["blood", "build"]]
         assert check.waits == 1
         assert root._deferred_pyright == []
         assert root._font_cache == {"_published": True, "_sweep_built": True}
@@ -540,7 +541,7 @@ class TestWhenTheCheckIsJoined:
         """A run whose targets hold no pin page (`pytest test/test_outlines.py`) publishes the fonts and never builds the program for its workers, so it starts no worker with the program built; a run of `site/` or of one pin page builds it."""
         self._begin(monkeypatch, _FakeCheck(0))
         root.pytest_configure(_RootStubConfig("test/test_outlines.py"))
-        assert len(builds) == 1 and "engine.tools.build_fonts" in builds[0]
+        assert builds == [self.PUBLISH]
         assert root._font_cache == {"_published": True}
         for targets in (("site/",), ("site/the-manual.html::12:x",), (".",)):
             assert root._collects_pin_pages(_RootStubConfig(*targets)), targets
@@ -561,23 +562,25 @@ class TestWhenTheCheckIsJoined:
     def test_a_stale_senior_fails_the_font_suite_with_the_build_commands_message_and_abandons_the_check(
         self, root: ModuleType, monkeypatch: pytest.MonkeyPatch
     ):
-        """The font suite's session publishes the fonts it checks through `engine.tools.build_fonts`, which refuses a stale Senior and names the build command. The session then fails with that message before any worker starts, and abandons the check rather than waiting on it."""
-        check = _FakeCheck(0)
-        self._begin(monkeypatch, check)
-        refusal = "build_fonts: the build's Senior is not current: run_build has no green build on record. Build it with `uv run python -m engine.pipeline.run_build`"
-
-        def fake_run(argv, cwd, check, env, **_capture):
-            if "engine.tools.build_fonts" in argv:
-                return SimpleNamespace(returncode=1, stdout="", stderr=refusal)
-            return SimpleNamespace(returncode=0, stdout="", stderr="")
-
-        monkeypatch.setattr(root, "subprocess", SimpleNamespace(run=fake_run))
+        """The font suite's session has the program publish the fonts it checks, which refuses a stale Senior and names the build command. The session then fails with that message before any worker starts, and abandons the check rather than waiting on it. A program that does not build ends it the same way."""
+        refusal = "the build's Senior is not what these sources make: there is no green build on record; run `make build`"
         monkeypatch.setattr(
             ams_program, "ensure_built", lambda: pytest.fail("the binary built after a refused publish")
         )
-        with pytest.raises(pytest.UsageError, match="uv run python -m engine.pipeline.run_build"):
-            root.pytest_configure(_RootStubConfig("test/", "site/"))
-        assert (check.waits, check.abandons) == (0, 1)
+
+        def refused(arguments):
+            return subprocess.CompletedProcess(arguments, 1, "", f"[warn] a line\nams: {refusal}\n")
+
+        def unbuilt(_arguments):
+            raise ams_program.BuildError("blood exited 1")
+
+        for publish, told in ((unbuilt, "blood exited 1"), (refused, re.escape(refusal))):
+            check = _FakeCheck(0)
+            self._begin(monkeypatch, check)
+            monkeypatch.setattr(ams_program, "run", publish)
+            with pytest.raises(pytest.UsageError, match=told):
+                root.pytest_configure(_RootStubConfig("test/", "site/"))
+            assert (check.waits, check.abandons) == (0, 1)
         assert root._font_cache == {}
         node = SimpleNamespace(workerinput={})
         root.pytest_configure_node(node)
@@ -590,10 +593,10 @@ class TestWhenTheCheckIsJoined:
         check = _FakeCheck(0)
         self._begin(monkeypatch, check)
 
-        def interrupted_run(argv, cwd, check, env, **_capture):
+        def interrupted_run(_arguments):
             raise KeyboardInterrupt
 
-        monkeypatch.setattr(root, "subprocess", SimpleNamespace(run=interrupted_run))
+        monkeypatch.setattr(ams_program, "run", interrupted_run)
         with pytest.raises(KeyboardInterrupt):
             root.pytest_configure(_RootStubConfig("test/", "site/"))
         assert (check.waits, check.abandons) == (0, 1)

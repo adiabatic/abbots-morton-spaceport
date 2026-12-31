@@ -1,6 +1,5 @@
 """Tests of the readiness check's Python side: `engine.review.status.compute_status`, which writes the request (`status_request`), runs `ams sweep review-status` and reads its answer, and answers not ready with every row not checked when the binary cannot answer; the review server's /status, which serves that dict; and the `verdict_ready` CLI's server row, checklist, summary line and exit status. The rows themselves are the binary's (`engine/sweep-blood/review_status.blood`), whose package's tests (`engine/sweep-blood/review_status_tests.blood` and the runs of the case folder `engine/sweep-blood/fixtures/runs/status/`, which `engine/test_program_runs_commands.py` runs) hold each one. Fixtures build a fake repo tree (a table-diff corpus's manifest and its shards, a snapshot and the tracked pointer that names it, the cycle summary and the verdict store) and stub the components' recompute, so no real build inputs are read."""
 
-import fcntl
 import gzip
 import hashlib
 import json
@@ -14,14 +13,13 @@ import urllib.error
 import urllib.request
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TextIO
 
 import pytest
 
 from engine.review import kern_changes, snapshot_exec, status
 from engine.review.status import compute_status
 from engine.test_review_kern_changes import kern_table
-from engine.tools import ams_program, build_record, sweep_binary, verdict_ready
+from engine.tools import ams_program, sweep_binary, verdict_ready
 
 REPO = Path(__file__).resolve().parent.parent
 STAMP = "2026-07-17T20:24:44Z"
@@ -36,12 +34,6 @@ FP = {
 HUMAN = ["u-1", "u-2", "u-3"]
 AFTER_FONT_BYTES = b"OTTO-after"
 GATE_NAMES = ("js", "engine_contracts", "conform", "make_test")
-
-
-@pytest.fixture(autouse=True)
-def _patient_with_other_workers(monkeypatch):
-    """Let readiness wait as long as it takes for the relink lock, where a user's gives up after two seconds: the first test of each worker that needs the binary builds it under that lock, and the workers take turns. The tests of the short wait set their own."""
-    monkeypatch.setattr(sweep_binary, "BUSY_WAIT_SECONDS", sweep_binary.TIMEOUT)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -301,135 +293,94 @@ def test_the_request_carries_the_components_and_git_only_when_a_row_compares_the
 # --- a binary that cannot answer ------------------------------------------------------------
 
 
-def _fake_binary(directory: Path, script: str, monkeypatch) -> None:
-    """Point the program at a shell script that reads its request and runs `script`, stamped as current, so the readiness check spawns it."""
+def _fake_binary(directory: Path, script: str, *, current: bool = True) -> Path:
+    """A shell script in the program's place that answers whether it is what its sources make by `current`, and for any other command reads its request and runs `script`."""
     fake = directory / "ams sweep"
-    fake.write_text(f"#!/bin/sh\ncat > /dev/null\n{script}\n", encoding="utf-8")
+    fake.parent.mkdir(exist_ok=True)
+    check = f'[ "$1" != record ] || exit {0 if current else 1}'
+    fake.write_text(f"#!/bin/sh\n{check}\ncat > /dev/null\n{script}\n", encoding="utf-8")
     fake.chmod(0o755)
+    return fake
+
+
+REFUSES = "echo 'ams sweep: -: the request is not an ams-review-status-request/2 request' >&2; exit 1"
+READY_WHILE_FAILING = {
+    "format": status.STATUS_ANSWER_FORMAT,
+    "status": {
+        "ready": True,
+        "corpus": {"dir": "d", "generated_at": STAMP, "repo_head": None, "mode": None},
+        "checks": {"corpus": {"level": "fail", "detail": "no", "remedy": None}},
+        "orphans": {},
+        "conflicts": {},
+    },
+}
+# What the program does in each case, the reason the rows give and the remedy. A case that ends in `moved` runs beside Python that has changed since this process loaded it.
+CANNOT_ANSWER = {
+    "garbage": (
+        "echo 'not json'",
+        "the program's readiness answer does not read: review-status's answer is not JSON",
+        status.BUILD_REMEDY,
+    ),
+    "refused": (
+        REFUSES,
+        "the program refused the readiness request: -: the request is not an ams-review-status-request/2 request",
+        status.BUILD_REMEDY,
+    ),
+    "killed": (
+        "kill -9 $$",
+        "does not read: the program exited -9 on review-status",
+        status.BUILD_REMEDY,
+    ),
+    "ready-while-failing": (
+        f"echo '{json.dumps(READY_WHILE_FAILING)}'",
+        "does not read: review-status answered {'ready': True",
+        status.BUILD_REMEDY,
+    ),
+    "moved": (
+        "echo 'not json'",
+        "the Python that reads it has changed since this process loaded it",
+        status.RERUN_REMEDY,
+    ),
+    "refused-moved": (
+        REFUSES,
+        "refused the readiness request: -: the request is not an ams-review-status-request/2 request; the Python that writes it has changed since this process loaded it",
+        status.RERUN_REMEDY,
+    ),
+    "stale": ("echo 'not json'", "is not the one its sources make", status.BUILD_REMEDY),
+    "not-executable": ("echo 'not json'", "is not the one its sources make", status.BUILD_REMEDY),
+    "missing": ("", "there is no program at", status.BUILD_REMEDY),
+}
+# The ones in which the program is found unable to answer before it is asked.
+NOT_ASKED = {"stale", "not-executable", "missing"}
+
+
+def _cannot_answer(case: str, tmp_path: Path, monkeypatch) -> tuple[str, str]:
+    """Put the program in the state `case` names, and return the reason the rows should give and the remedy."""
+    script, reason, remedy = CANNOT_ANSWER[case]
+    fake = _fake_binary(tmp_path / "bin", script, current=case != "stale")
+    if case == "missing":
+        fake.unlink()
+    if case == "not-executable":
+        fake.chmod(0o644)
     monkeypatch.setattr(ams_program, "BINARY", fake)
     monkeypatch.setattr(sweep_binary, "COMMAND", (str(fake),))
-    ams_program.record_path().write_text(
-        build_record.record_text(fake, ams_program.sources_digest()), encoding="utf-8"
-    )
-
-
-def _cannot_answer(case: str, tmp_path: Path, monkeypatch) -> tuple[str, str, TextIO | None]:
-    """Put the program in the state `case` names, and return the reason the rows should give, the remedy, and a lock to hold while asking (or None). The relink lock is one of the test's own, so a build of the real binary in another worker cannot make a state read as busy."""
-    lock = None
-    monkeypatch.setattr(ams_program, "LOCK_PATH", tmp_path / "relink.lock")
-    if case == "stale":
-        stale = tmp_path / "stale-stamp"
-        stale.write_text("0" * 64 + "\n", encoding="utf-8")
-        monkeypatch.setattr(ams_program, "record_path", lambda: stale)
-        return "is not the one its sources build", status.BUILD_REMEDY, lock
-    if case == "missing":
-        monkeypatch.setattr(ams_program, "BINARY", tmp_path / "bin" / "ams sweep")
-        monkeypatch.setattr(sweep_binary, "COMMAND", (str(tmp_path / "bin" / "ams sweep"),))
-        return "there is no sweep binary at", status.BUILD_REMEDY, lock
-    if case == "busy":
-        path = tmp_path / "relink.lock"
-        monkeypatch.setattr(sweep_binary, "BUSY_WAIT_SECONDS", 0.3)
-        lock = path.open("w")
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        return "a build of the program holds", status.BUSY_REMEDY, lock
-    (tmp_path / "bin").mkdir()
-    if case == "garbage":
-        _fake_binary(tmp_path / "bin", "echo 'not json'", monkeypatch)
-        return (
-            "the program's readiness answer does not read: review-status's answer is not JSON",
-            status.BUILD_REMEDY,
-            lock,
-        )
-    if case == "refused":
-        _fake_binary(
-            tmp_path / "bin",
-            "echo 'ams sweep: -: the request is not an ams-review-status-request/2 request' >&2; exit 1",
-            monkeypatch,
-        )
-        return (
-            "the program refused the readiness request: -: the request is not an ams-review-status-request/2 request",
-            status.BUILD_REMEDY,
-            lock,
-        )
-    if case == "killed":
-        _fake_binary(tmp_path / "bin", "kill -9 $$", monkeypatch)
-        return "does not read: the program exited -9 on review-status", status.BUILD_REMEDY, lock
-    if case == "ready-while-failing":
-        answer = {
-            "format": status.STATUS_ANSWER_FORMAT,
-            "status": {
-                "ready": True,
-                "corpus": {"dir": "d", "generated_at": STAMP, "repo_head": None, "mode": None},
-                "checks": {"corpus": {"level": "fail", "detail": "no", "remedy": None}},
-                "orphans": {},
-                "conflicts": {},
-            },
-        }
-        _fake_binary(tmp_path / "bin", f"echo '{json.dumps(answer)}'", monkeypatch)
-        return "does not read: review-status answered {'ready': True", status.BUILD_REMEDY, lock
-    if case == "moved":
-        _fake_binary(tmp_path / "bin", "echo 'not json'", monkeypatch)
+    if case.endswith("moved"):
         monkeypatch.setattr(snapshot_exec, "_LOADED", "the Python this process loaded")
-        return (
-            "the Python that reads it has changed since this process loaded it",
-            status.RERUN_REMEDY,
-            lock,
-        )
-    if case == "refused-moved":
-        _fake_binary(
-            tmp_path / "bin",
-            "echo 'ams sweep: -: the request is not an ams-review-status-request/2 request' >&2; exit 1",
-            monkeypatch,
-        )
-        monkeypatch.setattr(snapshot_exec, "_LOADED", "the Python this process loaded")
-        return (
-            "refused the readiness request: -: the request is not an ams-review-status-request/2 request; the Python that writes it has changed since this process loaded it",
-            status.RERUN_REMEDY,
-            lock,
-        )
-    if case == "stamp-not-text":
-        (tmp_path / "stamp").write_bytes(b"\xff\xfe")
-        monkeypatch.setattr(ams_program, "record_path", lambda: tmp_path / "stamp")
-        return "is not the one its sources build", status.BUILD_REMEDY, lock
-    assert case == "not-executable"
-    _fake_binary(tmp_path / "bin", "echo 'not json'", monkeypatch)
-    ams_program.BINARY.chmod(0o644)
-    return "the program did not run: [Errno 13] Permission denied", status.BUILD_REMEDY, lock
-
-
-CANNOT_ANSWER = (
-    "stale",
-    "missing",
-    "busy",
-    "garbage",
-    "refused",
-    "killed",
-    "ready-while-failing",
-    "moved",
-    "refused-moved",
-    "not-executable",
-    "stamp-not-text",
-)
+    return reason, remedy
 
 
 @pytest.mark.parametrize("case", CANNOT_ANSWER)
 def test_a_binary_that_cannot_answer_fails_every_row_it_computes_as_not_checked(
     tmp_path, monkeypatch, no_compile, capsys, case
 ):
-    """The readiness check builds nothing and waits on a build only `sweep_binary.BUSY_WAIT_SECONDS`, so a binary that is missing or stale, a build that holds the relink lock, and an answer the check does not read (not JSON, a refusal, a crash, a status that calls the corpus ready while a blocking row fails, a binary that does not start) a request the binary refuses, and a stamp beside the binary that does not read as text each give a complete status that is not ready, every row the binary computes failing as not checked with one reason and one remedy, and no traceback: `make ams`, waiting for the build, or, once the Python that writes the request and reads the answer has changed on disk since this process loaded it, starting the asking process again, here a command, which is run again. Nothing is recomputed for a binary found unable to answer first. The server row is computed as usual, the checklist draws every row with its remedy and ends NOT READY, the summary line says the diff was not checked, and `make verdict-ready` exits 1."""
+    """The readiness check compiles nothing, so a binary that is missing, stale or does not start, an answer the check does not read (not JSON, a crash, a status that calls the corpus ready while a blocking row fails) and a request the binary refuses each give a complete status that is not ready, every row the binary computes failing as not checked with one reason and one remedy, and no traceback: `make ams`, or, once the Python that writes the request and reads the answer has changed on disk since this process loaded it, starting the asking process again, here a command, which is run again. Nothing is recomputed for a binary found unable to answer first. The server row is computed as usual, the checklist draws every row with its remedy and ends NOT READY, the summary line says the diff was not checked, and `make verdict-ready` exits 1."""
     setup(tmp_path)
     monkeypatch.setattr(status, "_in_review_server", lambda: False)
-    reason, remedy, lock = _cannot_answer(case, tmp_path, monkeypatch)
+    reason, remedy = _cannot_answer(case, tmp_path, monkeypatch)
     recompute_for = recompute
-    if case in ("stale", "missing", "busy", "stamp-not-text"):
+    if case in NOT_ASKED:
         recompute_for = lambda _root: pytest.fail("recomputed for a binary that cannot answer")  # noqa: E731
-    started = time.monotonic()
-    try:
-        result, ready = _readiness(tmp_path, listening=lambda: True, recompute_table_diff=recompute_for)
-    finally:
-        if lock is not None:
-            lock.close()
-    assert time.monotonic() - started < 5
+    result, ready = _readiness(tmp_path, listening=lambda: True, recompute_table_diff=recompute_for)
     assert ready is False and result["ready"] is False
     assert list(result["checks"]) == [*status.ROWS, "kerning", "server"]
     details = {result["checks"][name]["detail"] for name in status.ROWS}
@@ -481,14 +432,6 @@ def test_a_corpus_with_no_readable_manifest_is_named_by_its_directory_alone_when
         "repo_head": None,
         "mode": None,
     }
-
-
-def test_a_stamp_that_does_not_read_as_text_is_a_stale_binary(tmp_path, monkeypatch):
-    """`ams_program.require_current` reads a stamp of bytes that are not UTF-8 as no stamp, so the binary is stale, never a decode error."""
-    (tmp_path / "stamp").write_bytes(b"\xff\xfe")
-    monkeypatch.setattr(ams_program, "record_path", lambda: tmp_path / "stamp")
-    with pytest.raises(ams_program.StaleError, match="is not the one its sources build"):
-        ams_program.require_current()
 
 
 def test_the_remedy_for_python_that_moved_names_the_process_that_asks(monkeypatch):
@@ -633,8 +576,6 @@ from engine.review import serve, snapshot_exec
 from engine.tools import ams_program, sweep_binary
 root = Path(sys.argv[1])
 patch = json.loads(sys.argv[3])
-# As the tests' own process waits (`_patient_with_other_workers`).
-sweep_binary.BUSY_WAIT_SECONDS = sweep_binary.TIMEOUT
 serve.REPO_ROOT = root
 serve.REVIEW_DIR = root / "engine" / "out" / "review"
 serve.BUILD_OUT = root / "engine" / "out" / "build"
@@ -642,14 +583,9 @@ serve.RUNES_DIR = root / "glyph_data" / "runes"
 serve.CYCLE_SUMMARY_PATH = root / "engine" / "out" / "cycle_summary.json"
 serve.AUTOSAVE_PATH = root / "verdicts-autosave.json"
 serve.PORT = int(sys.argv[2])
-if "stamp" in patch:
-    ams_program.record_path = lambda: Path(patch["stamp"])
 if "binary" in patch:
     ams_program.BINARY = Path(patch["binary"])
     sweep_binary.COMMAND = (patch["binary"],)
-if "lock" in patch:
-    ams_program.LOCK_PATH = Path(patch["lock"])
-    sweep_binary.BUSY_WAIT_SECONDS = 0.3
 if patch.get("moved"):
     snapshot_exec._LOADED = "the Python this process loaded"
 serve.main()
@@ -703,7 +639,7 @@ def _server_status(root: Path, patch: dict) -> tuple[int, dict]:
 
 
 def test_the_review_servers_status_serves_the_binarys_answer_and_the_not_checked_status(tmp_path):
-    """/status runs through the server's real handler on a port of its own: it serves the dict `status.compute_status` gives over the server's paths, its in-memory store's file read by the binary, and while the binary is stale, busy or answers what the server's Python does not read, a 200 with the status that is not ready, every row not checked with its remedy."""
+    """/status runs through the server's real handler on a port of its own: it serves the dict `status.compute_status` gives over the server's paths, its in-memory store's file read by the binary, and while the binary is stale or answers what the server's Python does not read, a 200 with the status that is not ready, every row not checked with its remedy."""
     setup(tmp_path, inputs_fp="omit")
     root, review_dir, build_out, autosave_path, cycle_summary_path = paths(tmp_path)
     direct = compute_status(
@@ -720,26 +656,16 @@ def test_the_review_servers_status_serves_the_binarys_answer_and_the_not_checked
         "The autosave is aligned with this corpus and holds 3 effective verdicts."
     )
 
-    stale = tmp_path / "stale-stamp"
-    stale.write_text("0" * 64 + "\n", encoding="utf-8")
-    lock_path = tmp_path / "relink.lock"
-    fake = tmp_path / "bin" / "ams sweep"
-    fake.parent.mkdir()
-    fake.write_text("#!/bin/sh\ncat > /dev/null\necho 'not json'\n", encoding="utf-8")
-    fake.chmod(0o755)
-    build_record.record_path(fake).write_text(
-        build_record.record_text(fake, ams_program.sources_digest()), encoding="utf-8"
+    fake, stale = (
+        str(_fake_binary(tmp_path / name, "echo 'not json'", current=name == "current"))
+        for name in ("current", "stale")
     )
     for patch, remedy in (
-        ({"stamp": str(stale)}, status.BUILD_REMEDY),
-        ({"lock": str(lock_path)}, status.BUSY_REMEDY),
-        ({"binary": str(fake)}, status.BUILD_REMEDY),
-        ({"binary": str(fake), "moved": True}, status.RESTART_REMEDY),
+        ({"binary": stale}, status.BUILD_REMEDY),
+        ({"binary": fake}, status.BUILD_REMEDY),
+        ({"binary": fake, "moved": True}, status.RESTART_REMEDY),
     ):
-        with lock_path.open("w") as lock:
-            if "lock" in patch:
-                fcntl.flock(lock, fcntl.LOCK_EX)
-            code, served = _server_status(tmp_path, patch)
+        code, served = _server_status(tmp_path, patch)
         assert code == 200, patch
         assert served["ready"] is False and tuple(served["checks"]) == status.ROWS, patch
         assert {row["remedy"] for row in served["checks"].values()} == {remedy}, patch

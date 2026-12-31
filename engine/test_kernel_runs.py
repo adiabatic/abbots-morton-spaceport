@@ -7,7 +7,7 @@ from dataclasses import replace
 
 import pytest
 
-from engine.fixtures import kernel_runs, table_readings, table_runs
+from engine.fixtures import kernel_runs, spec_facts, table_readings, table_runs
 from engine.fixtures.settlement import (
     EDGE,
     NAMER_DOT,
@@ -64,7 +64,7 @@ def test_guard_sweep_returns_the_complete_guard_verdict_map():
 def test_one_configuration_sweeps_the_same_keys_and_the_quantified_verdict_needs_every_one_to_block():
     """`guard_sweep_under` returns one configuration's guard verdict map with the same keys as the quantified map from `guard_sweep`. A quantified verdict blocks only where the verdict under every subset of the capability-unlock features blocks; `guard.blood` quantifies over the same powerset."""
     quantified = kernel_runs.guard_sweep(SPEC)
-    features = spec_load.capability_features(SPEC)
+    features = spec_facts.capability_features(SPEC)
     maps = [
         kernel_runs.guard_sweep_under(SPEC, subset)
         for size in range(len(features) + 1)

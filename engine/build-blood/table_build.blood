@@ -346,7 +346,7 @@ priv fn run_settle(path: str, watch: RunWatch) needs { std.sys.Host, ams_sweep.P
             why = .Some(not_the_builds(refusal.message))
         },
     }
-    if why is .Some(reason) { RunLines { timings: false, limit: REQUEST_LIMIT }.warn(watch, "run_build: $reason")? }
+    if why is .Some(reason) { RunLines { timings: false, limit: REQUEST_LIMIT }.warn(watch, "build: $reason")? }
     let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
     pen.begin_map()
     pen.key("format")
@@ -604,7 +604,7 @@ priv fn build_over(run: TableRun, watch: RunWatch, mut routes: Vec<WindowRoute>,
         if committed is .Some(one) { recorded = try pending_record(directory, reuse.lines, one, checked, reused) }
         match move recorded {
             .Ok(record) => pending = .Some(record),
-            .Err(error) => run.lines.warn(watch, "run_build: the table build has no record to settle, so the next one runs the kernel: ${error.message}")?,
+            .Err(error) => run.lines.warn(watch, "build: the table build has no record to settle, so the next one runs the kernel: ${error.message}")?,
         }
     }
     BuiltTables { reused: reused.is_some(), why, table: built, lines: phase_lines, kernel, pending }

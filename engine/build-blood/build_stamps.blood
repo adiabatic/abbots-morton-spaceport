@@ -1,6 +1,6 @@
 // The stamps and keys of a build ([`BuildStamps.of`]): what its files say they were made from, and what decides which of them the next build may keep.
 //
-// Two things decide what a build makes: the data of the checkout, by the digests `ams_spec.data_digests` takes of what each file says, and this program, by the digests its own record gives of the sources and the compiler it was built from ([`ProgramRecord.read`]). `engine/pipeline/fingerprint.py` works the tables' stamp out from the same two (`tables_value`), for the readers that ask whether a build on disk is the sources', so the lines hashed here and there are one format.
+// Two things decide what a build makes: the data of the checkout, by the digests `ams_spec.data_digests` takes of what each file says, and this program, by the digests its own record gives of the sources and the compiler it was built from ([`ProgramRecord.read`]).
 namespace ams_build
 
 /// The Stage A record's name in the build directory: what the build a run's gates passed was made from. It is there only for a build that passed.
@@ -11,33 +11,6 @@ priv const UNNAMED_INPUTS: str = "unnamed-sources"
 priv const RUNE_PREFIX: str = "glyph_data/runes/"
 priv const RUNE_SUFFIX: str = ".yaml"
 priv const STAMPS_FORMAT: str = "ams-build-stamps/1"
-
-/// What the record beside the program says it was built from (`engine/tools/build_record.py`): the SHA-256 of the program, and the digests of its code, of the C compiler that linked it, of the part of the code that makes the tables, and of the kernel's.
-pub struct ProgramRecord {
-    pub binary: str,
-    pub code: str,
-    pub compiler: str,
-    pub driver: str,
-    pub kernel: str,
-}
-
-/// What a record's line names as its `name`, or an empty text.
-priv fn recorded_line(text: str, name: str) -> str {
-    for line in text.lines() { if line.starts_with("$name ") { return line[name.len() + 1..].clone() } }
-    ""
-}
-
-/// Reads the record beside `program`, which must name that program: one that is another build's says nothing of this one.
-pub fn ProgramRecord.read(program: str) -> ProgramRecord needs { std.sys.Fs } fails { BuildError } {
-    let above = ams_sweep.parent_path(program) ?? "."
-    let path = ams_sweep.path_in(above, ".${program[above.len() + 1..]}.sources")
-    let text = read_regular_text(path) catch { BuildError { message } => fail build_failure("$path, the record of what this program was built from: $message; build it again with `make ams`") }
-    let record = ProgramRecord { binary: recorded_line(text, "binary"), code: recorded_line(text, "code"), compiler: recorded_line(text, "compiler"), driver: recorded_line(text, "driver"), kernel: recorded_line(text, "kernel") }
-    for name in ["binary", "code", "compiler", "driver", "kernel"] { if recorded_line(text, name).is_empty() { fail build_failure("$path names no $name; build the program again with `make ams`") } }
-    let own = ams_sweep.file_sha256(program) catch { ams_sweep.SweepError { message } => fail build_failure(message) }
-    if own != record.binary { fail build_failure("$path is the record of another build than $program; build the program again with `make ams`") }
-    record
-}
 
 pub struct BuildStamps {
     /// The stamp the tables, the kern inventory and the window rows carry: the data the tables read and the whole of the program's code, and the alphabet for a small one.
@@ -54,6 +27,8 @@ pub struct BuildStamps {
     pub spec: str,
     /// Everything the string replay's result depends on apart from the rune files.
     pub replay: str,
+    /// What the deep replay's record stands on beside the runes: the facts that cross them, the predicate classes among them, and the kernel. It leaves out the rest of the program's code and the data that is no rune's, which the build's own replay is held to at its own length, so an edit there leaves a deep replay standing.
+    pub walk: str,
     /// Each rune's digest, by its name.
     pub runes: Vec<NamedText>,
     /// The digest of the data the tables read.
@@ -61,9 +36,9 @@ pub struct BuildStamps {
 }
 
 /// The SHA-256 of lines, with an end between two of them and none after the last (`fingerprint.digest_lines`).
-priv fn lines_sha256(lines: [str]) -> str { ams_kernel.sha256_hex(std.bytes.of_str(std.text.join(lines.to_vec(), "\n"))) }
+pub fn lines_sha256(lines: [str]) -> str { ams_kernel.sha256_hex(std.bytes.of_str(std.text.join(lines.to_vec(), "\n"))) }
 
-priv fn digest_lines(digests: [ams_spec.FileDigest]) -> Vec<str> {
+pub fn digest_lines(digests: [ams_spec.FileDigest]) -> Vec<str> {
     let out: Vec<str> = []
     for one in digests { out.push("${one.label}\t${one.digest}") }
     out
@@ -88,19 +63,20 @@ pub fn BuildStamps.of(inputs: BuildInputs, digests: ams_spec.DataDigests, progra
     let data = digest_lines(digests.data)
     let code = "code\t${program.code}"
     let crossing = inputs.crossing_lines()
-    let stamped = data.clone()
-    stamped.push(code.clone())
-    let tables = lines_sha256(stamped)
-    if inputs.alphabet is .Some(token) {
-        tables = "$tables+alphabet=$token"
-    }
+    let tables = tables_stamp(digests, program.code, inputs.alphabet)
     let structure = crossing.clone()
     structure.push("kernel\t${program.kernel}")
     structure.push("registry\t${ams_spec.registry_json(inputs.spec.registry)}")
+    let walk = crossing.clone()
+    walk.push("kernel\t${program.kernel}")
     let replay = crossing
     replay.push(code)
     replay.push("max_length\t$REPLAY_MAX_LENGTH")
-    inputs.spec.registry.predicate_classes.for_each { name, members => replay.push("class\t$name\t${std.text.join(sorted_texts(members.all()), " ")}") }
+    inputs.spec.registry.predicate_classes.for_each { name, members =>
+        let line = "class\t$name\t${std.text.join(sorted_texts(members.all()), " ")}"
+        walk.push(line.clone())
+        replay.push(line)
+    }
     let runes: Vec<NamedText> = []
     for one in digests.data {
         if one.label.starts_with(RUNE_PREFIX) {
@@ -114,11 +90,11 @@ pub fn BuildStamps.of(inputs: BuildInputs, digests: ams_spec.DataDigests, progra
         let none = lines_sha256([])
         runes = []
         for name in inputs.spec.runes.keys_view() { runes.push(NamedText { name: name.clone(), value: none.clone() }) }
-        return BuildStamps { tables: UNNAMED_INPUTS, structure: none.clone(), driver: none.clone(), compiler: none.clone(), binary: program.binary.clone(), spec: none.clone(), replay: none.clone(), runes, data: none }
+        return BuildStamps { tables: UNNAMED_INPUTS, structure: none.clone(), driver: none.clone(), compiler: none.clone(), binary: program.binary.clone(), spec: none.clone(), replay: none.clone(), walk: none.clone(), runes, data: none }
     }
     BuildStamps {
         tables, structure: lines_sha256(structure), driver: program.driver.clone(), compiler: program.compiler.clone(), binary: program.binary.clone(),
-        spec: ams_kernel.sha256_hex(std.bytes.of_str(inputs.dump)), replay: lines_sha256(replay), runes, data: lines_sha256(data),
+        spec: ams_kernel.sha256_hex(std.bytes.of_str(inputs.dump)), replay: lines_sha256(replay), walk: lines_sha256(walk), runes, data: lines_sha256(data),
     }
 }
 
@@ -153,14 +129,14 @@ pub fn BuildStamps.text(stamps: BuildStamps) -> str {
     pen.take()
 }
 
-/// The Stage A record's text.
-pub fn BuildStamps.stage_a_text(stamps: BuildStamps) -> str {
+/// The text of the Stage A record of a build whose tables carry `stamp`.
+pub fn stage_a_text(stamp: str) -> str {
     let pen = ams_sweep.JsonPen.new(ams_sweep.INDENTED)
     pen.begin_map()
     pen.key("format")
     pen.text(STAGE_A_FORMAT)
     pen.key("tables")
-    pen.text(stamps.tables)
+    pen.text(stamp)
     pen.end_map()
     let text = pen.take()
     text.push("\n")

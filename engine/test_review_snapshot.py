@@ -350,7 +350,7 @@ def test_a_head_read_windows_head_refuses_is_one_the_take_refuses(built, tmp_pat
     message = str(refused.value)
     assert message.startswith(f"{build}'s windows head does not read (")
     assert check in message.replace('"', ""), message
-    assert message.endswith("run `uv run python -m engine.pipeline.run_build`")
+    assert message.endswith("; run `make build`")
     assert _tree(tmp_path / "home") == []
 
 
@@ -792,11 +792,9 @@ def test_a_stopped_binary_that_finishes_after_its_commit_is_waited_for(
     done = tmp_path / "done"
     monkeypatch.setattr(snapshot_exec, "STOP_GRACE_SECONDS", 0.5)
     monkeypatch.setattr(ams_program, "require_current", lambda: None)
-    # A build of the binary itself, by another worker of the suite, holds the real lock for as long as the compiler takes.
-    monkeypatch.setattr(ams_program, "LOCK_PATH", tmp_path / "relink.lock")
     spawned: list[subprocess.Popen] = []
 
-    def spawn(arguments, *, stdin, stderr=subprocess.PIPE, pass_fds=(), lock_timeout=None):
+    def spawn(arguments, *, stdin, stderr=subprocess.PIPE, pass_fds=()):
         process = subprocess.Popen(
             [sys.executable, str(stub), *arguments],
             stdin=stdin,

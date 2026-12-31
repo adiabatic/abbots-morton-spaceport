@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 
 from engine.pipeline import build_lock
-from engine.tools import blood_build, build_record, harfbuzz_source, scratch_tree
+from engine.review import store_lock
+from engine.tools import ams_program, scratch_tree
 
 PLENTY = 1 << 50
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -448,28 +449,6 @@ Pages wired down:                        900.
     assert scratch_tree.vm_stat_available(vm_stat) == 33 * 16384
 
 
-def _program_files(root: Path) -> None:
-    for path in blood_build.WORKSPACE_FILES:
-        (root / path).parent.mkdir(parents=True, exist_ok=True)
-        (root / path).write_text("workspace\n")
-
-
-@pytest.mark.parametrize("built_here", [True, False], ids=["the tree's sources", "other sources"])
-def test_copy_program_copies_only_a_program_built_from_the_trees_sources(tmp_path, built_here):
-    source, tree = tmp_path / "source", tmp_path / "tree"
-    _program_files(source)
-    _program_files(tree)
-    theirs, mine = (home / blood_build.TARGET / blood_build.PROGRAM for home in (source, tree))
-    theirs.parent.mkdir(parents=True, exist_ok=True)
-    theirs.write_bytes(b"built")
-    built_from = blood_build.sources_digest(tree) if built_here else "other sources"
-    build_record.record_path(theirs).write_text(build_record.record_text(theirs, built_from))
-    assert scratch_tree.copy_program(tree, source) is built_here
-    assert mine.exists() is built_here
-    assert build_record.current(mine, build_record.record_path(mine), built_from) is built_here
-    assert not scratch_tree.copy_program(tree, source)
-
-
 def test_copy_build_replaces_the_trees_build_and_green_record_with_the_sources(tmp_path):
     source, tree = tmp_path / "source", tmp_path / "tree"
     build, green = scratch_tree.BUILD, scratch_tree.BUILD_GREEN
@@ -490,7 +469,7 @@ def test_copy_build_waits_for_a_build_that_is_writing(tmp_path):
     font = source / scratch_tree.BUILD / "Senior-Regular.otf"
     font.write_bytes(b"half-written")
     copier = threading.Thread(target=scratch_tree.copy_build, args=(tree, source))
-    with build_lock.writing(source / scratch_tree.BUILD, "a full build"):
+    with store_lock.hold_flock(build_lock.lock_path(source / scratch_tree.BUILD)):
         copier.start()
         copier.join(0.3)
         assert copier.is_alive()
@@ -501,10 +480,9 @@ def test_copy_build_waits_for_a_build_that_is_writing(tmp_path):
     assert (tree / scratch_tree.BUILD_GREEN).read_text() == "{}"
 
 
-def test_setup_syncs_the_environment_and_copies_the_harfbuzz_source_programs_and_build(monkeypatch, tmp_path):
+def test_setup_syncs_the_environment_and_copies_what_is_compiled_and_the_build(monkeypatch, tmp_path):
     calls = []
-    monkeypatch.setattr(harfbuzz_source, "seed_source", lambda tree, source: calls.append("harfbuzz"))
-    monkeypatch.setattr(scratch_tree, "copy_program", lambda tree, source: calls.append("program"))
+    monkeypatch.setattr(ams_program, "lend", lambda tree, source: calls.append((tree.name, source.name)))
     monkeypatch.setattr(scratch_tree, "copy_build", lambda tree, source: calls.append("build"))
 
     def run(command, **options):
@@ -516,10 +494,16 @@ def test_setup_syncs_the_environment_and_copies_the_harfbuzz_source_programs_and
     scratch_tree._setup(tmp_path / "tree", tmp_path / "source", run)
     assert calls == [
         (["uv", "sync", "--frozen"], str(tmp_path / "uv"), False),
-        "harfbuzz",
-        "program",
+        ("tree", "source"),
         "build",
     ]
+
+    def full(tree, source):
+        raise OSError("no space left")
+
+    monkeypatch.setattr(ams_program, "lend", full)
+    with pytest.raises(scratch_tree.ScratchError, match="could not be copied: no space left"):
+        scratch_tree._setup(tmp_path / "tree", tmp_path / "source", run)
 
 
 class FakeMac:

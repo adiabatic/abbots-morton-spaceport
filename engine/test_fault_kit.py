@@ -20,15 +20,7 @@ from engine.fixtures import drawn_glyphs, pin_scope, table_runs
 from engine.pipeline import kern, spec_load
 from engine.review import store_lock
 from engine.review.landing import clone_tree
-from engine.tools import (
-    blood_build,
-    blood_harfbuzz,
-    build_record,
-    fault_kit,
-    harfbuzz_source,
-    pins_exec,
-    write_meter,
-)
+from engine.tools import ams_program, fault_kit, pins_exec, write_meter
 from engine.tools.contracts_closure import ImportGraph
 from engine.tools.write_meter import Member, WriteReading
 
@@ -467,15 +459,11 @@ def test_a_row_inert_on_both_sides_is_not_covered(tmp_path):
     assert [control["alphabet"] for control in report["base_control"]] == [["qsAh"]]
 
 
-@pytest.mark.parametrize(
-    "said",
-    [
-        "engine.tools.ams_program.BuildError: the program did not build (blood exited 1):",
-        "the conformance sweep failed: the program did not build (blood exited 1):",
-    ],
-)
-def test_a_patch_whose_program_does_not_compile_is_stale_and_not_lost(tmp_path, said):
-    """The patch applies, the step fails at the build the tools report, and the base, where the fault is caught, makes the row one to re-author."""
+def test_a_patch_whose_program_does_not_compile_is_stale_and_not_lost(tmp_path):
+    """The patch applies, the step fails with the line that the bootstrap script ends such a compile with, and the base, where the fault is caught, makes the row one to re-author."""
+    [said] = re.findall(
+        r'^ +echo "(.*does not compile)" >&2$', (REPO_ROOT / ams_program.BOOTSTRAP).read_text(), re.M
+    )
     repo, base = _clone(tmp_path)
     manifest = _fault_manifest(tmp_path, repo)
     broken = f"""import sys
@@ -868,11 +856,20 @@ def test_a_manifest_out_of_shape_is_refused(tmp_path):
         ),
         (
             "engine/build-blood/table_build.blood",
-            {"enumeration", "fold", "re-settle", "string-replay", "witness", "set-table", "shipped-order"},
+            {
+                "enumeration",
+                "fold",
+                "re-settle",
+                "string-replay",
+                "witness",
+                "set-table",
+                "shipped-order",
+                "deep-replay",
+            },
         ),
         (
             "engine/build-blood/table_gates.blood",
-            {"string-replay", "witness", "set-table", "shipped-order", "conform"},
+            {"string-replay", "witness", "set-table", "shipped-order", "conform", "deep-replay"},
         ),
         ("engine/build-blood/emit_gsub.blood", {"shipped-order", "read-back", "defects", "kern-inventory"}),
         ("engine/build-blood/readback_gsub.blood", {"read-back"}),
@@ -899,9 +896,13 @@ def test_a_manifest_out_of_shape_is_refused(tmp_path):
                     "kern-inventory",
                 },
             )
-            for source in ("engine/build-blood/build_command.blood", "engine/build-blood/run_build.blood")
+            for source in (
+                "engine/build-blood/build_command.blood",
+                "engine/build-blood/run_build.blood",
+            )
         ),
-        ("engine/pipeline/run_build.py", set(MANIFEST.gates)),
+        ("engine/build-blood/conform_command.blood", {"conform"}),
+        ("engine/build-blood/replay_command.blood", {"deep-replay"}),
     ],
 )
 def test_a_change_to_a_package_touches_the_gates_that_run_it(changed, gates):
@@ -925,64 +926,23 @@ def test_a_snapshot_puts_the_programs_back(tmp_path):
     assert not (root / "engine" / "out" / "stray").exists()
 
 
-def test_the_tree_takes_the_programs_whose_sources_it_holds(tmp_path):
-    """The HarfBuzz source and library come over with the program when the tree's sources build it, the HarfBuzz home again whenever the stamp of its tree or of its library moves. Neither a binary another edit's sources built nor a compiler store in the checkout's workspace comes over: the compiler ignores a store there, since it keeps each workspace's store in the user's cache. Nothing of what comes over dirties the tree, by the repository's own ignore files."""
+def test_the_tree_is_lent_what_the_checkout_has_compiled(tmp_path):
+    """So that no compile and no download starts that need not (`ams_program.lend`), and nothing of it dirties the tree, by the repository's own ignore files. A compiler store in the checkout's workspace does not come over: the compiler ignores a store there, since it keeps each workspace's store in the user's cache."""
     source = tmp_path / "main"
     source.mkdir()
     _git(source, "init", "-q")
     _git(source, "config", "core.excludesFile", os.devnull)
-    files = {
-        relative: (REPO_ROOT / relative).read_text()
-        for relative in (
-            ".gitignore",
-            "engine/.gitignore",
-            "engine/sweep-blood/.gitignore",
-            "engine/package.lock",
-        )
-    }
-    files |= {f"engine/{package}/main.blood": f"{package}\n" for package in blood_build.PACKAGES}
-    _commit(source, files, "start")
-    home = source / blood_harfbuzz.PACKAGE_HOME
-    library = home / blood_harfbuzz.LIB_DIR
-    for path, text in (
-        (home / harfbuzz_source.STAMP_NAME, "stamp\n"),
-        (library / blood_harfbuzz.ARCHIVE_STAMP_NAME, "library\n"),
-        (source / blood_build.WORKSPACE / ".blood" / "store-main" / "objects", "store"),
-    ):
-        path.parent.mkdir(parents=True)
-        path.write_text(text)
-    target = source / fault_kit.BLOOD_TARGET
-    target.mkdir(parents=True, exist_ok=True)
-    built = target / blood_build.PROGRAM
-    built.write_text("built")
-    build_record.record_path(built).write_text(
-        build_record.record_text(built, blood_build.sources_digest(source))
-    )
+    ignores = (".gitignore", "engine/.gitignore", "engine/sweep-blood/.gitignore")
+    _commit(source, {relative: (REPO_ROOT / relative).read_text() for relative in ignores}, "start")
+    made = [folder / "made" for folder in ams_program.MADE]
+    for path in (*made, Path("engine/.blood/store-main/objects")):
+        (source / path).parent.mkdir(parents=True, exist_ok=True)
+        (source / path).write_text("made")
     root = source / "var" / "perf" / "kit"
-    store = source / "var" / "perf" / "controls"
-    fault_kit.prepare_tree(source, root, store)
+    fault_kit.prepare_tree(source, root, source / "var" / "perf" / "controls")
     assert _git(root, "status", "--porcelain") == ""
-    assert (root / blood_harfbuzz.PACKAGE_HOME / harfbuzz_source.STAMP_NAME).read_text() == "stamp\n"
-    kept = root / blood_harfbuzz.PACKAGE_HOME / blood_harfbuzz.LIB_DIR / blood_harfbuzz.ARCHIVE_STAMP_NAME
-    assert kept.read_text() == "library\n"
-    assert not (root / blood_build.WORKSPACE / ".blood").exists()
-    warm = root / fault_kit.BLOOD_TARGET / blood_build.PROGRAM
-    assert build_record.current(warm, build_record.record_path(warm), blood_build.sources_digest(root))
-
-    warm.write_text("left faulted")
-    (home / harfbuzz_source.STAMP_NAME).write_text("another\n")
-    fault_kit.prepare_tree(source, root, store)
-    assert warm.read_text() == "built"
-    assert (root / blood_harfbuzz.PACKAGE_HOME / harfbuzz_source.STAMP_NAME).read_text() == "another\n"
-
-    (library / blood_harfbuzz.ARCHIVE_STAMP_NAME).write_text("recompiled\n")
-    (library / "libharfbuzz_ams.a").write_text("the new library")
-    fault_kit.prepare_tree(source, root, store)
-    assert kept.read_text() == "recompiled\n"
-    assert (kept.parent / "libharfbuzz_ams.a").read_text() == "the new library"
-    (library / blood_harfbuzz.ARCHIVE_STAMP_NAME).unlink()
-    fault_kit.prepare_tree(source, root, store)
-    assert kept.read_text() == "recompiled\n"
+    assert [(root / path).read_text() for path in made] == ["made"] * len(made)
+    assert not (root / "engine" / ".blood").exists()
 
 
 TWENTY_LINES = "".join(f"line {number}\n" for number in range(1, 21))

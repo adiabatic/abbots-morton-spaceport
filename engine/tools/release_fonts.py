@@ -6,7 +6,7 @@ The version is the `version` scalar of glyph_data/metadata.yaml as written (`16.
 
 - the version is missing or not of the form X.YYY;
 - the working tree is not clean (an untracked file counts, since the build reads the tree), or HEAD is on no branch of origin as last fetched, so the tag would name a commit the remote does not have;
-- the six fonts in site/ are not what `make all` publishes for the tree (`fonts_staleness`): the build's Senior is not current (`build_fonts.senior_staleness`, the check `make all` builds on), site/'s Senior is not its copy, or site/'s Mono and Junior are not the bytes a build of them into a scratch directory writes. The command never builds; `make all` does;
+- the six fonts in site/ are not what `make all` publishes for the tree (`fonts_staleness`): the build's Senior is not what the sources on disk make (`ams_program.status`), or one of the six is not the bytes that `ams fonts` publishes into a scratch directory. The command makes no Senior and publishes nothing; `make all` does;
 - the font suite or the engine suite has not passed over the tree (`suites_unproven`): `make test` or `make test-engine` would run it, since the green record it keeps, which the artifact cycle's gates write too, is absent or of other inputs. The command never runs a suite;
 - a font's version (`head.fontRevision` and name ID 5, read to three decimals) is not the metadata's;
 - the metadata's `copyright_year`, the year the fonts' copyright notice names, is not the year the command runs in (`current_year`), which `make bump-minor` and `make bump-major` set it to;
@@ -33,8 +33,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from engine.pipeline import compile_exec, fingerprint
-from engine.tools import ams_program, blood_build, build_fonts
+from engine.pipeline import fingerprint
+from engine.tools import ams_program
 from engine.tools.bump_version import (
     UNRELEASED,
     VERSION_FORM,
@@ -42,7 +42,7 @@ from engine.tools.bump_version import (
     metadata_field,
     metadata_version,
 )
-from engine.tools.suite_fonts import STYLES, font_file_name
+from engine.tools.suite_fonts import FILE_PREFIXES, STYLES, font_file_name
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FONTLOG = Path("FONTLOG.md")
@@ -159,7 +159,7 @@ class Release:
 
 def release_font_names() -> list[str]:
     """The six shipped file names, Mono, Junior and Senior in Regular and Bold, as `make all` publishes them into site/."""
-    return [font_file_name(font, style) for font in build_fonts.FONTS for style in STYLES]
+    return [font_file_name(font, style) for font in FILE_PREFIXES for style in STYLES]
 
 
 def changelog_section(text: str, version: str) -> str | None:
@@ -192,23 +192,16 @@ def font_version(path: Path) -> str:
 
 
 def fonts_staleness(root: Path = REPO_ROOT) -> str | None:
-    """Why the six fonts in `root`'s site/ are not what `make all` publishes for the tree on disk, or None when they are: the build's Senior is current and site/'s Senior is its copy, and site/'s Mono and Junior hold the bytes a build of them writes now, which builds into a scratch directory so that a dry run writes nothing. A program that does not build or run, which the checks need, is the reason too, named as the program's failure."""
+    """Why the six fonts in `root`'s site/ are not what `make all` publishes for the tree on disk, or None when they are: the build's Senior is what the sources make, and every one holds the bytes `ams fonts` publishes now, which it does into a scratch directory so that a dry run writes nothing. A program that does not build or run, which the checks need, is the reason too, named as the program's failure."""
     try:
-        reason = build_fonts.senior_staleness(root)
-    except (ams_program.BuildError, ams_program.RunError) as error:
-        return f"ams failed: {error}"
-    if reason is not None:
-        return f"the build's Senior is not current: {reason}"
-    expected = {
-        font_file_name("senior", style): fingerprint.file_sha256(root / build_fonts.BUILD_OUT / source)
-        for style, source in build_fonts.SENIOR_SOURCES.items()
-    }
-    try:
+        told = ams_program.status(root)["font"]["told"]
+        if told:
+            return f"the build's Senior is not current: {told}"
         with tempfile.TemporaryDirectory(prefix="release-fonts-") as scratch:
-            for path in build_fonts.build_mono_and_junior(Path(scratch), root=root):
-                expected[path.name] = fingerprint.file_sha256(path)
-    except compile_exec.FontCompileError as error:
-        return f"Mono and Junior do not build: {error}"
+            ran = ams_program.run(["fonts", f"--root={root}", f"--out={scratch}"])
+            if ran.returncode != 0:
+                return f"the fonts do not build: {ams_program.failure(ran)}"
+            expected = {path.name: fingerprint.file_sha256(path) for path in Path(scratch).iterdir()}
     except (ams_program.BuildError, ams_program.RunError) as error:
         return f"ams failed: {error}"
     site = root / SITE
@@ -499,8 +492,11 @@ def _check_release_and_tag(release: Release, runner: Runner) -> None:
 def prepare(root: Path = REPO_ROOT, runner: Runner = run_command, rehearsal: bool = False) -> Release:
     """Run every check `--apply` makes, and gather what it would upload and replace; with `rehearsal`, for the rehearsal draft."""
     root = Path(root)
-    built_by = f"blood {blood_build.compiler_version(root)}"
-    release = Release(version=metadata_version(root), built_by=built_by, rehearsal=rehearsal)
+    try:
+        blood = ams_program.pinned_blood((root / ams_program.PACKAGE_LOCK).read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        blood = "unpinned"
+    release = Release(version=metadata_version(root), built_by=f"blood {blood}", rehearsal=rehearsal)
     if release.version is None or not VERSION_FORM.fullmatch(release.version):
         release.refuse(
             f"glyph_data/metadata.yaml's version is {release.version!r}, not of the form X.YYY that names the tag and the FONTLOG.md heading"

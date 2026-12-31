@@ -1,4 +1,4 @@
-// The targeted mode of `make conform-deep`: the texts that the deepest rules of the table `every-set` ask for, which `sweep-run` cuts into units and runs as it runs the exhaustive sweep's.
+// The targeted mode of `make conform-deep`: the texts that the deepest rules of the table `every-set` ask for, cut into units that run as the exhaustive sweep's do.
 //
 // **The rules.** A rule counts when it reads one glyph before its input and four after it: its backtrack and its fourth lookahead are not null. The head line of the table `every-set` ([`read_targeted_rules`]) gives every rule and its certificate.
 //
@@ -132,6 +132,8 @@ pub struct TargetedRules {
     /// The labels of the six slots of each rule that counts, backtrack, input and lookaheads, and where each slot ends.
     labels: Vec<u32>,
     slot_ends: Vec<u64>,
+    /// The outcome of each rule that counts.
+    outcomes: Vec<u32>,
     /// Every rule's certificate, and where each ends.
     tokens: Vec<u32>,
     ends: Vec<u64>,
@@ -187,6 +189,8 @@ priv fn TargetedRules.read_rule(mut rules: TargetedRules, mut json: JsonStream, 
             json.read_text(line, "a string", mut input)?
         } else if field == 6 {
             json.read_text(line, "a string", mut held)?
+            // The slots that decide whether the rule counts come before its outcome.
+            if kept { rules.outcomes.push(rules.name(held)) }
         } else if field == 7 {
             rules.read_labels(mut json, line, mut held, false)?
         } else if field == 8 {
@@ -269,13 +273,44 @@ priv fn read_targeted_rules(build: str, config: str) -> TargetedRules needs { st
     let head = read_windows_head(path_in(build, windows_head_name(config)))?
     let name = windows_head_file_name(config)
     let line = head_payload(name, read_head_file(build, config, head)?)?
-    let rules = TargetedRules { names: [], name_ids: Map.new(), counts: [], labels: [], slot_ends: [], tokens: [], ends: [], config: "", inputs: "" }
+    let rules = TargetedRules { names: [], name_ids: Map.new(), counts: [], labels: [], slot_ends: [], outcomes: [], tokens: [], ends: [], config: "", inputs: "" }
     let keys = rules.read_line(line) catch { SweepError { message } => fail sweep_failure("$name: the head line does not read: $message") }
     for key in HEAD_LINE_KEYS { if !keys.contains(key) { fail sweep_failure("$name: the head line has no ${ams_kernel.debug_str(key)}") } }
     if rules.config != config { fail sweep_failure("$name: the head line is ${rules.config}'s, not $config's") }
     if rules.inputs != head.inputs { fail sweep_failure("$name: the head line is stamped ${ams_kernel.debug_str(rules.inputs)} where its head records ${ams_kernel.debug_str(head.inputs)}") }
     if rules.ends.len() != rules.counts.len() { fail sweep_failure("$config: the table carries ${rules.ends.len()} certificate(s) for ${rules.counts.len()} rule(s)") }
     rules
+}
+
+/// What the rules that count come to: how many there are, and the SHA-256 of what decides their texts and what is held of them, each one's six slots, its outcome and its certificate, in the table's order.
+@derive(Eq)
+pub struct TargetedDigest {
+    pub rules: u64,
+    pub digest: str,
+}
+
+/// Reads the rules that count of the table `every-set` in `build`. An edit that changes none of them leaves the digest as it is, whatever it does to the table's other rules.
+pub fn targeted_digest(build: str) -> TargetedDigest needs { std.sys.Fs } fails { SweepError } { read_targeted_rules(build, ams_kernel.EVERY_SET)?.told() }
+
+pub fn TargetedRules.told(rules: TargetedRules) -> TargetedDigest {
+    let pen = JsonPen.new(COMPACT)
+    let kept: u64 = 0
+    pen.begin_list()
+    for rule in 0..rules.counts.len() {
+        if !rules.counts[rule] { continue }
+        pen.begin_list()
+        for slot in 0..6 {
+            let labels: Vec<str> = []
+            for label in rules.slot(kept, slot) { labels.push(rules.names[label].clone()) }
+            pen.texts(labels)
+        }
+        pen.text(rules.names[rules.outcomes[kept]])
+        pen.texts(rules.certificate(rule))
+        pen.end_list()
+        kept += 1
+    }
+    pen.end_list()
+    TargetedDigest { rules: kept, digest: ams_kernel.sha256_hex(std.bytes.of_str(pen.take())) }
 }
 
 /// Where each code point of the alphabet stands in it.

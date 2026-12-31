@@ -1,8 +1,8 @@
 """Tests of what `ams sweep` leaves behind when it is stopped or killed, or refuses its input, through its command line: arguments and files in; exit status, stdout, stderr and files out.
 
-What a function call can show is tested in the package's own tests; what is here needs a process: a land, an accept, a take, an install and a sweep that end at any moment, by a signal, by the end of their caller or by a kill, and what the next one makes of what a killed one left. How the Python callers read these ends is tested beside them (`engine/test_landing.py`, `engine/test_review_accept.py`, `engine/test_review_snapshot.py` and `engine/test_sweep_boundary.py`).
+What a function call can show is tested in the package's own tests; what is here needs a process: a land, an accept, a take, an install and a unit of a sweep that end at any moment, by a signal, by the end of their caller or by a kill, and what the next one makes of what a killed one left. How the Python callers read these ends is tested beside them (`engine/test_landing.py`, `engine/test_review_accept.py` and `engine/test_review_snapshot.py`).
 
-The build is a real table build of the pipeline's mini fixture spec with the frozen mini bundle's font and a small kern table beside it, as `engine/test_review_snapshot.py` builds one. A unit sweeps the mini build of the session build `sweep-mini` (`engine/fixtures/sweep_cases.py`), and the driver's run is over a request written here whose units stand in for `sweep-font`.
+The build is a real table build of the pipeline's mini fixture spec with the frozen mini bundle's font and a small kern table beside it, as `engine/test_review_snapshot.py` builds one. A unit sweeps the mini build of the session build `sweep-mini` (`engine/fixtures/sweep_cases.py`); how a whole sweep ends is `conform_command_tests.blood`'s in `engine/build-blood/`.
 """
 
 import errno
@@ -78,14 +78,13 @@ def _heed_stops() -> None:
 
 def _start(started: list[subprocess.Popen], *arguments: object, stdout: int = subprocess.PIPE) -> Any:
     """Start the program. Its type is `Any` because `Popen` types each stream as one that may be None."""
-    with ams_program.spawn_held():
-        process = subprocess.Popen(
-            [*sweep_binary.COMMAND, *map(str, arguments)],
-            stdin=subprocess.PIPE,
-            stdout=stdout,
-            stderr=subprocess.PIPE,
-            preexec_fn=_heed_stops,
-        )
+    process = subprocess.Popen(
+        [*sweep_binary.COMMAND, *map(str, arguments)],
+        stdin=subprocess.PIPE,
+        stdout=stdout,
+        stderr=subprocess.PIPE,
+        preexec_fn=_heed_stops,
+    )
     started.append(process)
     return process
 
@@ -703,7 +702,7 @@ def test_the_accept_and_the_land_say_the_same_of_a_store_the_review_server_may_b
     assert path.read_bytes() == twice("A") and _served(tmp_path / "land") == "old"
 
 
-# --- the sweep's units and its driver ------------------------------------------------------
+# --- the sweep's units ------------------------------------------------------
 
 
 def _lay_mini(build_once, root: Path) -> None:
@@ -713,17 +712,6 @@ def _lay_mini(build_once, root: Path) -> None:
     mini = build_once(sweep_cases.NAME, sweep_cases.build_into) / "mini"
     for name in ("spec.json", "built.json", "built.otf"):
         shutil.copyfile(mini / name, root / name)
-
-
-def _unit_pids(driver: subprocess.Popen) -> set[int]:
-    listing = subprocess.run(["ps", "-A", "-o", "ppid=,pid="], capture_output=True, text=True, check=True)
-    pairs = (line.split() for line in listing.stdout.splitlines())
-    return {int(pid) for parent, pid in pairs if int(parent) == driver.pid}
-
-
-def _has_ended(pid: int) -> bool:
-    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False)
-    return state.stdout.strip()[:1] in ("", "Z")
 
 
 def test_a_unit_whose_lifeline_closes_ends_at_once_with_no_answer(started, tmp_path, build_once):
@@ -747,90 +735,3 @@ def test_a_unit_whose_lifeline_closes_ends_at_once_with_no_answer(started, tmp_p
         "ams sweep: sweep-font: the lifeline closed, so the caller is gone; nothing written"
     )
     assert process.stdout.read() == b""
-
-
-@pytest.mark.parametrize("stop", [None, *STOPS], ids=lambda stop: "lifeline" if stop is None else stop.name)
-@pytest.mark.parametrize("plan", [False, True], ids=["run", "plan"])
-def test_a_sweep_stopped_as_it_waits_for_its_request_ends_at_once(started, tmp_path, plan, stop):
-    """The request is a FIFO held open with a part of it written, so its end never comes. A stop signal ends the driver with 128 and its number, and the lifeline's end with 3."""
-    path = tmp_path / "request.json"
-    os.mkfifo(path)
-    process = _start(started, "sweep-run", path, "--lifeline=/dev/stdin", *(["--plan"] if plan else []))
-    feed = _feed(process, path, b'{"format": ')
-    if stop is None:
-        process.stdin.close()
-    else:
-        process.send_signal(stop)
-    try:
-        assert process.wait(WAIT_SECONDS) == (STOPPED if stop is None else 128 + stop)
-    finally:
-        os.close(feed)
-    why = "the lifeline closed, so the caller is gone" if stop is None else f"stopped by signal {int(stop)}"
-    assert process.stderr.read().decode() == (
-        f"ams sweep: sweep-run --plan: {why} — nothing planned\n"
-        if plan
-        else f"ams sweep: sweep-run: {why}, every unit's process killed — nothing written\n"
-    )
-    assert process.stdout.read() == b""
-
-
-# A unit that reads its lifeline to the end and does nothing else.
-LIFELINE_READER = """#!/bin/sh
-for argument; do case "$argument" in --lifeline=*) line="${argument#--lifeline=}";; esac; done
-exec cat "$line"
-"""
-
-
-def _write_run(root: Path) -> None:
-    """A request `r.json` under `root` for a conform run of three units at once over the texts of up to two of three symbols in two configurations, whose every unit is the program `unit` there, and the facts it names, which give the alphabet alone."""
-    (root / "facts.json").write_text(json.dumps({"format": "ams-sweep-facts/2", "alphabet": [97, 98, 99]}))
-    configs = [
-        {
-            "name": name,
-            "roster": "settlement",
-            "features": features,
-            "settle_features": features,
-            "cosmetic": False,
-            "overlay": False,
-        }
-        for name, features in (("default", []), ("ss03", ["ss03"]))
-    ]
-    request = {
-        "format": "ams-sweep-run-request/3",
-        "driver": "conform",
-        "spec": str(root / "unread.json"),
-        "facts": str(root / "facts.json"),
-        "font": str(root / "unread.otf"),
-        "summary": str(root / "summary.json"),
-        "jobs": 3,
-        "memo_windows": None,
-        "report_seconds": None,
-        "relink_lock": str(root / "relink.lock"),
-        "unit_program": str(root / "unit"),
-        "configs": configs,
-        "overlay_max_length": 2,
-        "cosmetic_max_length": 2,
-        "combined_max_length": 5,
-        "texts": {"kind": "exhaustive", "max_length": 2, "triggers": {}},
-    }
-    (root / "r.json").write_text(json.dumps(request))
-
-
-def test_the_units_of_a_killed_sweep_end_by_their_lifelines(started, tmp_path):
-    """The driver has no chance to kill its units, and each holds nothing that keeps another's lifeline open."""
-    _write_run(tmp_path)
-    (tmp_path / "unit").write_text(LIFELINE_READER)
-    (tmp_path / "unit").chmod(0o755)
-    process = _start(started, "sweep-run", tmp_path / "r.json")
-    _until(lambda: len(_unit_pids(process)) == 3 or process.poll() is not None, "the units")
-    time.sleep(0.3)
-    units = _unit_pids(process)
-    assert len(units) == 3 and not any(map(_has_ended, units))
-    process.kill()
-    process.wait(WAIT_SECONDS)
-    try:
-        _until(lambda: all(map(_has_ended, units)), "the end of the units")
-    except BaseException:
-        for unit in units:
-            os.kill(unit, signal.SIGKILL)
-        raise

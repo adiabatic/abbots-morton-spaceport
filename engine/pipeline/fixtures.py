@@ -4,9 +4,8 @@ Bitmaps, anchors, bindings, pairings, and policy records are transcribed from gl
 
 Each rune transcribes spec_load's resolved output for this rune set, not the raw YAML. Left-facing family transparency (`expand_ligature_lefts` in `engine/spec-blood/resolve.blood`) is therefore applied throughout, over this fixture's own ligatures. A `when.left` or entry `from:` scope naming qsUtter also names qsDay_qsUtter. Adding a ligature to this fixture means updating the left-facing conditions of every rune already here.
 
-There are two sets of ligatures. qsTea_qsOy forms unconditionally, so it tests the plain type-4 formation lookup. qsDay, qsUtter, qsLow, qsSee, and qsDay_qsUtter carry the late-formation guard's worked example, so the guard's FEA rows and the raw labels it changes can be tested without the loaded spec. That second set leaves out every policy record whose `when:` has a `then:` chain. A chained record opens a depth-3 or depth-4 window, and the mini spec stays at depth 2 so its table builds stay cheap; engine/test_conform.py's deep-slot tests use the real spec. The records that are kept carry their real YAML indices in `Provenance.path`, so gaps in the indices show which were left out. Apart from those chained records, a record is left out of `mini_spec` only where it is vacuous over its alphabet: without qsTea's full-baseline-entry refusal, ·Tea·Tea, ·Pea·Tea and an entered ·It·Tea would join, contradicting the rune files.
+There are two sets of ligatures. qsTea_qsOy forms unconditionally, so it tests the plain type-4 formation lookup. qsDay, qsUtter, qsLow, qsSee, and qsDay_qsUtter carry the late-formation guard's worked example, so the guard's FEA rows and the raw labels it changes can be tested without the loaded spec. That second set leaves out every policy record whose `when:` has a `then:` chain. A chained record opens a depth-3 or depth-4 window, and the mini spec stays at depth 2 so its table builds stay cheap; the tests of the deep slots build tables of a spec with chains of its own (`tea_chain_spec` in engine/test_table.py) and of the real one. The records that are kept carry their real YAML indices in `Provenance.path`, so gaps in the indices show which were left out. Apart from those chained records, a record is left out of `mini_spec` only where it is vacuous over its alphabet: without qsTea's full-baseline-entry refusal, ·Tea·Tea, ·Pea·Tea and an entered ·It·Tea would join, contradicting the rune files.
 
-`build_binary_held` keeps the program built and in place for the length of a block, for the tests that ask it for the review app's kern preview.
 
 `put_head` puts a windows head in place, for the tests that write an output's parts themselves.
 
@@ -15,10 +14,7 @@ There are two sets of ligatures. qsTea_qsOy forms unconditionally, so it tests t
 
 from __future__ import annotations
 
-import contextlib
-import fcntl
 import json
-from collections.abc import Iterator
 from pathlib import Path
 
 from engine.pipeline import row_delta
@@ -44,7 +40,6 @@ from engine.pipeline.model import (
     Unlock,
     When,
 )
-from engine.tools import ams_program
 
 PIXEL = 50
 
@@ -1380,15 +1375,6 @@ def prospect_spec() -> ResolvedSpec:
         },
     )
     return ResolvedSpec(runes={"A": a, "B": b, "C": c, "D": d}, registry=registry)
-
-
-@contextlib.contextmanager
-def build_binary_held() -> Iterator[None]:
-    """Build the program when its sources have moved, wait out any build that holds the relink lock, and hold that lock shared for the length of the block. The preview's kern request (`compile_exec.with_kern`, and `kern_routes.with_live_kern` over it) does not wait for a relink, and another worker of the suite may start one at any moment, so a test that makes the request over the real binary makes it inside this block."""
-
-    ams_program.ensure_built()
-    with ams_program.RelinkLock(fcntl.LOCK_SH):
-        yield
 
 
 def put_head(directory: Path, head: row_delta.Head) -> None:

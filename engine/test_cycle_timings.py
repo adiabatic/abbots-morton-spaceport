@@ -864,18 +864,13 @@ def test_a_check_line_whose_tally_failed_has_no_written_fields_and_warns(tmp_pat
     assert capsys.readouterr().out.count("write meter: it broke") == 1
 
 
-def test_record_check_carries_phase_lines_only_when_given_them(tmp_path):
-    """run_build's CLI passes its table build's phase lines, in the form `parse_inner_timings` returns, so a standalone build's check line can be paired with another build as a cycle's build step line can. A check given none carries no `inner`."""
-    path = tmp_path / "j.ndjson"
-    inner = ct.parse_inner_timings("[t] enumerate[default] 78.1s\n[t] kernel_build_tables 220.2s width=5")
-    ct.record_check(_check_result(check="build"), inner=inner, path=path)
-    ct.record_check(_check_result(check="build"), path=path)
-    with_phases, without = _lines(path)
-    assert with_phases["inner"] == [
-        {"label": "enumerate[default]", "elapsed_s": 78.1},
-        {"label": "kernel_build_tables", "elapsed_s": 220.2, "width": 5},
-    ]
-    assert "inner" not in without
+def test_a_line_s_phases_are_read_from_what_the_program_wrote_or_from_what_the_cycle_did():
+    """The program's check line holds the `[t]` lines of its build as it wrote them (`CheckEnd.tell` in `engine/build-blood/journal.blood`), and a cycle's step line holds them read, so a build by hand can be compared with a pass's. A line with neither has no phases."""
+    lines = ["[t] kernel_build_tables 220.2s width=5", "[t] readback 0.5s commit=abc1234"]
+    read = ct.parse_inner_timings("\n".join(lines))
+    assert [phase["label"] for phase in read] == ["kernel_build_tables", "readback"]
+    assert ct.phases({"lines": [*lines, 3]}) == ct.phases({"inner": [*read, "x"]}) == read
+    assert ct.phases({"inner": None}) == ct.phases({}) == []
 
 
 def test_a_check_line_never_journals_recordable(tmp_path):
@@ -1899,3 +1894,60 @@ def test_parse_inner_timings_finds_every_label_when_two_branches_interleave():
         "emitted_order",
         "pack_windows_total",
     ]
+
+
+def test_each_reader_of_the_journal_leaves_out_lines_over_other_programs(monkeypatch, tmp_path, capsys):
+    """The reporter and the write meter's ceiling: a run whose lines do not name the Blood program moves no figure any of them gives, and the reporter says what it leaves out."""
+    journal = tmp_path / "timings.ndjson"
+    host = "h"
+    for run, seconds in (("other", 100.0), ("mine", 900.0)):
+        for entry in (
+            {"kind": "run", "run": run, "host": host, "elapsed_s": seconds},
+            {
+                "kind": "step",
+                "run": run,
+                "host": host,
+                "name": "make-test",
+                "elapsed_s": seconds,
+                "peak_rss_bytes": int(seconds),
+            },
+            {
+                "kind": "check",
+                "run": None,
+                "host": host,
+                "check": "make-test",
+                "outcome": "green",
+                "elapsed_s": seconds,
+            },
+            {
+                "kind": "step",
+                "run": run,
+                "host": host,
+                "name": "build",
+                "elapsed_s": 0.0,
+                "inner": [{"label": "readback", "settle_format2": int(seconds)}],
+            },
+        ):
+            if run == "mine":
+                assert ct._append_entry(journal, entry) is None
+            else:
+                with journal.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(entry) + "\n")
+    for view in ("--by-step", "--by-outcome", "--runs=8"):
+        assert ct.main(["--journal", str(journal), view]) == 0
+        out = capsys.readouterr().out
+        assert "1 runs recorded\n2 runs and checks whose lines do not name the blood programs" in out
+        if view != "--by-outcome":
+            assert "900.0s" in out and "100.0s" not in out
+    readings = ct.readback_readings(journal)
+    assert [reading["settle_format2"] for reading in readings] == [900]
+
+    def unread(_device):
+        raise OSError("no meter here")
+
+    seen: list[str] = []
+    monkeypatch.setattr(
+        ct, "previous_pass_alphabet", lambda _host, runs: seen.extend(run["run"] for run in runs)
+    )
+    ct.CycleTimings(journal, meter=unread).finish({})
+    assert seen == ["mine"]

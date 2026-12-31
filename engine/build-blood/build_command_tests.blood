@@ -8,16 +8,16 @@ priv fn refused_plan(arguments: [str]) -> str {
     }
 }
 
-test "a build's command line names the checkout, and each option once it is spelled whole" {
-    let plan = try plan_build(["--root=/checkout", "--directory=/out", "--runes=qsPea,qsTea", "--commit=abc", "--kernel-threads=3", "--fresh-tables"])
+test "a build's command line names the checkout, and each option by its flag, with a value after an equals sign or in the next argument" {
+    let plan = try plan_build(["--root=/checkout", "--directory=/out", "--runes=qsPea,qsTea", "--commit", "abc", "--kernel-threads=3", "--fresh-tables"])
     let .Ok(read) = move plan else { assert false }
-    assert read.root == .Some("/checkout") && read.directory == .Some("/out") && read.runes == .Some("qsPea,qsTea") && read.commit == .Some("abc")
+    assert read.named == .Some("/checkout") && read.directory == .Some("/out") && read.runes == .Some("qsPea,qsTea") && read.commit == .Some("abc")
     assert read.kernel_threads == .Some(3) && read.replay_threads == .None && read.fresh_tables && !read.kern_only
     assert refused_plan([]) == "taken"
     assert refused_plan(["--root=/c", "--kernel-threads=0"]) == "--kernel-threads takes a count of at least one, not 0"
     assert refused_plan(["--root=/c", "--replay-threads=many"]) == "--replay-threads takes a count of at least one, not many"
     assert refused_plan(["--root=/c", "--verbose"]) == "unknown flag --verbose"
-    assert refused_plan(["--root=/c", "--jobs=3"]) == "unknown flag --jobs=3"
+    assert refused_plan(["--root=/c", "--jobs=3"]) == "unknown flag --jobs" && refused_plan(["--root=/c", "--fresh=yes"]) == "unknown flag --fresh=yes" && refused_plan(["--root"]) == "--root takes a value"
     assert refused_plan(["--root=/c", "--kern-only", "--fresh-tables"]).contains("takes no --fresh-tables")
     assert refused_plan(["--root=/c", "--rune-files=/runes"]).starts_with("--rune-files takes a --directory")
     assert refused_plan(["--root=/c", "--rune-files=/runes", "--directory=/out"]) == "taken"

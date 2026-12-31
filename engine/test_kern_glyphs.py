@@ -35,7 +35,6 @@ from engine.test_kern import (
     tables,
     values,
 )
-from engine.tools import skip_keys
 
 MARKS = ("period", "periodcentered", "periodcentered.lowered", "quotedblleft", "qsAngleParenLeft")
 MARKED_REGISTRY = (
@@ -709,11 +708,6 @@ class TestTheKeys:
         path.write_text(PUNCTUATION.replace('      - " ## "\n', '      - "##  "\n'))
         assert fingerprint.data_path_lines(root, [path]) != data
         assert fingerprint.kern_lines(root) == kern_lines
-
-    def test_a_kern_edit_in_the_glyph_file_is_a_kern_only_rebuild(self, tmp_path):
-
-        assert skip_keys.font_only_label("glyph_data/punctuation.yaml#kern")
-        assert not skip_keys.font_only_label("glyph_data/punctuation.yaml")
 
 
 class TestTheWriter:

@@ -56,7 +56,7 @@ def test_the_owed_gates_follow_the_changed_paths():
         "reference/DepartureMono-Regular.otf",
     ):
         assert owed_gates.owed([path]) == [("make blood-check", [path])]
-    # The gate's pytest step: its modules, the fixtures they read, the conftest files and the guards and the pyright starter the root one runs, the modules that build and start the program, the four that the sweep runs take expectations from and write their session builds through, and the modules that owed modules import at module level (deep_sweep.py's skip_keys.py among them), but not the rest of engine/pipeline/ or another test module.
+    # The gate's pytest step: its modules, the fixtures they read, the conftest files and the guards and the pyright starter the root one runs, the modules that build and start the program, the four that the sweep runs take expectations from and write their session builds through, and the modules that owed modules import at module level, but not the rest of engine/pipeline/ or another test module.
     started = [
         "engine/fixtures/compile/full.json",
         "engine/test_program_runs_compile.py",
@@ -66,13 +66,11 @@ def test_the_owed_gates_follow_the_changed_paths():
         "engine/tools/pyright_gate.py",
         "engine/pipeline/build_exec.py",
         "engine/tools/sweep_binary.py",
-        "engine/pipeline/conform.py",
         "engine/pipeline/kernel_io.py",
         "engine/pipeline/labels.py",
         "engine/pipeline/table.py",
         "engine/tools/write_meter.py",
         "engine/tools/cycle_paths.py",
-        "engine/tools/skip_keys.py",
     ]
     assert owed_gates.owed([*started, "engine/tools/doc_refs.py", "engine/test_compile_cli.py"]) == [
         ("make blood-check", started)
@@ -88,10 +86,11 @@ def test_the_owed_gates_follow_the_changed_paths():
         ("make review-accept", ["engine/review/accept_sweep.py", "engine/review/snapshot_exec.py"]),
     ]
     assert owed_gates.owed(
-        ["engine/review/accept.py", "engine/tools/build_fonts.py", "engine/tools/nested_lookup_kit.ps1"]
+        ["engine/review/accept.py", "engine/build-blood/family.blood", "engine/tools/nested_lookup_kit.ps1"]
     ) == [
+        ("make blood-check", ["engine/build-blood/family.blood"]),
         ("make review-accept", ["engine/review/accept.py"]),
-        ("make all", ["engine/tools/build_fonts.py"]),
+        ("make all", ["engine/build-blood/family.blood"]),
         (
             "uv run python -m engine.tools.nested_lookup_kit, then its script on Windows",
             ["engine/tools/nested_lookup_kit.ps1"],

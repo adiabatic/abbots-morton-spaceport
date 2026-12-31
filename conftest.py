@@ -1,6 +1,5 @@
 import os
 import re
-import subprocess
 import sys
 from collections.abc import Generator, Iterator, Mapping
 from pathlib import Path
@@ -35,7 +34,7 @@ def _join_deferred_pyright(interrupted: bool) -> int:
 
 
 def _make_env() -> dict[str, str]:
-    # The children this file starts, pyright and the publish, run without the MAKEFLAGS and MFLAGS a parent make exports to its recipe. subprocess.run closes inherited fds by default, so a make one of them started would get the jobserver auth string without its fds and print "jobserver unavailable: using -j1".
+    # pyright runs without the MAKEFLAGS and MFLAGS a parent make exports to its recipe. subprocess.run closes inherited fds by default, so a make one of them started would get the jobserver auth string without its fds and print "jobserver unavailable: using -j1".
     env = os.environ.copy()
     env.pop("MAKEFLAGS", None)
     env.pop("MFLAGS", None)
@@ -50,18 +49,19 @@ def _is_engine_only(config: pytest.Config) -> bool:
 
 
 def _publish_fonts() -> None:
-    """Publish the six fonts the font suite checks into site/ through engine/tools/build_fonts.py's command in a child, which writes nothing when the fonts on disk already hold the bytes. It is a child because that module reaches engine.pipeline, which no import of this file may (`TestTheConftestsStayLeaves` in engine/test_contracts_closure.py). A session never starts a table build, so the command runs without `--build`: when the build's Senior is stale it refuses, naming the build command, and the session fails with its message."""
-    result = subprocess.run(
-        [sys.executable, "-m", "engine.tools.build_fonts"],
-        cwd=ROOT,
-        check=False,
-        env=_make_env(),
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode != 0:
-        message = (result.stderr or result.stdout or "").strip()
-        raise pytest.UsageError(f"the fonts the suite checks did not publish into site/: {message}")
+    """Have the program publish the six fonts the font suite checks into site/ (`ams fonts`), which writes nothing when the fonts on disk already hold the bytes. A session never starts a table build: when the build's Senior is not what the sources make, the program refuses, naming the build command, and the session fails with its message."""
+    from engine.tools import ams_program
+
+    try:
+        ran = ams_program.run(["fonts", f"--root={ROOT}", f"--out={ROOT / 'site'}"])
+    except (ams_program.BuildError, ams_program.RunError) as error:
+        raise pytest.UsageError(
+            f"the program that publishes the fonts the suite checks did not build: {error}"
+        ) from None
+    if ran.returncode != 0:
+        raise pytest.UsageError(
+            f"the fonts the suite checks did not publish into site/: {ams_program.failure(ran)}"
+        )
     _font_cache["_published"] = True
 
 

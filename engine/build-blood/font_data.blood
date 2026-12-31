@@ -676,7 +676,7 @@ pub fn resolve_codepoint(name: str, names: Map<str, u32>) -> Option<u32> {
 }
 
 /// A code point as `U+XXXX`, with more digits where it needs them.
-priv fn font_data_codepoint(codepoint: u32) -> str {
+pub fn font_data_codepoint(codepoint: u32) -> str {
     let digits: u64 = 4
     while digits < 8 && codepoint >> (digits.to_u32() * 4) != 0 { digits += 1 }
     "U+${std.text.fmt_hex_u64_upper(codepoint.to_u64(), digits)}"
