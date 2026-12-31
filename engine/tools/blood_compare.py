@@ -213,10 +213,8 @@ def font_detail(first: bytes, second: bytes) -> str:
 
 def _compared(sides: tuple[Side, Side], runs: bool = False) -> tuple[str, str]:
     """What the verdict says of the two builds, or of the two sides' `runs`: what they are and, for builds, the alphabet when it is narrowed, and, where one Blood version compiled both, that they do not test another."""
-    from engine.pipeline import spec_load
-
     first, second = sides
-    runes = None if runs else spec_load.alphabet_token()
+    runes = None if runs else ams_program.alphabet_token()
     alphabet = "" if runes is None else f", over the runes {runes} alone"
     which = "both sides' programs were" if runs else "both builds were"
     note = (
@@ -229,15 +227,13 @@ def _compared(sides: tuple[Side, Side], runs: bool = False) -> tuple[str, str]:
 
 def build(directory: Path) -> dict:
     """Make a whole build of the sources on disk into `directory` with the program `_compile` left, and return its seconds and its table build's peaks. Raises `SystemExit` with the reason when the build is red."""
-    from engine.pipeline import spec_load
-
     started = time.perf_counter()
-    alphabet = spec_load.alphabet_token()
+    alphabet = ams_program.alphabet_token()
     answer = ams_program.answer(
         [
             "build",
             f"--root={ROOT}",
-            f"--rune-files={spec_load.DEFAULT_RUNES_DIR}",
+            f"--rune-files={ROOT / 'glyph_data' / 'runes'}",
             f"--directory={directory}",
             *([] if alphabet is None else [f"--runes={alphabet}"]),
             "--answer",

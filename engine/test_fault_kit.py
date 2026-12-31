@@ -246,7 +246,7 @@ def _commit(repo: Path, files: dict[str, str], message: str) -> str:
 def _clone(
     tmp_path: Path, checked: bool = True, switch: bool = True, packages: bool = True
 ) -> tuple[Path, str]:
-    """A repo shaped like the kit's tree: tracked sources, an ignored engine/out, the stub step at its root, and, unless `switch` or `packages` is false, a spec_load.py that has the alphabet switch and the kernel package's manifest. Returns it with its first commit."""
+    """A repo shaped like the kit's tree: tracked sources, an ignored engine/out, the stub step at its root, and, unless `switch` or `packages` is false, an ams_program.py that has the alphabet switch and the kernel package's manifest. Returns it with its first commit."""
     repo = tmp_path / "kit" / "var" / "perf" / "clone"
     repo.mkdir(parents=True)
     _git(repo, "init", "-q")
@@ -258,7 +258,7 @@ def _clone(
         "engine/pipeline/check.py": f"CHECKED = {checked}\n",
     }
     if switch:
-        files[fault_kit.SWITCH_FILE] = 'RUNES_ENV = "AMS_RUNES"\n'
+        files[fault_kit.SWITCH_FILES[0]] = 'RUNES_ENV = "AMS_RUNES"\n'
     if packages:
         files[fault_kit.PACKAGE_FILE] = "Package {}\n"
     first = _commit(repo, files, "start")
@@ -500,7 +500,7 @@ def test_a_base_without_the_alphabet_switch_or_the_packages_is_not_run(tmp_path,
     _commit(
         repo,
         {
-            fault_kit.SWITCH_FILE: 'RUNES_ENV = "AMS_RUNES"\n',
+            fault_kit.SWITCH_FILES[0]: 'RUNES_ENV = "AMS_RUNES"\n',
             fault_kit.PACKAGE_FILE: "Package {}\n",
             "engine/pipeline/check.py": "CHECKED = False\n",
         },
@@ -511,6 +511,15 @@ def test_a_base_without_the_alphabet_switch_or_the_packages_is_not_run(tmp_path,
     [row] = report["rows"]
     assert (row["on_candidate"], row["on_base"], row["result"]) == ("missed", None, "missed")
     assert said in report["base_control"]
+
+
+@pytest.mark.parametrize("home", ["engine/tools/ams_program.py", "engine/pipeline/spec_load.py"])
+def test_a_base_holds_the_alphabet_switch_in_either_of_its_files(tmp_path, home):
+    """The kit finds the switch in either of the files that hold it at one commit or another (`SWITCH_FILES`), so a base whose spec loader holds it runs its rows on their alphabets."""
+    repo, without = _clone(tmp_path, switch=False)
+    with_switch = _commit(repo, {home: 'RUNES_ENV = "AMS_RUNES"\n'}, "the switch")
+    assert fault_kit.lacks_switch(repo, without)
+    assert not fault_kit.lacks_switch(repo, with_switch)
 
 
 def test_a_base_that_holds_the_crates_is_run_when_its_tools_can_choose_the_packages(tmp_path):

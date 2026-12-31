@@ -563,18 +563,18 @@ def test_each_ligature_stance_records_the_trailing_stance_it_takes_kern_records_
 
 def test_the_switch_reaches_the_binary(spec, monkeypatch):
     """`load_default_spec` hands the alphabet switch to the binary as `--runes=`, which narrows the whole store's spec as `narrowed` does, and refuses a ligature without its components."""
-    monkeypatch.setenv(spec_load.RUNES_ENV, "qsTea, qsUtter,qsDay_qsUtter,qsDay")
+    monkeypatch.setenv(ams_program.RUNES_ENV, "qsTea, qsUtter,qsDay_qsUtter,qsDay")
     small = load_default_spec()
     expected = spec_load.narrowed(spec, ["qsDay", "qsDay_qsUtter", "qsTea", "qsUtter"])
     assert small.narrowed and list(small.runes) == list(expected.runes)
     assert small == expected
-    monkeypatch.setenv(spec_load.RUNES_ENV, "qsDay,qsDay_qsUtter")
+    monkeypatch.setenv(ams_program.RUNES_ENV, "qsDay,qsDay_qsUtter")
     with pytest.raises(SpecError, match="names ligatures without every component they name: qsDay_qsUtter"):
         load_default_spec()
-    monkeypatch.setenv(spec_load.RUNES_ENV, " , ")
+    monkeypatch.setenv(ams_program.RUNES_ENV, " , ")
     with pytest.raises(SpecError, match="names no runes") as caught:
         load_default_spec()
-    assert caught.value.issues == (spec_load.SpecIssue(spec_load.RUNES_ENV, "", "names no runes"),)
+    assert caught.value.issues == (spec_load.SpecIssue(ams_program.RUNES_ENV, "", "names no runes"),)
 
 
 def test_a_refused_store_raises_every_issue_with_its_file_path_and_line(tmp_path):

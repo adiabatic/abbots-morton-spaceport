@@ -29,6 +29,7 @@ from typing import Any
 from engine.fixtures import chain_runs, spec_dumps, table_runs
 from engine.pipeline import kernel_io, spec_load, table
 from engine.pipeline.model import KernBlock, KernGlyph, KernGroup, ResolvedSpec
+from engine.tools import ams_program
 
 FIXTURES_ROOT = Path(__file__).resolve().parents[1] / "build-blood" / "fixtures"
 
@@ -176,7 +177,7 @@ def build_tables(fixture: Fixture, scratch: Path) -> None:
 
 def narrowed_dump(fixture: Fixture, runes_wanted: str = NARROWED_RUNES) -> None:
     """Write the fixture's dump and extras from the rune files narrowed to `runes_wanted`, with no kern record, no kern glyph and no allowed contact: the other fixtures kern."""
-    os.environ[spec_load.RUNES_ENV] = runes_wanted
+    os.environ[ams_program.RUNES_ENV] = runes_wanted
     spec = spec_load.load_default_spec()
     runes = {name: dataclasses.replace(rune, kern=KernBlock()) for name, rune in spec.runes.items()}
     spec = dataclasses.replace(spec, runes=runes, kern_glyphs={}, kern_groups={})

@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from engine.pipeline.labels import spec_alphabet
+from engine.fixtures.spec_dumps import spec_alphabet
 from engine.pipeline.model import ResolvedSpec
 
 QUIKSCRIPT_CODEPOINTS = range(0xE650, 0xE680)
 
 
 def spec_codepoints(spec: ResolvedSpec) -> frozenset[int]:
-    """The code points of the spec's alphabet (`labels.spec_alphabet`): its letters' and its boundary tokens'."""
+    """The code points of the spec's alphabet (`spec_dumps.spec_alphabet`): its letters' and its boundary tokens'."""
     return frozenset(ord(ch) for ch in spec_alphabet(spec))
 
 

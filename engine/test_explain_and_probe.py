@@ -6,26 +6,27 @@ import warnings
 
 import pytest
 
+from engine.fixtures import spec_dumps
 from engine.pipeline import labels, spec_load
 from engine.tools import ams_program
 
 
 @pytest.fixture(scope="module")
 def texts() -> list[str]:
-    """Every text of one and two symbols of the live alphabet (`labels.spec_alphabet`)."""
+    """Every text of one and two symbols of the live alphabet (`spec_dumps.spec_alphabet`)."""
     ams_program.ensure_built()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         spec = spec_load.load_spec(
             spec_load.DEFAULT_RUNES_DIR, spec_load.DEFAULT_REGISTRY_PATH, spec_load.DEFAULT_SCHEMA_DIR
         )
-    alphabet = [f"{ord(symbol):04X}" for symbol in labels.spec_alphabet(spec)]
+    alphabet = [f"{ord(symbol):04X}" for symbol in spec_dumps.spec_alphabet(spec)]
     return alphabet + [f"{first}:{second}" for first in alphabet for second in alphabet]
 
 
 def test_every_short_text_of_the_live_alphabet_explains_and_probes(texts, monkeypatch):
     """Each command loads the checkout its program stands in, so neither is told where one is."""
-    monkeypatch.delenv(spec_load.RUNES_ENV, raising=False)
+    monkeypatch.delenv(ams_program.RUNES_ENV, raising=False)
     for config in labels.ACCEPTANCE_CONFIGS:
         features = sorted(labels.features_for_config(config))
         flags = ["--features", ",".join(features)] if features else []

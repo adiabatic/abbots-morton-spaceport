@@ -2,7 +2,6 @@
 
 import pytest
 
-from engine.pipeline.spec_load import SpecError
 from engine.tools import ams_program, command_line
 
 
@@ -18,10 +17,9 @@ def test_a_command_exits_with_what_its_main_returns(status):
     [
         ams_program.BuildError("the program did not build (blood exited 1):\nerror: a source is broken"),
         ams_program.StaleError("the program is not the one its sources build; run `make ams`"),
-        SpecError("glyph_data/runes/qsMay.yaml", "policy", "no such stance", line=301),
     ],
 )
-def test_a_program_or_a_rune_that_fails_ends_a_command_on_its_own_message(error):
+def test_a_program_that_fails_ends_a_command_on_its_own_message(error):
     def main() -> int:
         raise error
 

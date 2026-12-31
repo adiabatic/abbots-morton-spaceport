@@ -20,9 +20,10 @@ PIPELINE_DIR = REPO_ROOT / "engine" / "pipeline"
 EXPANDED_DIRS = (REVIEW_DIR, PIPELINE_DIR)
 
 BUILD_ENTRY_MODULES = ("engine.review.build",)
-# The engine/tools modules a code-closure walk records without expanding, because none can change what the code it stamps produces. The fan-out width: `cores`. The cost and progress readings: `peak_rss`, and the `console` phase and progress lines the cycle reads back. A leaf module the fingerprints read: `lock_digest`, the `uv.lock` digest, a leaf because the pyright gate, which the root conftest imports, hashes the lock with it. A leaf module of paths, `cycle_paths`, for the pass's fold claim (`engine/build-blood/windows_route.blood`), which decides whether an output held as a base and segments folds or writes a segment this pass, never its materialized form. The corpus build reaches some of them, so a new module here needs the argument that it cannot move a unit's bytes.
+# The engine/tools modules a code-closure walk records without expanding, because none can change what the code it stamps produces. The fan-out width: `cores`. The cost and progress readings: `peak_rss`, and the `console` phase and progress lines the cycle reads back. A leaf module the fingerprints read: `lock_digest`, the `uv.lock` digest, a leaf because the pyright gate, which the root conftest imports, hashes the lock with it. The audit event a closure recorder reads: `closure_record`. A leaf module of paths, `cycle_paths`, for the pass's fold claim (`engine/build-blood/windows_route.blood`), which decides whether an output held as a base and segments folds or writes a segment this pass, never its materialized form. The corpus build reaches some of them, so a new module here needs the argument that it cannot move a unit's bytes.
 WIDTH_AND_TELEMETRY_MODULES = frozenset(
     {
+        "engine.tools.closure_record",
         "engine.tools.console",
         "engine.tools.cores",
         "engine.tools.cycle_paths",
@@ -32,17 +33,15 @@ WIDTH_AND_TELEMETRY_MODULES = frozenset(
 )
 
 
-# The modules of engine/pipeline the corpus build reaches, none of which decides anything of the corpus: `fingerprint` and the list of glyph files it watches, `font_sources`, give the components of the corpus's stamp, which the readiness check works out again; `table`, with `row_delta`, reads the stamp of the tables a snapshot holds; `build_lock` and `output_sink` hold the build directory and put whole files in place; and `spec_load`, with `model` and `kernel_io`, which it imports, says whether the alphabet switch refuses the build.
+# The modules of engine/pipeline the corpus build reaches, none of which decides anything of the corpus: `fingerprint` and the list of glyph files it watches, `font_sources`, give the components of the corpus's stamp, which the readiness check works out again; `table`, with `row_delta` and `model`, which it imports, reads the stamp of the tables a snapshot holds; and `build_lock` and `output_sink` hold the build directory and put whole files in place.
 PIPELINE_BYSTANDERS = frozenset(
     {
         "engine/pipeline/build_lock.py",
         "engine/pipeline/fingerprint.py",
         "engine/pipeline/font_sources.py",
-        "engine/pipeline/kernel_io.py",
         "engine/pipeline/model.py",
         "engine/pipeline/output_sink.py",
         "engine/pipeline/row_delta.py",
-        "engine/pipeline/spec_load.py",
         "engine/pipeline/table.py",
     }
 )

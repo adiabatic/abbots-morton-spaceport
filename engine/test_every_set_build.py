@@ -12,7 +12,7 @@ from typing import Any, cast
 
 import pytest
 
-from engine.fixtures import chain_runs, compile_runs, spec_facts, whole_runs
+from engine.fixtures import chain_runs, compile_runs, spec_dumps, spec_facts, whole_runs
 from engine.pipeline import labels, model, spec_load, table
 from engine.test_combined_sweep import _short, with_it_and_tea
 from engine.test_emission import edit_head
@@ -107,7 +107,7 @@ exec "{real}" "$@"
 
 def _targeted_texts(spec, directory: Path) -> tuple[dict[str, list[str]], int]:
     """The texts the targeted mode is to shape under each combination, in the order a unit walks them, counted here from the rules of the table's head rather than read from the driver, and how many of those rules there are."""
-    alphabet = list(labels.spec_alphabet(spec))
+    alphabet = list(spec_dumps.spec_alphabet(spec))
     rank = {symbol: at for at, symbol in enumerate(alphabet)}
     boundaries = {
         label: chr(spec.registry.boundary_tokens[name].codepoint)
@@ -250,7 +250,7 @@ def test_the_targeted_sweep_shapes_the_table_s_own_rules_under_every_combination
 def test_the_deep_replay_holds_the_table_to_every_combination(deep):
     """At the deep replay's length, a walk takes from each combination exactly the texts that hold a letter each of its sets changes, counted here from the spec, leaves out the rest, and finds the table right under all of them."""
     spec = spec_load.narrowed(spec_load.load_default_spec(), DEEP_LETTERS)
-    alphabet = labels.spec_alphabet(spec)
+    alphabet = spec_dumps.spec_alphabet(spec)
     walked = _ams(deep, "replay")
     assert walked.returncode == 0, walked.stderr
     counts = {

@@ -976,7 +976,7 @@ class KernRoutes:
             spec = spec_load.load_spec(
                 runes_dir, self.registry, self.schema_dir, glyphs_path or self.glyphs_path
             )
-            runes = spec_load.switch_runes()
+            runes = ams_program.switch_runes()
             return spec if runes is None else spec_load.narrowed(spec, runes)
 
     def spec(self) -> tuple[ResolvedSpec | None, tuple, str | None]:

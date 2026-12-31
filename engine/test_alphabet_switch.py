@@ -1,4 +1,4 @@
-"""Tests for the alphabet switch, `AMS_RUNES` (`spec_load.RUNES_ENV`), which runs a build on a small alphabet for the fault kit: the spec `load_default_spec` narrows to, `alphabet.ALPHABET` taken from that spec when the module is imported, the names given to a run of the program that reads no switch of its own, and the refusal of every entry point that writes the live tree unless the fault kit started it."""
+"""Tests for the alphabet switch, `AMS_RUNES` (`ams_program.RUNES_ENV`), which runs a build on a small alphabet for the fault kit: the spec `load_default_spec` narrows to, `alphabet.ALPHABET` taken from the loader's narrowed spec when the module is imported, the names given to a run of the program that reads no switch of its own, and the refusal of every entry point that writes the live tree unless the fault kit started it."""
 
 from __future__ import annotations
 
@@ -12,12 +12,7 @@ import pytest
 
 from engine.pipeline import alphabet, build_lock, spec_load
 from engine.review import build, landing
-from engine.tools import (
-    ams_program,
-    artifact_cycle,
-    cycle_timings,
-    fault_kit,
-)
+from engine.tools import ams_program, artifact_cycle, cycle_timings
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SMALL = "qsTea, qsUtter,qsDay_qsUtter,qsDay"
@@ -35,7 +30,7 @@ def whole_spec():
 
 def test_the_switch_narrows_the_default_spec_to_the_named_runes(monkeypatch, whole_spec):
     """The whole store loads and resolves before the narrowing, so the registry, its predicate classes and every kept rune's resolved records are the whole store's, and the runes kept are exactly the ones named: ·Tea·Oy, whose ·Tea is named, is left out."""
-    monkeypatch.setenv(spec_load.RUNES_ENV, SMALL)
+    monkeypatch.setenv(ams_program.RUNES_ENV, SMALL)
     small = spec_load.load_default_spec()
     assert tuple(sorted(small.runes)) == SMALL_RUNES
     assert list(small.runes) == [name for name in whole_spec.runes if name in SMALL_RUNES]
@@ -75,7 +70,7 @@ def test_the_alphabet_is_the_narrowed_spec_s_alphabet_when_imported_under_the_sw
         "    'spec_codepoints': sorted(pin_scope.spec_codepoints(spec_load.load_default_spec())),\n"
         "}))\n"
     )
-    environment = {**os.environ, spec_load.RUNES_ENV: SMALL}
+    environment = {**os.environ, ams_program.RUNES_ENV: SMALL}
     result = subprocess.run(
         [sys.executable, "-c", probe],
         cwd=REPO_ROOT,
@@ -98,7 +93,7 @@ def test_the_corpus_counts_the_letters_the_switch_names(tmp_path, monkeypatch):
     whole = build.build_table_diff(
         root / "whole", None, root / "new", repo_root=root, static_dir=root / "static"
     )
-    monkeypatch.setenv(spec_load.RUNES_ENV, SMALL)
+    monkeypatch.setenv(ams_program.RUNES_ENV, SMALL)
     small = build.build_table_diff(
         root / "small", None, root / "new", repo_root=root, static_dir=root / "static"
     )
@@ -117,14 +112,13 @@ def test_the_corpus_counts_the_letters_the_switch_names(tmp_path, monkeypatch):
     ],
 )
 def test_only_the_fault_kit_runs_with_the_switch_set(monkeypatch, switch, cycle_run, refuses):
-    assert spec_load.CYCLE_RUN_ENV == cycle_timings.CYCLE_RUN_ENV
-    assert spec_load.FAULT_KIT_RUN == fault_kit.CYCLE_RUN_VALUE
-    for name, value in ((spec_load.RUNES_ENV, switch), (spec_load.CYCLE_RUN_ENV, cycle_run)):
+    assert ams_program.CYCLE_RUN_ENV == cycle_timings.CYCLE_RUN_ENV
+    for name, value in ((ams_program.RUNES_ENV, switch), (ams_program.CYCLE_RUN_ENV, cycle_run)):
         if value is None:
             monkeypatch.delenv(name, raising=False)
         else:
             monkeypatch.setenv(name, value)
-    assert (spec_load.small_alphabet_refusal("a build") is not None) is refuses
+    assert (ams_program.small_alphabet_refusal("a build") is not None) is refuses
 
 
 def _refuse_to_run(*args, **kwargs):
@@ -152,8 +146,8 @@ def _run_binary(argv: list[str], *, timeout: float = 60, **options) -> subproces
 )
 def test_each_entry_point_that_writes_the_live_tree_refuses_the_switch(monkeypatch, tmp_path, entry):
     """Each entry point refuses before it reads its command line, here under a cycle's run id, as a shell that leaked the switch into a pass would. What each would run next is replaced by a failure, so a refusal that let it through fails the test without writing anything."""
-    monkeypatch.setenv(spec_load.RUNES_ENV, SMALL)
-    monkeypatch.setenv(spec_load.CYCLE_RUN_ENV, CYCLE_RUN_ID)
+    monkeypatch.setenv(ams_program.RUNES_ENV, SMALL)
+    monkeypatch.setenv(ams_program.CYCLE_RUN_ENV, CYCLE_RUN_ID)
     monkeypatch.setattr(artifact_cycle, "pass_lock", _refuse_to_run)
     monkeypatch.setattr(artifact_cycle, "_run_pass", _refuse_to_run)
     monkeypatch.setattr(build_lock, "reading", _refuse_to_run)
@@ -165,23 +159,23 @@ def test_each_entry_point_that_writes_the_live_tree_refuses_the_switch(monkeypat
     with pytest.raises(SystemExit) as refused:
         run()
     assert isinstance(refused.value.code, str)
-    assert refused.value.code.startswith(f"{entry} refuses: {spec_load.RUNES_ENV} is set")
+    assert refused.value.code.startswith(f"{entry} refuses: {ams_program.RUNES_ENV} is set")
 
 
-def test_the_land_refuses_the_switch_in_the_spec_loader_s_words_before_it_reads_its_arguments(
+def test_the_land_refuses_the_switch_in_the_python_entry_points_words_before_it_reads_its_arguments(
     monkeypatch, tmp_path
 ):
-    """The land, `ams sweep land`, refuses the switch under a cycle's run id as the Python entry points do: the spec loader's refusal (`spec_load.small_alphabet_refusal`), word for word, on stderr, exit 1 and nothing written, before it reads its arguments. Under the fault kit's run id it goes on to read them."""
+    """The land, `ams sweep land`, refuses the switch under a cycle's run id as the Python entry points do: their refusal (`ams_program.small_alphabet_refusal`), word for word, on stderr, exit 1 and nothing written, before it reads its arguments. Under the fault kit's run id it goes on to read them."""
     ams_program.ensure_built()
-    monkeypatch.setenv(spec_load.RUNES_ENV, SMALL)
-    monkeypatch.setenv(spec_load.CYCLE_RUN_ENV, CYCLE_RUN_ID)
+    monkeypatch.setenv(ams_program.RUNES_ENV, SMALL)
+    monkeypatch.setenv(ams_program.CYCLE_RUN_ENV, CYCLE_RUN_ID)
     argv = landing.land_argv(tmp_path / "autosave.json", tmp_path / "run", tmp_path / "corpus")
     refused = _run_binary([*argv, "--no-such-flag"], text=True)
     assert (refused.returncode, refused.stdout) == (1, "")
-    assert refused.stderr.strip() == spec_load.small_alphabet_refusal("the land")
+    assert refused.stderr.strip() == ams_program.small_alphabet_refusal("the land")
     assert list(tmp_path.iterdir()) == []
-    monkeypatch.setenv(spec_load.CYCLE_RUN_ENV, spec_load.FAULT_KIT_RUN)
-    assert spec_load.small_alphabet_refusal("the land") is None
+    monkeypatch.setenv(ams_program.CYCLE_RUN_ENV, ams_program.FAULT_KIT_RUN)
+    assert ams_program.small_alphabet_refusal("the land") is None
     kit = _run_binary(argv, text=True)
     assert kit.returncode == 1 and kit.stdout.startswith("land aborted: ")
     assert "refuses" not in kit.stderr
@@ -189,12 +183,12 @@ def test_the_land_refuses_the_switch_in_the_spec_loader_s_words_before_it_reads_
 
 def test_a_build_refuses_the_switch_in_the_same_words_before_it_reads_the_checkout(monkeypatch, tmp_path):
     ams_program.ensure_built()
-    monkeypatch.setenv(spec_load.RUNES_ENV, SMALL)
-    monkeypatch.setenv(spec_load.CYCLE_RUN_ENV, CYCLE_RUN_ID)
+    monkeypatch.setenv(ams_program.RUNES_ENV, SMALL)
+    monkeypatch.setenv(ams_program.CYCLE_RUN_ENV, CYCLE_RUN_ID)
     argv = [str(ams_program.BINARY), "build", f"--root={tmp_path}"]
     refused = _run_binary(argv, text=True)
     assert (refused.returncode, refused.stdout) == (1, "")
-    assert refused.stderr.strip() == f"ams: {spec_load.small_alphabet_refusal('a build')}"
-    monkeypatch.setenv(spec_load.CYCLE_RUN_ENV, spec_load.FAULT_KIT_RUN)
+    assert refused.stderr.strip() == f"ams: {ams_program.small_alphabet_refusal('a build')}"
+    monkeypatch.setenv(ams_program.CYCLE_RUN_ENV, ams_program.FAULT_KIT_RUN)
     assert "there are no rune files at" in _run_binary(argv, text=True).stderr
     assert list(tmp_path.iterdir()) == []

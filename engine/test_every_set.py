@@ -6,8 +6,8 @@ import subprocess
 
 import pytest
 
-from engine.fixtures import table_readings
-from engine.pipeline import kernel_exec, labels, spec_load, table
+from engine.fixtures import spec_dumps, table_readings
+from engine.pipeline import kernel_exec, spec_load, table
 from engine.test_emission import combination_context_of
 from engine.tools import ams_program
 
@@ -304,7 +304,7 @@ def test_the_original_spec_agrees_with_the_one_table_under_every_combination(spe
 def test_a_combination_answers_which_letters_its_texts_had_to_name(spec, built):
     """The letters come from the unlock rows of the rune files and their places from the letters' code points, and with both the count of texts follows. A family is one group more, and a ligature is named by its letters."""
     letters = {"ss03": "qsTea", "ss04": "qsIt", "ss05": "qsTea", "ss07": "qsOwe"}
-    alphabet = labels.spec_alphabet(spec)
+    alphabet = spec_dumps.spec_alphabet(spec)
     place = {name: alphabet.index(chr(rune.codepoint)) for name, rune in spec.runes.items() if rune.codepoint}
     walked = replay(spec, built, UNNAMED, "--answer-groups", "--families=qsDay_qsUtter,qsNo")
     assert walked.returncode == 0, walked.stderr[:2000]

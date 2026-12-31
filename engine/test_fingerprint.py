@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from engine.pipeline import fingerprint, spec_load
+from engine.pipeline import fingerprint
 from engine.tools import ams_program, contracts_closure, green_record, make_test_key
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -399,7 +399,7 @@ def test_a_file_that_does_not_open_is_named(tmp_path):
     root = _fake_repo(tmp_path)
     rune = root / "glyph_data" / "runes" / "qsPea.yaml"
     rune.chmod(0)
-    with pytest.raises(spec_load.SpecRunError, match="Permission denied: .*qsPea.yaml"):
+    with pytest.raises(ams_program.RunError, match="Permission denied: .*qsPea.yaml"):
         _data_value(root)
 
 

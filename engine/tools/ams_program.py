@@ -4,6 +4,8 @@ A command of a group starts with the group's word (`command`). `spawn` starts on
 
 What of a checkout is current, the program says (`status`): the stamp of the tables its sources make, what a build of it would do, whether its Senior may be published and where its checks stand. It says of itself what it was compiled from (`record`). No Python works out any of it. `lend` gives another checkout what the script has made in this one.
 
+The alphabet switch, `AMS_RUNES` (`RUNES_ENV`), narrows a build to a small alphabet for the fault kit: a caller hands it to a command that takes it as `--runes=` (`alphabet_token`), and the entry points that write the live tree refuse it outside the kit (`small_alphabet_refusal`).
+
 The module imports only the standard library and leaves of `engine/tools`, so the root conftest can import the modules that use it.
 """
 
@@ -58,6 +60,10 @@ STATUS_FILES = (
 )
 # How old a file's last change has to be before its times tell it from a later content of the same size, in nanoseconds: more than a step of the clock the system stamps files with.
 SETTLED_AGE = 20_000_000
+RUNES_ENV = "AMS_RUNES"
+# `cycle_timings.CYCLE_RUN_ENV`, restated because importing `cycle_timings` would put its imports into every code closure that holds this module, and the value of it the fault kit runs its steps under.
+CYCLE_RUN_ENV = "AMS_CYCLE_RUN"
+FAULT_KIT_RUN = "fault-kit"
 
 _BUILT = False
 _BUILT_LOCK = threading.Lock()
@@ -339,4 +345,29 @@ def status(root: Path = REPO_ROOT) -> dict[str, Any]:
     sys.audit(closure_record.PROGRAM_EVENT, "checkout")
     ensure_built()
     files = [path for pattern in STATUS_FILES for path in sorted(root.glob(pattern))]
-    return _status_document(root, os.environ.get("AMS_RUNES"), files_key([*files, BINARY]))
+    return _status_document(root, os.environ.get(RUNES_ENV), files_key([*files, BINARY]))
+
+
+def switch_runes() -> tuple[str, ...] | None:
+    """Return the rune names the alphabet switch (`RUNES_ENV`) lists, sorted and without repeats, or None when it is unset. The value is a comma-separated list of rune names, and blanks around a name are dropped. A set value that names nothing gives an empty tuple, which the loader refuses."""
+    value = os.environ.get(RUNES_ENV)
+    if value is None:
+        return None
+    return tuple(sorted({name.strip() for name in value.split(",") if name.strip()}))
+
+
+def alphabet_token() -> str | None:
+    """Return the alphabet token, the switch's rune names (`switch_runes`) joined by commas, or None when the switch is unset. It is how `ams build --runes` and `ams spec --runes` take them, and a build of them carries it in its stamps (`alphabet_token` in `engine/build-blood/build_state.blood`)."""
+    runes = switch_runes()
+    return None if runes is None else ",".join(runes)
+
+
+def small_alphabet_refusal(what: str) -> str | None:
+    """Return why `what`, an entry point that writes the live tree's builds, corpus or verdict store, refuses to run, or None when it may. It refuses while the alphabet switch (`RUNES_ENV`) is set, unless `CYCLE_RUN_ENV` says the fault kit started it (`FAULT_KIT_RUN`), so a shell that leaks the switch cannot build a small alphabet into the live tree. The artifact cycle and the review build each call it first, and the land and `ams build` refuse in the same words (`small_alphabet_refusal` in `engine/sweep-blood/land.blood`, `switched_alphabet` in `engine/build-blood/stamped_checkout.blood`)."""
+    if RUNES_ENV not in os.environ or os.environ.get(CYCLE_RUN_ENV) == FAULT_KIT_RUN:
+        return None
+    return (
+        f"{what} refuses: {RUNES_ENV} is set ({os.environ[RUNES_ENV]!r}), which narrows the alphabet, "
+        f"and only the fault kit ({CYCLE_RUN_ENV}={FAULT_KIT_RUN}) builds a small alphabet, in a tree of its own; "
+        f"unset {RUNES_ENV} to run {what} on the whole alphabet"
+    )

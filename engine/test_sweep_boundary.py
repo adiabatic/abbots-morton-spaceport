@@ -29,6 +29,7 @@ from engine.fixtures import (
     drawn_glyphs,
     gsub_rules,
     inventory_check,
+    spec_dumps,
     sweep_facts,
     table_runs,
 )
@@ -150,7 +151,7 @@ def _misordered(spec, emission) -> SimpleNamespace:
     assert row["chain"] == "sub" and row["after"] and "by" not in row
     statements.insert(rows[boundary], {**row, "after": [*row["after"][:-1], ligature]})
     lefts = sorted({_letters(spec, cell) for cell in rule.backtrack or ()}) or [""]
-    befores = ["", *labels.spec_alphabet(spec)] if rule.backtrack else [""]
+    befores = ["", *spec_dumps.spec_alphabet(spec)] if rule.backtrack else [""]
     middles = [
         "".join(combo)
         for combo in itertools.product(

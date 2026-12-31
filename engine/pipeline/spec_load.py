@@ -2,7 +2,7 @@
 
 A rune's `kern:` block becomes its `Rune.kern` (`model.KernBlock`), which the kernel's spec dump leaves out; the kern payload carries it, and the extras carry the other fields the dump leaves out, each rune's `cosmetic:` records and the registry's variation sequences and kern glyphs. Ligature outgoing inheritance records which trailing stance each ligature stance takes its kern records from (`KernBlock.inherits`); the kern stage applies them (`engine/kernel-blood/kern_records.blood`, **Tiers.**).
 
-The alphabet switch, `AMS_RUNES` (`RUNES_ENV`), narrows `load_default_spec` to a small alphabet for the fault kit: the whole store loads and resolves first, and the loader narrows it to the runes the switch names (`--runes=`, `narrowed` in `engine/spec-blood/load.blood`, which `narrowed` here restates for a spec already in memory). `ams probe` reads the switch for itself and narrows what it loads in the same way. Everything else that reads the alphabet reads it from the spec, `alphabet.ALPHABET` included, every stamp over a build carries the switch's token while it is set (`alphabet_token`), and the entry points that write the live tree refuse it outside the kit (`small_alphabet_refusal`). A spec the switch narrows to fewer runes than the store holds carries `model.ResolvedSpec.narrowed`, which the kern stage reads and no dump or stamp does, so the kern stage leaves stale records to the whole alphabet's build (`engine/kernel-blood/kern_records.blood`, **Precedence.**).
+The alphabet switch (`ams_program.RUNES_ENV`) narrows `load_default_spec` to a small alphabet: the whole store loads and resolves first, and the loader narrows it to the runes the switch names (`--runes=`, `narrowed` in `engine/spec-blood/load.blood`, which `narrowed` here restates for a spec already in memory). A spec the switch narrows to fewer runes than the store holds carries `model.ResolvedSpec.narrowed`, which the kern stage reads and no dump or stamp does, so the kern stage leaves stale records to the whole alphabet's build (`engine/kernel-blood/kern_records.blood`, **Precedence.**).
 
 `read_yaml` reads texts with the loader's own YAML reader (`ams spec read-yaml`), so the review server's kern block writer and routes (`engine/review/kern_writer.py`, `engine/review/kern_routes.py`) read a `kern:` block as the loader does.
 """
@@ -41,9 +41,6 @@ DEFAULT_KERN_GLYPHS_PATH = REPO_ROOT / "glyph_data" / "punctuation.yaml"
 DEFAULT_LIGATURE_OMISSIONS_PATH = REPO_ROOT / "engine" / "ligature-omissions.yaml"
 # The top-level key of the kern glyph file that holds the kern groups.
 KERN_GROUPS_KEY = "kern_groups"
-RUNES_ENV = "AMS_RUNES"
-CYCLE_RUN_ENV = "AMS_CYCLE_RUN"
-FAULT_KIT_RUN = "fault-kit"
 # The formats of the documents `ams spec load` and `ams spec read-yaml` write.
 LOAD_FORMAT = "ams-spec-load/1"
 YAML_FORMAT = "ams-spec-yaml/1"
@@ -221,54 +218,36 @@ def load_spec(
 
 
 def load_default_spec() -> ResolvedSpec:
-    """Load the rune files, the registry and the schemas this checkout holds. When the alphabet switch (`RUNES_ENV`) is set, the whole store loads and resolves first, so `against:` targets and the predicate classes resolve against every rune, and the result is narrowed to the runes the switch names."""
+    """Load the rune files, the registry and the schemas this checkout holds. When the alphabet switch (`ams_program.RUNES_ENV`) is set, the whole store loads and resolves first, so `against:` targets and the predicate classes resolve against every rune, and the result is narrowed to the runes the switch names."""
     return load_spec(
-        DEFAULT_RUNES_DIR, DEFAULT_REGISTRY_PATH, DEFAULT_SCHEMA_DIR, runes=os.environ.get(RUNES_ENV)
+        DEFAULT_RUNES_DIR,
+        DEFAULT_REGISTRY_PATH,
+        DEFAULT_SCHEMA_DIR,
+        runes=os.environ.get(ams_program.RUNES_ENV),
     )
-
-
-def switch_runes() -> tuple[str, ...] | None:
-    """Return the rune names the alphabet switch (`RUNES_ENV`) lists, sorted and without repeats, or None when it is unset. The value is a comma-separated list of rune names, and blanks around a name are dropped. A set value that names nothing gives an empty tuple, which `narrowed` refuses."""
-    value = os.environ.get(RUNES_ENV)
-    if value is None:
-        return None
-    return tuple(sorted({name.strip() for name in value.split(",") if name.strip()}))
-
-
-def alphabet_token() -> str | None:
-    """Return the alphabet token, the switch's rune names (`switch_runes`) joined by commas, or None when the switch is unset. It is how `ams build --runes` takes them, and a build of them carries it in its stamps (`alphabet_token` in `engine/build-blood/build_state.blood`)."""
-    runes = switch_runes()
-    return None if runes is None else ",".join(runes)
 
 
 def narrowed(spec: ResolvedSpec, names: Iterable[str]) -> ResolvedSpec:
     """Return `spec` holding only the runes `names` lists, in its own rune order, with its registry, predicate classes and every rune's resolved records as the whole store left them, as the loader's `--runes=` narrows a load. A ligature is kept only when it is named, and naming one is refused unless every component it names is named too, as is naming no rune or a rune the store does not hold, so the alphabet a build runs on is exactly the one named. The result carries `narrowed` (`model.ResolvedSpec.narrowed`) when it holds fewer runes than `spec`, or `spec` is already narrowed, so naming every rune of the store gives a spec the kern stage treats as the whole alphabet."""
     wanted = frozenset(names)
     if not wanted:
-        raise SpecError(RUNES_ENV, "", "names no runes")
+        raise SpecError(ams_program.RUNES_ENV, "", "names no runes")
     unknown = sorted(wanted - spec.runes.keys())
     if unknown:
-        raise SpecError(RUNES_ENV, "", f"names runes the store does not hold: {', '.join(unknown)}")
+        raise SpecError(
+            ams_program.RUNES_ENV, "", f"names runes the store does not hold: {', '.join(unknown)}"
+        )
     stranded = sorted(
         name for name in wanted if (sequence := spec.runes[name].sequence) and not set(sequence) <= wanted
     )
     if stranded:
         raise SpecError(
-            RUNES_ENV, "", f"names ligatures without every component they name: {', '.join(stranded)}"
+            ams_program.RUNES_ENV,
+            "",
+            f"names ligatures without every component they name: {', '.join(stranded)}",
         )
     runes = {name: rune for name, rune in spec.runes.items() if name in wanted}
     return replace(spec, runes=runes, narrowed=spec.narrowed or len(runes) < len(spec.runes))
-
-
-def small_alphabet_refusal(what: str) -> str | None:
-    """Return why `what`, an entry point that writes the live tree's builds, corpus or verdict store, refuses to run, or None when it may. It refuses while the alphabet switch (`RUNES_ENV`) is set, unless `CYCLE_RUN_ENV` says the fault kit started it (`FAULT_KIT_RUN`), so a shell that leaks the switch cannot build a small alphabet into the live tree. The artifact cycle, the review build and the land each call it first, and `ams build` refuses in the same words (`switched_alphabet` in `engine/build-blood/stamped_checkout.blood`). `CYCLE_RUN_ENV` restates `cycle_timings.CYCLE_RUN_ENV` and `FAULT_KIT_RUN` `fault_kit.CYCLE_RUN_VALUE`, because importing either module would put its imports into every code closure that holds this one."""
-    if RUNES_ENV not in os.environ or os.environ.get(CYCLE_RUN_ENV) == FAULT_KIT_RUN:
-        return None
-    return (
-        f"{what} refuses: {RUNES_ENV} is set ({os.environ[RUNES_ENV]!r}), which narrows the alphabet, "
-        f"and only the fault kit ({CYCLE_RUN_ENV}={FAULT_KIT_RUN}) builds a small alphabet, in a tree of its own; "
-        f"unset {RUNES_ENV} to run {what} on the whole alphabet"
-    )
 
 
 class YamlRefused(ValueError):

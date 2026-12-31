@@ -14,9 +14,9 @@ from pathlib import Path
 
 import pytest
 
-from engine.fixtures import chain_runs, compile_runs, kernel_runs, settlement
+from engine.fixtures import chain_runs, compile_runs, kernel_runs, settlement, spec_dumps
 from engine.fixtures import make_emit_fixtures as writer
-from engine.pipeline import labels, table
+from engine.pipeline import table
 from engine.pipeline.model import CellId, ResolvedSpec, marker_glyph_name
 from engine.test_combined_sweep import _short, with_it_and_tea
 from engine.test_emission import combination_context_of, edit_head
@@ -116,7 +116,7 @@ def _expected(built: Built, texts: list[str], features: frozenset[str]) -> list[
 
 def _wrong_texts(built: Built, shaper: Shaper) -> Counter[str]:
     """How many texts of up to `MAX_LENGTH` symbols the font shapes otherwise than settlement, by the sets that are on, a combination with none left out."""
-    alphabet = sorted(labels.spec_alphabet(built.spec))
+    alphabet = sorted(spec_dumps.spec_alphabet(built.spec))
     texts = [
         "".join(symbols)
         for length in range(1, MAX_LENGTH + 1)
@@ -206,7 +206,7 @@ def test_a_set_that_only_redraws_and_the_isolated_set_stand_beside_every_combina
     """ss06 swaps the glyphs its records redraw after settlement, and ss10 replaces every letter before it, so neither needs a state of its own in the table."""
     redrawn = built.emission.chain.cosmetic_substitutions["ss06"]
     assert redrawn
-    alphabet = sorted(labels.spec_alphabet(built.spec))
+    alphabet = sorted(spec_dumps.spec_alphabet(built.spec))
     changed = 0
     for text in map("".join, itertools.product(alphabet, repeat=3)):
         isolated = shaper.shape(text, frozenset({"ss10"}))

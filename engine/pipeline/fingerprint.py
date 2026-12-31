@@ -34,9 +34,8 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
-from engine.pipeline import spec_load
 from engine.pipeline.font_sources import font_data_paths, registry_path
-from engine.tools import ams_program
+from engine.tools import ams_program, closure_record
 from engine.tools.lock_digest import lock_digest  # re-exported: callers read `fingerprint.lock_digest`
 
 # The inputs fingerprint of a table-diff corpus (`table_diff_values`), which compares a snapshot of the accepted build with a build and reads no site font.
@@ -69,15 +68,15 @@ DIGESTS_FORMAT = "ams-spec-digests/1"  # the format of the document `ams spec di
 
 @functools.lru_cache(maxsize=16)
 def _digests_document(root: Path, _files: object) -> dict[str, dict[str, str]]:
-    """The maps of the `ams-spec-digests/1` document for the files under `root`, kept for `_files`, what the files are told apart by. Raises `spec_load.SpecRunError` when the loader gives none, as for a file that is there and does not open."""
+    """The maps of the `ams-spec-digests/1` document for the files under `root`, kept for `_files`, what the files are told apart by. Raises `ams_program.RunError` when the loader gives none, as for a file that is there and does not open."""
     ams_program.ensure_built()
     answer = ams_program.invoke("spec", ["digests", str(root)])
     if answer.returncode != 0:
         said = answer.stderr.decode(errors="replace").strip()
-        raise spec_load.SpecRunError(f"ams spec digests exited {answer.returncode}: {said}")
+        raise ams_program.RunError(f"ams spec digests exited {answer.returncode}: {said}")
     document: Any = json.loads(answer.stdout)
     if not isinstance(document, dict) or document.pop("format", None) != DIGESTS_FORMAT:
-        raise spec_load.SpecRunError(
+        raise ams_program.RunError(
             f"ams spec digests answered something other than an {DIGESTS_FORMAT} document"
         )
     return document
@@ -86,10 +85,10 @@ def _digests_document(root: Path, _files: object) -> dict[str, dict[str, str]]:
 def _data_digests(repo_root: Path) -> dict[str, dict[str, str]]:
     """Return the content digests of the data files under `repo_root`: `data`, `kern`, `font`, `documents` and `allow`, each a map from label to digest in the labels' order, without the files that are not there. A caller changes none of them, because the next caller gets the same maps.
 
-    One process of the loader reads every file, and its answer is kept for as long as `stat` says the same of each and of the program, which may be built again under a server that runs for days (`ams_program.files_key`), so the several keys of a pass start one process. Every call raises `spec_load.PROGRAM_EVENT`, since what it returns is the loader's answer whether or not this call started the process that gave it.
+    One process of the loader reads every file, and its answer is kept for as long as `stat` says the same of each and of the program, which may be built again under a server that runs for days (`ams_program.files_key`), so the several keys of a pass start one process. Every call raises `closure_record.PROGRAM_EVENT`, since what it returns is the loader's answer whether or not this call started the process that gave it.
     """
     root = Path(os.path.abspath(repo_root))
-    sys.audit(spec_load.PROGRAM_EVENT, "spec")
+    sys.audit(closure_record.PROGRAM_EVENT, "spec")
     read = dict.fromkeys(
         [
             *data_paths(root),

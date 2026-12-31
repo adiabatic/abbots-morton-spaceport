@@ -1,4 +1,4 @@
-"""Tests for labels.py: the alphabet and the configurations, which the registry's sets partition, which the program states as they do, and which with the combinations of the sets that none of them names are every subset of the sets the table combines."""
+"""Tests for the configurations of labels.py, which the registry's sets partition, which the program states as they do, and which with the combinations of the sets that none of them names are every subset of the sets the table combines; and for a spec's alphabet (`spec_dumps.spec_alphabet`)."""
 
 import dataclasses
 import itertools
@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.fixtures import spec_facts
+from engine.fixtures import spec_dumps, spec_facts
 from engine.pipeline import labels
 from engine.pipeline.fixtures import mini_spec
 
@@ -21,7 +21,7 @@ def spec():
 
 class TestAlphabet:
     def test_twelve_symbols(self, spec):
-        alphabet = labels.spec_alphabet(spec)
+        alphabet = spec_dumps.spec_alphabet(spec)
         assert sorted(ord(ch) for ch in alphabet) == [
             0x0020,
             0x00B7,

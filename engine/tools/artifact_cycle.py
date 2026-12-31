@@ -4,7 +4,7 @@ The cycle recompiles Senior-Regular.otf and checks it, builds the table-diff rev
 
 The terminal shows one banner per step with that step's description, the phases and counters its child prints, every warning, and a closing line. All child output is written under var/build-logs/<stamp>-<short sha>/: one log per step with stdout and stderr merged in arrival order, plan.txt, and a copy of the terminal output. var/build-logs/latest points at the newest run, and a failed step's log is replayed under its banner. engine.tools.console defines the line protocol children print and the renderer that reads it.
 
-A pass refuses before it parses its command line while the alphabet switch (`spec_load.RUNES_ENV`) is set outside the fault kit (`spec_load.small_alphabet_refusal`), so a shell that leaks it cannot build a small alphabet into the live tree.
+A pass refuses before it parses its command line while the alphabet switch (`ams_program.RUNES_ENV`) is set outside the fault kit (`ams_program.small_alphabet_refusal`), so a shell that leaks it cannot build a small alphabet into the live tree.
 
 A pass started on the command line in the foreground of an agent harness's shell refuses before its first stage of minutes, the accepted snapshot's install, which can end in its remake, or a step of its resolved plan (`foreground_refusal`), and gives the `--detach` command, which starts the pass apart from the shell (`engine.tools.cycle_control`).
 
@@ -2777,9 +2777,7 @@ def sweep_run_dirs() -> list[Path]:
 
 def main(argv: list[str] | None = None, *, guard_foreground: bool = False) -> int:
     """Parse the command line and run a pass under the pass lock, or start one detached (`--detach`). `guard_foreground`, which only the command-line entry sets, has a pass refuse to run in the foreground of an agent harness's shell (`foreground_refusal`)."""
-    from engine.pipeline import spec_load
-
-    refusal = spec_load.small_alphabet_refusal("the artifact cycle")
+    refusal = ams_program.small_alphabet_refusal("the artifact cycle")
     if refusal is not None:
         raise SystemExit(refusal)
     parser = argparse.ArgumentParser(

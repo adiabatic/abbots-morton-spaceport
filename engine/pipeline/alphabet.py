@@ -1,19 +1,39 @@
 """The build's alphabet: the code points of the letters with rune files and the three boundary tokens (`0x0020` space, `0x00B7` namer dot, `0x200C` ZWNJ).
 
-`ALPHABET` is the set written out below. While the alphabet switch (`spec_load.RUNES_ENV`) is set, it is instead the alphabet of the spec `spec_load.load_default_spec` narrows to, computed when this module is imported, so every module that imports the name takes the narrowed set.
+`ALPHABET` is the set written out below. While the alphabet switch (`ams_program.RUNES_ENV`) is set, it is instead the alphabet of the spec the loader narrows to (`ams spec dump --runes=`), computed when this module is imported, so every module that imports the name takes the narrowed set.
 """
 
 from __future__ import annotations
 
-from engine.pipeline import spec_load
-from engine.pipeline.labels import spec_alphabet
+import json
+
+from engine.tools import ams_program
 
 
 def _switch_alphabet() -> frozenset[int] | None:
-    """Return the alphabet of the spec `spec_load.load_default_spec` narrows to while the alphabet switch (`spec_load.RUNES_ENV`) is set, the code points `labels.spec_alphabet` reads from it, or None when the switch is unset."""
-    if spec_load.switch_runes() is None:
+    """Return the code points of the runes and boundary tokens of the spec `ams spec dump` narrows the checkout's store to while the alphabet switch is set (`ams_program.alphabet_token`), or None when it is unset. Raises `ams_program.RunError` for a store or a switch the loader refuses."""
+    token = ams_program.alphabet_token()
+    if token is None:
         return None
-    return frozenset(ord(symbol) for symbol in spec_alphabet(spec_load.load_default_spec()))
+    root = ams_program.REPO_ROOT
+    ams_program.ensure_built()
+    dump = json.loads(
+        ams_program.output(
+            "spec",
+            [
+                "dump",
+                str(root / "glyph_data" / "runes"),
+                str(root / "glyph_data" / "script.yaml"),
+                str(root / "engine" / "schema"),
+                f"--glyphs={root / 'glyph_data' / 'punctuation.yaml'}",
+                f"--omissions={root / 'engine' / 'ligature-omissions.yaml'}",
+                f"--root={root}",
+                f"--runes={token}",
+            ],
+        )
+    )
+    symbols = [*dump["runes"].values(), *dump["registry"]["boundary_tokens"].values()]
+    return frozenset(symbol["codepoint"] for symbol in symbols if symbol["codepoint"] is not None)
 
 
 ALPHABET = _switch_alphabet() or frozenset(

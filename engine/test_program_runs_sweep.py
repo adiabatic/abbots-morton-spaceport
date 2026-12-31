@@ -10,8 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.fixtures import sweep_cases
-from engine.pipeline import labels
+from engine.fixtures import spec_dumps, sweep_cases
 from engine.test_sweep_boundary import leaky_spec
 
 PEA, TEA, DAY, MAY, IT, OY, UTTER = "\ue650", "\ue652", "\ue653", "\ue665", "\ue670", "\ue679", "\ue67a"
@@ -72,7 +71,7 @@ def test_a_letter_settles_across_a_zwnj_only_in_the_misordered_font_whose_lock_i
     # Each text is ·May before a ZWNJ and the ligature, after a letter the row's backtrack names (·Day, ·May, ·It, ·Oy and ·Utter, by hand from the row), alone and after each symbol.
     suffix = MAY + ZWNJ + TEA + OY
     lefts = {DAY, MAY, IT, OY, UTTER}
-    with_symbols = ["", *labels.spec_alphabet(leaky_spec())]
+    with_symbols = ["", *spec_dumps.spec_alphabet(leaky_spec())]
     assert sorted(leak["texts"]) == sorted(
         before + left + suffix for left in lefts for before in with_symbols
     )

@@ -7,12 +7,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from engine.pipeline import spec_load
-
 
 def registry_path(repo_root: Path) -> Path:
-    """Return the registry (`spec_load.DEFAULT_REGISTRY_PATH`) under `repo_root`. It sits in glyph_data/ beside the glyph files and holds no glyph records: it is a table-side input (`fingerprint.data_paths`), and `font_data_paths` leaves it out by name."""
-    return Path(repo_root) / spec_load.DEFAULT_REGISTRY_PATH.relative_to(spec_load.REPO_ROOT)
+    """Return the registry, glyph_data/script.yaml, under `repo_root`. It sits in glyph_data/ beside the glyph files and holds no glyph records: it is a table-side input (`fingerprint.data_paths`), and `font_data_paths` leaves it out by name."""
+    return Path(repo_root) / "glyph_data" / "script.yaml"
 
 
 def font_data_paths(repo_root: Path) -> list[Path]:

@@ -1,4 +1,4 @@
-"""Build the review app's output directory, engine/out/review/: the table-diff corpus (`build_table_diff`), the accepted build as a snapshot holds it (`engine/review/snapshot.py`) against a build, which the program builds (`ams sweep review-corpus`, through `engine/review/review_corpus.py`; the head of `engine/sweep-blood/review_corpus.blood` describes the build), written as one unit shard per class, copies of both fonts, the static app files and, last, manifest.json, once the corpus passes its contract check (`engine/sweep-blood/review_check.blood`). `refresh-assets` copies the static app files over an existing corpus and restamps only that fingerprint component, without rebuilding any unit. A build into engine/out/review/ refuses while a review server that may serve this checkout listens (`refuse_the_served_corpus`); the artifact cycle builds beside it, at engine/out/review.next. Every form of the command refuses while the alphabet switch (`spec_load.RUNES_ENV`) is set outside the fault kit (`spec_load.small_alphabet_refusal`).
+"""Build the review app's output directory, engine/out/review/: the table-diff corpus (`build_table_diff`), the accepted build as a snapshot holds it (`engine/review/snapshot.py`) against a build, which the program builds (`ams sweep review-corpus`, through `engine/review/review_corpus.py`; the head of `engine/sweep-blood/review_corpus.blood` describes the build), written as one unit shard per class, copies of both fonts, the static app files and, last, manifest.json, once the corpus passes its contract check (`engine/sweep-blood/review_check.blood`). `refresh-assets` copies the static app files over an existing corpus and restamps only that fingerprint component, without rebuilding any unit. A build into engine/out/review/ refuses while a review server that may serve this checkout listens (`refuse_the_served_corpus`); the artifact cycle builds beside it, at engine/out/review.next. Every form of the command refuses while the alphabet switch (`ams_program.RUNES_ENV`) is set outside the fault kit (`ams_program.small_alphabet_refusal`).
 
 Usage:
     uv run python -m engine.review.build [--snapshot <dir>] [--new engine/out/build] [--out <dir>] [--scan-threads N]
@@ -15,7 +15,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from engine.pipeline import fingerprint, output_sink, spec_load
+from engine.pipeline import fingerprint, output_sink
 from engine.review import review_corpus, shards, snapshot, sweep_record
 from engine.tools import ams_program, console
 
@@ -233,7 +233,7 @@ def refuse_the_served_corpus(out: Path) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    refusal = spec_load.small_alphabet_refusal("the review build")
+    refusal = ams_program.small_alphabet_refusal("the review build")
     if refusal is not None:
         raise SystemExit(refusal)
     argv = list(sys.argv[1:] if argv is None else argv)

@@ -1,10 +1,8 @@
-"""What the modules that read a spec share of its alphabet and its configurations: the spec's alphabet, a configuration's feature set, and the configurations the font is accepted under. The program states the same configurations for its own (`engine/build-blood/build_inputs.blood`), which engine/test_labels.py holds to these."""
+"""What the modules that read a spec share of its configurations: a configuration's feature set, and the configurations the font is accepted under. The program states the same configurations for its own (`engine/build-blood/build_inputs.blood`), which engine/test_labels.py holds to these."""
 
 from __future__ import annotations
 
 from collections.abc import Collection
-
-from engine.pipeline.model import ResolvedSpec
 
 # The combinations of settlement sets that reports name: the `configs` column of kern.tsv, the kern inventory, the review's units and the sweeps' labels. Each is a configuration the font is accepted under; none has a table of its own, since the one table, `every-set` (`table.TABLE`), covers every combination.
 SETTLEMENT_CONFIGS = ("default", "ss03", "ss04", "ss05", "ss03+ss05", "ss07")
@@ -14,14 +12,6 @@ OVERLAY_CONFIGS = ("ss10",)
 COSMETIC_CONFIGS = ("ss06", "ss06+ss07")
 # Every configuration the font is accepted under.
 ACCEPTANCE_CONFIGS = SETTLEMENT_CONFIGS + OVERLAY_CONFIGS + COSMETIC_CONFIGS
-
-
-def spec_alphabet(spec: ResolvedSpec) -> tuple[str, ...]:
-    codepoints = sorted(
-        [rune.codepoint for rune in spec.runes.values() if rune.codepoint is not None]
-        + [token.codepoint for token in spec.registry.boundary_tokens.values()]
-    )
-    return tuple(chr(cp) for cp in codepoints)
 
 
 def features_for_config(config: str) -> frozenset[str]:
