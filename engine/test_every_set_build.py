@@ -96,27 +96,21 @@ def test_a_build_makes_and_reuses_the_table_for_every_combination(spec, tmp_path
     assert summary("replay_summary.json")["walked"] is False
 
 
-def test_a_pass_over_the_gates_alone_reads_the_table_for_every_combination(spec, tmp_path):
-    """The defect gates run again over the table the build ran them over, so a pass refuses a build that is without its join table or its head file, and answers the defects the build answered."""
+def test_a_kern_only_pass_refuses_a_build_without_its_join_table_or_its_head_file(spec, tmp_path):
+    """The pass runs its glyph chain over the table the build left, so it stands on a build as it was left and refuses one without either file."""
     directory = tmp_path / "build"
-    answer, _reused = _built(spec, directory, "run-1")
-    base = run_build_gates.gates_only_base(directory, "run-1")
-    assert isinstance(base, run_build_gates.GatesOnlyBase), base
-    chain = run_build.glyph_chain_alone(spec, directory, "run-1").chain
-    assert answer.summary is not None
-    assert chain.summary == {key: answer.summary[key] for key in chain.summary}
-    assert "rules" in chain.summary
+    _built(spec, directory, "run-1")
+    assert run_build_gates.kern_only_base_refusal(directory, "run-1") is None
 
     joins = table.joins_path(directory)
     text = joins.read_text()
     joins.unlink()
-    refused = run_build_gates.gates_only_base(directory, "run-1")
-    assert isinstance(refused, str) and joins.name in refused
+    assert joins.name in (run_build_gates.kern_only_base_refusal(directory, "run-1") or "")
     joins.write_text(text)
     assert run_build.serialized_tables(directory, "run-1") is not None
     table.windows_head_file(directory).unlink()
     assert run_build.serialized_tables(directory, "run-1") is None
-    assert isinstance(run_build_gates.gates_only_base(directory, "run-1"), str)
+    assert run_build_gates.kern_only_base_refusal(directory, "run-1") is not None
 
 
 def test_a_build_that_goes_red_after_its_font_is_made_leaves_no_summary(spec, tmp_path):

@@ -231,7 +231,7 @@ def test_every_key_covers_the_programs(monkeypatch, tmp_path):
 
 
 def test_a_change_of_compiler_reruns_the_whole_build(monkeypatch):
-    """The last green build is then neither a plain skip, nor a font-only rebuild, nor a gates-only rerun."""
+    """The last green build is then neither a plain skip nor a font-only rebuild, and does not count as gate-side."""
 
     def lines() -> list[str]:
         return artifact_cycle.run_build_skip_lines(REPO_ROOT)
@@ -241,7 +241,7 @@ def test_a_change_of_compiler_reruns_the_whole_build(monkeypatch):
     current = dict(line.split("\t", 1) for line in lines())
     assert artifact_cycle.moved_input_labels(record, current) == [blood_build.VERSION_LABEL]
     assert artifact_cycle.kern_only_rebuild(record, current) is None
-    assert artifact_cycle.gates_only_rerun(record, current) is None
+    assert not artifact_cycle.only_gate_side_moved(record, current)
 
 
 SOURCE = """// What the file is for.

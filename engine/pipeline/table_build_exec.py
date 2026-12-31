@@ -1,6 +1,6 @@
 """Run `ams-build build-tables` (`engine/build-blood/table_build.blood`, whose opening comment specifies the request, the build, the lines, the answer and the settle), one table build in one process of the build binary, which starts the kernel and writes the windows beside its tables.
 
-`request_document` writes the request, which is also the `tables` section of a whole build's (`run_build_exec.request_document`): the kernel and its relink lock, the spec's dump, the directory, the width (`table_build_threads`), the limits of each wait, the build's record for the timings journal and the table-reuse key. `build` runs one and decodes its answer. `settle` writes the table-reuse record of a build whose run has gone green (`build-tables --settle`). `write_tables` is the build for callers that want the files (the accept's remake and `engine/tools/scratch_build.py`), and `build_tables`, which reads the table back, is the tests'. A build makes the one table, `every-set` (`table.TABLE`).
+`request_document` writes the request, which is also the `tables` section of a whole build's (`run_build_exec.request_document`): the kernel and its relink lock, the spec's dump, the directory, the width (`table_build_threads`), the limits of each wait, the build's record for the timings journal and the table-reuse key. `build` runs one and decodes its answer. `settle` writes the table-reuse record of a build whose tables its caller vouches for (`build-tables --settle`). `write_tables` is the build for callers that want the files (the accept's remake and `engine/tools/scratch_build.py`), and `build_tables`, which reads the table back, is the tests'. A build makes the one table, `every-set` (`table.TABLE`).
 """
 
 from __future__ import annotations
@@ -175,7 +175,7 @@ def build(request: Mapping[str, Any], *, say: Callable[[str], None] = console.sa
 def settle(
     directory: Path, lines: Mapping[str, str], pending: Any, *, say: Callable[[str], None] = console.say
 ) -> bool:
-    """Write the table-reuse record of the build that answered `pending` into `directory`, once the caller's whole run has gone green, and return whether it was written. `lines` is the key as it is now: the binary writes nothing, and says why, when a line but the dump's has moved since the build, or a table file is not the one the build left. Raises `TableBuildError` for a settle that fails, which leaves no record."""
+    """Write the table-reuse record of the build that answered `pending` into `directory`, once the caller vouches for its tables (`run_build.full_run`), and return whether it was written. `lines` is the key as it is now: the binary writes nothing, and says why, when a line but the dump's has moved since the build, or a table file is not the one the build left. Raises `TableBuildError` for a settle that fails, which leaves no record."""
     request = {
         "format": SETTLE_FORMAT,
         "directory": str(directory),

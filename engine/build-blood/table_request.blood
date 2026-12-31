@@ -76,7 +76,7 @@ pub struct TableRequest {
     pub reuse: Option<ReuseKey>,
 }
 
-/// The record a green run leaves, as a build hands it over to be settled.
+/// The table-reuse record, as a build hands it over to be settled.
 @derive(Eq)
 pub struct PendingRecord {
     pub lines: Vec<NamedText>,

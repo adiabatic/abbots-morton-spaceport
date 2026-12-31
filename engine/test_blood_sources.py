@@ -208,14 +208,13 @@ def test_an_edit_no_program_is_compiled_from_moves_the_engine_suites_key_alone(h
 
 
 def test_after_an_edit_to_a_package_the_tables_are_built_again():
-    """No label of the packages belongs to the gates or to the font alone, so a build that is due because one of them moved builds the tables too. A gates-only rerun and a font-only rebuild would keep the ones on disk."""
+    """No label of the packages belongs to the gates or to the font alone, so a build that is due because one of them moved is a full one. A font-only rebuild would keep the tables on disk."""
     files = artifact_cycle.run_build_skip_files(REPO_ROOT)
     labels = list(_lines(REPO_ROOT))
     assert labels and set(labels) <= set(files)
     for label in labels:
         record = {"fingerprint": "green", "files": {**files, label: "another digest"}}
         assert artifact_cycle.moved_input_labels(record, files) == [label]
-        assert artifact_cycle.gates_only_rerun(record, files) is None, label
         assert artifact_cycle.kern_only_rebuild(record, files) is None, label
         assert not artifact_cycle.gate_side_label(label), label
 

@@ -44,7 +44,7 @@
 // - `lines`: the lines for the build's check line: the kernel's `[t]` lines and `[t] kernel_build_tables`, and `[t] readback`, as far as the run came.
 // - `phases`: the glyph chain's that ended, in order, each `{"name", "milliseconds", "resident", "footprint"}`, the peaks this process's at its end.
 // - `peaks`: `{"outgoing", "tables", "replay", "witnesses", "walk", "driver"}`: each kernel's `{"resident", "footprint"}` in bytes, null for one that did not run to its end or, for the replay and the walk, found something, the replay's with `walks`, how many combinations it walked at once, before them; and this process's, which holds the set-table check.
-// - `pending`: the record to settle once the caller's own gates have passed, or null, always so on a red.
+// - `pending`: the record the caller may settle once its own gates have run (`table_build.blood`, **A settle**), or null, always so on a red.
 //
 // **Errors.** A red exits 0, with `red` in the answer. A usage mistake exits 2 with the usage. A request that is not what this describes, a file that is not the run's own, and an answer that is not taken exit 1 with `ams-build: ` and a message on standard error and nothing on standard output, and a stop as **Stops** says. The one thing an exit other than 0 may leave on standard output is the beginning of an answer whose reader stopped taking it, with no newline at its end. A run whose answer is not taken within the grace leaves the files it wrote.
 namespace ams_build

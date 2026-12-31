@@ -20,7 +20,7 @@ def class_shards(meta: Mapping[str, Any]) -> list[str]:
 
 
 def missing_shards(corpus: Path, manifest: Mapping[str, Any]) -> list[str]:
-    """Name each shard `manifest` lists that is not a file under `corpus`. The build writes the manifest after the shards, so a corpus the build finished names none; this is the one check of a finished corpus, which the cycle's corpus skip and its promotion of a staged corpus (`artifact_cycle.corpus_complete`) and `make verdict-ready`'s freshness row read. A class list of the wrong shape raises TypeError or AttributeError."""
+    """Name each shard `manifest` lists that is not a file under `corpus`. The build writes the manifest after the shards, so a corpus the build finished names none; this is the one check of a finished corpus, which the cycle's corpus skip (`artifact_cycle.corpus_complete`) and `make verdict-ready`'s freshness row read. A class list of the wrong shape raises TypeError or AttributeError."""
     return [
         part
         for meta in manifest.get("classes") or ()

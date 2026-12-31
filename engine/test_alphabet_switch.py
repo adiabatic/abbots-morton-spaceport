@@ -196,7 +196,7 @@ def test_each_entry_point_that_writes_the_live_tree_refuses_the_switch(monkeypat
     monkeypatch.setattr(gc, "disable", _refuse_to_run)
     monkeypatch.setattr(build, "build_table_diff", _refuse_to_run)
     run = {
-        "the artifact cycle": lambda: artifact_cycle.main(["--review-out", str(tmp_path / "corpus")]),
+        "the artifact cycle": lambda: artifact_cycle.main([]),
         "run_build": run_build.cli,
         "the review build": lambda: build.main(["--out", str(tmp_path / "corpus")]),
     }[entry]

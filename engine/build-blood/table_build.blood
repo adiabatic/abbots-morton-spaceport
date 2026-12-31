@@ -31,11 +31,11 @@
 // - `table`, `{"digest", "route", "reason", "wrote", "windows_bytes"}`: the table digest; `segment`, `base` or null for a build with no stamp; a base's reason; `head`, `segment` or `base`; and the payload's bytes, null on a hit;
 // - `lines`: the kernel's `[t]` lines and the `kernel_build_tables` line, for the journal;
 // - `kernel` and `driver`: `{"resident", "footprint"}`, the peaks of the kernel, null on a hit, and of this process, in bytes, each null where it cannot be read;
-// - `pending`: for a build with a key, the record to be written once the caller's run is green, with the SHA-256 of every table file; null otherwise, and, with a `[warn]`, when the files do not read or are not this build's alone.
+// - `pending`: for a build with a key, the record to be written once the caller vouches for the tables, with the SHA-256 of every table file; null otherwise, and, with a `[warn]`, when the files do not read or are not this build's alone.
 //
 // A run whose answer is not taken within the grace exits 1 with its heads committed.
 //
-// **A settle.** `ams-build build-tables --settle <request>` writes the table-reuse record of a build whose run has gone green. Its request, `ams-table-settle-request/2`, is `{"format", "directory", "lines", "pending"}`: the build's directory, the key as it is now, and the build's `pending`. The record is written when every line of the key but the dump's is the one the build had, and the files on disk are the ones it left, each hashed again. Otherwise a `[warn]` line says why and there is no record, which costs one kernel run and fails nothing. The answer is `{"format": "ams-table-settle/1", "recorded", "why"}`.
+// **A settle.** `ams-build build-tables --settle <request>` writes the table-reuse record of a build whose tables its caller vouches for (`full_run` in engine/pipeline/run_build.py says when). Its request, `ams-table-settle-request/2`, is `{"format", "directory", "lines", "pending"}`: the build's directory, the key as it is now, and the build's `pending`. The record is written when every line of the key but the dump's is the one the build had, and the files on disk are the ones it left, each hashed again. Otherwise a `[warn]` line says why and there is no record, which costs one kernel run and fails nothing. The answer is `{"format": "ams-table-settle/1", "recorded", "why"}`.
 //
 // **Errors.** A usage mistake exits 2 with the usage. Everything else exits 1 with `ams-build: ` and a message on standard error and nothing on standard output, but for a stop, which exits with 128 and the signal's number and `ams-build: stopped by <signal>`. A stop that is recorded is what the run says it ended by, whatever failed after it. The one thing an exit other than 0 may leave on standard output is the beginning of an answer whose reader stopped taking it, with no newline at its end.
 namespace ams_build
@@ -344,7 +344,7 @@ priv fn run_settle(path: str, watch: RunWatch) needs { std.sys.Host, ams_sweep.P
             why = .Some(not_the_builds(refusal.message))
         },
     }
-    if why is .Some(reason) { RunLines { timings: false, limit: REQUEST_LIMIT }.warn(watch, "run_build: green, but $reason")? }
+    if why is .Some(reason) { RunLines { timings: false, limit: REQUEST_LIMIT }.warn(watch, "run_build: $reason")? }
     let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
     pen.begin_map()
     pen.key("format")

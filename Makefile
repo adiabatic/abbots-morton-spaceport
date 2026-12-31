@@ -104,7 +104,7 @@ review-cycle:
 		uv run python -m engine.review.serve; \
 	fi
 
-# Answers whether the corpus is ready to verdict: corpus freshness, gate status, the snapshot the pointer names, verdict-store alignment, blanks left, the unaccepted changes since the snapshot (a row that never fails), and the server. Exits 0 when ready. A green artifact cycle that is not a staging pass ends by printing the same checklist (without the server row under `make review-cycle`, and with a server that is not listening as a warning that leaves it READY under any other cycle), so this target is for asking the question on its own.
+# Answers whether the corpus is ready to verdict: corpus freshness, gate status, the snapshot the pointer names, verdict-store alignment, blanks left, the unaccepted changes since the snapshot (a row that never fails), and the server. Exits 0 when ready. A green artifact cycle ends by printing the same checklist (without the server row under `make review-cycle`, and with a server that is not listening as a warning that leaves it READY under any other cycle), so this target is for asking the question on its own.
 verdict-ready:
 	uv run python -m engine.tools.verdict_ready $(ARGS)
 

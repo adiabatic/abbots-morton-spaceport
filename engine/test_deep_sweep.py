@@ -120,7 +120,7 @@ def test_a_root_without_a_behavior_class_sidecar_is_refused(bench, monkeypatch):
 
 @pytest.mark.parametrize("answers", [(False,), (True, False)])
 def test_a_stale_tables_stamp_is_refused(bench, monkeypatch, answers):
-    """The sweep requires tables stamped from the sources on disk, not a green record. A --gates-only pass can leave a sweepable font without recording a green, and a failed interactive run deletes the green record without changing the artifacts. It checks the stamp before it loads the spec for the deep replay's structure stamp, so a tree whose runes do not load gets this refusal, and again after it reads that stamp and the imported windows, so it records them only when the checks on both sides of that read pass."""
+    """The sweep requires tables stamped from the sources on disk, not a green record. A failed interactive run deletes the green record without changing the artifacts. It checks the stamp before it loads the spec for the deep replay's structure stamp, so a tree whose runes do not load gets this refusal, and again after it reads that stamp and the imported windows, so it records them only when the checks on both sides of that read pass."""
     swept: list = []
     _stub_sweep(monkeypatch, {"pass": True, "divergences": 0}, swept)
     stamped = iter(answers)

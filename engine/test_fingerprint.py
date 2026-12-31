@@ -625,7 +625,7 @@ def test_font_data_is_read_as_the_font_compile_reads_it(tmp_path, name, built, e
 
 
 def test_a_gate_side_code_edit_moves_the_run_key_but_not_the_tables_stamp(tmp_path):
-    """Editing the module that runs and decodes the pin checker for the Manual-pin gate (engine/tools/pins_exec.py) moves `pipeline_code` and the run_build skip key but not `tables_value`, so `--gates-only` can re-run the gates over the enumeration on disk while a full run still rebuilds everything. conform.py and every program's source, the pin checker's included, stay in the tables' stamp, because the programs that write the tables and the font share their packages."""
+    """Editing the module that runs and decodes the pin checker for the Manual-pin gate (engine/tools/pins_exec.py) moves `pipeline_code` and the run_build skip key but not `tables_value`, so the build after it re-stamps the tables on disk and runs the gates again. conform.py and every program's source, the pin checker's included, stay in the tables' stamp, because the programs that write the tables and the font share their packages."""
     root = _fake_repo(tmp_path)
     runner = root / "engine" / "tools" / "pins_exec.py"
     assert runner not in fingerprint.table_code_paths(root)
@@ -647,7 +647,7 @@ def test_a_gate_side_code_edit_moves_the_run_key_but_not_the_tables_stamp(tmp_pa
 
 
 def test_a_manual_pin_gate_edit_moves_the_run_key_but_not_the_tables_stamp(tmp_path):
-    """Editing manual_pins.py, the Manual-pin gate, moves `pipeline_code` and the run_build skip key but not `tables_value`, so the cycle re-runs the gates over the enumeration on disk instead of rebuilding it."""
+    """Editing manual_pins.py, the Manual-pin gate, moves `pipeline_code` and the run_build skip key but not `tables_value`, so the tables on disk stay current."""
     root = _fake_repo(tmp_path)
     pins = root / "engine" / "pipeline" / "manual_pins.py"
     pins.write_text("PINS = 1\n")

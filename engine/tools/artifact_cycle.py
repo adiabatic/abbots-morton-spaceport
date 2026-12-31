@@ -1,6 +1,6 @@
 """Run the commit-time artifact cycle in one command.
 
-The cycle recompiles Senior-Regular.otf and checks it, builds the table-diff review corpus beside the served one (`engine.review.build`: the accepted snapshot of the build, which the tracked engine/review-snapshot.json names and var/keep/review-snapshot/ holds, against engine/out/build), and lands it, carrying the verdict store onto it by unit id (the sweep binary's `ams-sweep land`, `engine/sweep-blood/land.blood`). It then runs the gates. It always ends with a summary table, even on failure, and a green pass that is not a staging pass ends with the readiness checklist, above which a `review diff` line counts the corpus's unaccepted changes since the snapshot (`readiness_block`, `verdict_ready.diff_summary_line`). The diff is a row and a line, never a red gate: a pass whose corpus holds unaccepted changes ends green and READY, and `make review-accept ARGS=--apply` accepts them.
+The cycle recompiles Senior-Regular.otf and checks it, builds the table-diff review corpus beside the served one (`engine.review.build`: the accepted snapshot of the build, which the tracked engine/review-snapshot.json names and var/keep/review-snapshot/ holds, against engine/out/build), and lands it, carrying the verdict store onto it by unit id (the sweep binary's `ams-sweep land`, `engine/sweep-blood/land.blood`). It then runs the gates. It always ends with a summary table, even on failure, and a green pass ends with the readiness checklist, above which a `review diff` line counts the corpus's unaccepted changes since the snapshot (`readiness_block`, `verdict_ready.diff_summary_line`). The diff is a row and a line, never a red gate: a pass whose corpus holds unaccepted changes ends green and READY, and `make review-accept ARGS=--apply` accepts them.
 
 The terminal shows one banner per step with that step's description, the phases and counters its child prints, every warning, and a closing line. All child output is written under var/build-logs/<stamp>-<short sha>/: one log per step with stdout and stderr merged in arrival order, plan.txt, and a copy of the terminal output. var/build-logs/latest points at the newest run, and a failed step's log is replayed under its banner. engine.tools.console defines the line protocol children print and the renderer that reads it.
 
@@ -35,31 +35,29 @@ Every other heavy stage skips on the same principle: a content fingerprint over 
 - run_build skips on engine/out/build-green.json (the Stage A fingerprint components plus each rune's kern line, the contact allow-list and uv.lock's dependency pins) while the Stage A record beside its artifacts matches the sources on disk (`stage_a_current`), and re-evaluates its gate from the summary JSONs on disk.
 - gate:conform skips on conform-green.json, keyed on what the conformance sweep tests for, not on run_build's closure: the emitted lookup's behavior classes, the font-compilation Python, the glyph-name map, the sweep's own Python, the uharfbuzz version, the Blood code that makes the font and sweeps it (what `SWEEP_BLOOD_ENTRIES` reach, with the kernel's packages), and the sweep's maximum length (`conform_skip_fingerprint`). A rune edit that creates no new rule shape leaves that key unchanged, because the kernel's string replay inside run_build has already checked the new tables against the engine over every string.
 - The engine suite skips on engine-contracts-green.json, keyed by `contracts_closure` over its closure: the repo files under engine/ and glyph_data/, the harness files in ENGINE_GATE_HARNESS_PATHS, conftest.py, pyproject.toml and uv.lock by its dependency pins. The closure contains no build artifact, so the suite can skip whether or not run_build rebuilt: a rebuild writes only under engine/out, which the closure does not include. The record also stores each test's input closure, so a pass whose inputs changed runs only the tests the diff reaches and those it cannot rule out, and a skip also requires the extra paths the recorded closures name to keep their bytes (`contracts_closure.prepare_run`); engine.tools.contracts_closure owns that selection and the run lifecycle. engine.tools.engine_gate (`make test-engine`) writes the same record, so interactive and cycle greens share it.
-- corpus-build skips when the served corpus is a table-diff corpus whose recorded inputs fingerprint equals the one a build would stamp now and whose after font is engine/out/build/Senior-Regular.otf byte for byte (`corpus_build_skippable`). A rebuild would then reproduce its content byte for byte, but `generated_at` begins with the latest input mtime, floored, so a rebuild after an mtime-only change (a checkout, a touch) could restamp it; skipping keeps the stamp, so the store stays aligned. When the live corpus does not match but a corpus built beside it does (a complete engine/out/review.next a stopped pass left, the last cycle summary's `plan.review_out`, or var/staged-review), the land swaps that directory in instead of a rebuild (`promotable_corpus` checks the preconditions). Every stamp inside a corpus depends only on content relative to its manifest, and the swap keeps the `generated_at` a rebuild could reset.
+- corpus-build skips when the served corpus is a table-diff corpus whose recorded inputs fingerprint equals the one a build would stamp now and whose after font is engine/out/build/Senior-Regular.otf byte for byte (`corpus_build_skippable`). A rebuild would then reproduce its content byte for byte, but `generated_at` begins with the latest input mtime, floored, so a rebuild after an mtime-only change (a checkout, a touch) could restamp it; skipping keeps the stamp, so the store stays aligned.
 
-The corpus skip applies only on passes where run_build skipped, and on a gates-only rerun when the Stage A record on disk already matches the sources on disk (`stage_a_current`). A run writes that record only once its gates pass, so a matching record sits beside the tables and font a passing run over these Stage A inputs wrote, and the rerun reproduces them and writes back the same record (`stage_a_current` says why, and names the gap where it does not): the corpus reads nothing the pass changes. That happens on a contact-allow bless, since the allow-list is in no Stage A component. A kern-only rebuild writes a new Senior-Regular.otf and kern.tsv, which the corpus's after font and kerning units show, so it always rebuilds the corpus.
+The corpus skip applies only on passes where run_build skipped. A kern-only rebuild writes a new Senior-Regular.otf and kern.tsv, which the corpus's after font and kerning units show, so it always rebuilds the corpus.
 
-Conform's skip is decided after run_build finishes, from the key the artifacts it left carry. A mode that leaves the emitted lookup's shapes, the compile code and the shaper at the last green key skips the sweep, whether run_build skipped, reran only its gates, or rebuilt, and the skip is recorded as proved because a matching green covers this exact content. Computing the key only after run_build has finished also means a rebuild cannot invalidate it during the cycle. The preflight can decide it before the pass only in the mode where run_build skipped, so nothing will change; that is the mode --dry-run can predict. On a gates-only rerun or a rebuild the printed plan shows the conform lane as undecided (`run?`), because only a finished run_build knows what the artifacts are, so a plan that shows the sweep may end in a pass that skips it.
+Conform's skip is decided after run_build finishes, from the key the artifacts it left carry. A mode that leaves the emitted lookup's shapes, the compile code and the shaper at the last green key skips the sweep, whether run_build skipped or rebuilt, and the skip is recorded as proved because a matching green covers this exact content. Computing the key only after run_build has finished also means a rebuild cannot invalidate it during the cycle. The preflight can decide it before the pass only in the mode where run_build skipped, so nothing will change; that is the mode --dry-run can predict. On a rebuild the printed plan shows the conform lane as undecided (`run?`), because only a finished run_build knows what the artifacts are, so a plan that shows the sweep may end in a pass that skips it.
 
 Green records are written only when the key still matches after the work ran, and a red result whose key matches its record deletes the record, run_build's only while the inputs still give that key (`green_record.settle_build_red`). --fresh runs everything regardless.
 
-Between the run_build skip and a full rebuild there is a third mode, the gates-only rerun. When the per-file diff against the run_build green is confined to gate-side inputs (the contact allow-list and the gate-side code `fingerprint.gate_side_paths` gives, both outside the tables' stamp; `gate_side_label` lists them and argues each) and engine/out/build holds the build the rerun reads (`gates_only_base_present`, the check `run_build_gates.gates_only_base` makes: the tables carrying that stamp, Senior-Regular.otf, pipeline_summary.json and the join tables), the cycle spawns `run_build --gates-only` instead of a build. It re-runs the defect gate and the Manual-pin gate over the tables and font on disk, and enumerates nothing. That pass records a green over the new inputs, so the next cycle skips run_build, though what it checks does not show that the tables and Senior-Regular.otf on disk are a passing build's (`run_build_gates.run_gates_only` names the gaps). `uv.lock` is not gate-side, because a fontTools or uharfbuzz bump can change the font's bytes and what the shaper does with them, so a toolchain bump rebuilds.
+Between the run_build skip and a full build there is one mode more, the kern-only rebuild. When the diff against the run_build green is confined to runes' kern lines and the font's non-Quikscript data (`font_only_label`: a rune's `kern` block is in the run_build skip key through `fingerprint.kern_lines` and in no other key, and the Latin, Shavian and symbol glyphs, the metadata, the Latin kern rules, the glyph-name map and which glyphs of glyph_data/punctuation.yaml share a bitmap through `fingerprint.font_data_lines`), engine/out/build holds the build that pass stands on (`kern_only_base_present`), and its Stage A record matches the sources on disk (`stage_a_current`), the cycle spawns `run_build --kern-only`. It runs the glyph chain alone over the tables on disk (`run_build.kern_only_run`): the kern stage, the defect gates at the kerned offsets, the GSUB and GPOS emission, the compile and read-back, and the kern inventory, kept unless an edit to the glyph-name map or a Manual page calls for another, with its position check. The string replay, the witness stage, the shipped-order walk and the Manual-pin gate read nothing a kern block or a Latin glyph feeds, so their summaries stand, and the pass records a green over the new inputs, so the next cycle skips run_build (`kern_only_rebuild`). The matching Stage A record is what shows those summaries are a passing run's over these inputs, so without it the cycle rebuilds. The child carries that record forward and publishes its files only once read-back and the inventory's position check pass, so a child that fails before then leaves the prior build, its summaries and the record in place, and the next pass plans a kern-only rebuild again. A kern edit the defect gates reject is published with its red, so whoever is kerning can look at the font, as a full build leaves the font its gates reject.
 
-A fourth mode is the kern-only rebuild. When the diff against the run_build green is confined to runes' kern lines and the font's non-Quikscript data (`font_only_label`: a rune's `kern` block is in the run_build skip key through `fingerprint.kern_lines` and in no other key, and the Latin, Shavian and symbol glyphs, the metadata, the Latin kern rules, the glyph-name map and which glyphs of glyph_data/punctuation.yaml share a bitmap through `fingerprint.font_data_lines`), engine/out/build holds the build a gates-only rerun would read, and its Stage A record matches the sources on disk (`stage_a_current`), the cycle spawns `run_build --kern-only`. It runs the glyph chain alone over the tables on disk (`run_build.kern_only_run`): the kern stage, the defect gates at the kerned offsets, the GSUB and GPOS emission, the compile and read-back, and the kern inventory, kept unless an edit to the glyph-name map or a Manual page calls for another, with its position check. The string replay, the witness stage, the shipped-order walk and the Manual-pin gate read nothing a kern block or a Latin glyph feeds, so their summaries stand, and the pass records a green over the new inputs as a gates-only rerun does (`kern_only_rebuild`). The matching Stage A record is what shows those summaries are a passing run's over these inputs, so without it the cycle rebuilds. The child carries that record forward and publishes its files only once read-back and the inventory's position check pass, so a child that fails before then leaves the prior build, its summaries and the record in place, and the next pass plans a kern-only rebuild again. A kern edit the defect gates reject is published with its red, so whoever is kerning can look at the font, as a full build leaves the font its gates reject.
+A full build whose per-file diff against the run_build green is confined to gate-side inputs (the contact allow-list, the ligature-omission ledger and the gate-side code `fingerprint.gate_side_paths` gives, all outside the tables' stamp; `gate_side_label` lists them and argues each) runs no kernel table build: nothing the table-reuse record is keyed on has moved (`run_build.table_reuse_lines`), so the build re-stamps the tables on disk and runs its checks and gates over them and over the font it compiles again. When one of its gates goes red, the record stands for the fix (`run_build.full_run`).
 
-A green vouches for the files on disk as well as for the inputs. No two runs that write there overlap (engine/pipeline/build_lock.py). A full build and a kern-only pass each mark the green record before they replace a file under engine/out/build (`green_record.mark_artifacts_replaced`), in a cycle's child as in a hand run, and only the next green lifts the mark, but for a full build that goes red over the green's own build-side inputs, whose files are the green build's again (`run_build.full_run`). The record also holds the digests of the two fonts, and fonts with other bytes, whatever wrote them, count as replaced (`green_record.artifacts_replaced`). No pass skips run_build or reruns its gates alone over a record whose files were replaced. After a rejected kern edit is reverted, nothing has moved since the last green build and the font is still the rejected one, so the pass is a kern-only rebuild, which puts the green build's font back.
+A green vouches for the files on disk as well as for the inputs. No two runs that write there overlap (engine/pipeline/build_lock.py). A full build and a kern-only pass each mark the green record before they replace a file under engine/out/build (`green_record.mark_artifacts_replaced`), in a cycle's child as in a hand run, and only the next green lifts the mark, but for a full build that goes red over the green's own build-side inputs, whose files are the green build's again (`run_build.full_run`). The record also holds the digests of the two fonts, and fonts with other bytes, whatever wrote them, count as replaced (`green_record.artifacts_replaced`). No pass skips run_build over a record whose files were replaced. After a rejected kern edit is reverted, nothing has moved since the last green build and the font is still the rejected one, so the pass is a kern-only rebuild, which puts the green build's font back.
 
 The review server keeps running through every pass. Two things a cycle writes belong to the running app: the corpus it serves (a rebuild rewrites the shards a tab loads and restamps the manifest the tab's saves are keyed on) and the verdict store it saves into. So no pass writes the corpus in place. A corpus-changing pass builds the table-diff corpus at engine/out/review.next, which it empties first, and the land (`ams-sweep land`, whose command line `landing.land_argv` writes) then swaps the corpus in and, when the stamp moves, carries the store onto it by unit id in one short section under the store's lock: a verdict whose unit the new corpus still has, its content unchanged and so its id, stays, a skip is dropped, and the rest go to var/verdict-orphans/, which no pass refuses over. The store is small and the review server writes it whole on every save, so the land reads every save made before it takes the lock, and a save made while it holds the lock gets a retryable 503. The land runs as a child in its own session that a stop signal does not reach and the driver waits for (`_ChildRegistry`), spawned under the sweep binary's relink lock, the binary rebuilt first when what it is built from moved (`_do_land`). A land killed between its swap and its store write leaves a store on the old stamp, which the next save stamped for the served corpus, or the next pass's land, carries onto the new one. After the land the pass sends `ams:corpus/<generated_at>` through livereload's /forcereload, and the open tabs save, wait while the reader types, and reload onto the new corpus. Only the first run builds in place, since no server can serve a corpus that does not exist yet.
 
-The cycle asks a listening server's /capabilities what it is (`probe_server`). A server from this checkout on the working tree's land-protocol and freshness code (`landing.code_digest`) keeps running; one from this checkout on other code is restarted on the tree's code first (`restart_review_server`) when the pass writes the corpus or the store under it, and keeps running through a pass that writes neither (`server_can_keep_running`); and one serving another checkout is left alone and sent no reload. A listener that gives no usable /capabilities answer, such as a server stalled on a long request or a process that is not a review server, is never stopped: a pass that writes neither the corpus nor the store runs beside it, and any other pass refuses. --recipe-serves, which `make review-cycle` passes, says the recipe serves the corpus after the pass, so the readiness checklist leaves the server row to it.
+The cycle asks a listening server's /capabilities what it is (`probe_server`). A server from this checkout on the working tree's land-protocol and freshness code (`landing.code_digest`) keeps running; one from this checkout on other code is restarted on the tree's code first (`restart_review_server`) when the pass writes the corpus or the store under it, and keeps running through a pass that writes neither; and one serving another checkout is left alone and sent no reload. A listener that gives no usable /capabilities answer, such as a server stalled on a long request or a process that is not a review server, is never stopped: a pass that writes neither the corpus nor the store runs beside it, and any other pass refuses. --recipe-serves, which `make review-cycle` passes, says the recipe serves the corpus after the pass, so the readiness checklist leaves the server row to it.
 
 An edit confined to engine/review/static/ also has its own mode. The copied app assets are the one corpus input no unit depends on, so the pass copies them over the served copy and restamps that one fingerprint component (`assets-refresh`), each file renamed into place. Every shard and `generated_at` stay as they were, so nothing the tab is keyed on changes. Once the files are in place the pass sends `ams:assets/<static hash>`, and the open tab reloads onto the new assets when the reader is not typing. The server itself reloads no tab on a file change (`engine.review.serve.register_dormant_watch`).
 
-A corpus promotion is the opposite case under the same skip: the land swaps the staged corpus in, the stamp changes with it, and the land carries the store onto it by unit id.
+Every pass but a dry run holds the machine's gate lock (`gate_lock`), which `make test` and `make test-engine` take too, so it waits for a gate any checkout on the machine is running, and its own gate:make-test runs under it. Every pass holds the pass lock (`pass_lock`, var/cycle/pass.lock) from before it recovers a superseded corpus and resolves its plan until it ends, so a second pass waits for the first instead of planning against a tree the first is still writing. The land inherits the lock, so a driver killed while its land runs still holds the next pass back until the land has finished. A dry run takes it without waiting, and when another pass holds it the dry run skips the recovery, which could rename a tree that pass is landing. Each pass gets a scratch directory under var/cycle/ named like its build-log run directory and deletes it when it ends; the next pass deletes any that a killed pass left (`sweep_run_dirs`). A dry run gets no scratch directory.
 
-Every pass but a dry run holds the machine's gate lock (`gate_lock`), which `make test` and `make test-engine` take too, so it waits for a gate any checkout on the machine is running, and its own gate:make-test runs under it. Every pass holds the pass lock (`pass_lock`, var/cycle/pass.lock) from before it recovers a superseded corpus and resolves its plan until it ends, so a second pass waits for the first instead of planning against a tree the first is still writing. The land inherits the lock, so a driver killed while its land runs still holds the next pass back until the land has finished. A staging pass holds it too, because a live pass's promotion reads the corpus a staging pass writes. A dry run takes it without waiting, and when another pass holds it the dry run skips the recovery, which could rename a tree that pass is landing. Each non-staging pass gets a scratch directory under var/cycle/ named like its build-log run directory and deletes it when it ends; the next pass deletes any that a killed pass left (`sweep_run_dirs`). A staging pass and a dry run get no scratch directory.
-
-A green finish ends with a retention pass, which deletes the build-log run directories beyond the newest `cycle_paths.BUILD_LOGS_KEEP` (`run_retention`). Failed, interrupted, first-run, and staging passes never prune, --keep-history turns retention off, and a retention error prints a warning and never turns a green cycle red.
+A green finish ends with a retention pass, which deletes the build-log run directories beyond the newest `cycle_paths.BUILD_LOGS_KEEP` (`run_retention`). Failed, interrupted and first-run passes never prune, --keep-history turns retention off, and a retention error prints a warning and never turns a green cycle red.
 
 Run as: uv run python engine/tools/artifact_cycle.py.
 """
@@ -143,7 +141,6 @@ UNDECIDED_UNTIL_BUILD = {
     "gate:make-test": MAKE_TEST_MAYBE_NOTE,
 }
 ASSETS_REFRESH_NOTE = "only the review UI assets moved since the corpus was stamped; they are copied over the served copy and the manifest's static component restamped in place — no shard or generated_at moves; --fresh overrides"
-CORPUS_PROMOTE_NOTE = "a staging pass already built the corpus these inputs produce, byte for byte; the land swaps that directory in instead of a rebuild; --fresh overrides"
 SERVER_KEEPS_RUNNING_NOTE = (
     "rewrites no unit shard, moves no manifest stamp, and leaves the verdict store alone"
 )
@@ -476,7 +473,7 @@ LIGATURE_OMISSIONS_LABEL = "engine/ligature-omissions.yaml"
 
 
 def run_build_skip_lines(root: Path = ROOT) -> list[str]:
-    """Return the per-file `label\\tdigest` lines behind `run_build_skip_fingerprint`: every data input and pipeline module individually (each data input by its prose-insensitive digest, `fingerprint.data_lines`, which leaves out every rune's `kern` block), one line per rune for its `kern` block alone (`fingerprint.kern_lines`, labeled `<rune label>#kern`), one line per file the full font compile reads for its non-Quikscript part (`fingerprint.font_data_lines`, labeled `<label>#font`; glyph_data/punctuation.yaml's, whose data line covers the rest of it, holds only which of its glyphs share a bitmap), the contact allow-list by its own prose-insensitive digest, and uv.lock by its dependency pins (`fingerprint.lock_digest`, which ignores the project's own version block, so a version bump leaves the line unchanged and a fontTools or uharfbuzz bump changes it). The green record stores these lines, so a skip miss can name which input changed, and the pass can check whether every changed label is gate-side (`gate_side_label`) and rerun the gates over the artifacts on disk instead of rebuilding them.
+    """Return the per-file `label\\tdigest` lines behind `run_build_skip_fingerprint`: every data input and pipeline module individually (each data input by its prose-insensitive digest, `fingerprint.data_lines`, which leaves out every rune's `kern` block), one line per rune for its `kern` block alone (`fingerprint.kern_lines`, labeled `<rune label>#kern`), one line per file the full font compile reads for its non-Quikscript part (`fingerprint.font_data_lines`, labeled `<label>#font`; glyph_data/punctuation.yaml's, whose data line covers the rest of it, holds only which of its glyphs share a bitmap), the contact allow-list by its own prose-insensitive digest, and uv.lock by its dependency pins (`fingerprint.lock_digest`, which ignores the project's own version block, so a version bump leaves the line unchanged and a fontTools or uharfbuzz bump changes it). The green record stores these lines, so a skip miss can name which input changed, and the pass can check whether every changed label reaches the font alone (`kern_only_rebuild`).
 
     The allow-list is here and in no fingerprint component. Only the defect gate reads it, so a bless must change this key and should not change the corpus's stamp. A missing allow-list contributes no line, as `path_lines` drops a missing file.
 
@@ -519,12 +516,12 @@ def run_build_skip_files(root: Path = ROOT) -> dict[str, str]:
 
 
 def run_build_skip_fingerprint(root: Path = ROOT) -> str:
-    """Return the content key over everything a full run_build reads: the data inputs and pipeline code per file, the contact allow-list the defect gate reads, and uv.lock's dependency pins. A key equal to the recorded green means a rerun would reproduce engine/out/build byte for byte. A different key says only that something changed; which lines changed decides whether the pass rebuilds or reruns only the gates (`gates_only_rerun`)."""
+    """Return the content key over everything a full run_build reads: the data inputs and pipeline code per file, the contact allow-list the defect gate reads, and uv.lock's dependency pins. A key equal to the recorded green means a rerun would reproduce engine/out/build byte for byte. A different key says only that something changed; which lines changed decides whether the pass runs a full build or a kern-only rebuild (`kern_only_rebuild`)."""
     return _digest_lines(run_build_skip_lines(root))
 
 
 def capped_labels(entries: list[str], limit: int = 8) -> str:
-    """Return a label list for one line of a report, with the entries past `limit` counted instead of printed. The moved-inputs note and the gates-only rerun note share it, so both cap the list the same way."""
+    """Return a label list for one line of a report, with the entries past `limit` counted instead of printed. The moved-inputs note and the kern-only rebuild's note share it, so both cap the list the same way."""
     shown = ", ".join(entries[:limit])
     return f"{shown} and {len(entries) - limit} more" if len(entries) > limit else shown
 
@@ -549,9 +546,9 @@ def moved_input_labels(record: dict | None, current: dict[str, str]) -> list[str
 
 
 def gate_side_label(label: str) -> bool:
-    """Return whether one `run_build_skip_lines` label names an input the run_build gates read and the build does not. When only such inputs changed, a cycle can rerun the gates over the tables and font on disk (`run_build --gates-only`) instead of running a kernel fan-out that would produce byte-identical artifacts. Three kinds qualify, and `fingerprint.tables_value` covers neither, so an enumeration on disk stays current. The contact allow-list (`fingerprint.CONTACT_ALLOW_LABEL`) is read by the defect gate, which reads minted glyphs and mints none. The ligature-omission ledger (`LIGATURE_OMISSIONS_LABEL`) can only make the spec loader refuse the runes, and a gates-only pass loads them through it. The gate-side code (`fingerprint.GATE_SIDE_CODE_MODULES`, whose comment says what each is) never runs in the table build or the font compile, and engine/test_build_code_closure.py checks that the build never reaches it.
+    """Return whether one `run_build_skip_lines` label names an input the run_build gates read and the build does not. When only such inputs changed since a green build, that build's font is still the one a build would make (`build_fonts.senior_staleness`), and a build of them reuses the tables on disk (`run_build.table_reuse_lines`). Three kinds qualify, and `fingerprint.tables_value` covers none of them, so an enumeration on disk stays current. The contact allow-list (`fingerprint.CONTACT_ALLOW_LABEL`) is read by the defect gate, which reads minted glyphs and mints none. The ligature-omission ledger (`LIGATURE_OMISSIONS_LABEL`) can only make the spec loader refuse the runes. The gate-side code (`fingerprint.GATE_SIDE_CODE_MODULES`, whose comment says what each is) never runs in the table build or the font compile, and engine/test_build_code_closure.py checks that the build never reaches it.
 
-    `uv.lock` is not gate-side, although the tables' stamp does not cover it either. It pins uharfbuzz and fontTools, so a bump can change what HarfBuzz does with the compiled font and what the build's checks read of it, and this must never permit reusing a font checked under a different toolchain; the font compile's own toolchain is what the Blood workspace's lock pins, in the tables' stamp. No Blood source is gate-side, one that only a check runs included, so an edit to one rebuilds. Its line covers only the dependency pins (`fingerprint.lock_digest`), so the project's own version bump leaves the line unchanged and never reaches this question.
+    `uv.lock` is not gate-side, although the tables' stamp does not cover it either. It pins uharfbuzz and fontTools, so a bump can change what HarfBuzz does with the compiled font and what the build's checks read of it, and this must never vouch for a font checked under a different toolchain; the font compile's own toolchain is what the Blood workspace's lock pins, in the tables' stamp. No Blood source is gate-side, one that only a check runs included, so an edit to one rebuilds. Its line covers only the dependency pins (`fingerprint.lock_digest`), so the project's own version bump leaves the line unchanged and never reaches this question.
     """
     from engine.pipeline import fingerprint
 
@@ -580,7 +577,7 @@ def font_only_label(label: str) -> bool:
 
 
 def kern_only_rebuild(record: dict | None, current: dict[str, str]) -> list[str] | None:
-    """Return the labels that changed since the last green build when every one reaches the font alone (`font_only_label`: a kern line or a font-data line), and None otherwise: no green record, nothing changed, or another input moved. The list is empty when nothing changed but the record is marked (`green_record.artifacts_replaced`): a later run replaced that build's font, and recompiling it over the tables on disk puts it back. The cycle then plans `run_build --kern-only`, which recompiles the font over the tables on disk, and the pass uses this to decide whether it may record a green. The kern blocks feed no table, no settlement and no review unit (`fingerprint.rune_file_digest` leaves them out), and the font data feeds only the non-Quikscript glyphs and the Latin features, which no Quikscript text reaches, so a prior green over every other input vouches for everything but the font, which the child rebuilds and reads back. The same second check as a gates-only rerun's applies: the tables on disk must carry the stamp of the sources on disk (`tables_stamped`), checked before and after the child. A third is its own: the Stage A record must match the sources on disk (`stage_a_current`), before the plan and before and after the child, because the child keeps the Manual-pin summary it finds, and only a matching record shows it is a passing run's. A red gates-only rerun or a declined Stage A record leaves none, and the cycle then rebuilds instead of re-evaluating what is there."""
+    """Return the labels that changed since the last green build when every one reaches the font alone (`font_only_label`: a kern line or a font-data line), and None otherwise: no green record, nothing changed, or another input moved. The list is empty when nothing changed but the record is marked (`green_record.artifacts_replaced`): a later run replaced that build's font, and recompiling it over the tables on disk puts it back. The cycle then plans `run_build --kern-only`, which recompiles the font over the tables on disk, and the pass uses this to decide whether it may record a green. The kern blocks feed no table, no settlement and no review unit (`fingerprint.rune_file_digest` leaves them out), and the font data feeds only the non-Quikscript glyphs and the Latin features, which no Quikscript text reaches, so a prior green over every other input vouches for everything but the font, which the child rebuilds and reads back. The rebuild is sound only with two more checks. The build on disk must be one the pass can stand on (`kern_only_base_present`), its tables carrying the stamp of the sources on disk, which is checked again before and after the child (`tables_stamped`). And the Stage A record must match the sources on disk (`stage_a_current`), before the plan and before and after the child, because the child keeps the Manual-pin summary it finds, and only a matching record shows it is a passing run's. A red build or a declined Stage A record leaves none, and the cycle then runs a full build."""
     moved = moved_input_labels(record, current)
     if moved is None:
         described = record is not None and isinstance(record.get("files"), dict)
@@ -588,15 +585,10 @@ def kern_only_rebuild(record: dict | None, current: dict[str, str]) -> list[str]
     return moved if all(font_only_label(label) for label in moved) else None
 
 
-def gates_only_rerun(record: dict | None, current: dict[str, str]) -> list[str] | None:
-    """Return the labels that changed since the last green build when every one is gate-side, and None otherwise. The cycle uses this to plan a gates-only rerun, and the pass uses it to decide whether it may record a green. None means no gates-only rerun in four cases: there is no green record, nothing changed (the plain skip's case), a build-side input changed and the tables must be rebuilt, or the record is marked (`green_record.artifacts_replaced`), so a run since the green replaced the files the gates would check.
-
-    The rerun is sound only with a second check. The prior green shows a completed build over every build-side input its key names passed, and the tables' stamp shows each enumeration's head names the current sources. Together they are a necessary condition for the tables and Senior-Regular.otf on disk to be that build's, not a sufficient one: the stamp check reads only each enumeration's head, and nothing covers the tables' bytes past it, as the green's digests cover the fonts' (`run_build_gates.run_gates_only` says what gets past them). A build that stops without settling its green leaves the prior one marked, so no rerun stands on it. Only a green record vouches for a build: a failed run never vouches for the artifacts it left, even one that went red only at a gate over tables stamped with its own inputs. Nothing `run_build_gates.gates_only_base` reads tells that red apart from a hand build that stamped its tables and then died in the emission, the compile or the read-back, leaving a stale or unverified Senior-Regular.otf beside the previous build's pipeline_summary.json, and the Stage A record cannot tell them apart either: a build and a `--gates-only` pass each delete it before rewriting anything and write it back only once their gates pass, so both leave none. So the build-side inputs a rerun stands on are always the last green's, and when one has moved since, the cycle rebuilds. The plan checks the stamp with the rest of what the rerun reads (`gates_only_base_present`). The cycle records a gates-only child's green on the prior green and on the stamp, checked before and after the child (`tables_stamped` in `_do_run_build`), and a standalone `--gates-only` pass checks the stamp through `run_build_gates.gates_only_base`.
-    """
+def only_gate_side_moved(record: dict | None, current: dict[str, str]) -> bool:
+    """Return whether something moved since the last green build and all of it is gate-side (`gate_side_label`), over a record no run has marked since as one whose files it replaced (`green_record.artifacts_replaced`). A build of such inputs makes the green build's files again, since the build is deterministic and reads none of what moved, so when it goes red at one of its gates, `run_build.full_run` puts back what vouches for them."""
     moved = moved_input_labels(record, current)
-    if moved is None or artifacts_replaced(record):
-        return None
-    return moved if all(gate_side_label(label) for label in moved) else None
+    return moved is not None and not artifacts_replaced(record) and all(map(gate_side_label, moved))
 
 
 def moved_inputs_note(record: dict | None, current: dict[str, str], limit: int = 8) -> str | None:
@@ -615,7 +607,7 @@ def table_head_names() -> list[str]:
 
 
 def build_artifacts_present(root: Path = ROOT) -> bool:
-    """Return whether engine/out/build still holds everything a skipped run_build must leave: the two gate summaries the skip re-evaluates the gate from, the artifacts the corpus build reads, the kern assignment gate:conform checks the font against (`kern-classes.json`), the review app's kern inventory (`kern-inventory.json`, without which a build directory is rebuilt rather than skipped), the behavior classes the sweeps' keys are computed from (`behavior_classes.json`, which a build and a `--kern-only` pass write, and without which gate:conform would run on every pass and record no green), and the table's windows head and head file (`table_head_names`). It is the plain skip's predicate only. manual_pins_summary.json and the Stage A record are files a gates-only rerun writes without reading, so it is planned on what it reads instead (`gates_only_base_present`). A build and a gates-only pass each delete the Stage A record immediately before their first write here and write it back only once their gates pass, so after one that wrote here and then stopped or failed this is False and the plain skip is refused; the pass then reruns the gates or rebuilds, as `gates_only_rerun` decides."""
+    """Return whether engine/out/build still holds everything a skipped run_build must leave: the two gate summaries the skip re-evaluates the gate from, the artifacts the corpus build reads, the kern assignment gate:conform checks the font against (`kern-classes.json`), the review app's kern inventory (`kern-inventory.json`, without which a build directory is rebuilt rather than skipped), the behavior classes the sweeps' keys are computed from (`behavior_classes.json`, which a build and a `--kern-only` pass write, and without which gate:conform would run on every pass and record no green), and the table's windows head and head file (`table_head_names`). It is the plain skip's predicate only; a kern-only rebuild is planned on what it reads (`kern_only_base_present`). A build deletes the Stage A record immediately before its first write here and writes it back only once its gates pass, so after one that wrote here and then stopped or failed this is False, the plain skip is refused, and the pass builds."""
     build_out = root / "engine" / "out" / "build"
     names = [
         *(path.name for path in cycle_paths.BUILD_SUMMARY_FILES.values()),
@@ -626,23 +618,23 @@ def build_artifacts_present(root: Path = ROOT) -> bool:
 
 
 def tables_stamped() -> bool:
-    """Return whether the serialized window enumerations under engine/out/build were built from the sources on disk: `run_build.serialized_tables` against `run_build.tables_inputs`, the stamp the sweep and a gates-only pass check. It checks the artifacts themselves, not a record of a past run. The stamp shows which sources those tables came from, not which build wrote the Senior-Regular.otf beside them. A match is a necessary condition for a gates-only green; that green also needs a prior green over the same build-side inputs (`gates_only_rerun` says what each shows), because a failed run never vouches for the artifacts it left, and the build is deterministic, so the passing build need not be the one that stamped the tables. Even both together do not show that the tables or Senior-Regular.otf on disk are a passing build's (`run_build_gates.run_gates_only` names the gaps). `_do_run_build` checks it before and after a gates-only child to decide whether that child's green may be recorded, and the plan checks the stamp through `gates_only_base_present`. It takes no root parameter, like `deep_sweep.tables_stamped`, because the stamp is computed over the live repo, and a caller naming another tree would compare that tree's tables against this one's sources."""
+    """Return whether the serialized window enumerations under engine/out/build were built from the sources on disk: `run_build.serialized_tables` against `run_build.tables_inputs`, the stamp the sweep and a kern-only pass check. It checks the artifacts themselves, not a record of a past run. The stamp shows which sources those tables came from, not which build wrote the Senior-Regular.otf beside them, so a match is a necessary condition for a kern-only green and not a sufficient one; that green also needs a prior green over the same inputs but kern lines and font data (`kern_only_rebuild`). `_do_run_build` checks it before and after a kern-only child to decide whether that child's green may be recorded, and the plan checks the stamp through `kern_only_base_present`. It takes no root parameter, like `deep_sweep.tables_stamped`, because the stamp is computed over the live repo, and a caller naming another tree would compare that tree's tables against this one's sources."""
     from engine.pipeline import run_build
 
     return run_build.serialized_tables(run_build.OUT_DIR, run_build.tables_inputs()) is not None
 
 
-def gates_only_base_present() -> bool:
-    """Return whether engine/out/build holds the build a gates-only rerun reads, by the check `run_build --gates-only` refuses on (`run_build_gates.gates_only_base`): the stamped tables, Senior-Regular.otf, a readable pipeline_summary.json, and the join tables. Sharing that check means a planned rerun is never one the child refuses over the build on disk, which would otherwise be planned again on every pass until `--fresh`. It leaves out what the rerun only writes, so after a rerun that went red at the defect or pin gate, the next pass re-runs the gates instead of rebuilding the tables. It is the second condition for a gates-only rerun; `gates_only_rerun` is the first. It takes no root parameter, like `tables_stamped`, because the stamp is computed over the live repo."""
+def kern_only_base_present() -> bool:
+    """Return whether engine/out/build holds the build a kern-only rebuild stands on, by the check `run_build --kern-only` refuses on (`run_build_gates.kern_only_base_refusal`). Sharing that check means a planned rebuild is never one the child refuses over the build on disk, which would otherwise be planned again on every pass until `--fresh`. It takes no root parameter, like `tables_stamped`, because the stamp is computed over the live repo."""
     from engine.pipeline import run_build, run_build_gates
 
-    return not isinstance(run_build_gates.gates_only_base(run_build.OUT_DIR, run_build.tables_inputs()), str)
+    return run_build_gates.kern_only_base_refusal(run_build.OUT_DIR, run_build.tables_inputs()) is None
 
 
 def stage_a_current(root: Path = ROOT) -> bool:
-    """Return whether the Stage A record under engine/out/build matches what a pass over the sources on disk would write. A kern-only rebuild runs only over a matching record and carries it forward, since it rewrites nothing the record vouches for but the font's `kern` lookup, which the corpus does not read (`run_build.kern_only_run`). A build and a gates-only pass each delete the record before they rewrite anything there, and write back the values they captured before reading their inputs only once their gates pass and those values still hold (`run_build_gates._settle_stage_a`); a gates-only pass also needs a prior green with no build-side input moved since it (`run_build_gates.run_gates_only`). So a matching record shows that the Manual-pin summary beside it was written by a run whose gates passed over these Stage A inputs (unless one was edited and reverted while that run ran, which `run_build_gates._settle_stage_a` cannot see), and that the tables and Senior-Regular.otf are the ones that run built, or checked over a green build's build-side inputs (`run_build_gates.run_gates_only` names the gaps in what such a check shows).
+    """Return whether the Stage A record under engine/out/build matches what a pass over the sources on disk would write. A kern-only rebuild runs only over a matching record and carries it forward, since it rewrites nothing the record vouches for but the font's `kern` lookup, which the corpus does not read (`run_build.kern_only_run`). A build deletes the record before it rewrites anything there, and writes back the values it captured before reading its inputs only once its gates pass and those values still hold (`run_build_gates._settle_stage_a`). So a matching record shows that the Manual-pin summary beside it was written by a run whose gates passed over these Stage A inputs, and that the tables and Senior-Regular.otf are the ones that run built (unless an input was edited and reverted while that run ran, which `run_build_gates._settle_stage_a` cannot see: the build may have read the edit, and it records the sources without it).
 
-    The plain run_build skip requires it, so when run_build skips it always holds. On a gates-only rerun it decides before the pass runs whether the corpus can skip. The rerun reads the same Stage A inputs as the run that wrote the record, with that exception, and the same tables and font, since every run that rewrites those deletes the record first. Every build-side input the green's key names (`run_build_skip_lines`) is in a Stage A component except uv.lock and the lines that reach the font alone (`font_only_label`), and a gates-only rerun stands on an unmarked green, so those too are the ones the font on disk was built over, with the same exception: a passing build whose own green is declined, because uv.lock or a kern block moved while it ran, still writes the record, but it has marked the older green (`green_record.mark_artifacts_replaced`), which plans no gates-only rerun. An input edited and put back while a passing full build ran escapes the Stage A record and the green alike: the build may have read the edit, and it records both over the sources without it. Of the gate-side inputs (`gate_side_label`), the contact allow-list, which only the defect gate reads, is outside every Stage A component. So, outside an edit reverted while the record's run ran, the rerun writes the same record.
+    The plain run_build skip requires it, so when run_build skips it always holds. Of the inputs the run_build key names (`run_build_skip_lines`), uv.lock, the lines that reach the font alone (`font_only_label`), the contact allow-list and the ligature-omission ledger are outside every Stage A component.
     """
     from engine.pipeline import fingerprint
 
@@ -1032,18 +1024,19 @@ def contracts_closure(root: Path) -> tuple[str | None, dict[str, str] | None]:
 
 
 def corpus_build_skippable(
-    root: Path = ROOT, review_out: Path | None = None, ignore: tuple[str, ...] = ()
+    root: Path = ROOT, corpus: Path | None = None, ignore: tuple[str, ...] = ()
 ) -> bool:
     """Return whether rebuilding the review corpus would reproduce its content byte for byte, so the build can be skipped and the verdict store keeps its stamp. The cycle builds the table-diff corpus (`engine.review.build`), so True only for a corpus whose manifest's recorded inputs fingerprint equals the one a build would stamp now (`status.table_diff_inputs` over the current snapshot under `root` and the tables' stamp of engine/out/build, which a build copies, `snapshot.tables_stamp`), engine/out/build/Senior-Regular.otf byte for byte the after font the manifest records, as the readiness check's freshness row compares it, and the corpus complete (`corpus_complete`: every shard the manifest names present). A corpus of another mode never is, so the first pass of a tree that serves one builds the table-diff corpus. `generated_at` is the latest of the inputs' mtimes and a digest of what they hold, so a rebuild after mtime-only changes (git checkout, touch) could restamp it with identical content; skipping keeps the stamp, and with it the store's alignment with the corpus.
 
     The after font is compared whole, `kern` lookup included, because the corpus's kerning units show that lookup and its kern bucket reads engine/out/build/kern.tsv, which a kern edit rewrites with the font; the `font_inputs` component hashes the runes' kern blocks too. So a kern-only rebuild rebuilds the corpus.
 
-    `ignore` names fingerprint components left out of the comparison, for a caller asking a narrower question than byte identity, with the same hard/warn split the readiness check's freshness row uses. The cycle asks three questions in turn. The strict one comes first, since a corpus that reproduces byte for byte needs nothing done. When only an ASSET_COMPONENTS member differs, the cycle copies those assets over the served corpus and restamps that one component (`assets-refresh`) instead of rebuilding units that cannot have changed. When the live corpus fails both, `promotable_corpus` asks the strict question of a corpus built beside it, and the pass's land swaps that directory in when it matches. A component missing from either side still fails the comparison: only a component present in both the recorded and the expected set can be ignored.
+    `ignore` names fingerprint components left out of the comparison, for a caller asking a narrower question than byte identity, with the same hard/warn split the readiness check's freshness row uses. The cycle asks two questions in turn. The strict one comes first, since a corpus that reproduces byte for byte needs nothing done. When only an ASSET_COMPONENTS member differs, the cycle copies those assets over the served corpus and restamps that one component (`assets-refresh`) instead of rebuilding units that cannot have changed. A component missing from either side still fails the comparison: only a component present in both the recorded and the expected set can be ignored.
     """
     from engine.pipeline import fingerprint
     from engine.review import status
 
-    corpus = review_out if review_out is not None else REVIEW_OUT
+    if corpus is None:
+        corpus = REVIEW_OUT
     try:
         manifest = json.loads((corpus / "manifest.json").read_text())
     except OSError, ValueError:
@@ -1079,14 +1072,6 @@ def corpus_build_skippable(
     return corpus_complete(corpus)
 
 
-def _manifest_stamp_at(corpus: Path) -> str | None:
-    try:
-        stamp = json.loads((corpus / "manifest.json").read_text()).get("generated_at")
-    except OSError, ValueError, AttributeError:
-        return None
-    return stamp if isinstance(stamp, str) else None
-
-
 def next_corpus_dir(live: Path | None = None) -> Path:
     """Return where a pass builds its corpus beside the served one: `review.next` beside engine/out/review. The land swaps it in, so it is on the served corpus's filesystem."""
     live_dir = live if live is not None else REVIEW_OUT
@@ -1107,58 +1092,18 @@ def corpus_complete(corpus: Path) -> bool:
         return False
 
 
-def recover_next_corpus(live: Path | None = None, *, delete: bool = True) -> str | None:
-    """Keep a `review.next` an earlier pass left only when it is complete (`corpus_complete`), and delete anything else there: a build that died leaves a partial tree, which must not be promoted. A complete one stays, to be promoted when it reproduces this pass's inputs (`promotable_corpus`); otherwise the pass's corpus build deletes it before it builds there (`_run_cycle`), since the table-diff build starts from an empty directory. The `.discard` trees a land's delete did not finish (`landing.discard_paths`) are deleted too. `delete=False` is the dry run's form, which deletes nothing. Returns the line to print, or None when there is no `review.next`."""
+def clear_next_corpus(live: Path | None = None, *, delete: bool = True) -> str | None:
+    """Delete a `review.next` that an earlier pass built and did not land, whole or partial, and the `.discard` trees a land's delete did not finish (`landing.discard_paths`). `delete=False` is the dry run's form, which deletes nothing. Returns the line to print, or None when there is no `review.next`."""
     if delete:
         for discard in landing.discard_paths(live if live is not None else REVIEW_OUT):
             shutil.rmtree(discard, ignore_errors=True)
     target = next_corpus_dir(live)
     if not target.exists():
         return None
-    if corpus_complete(target):
-        return f"Kept {target}, the complete corpus an earlier pass built beside the served one."
     if not delete:
-        return f"Left {target}, a corpus an earlier pass did not finish, for the next real pass to delete."
+        return f"Left {target}, a corpus an earlier pass did not land, for the next real pass to delete."
     shutil.rmtree(target, ignore_errors=True)
-    return f"Deleted {target}, a corpus an earlier pass did not finish."
-
-
-def promotable_corpus(
-    root: Path = ROOT, summary_path: Path | None = None, live: Path | None = None
-) -> Path | None:
-    """Return the corpus built beside the live one that a live pass can land instead of rebuilding, or None. Candidates are checked in order: `review.next` beside the live corpus (`next_corpus_dir`), which a pass stopped after its build leaves complete; the `plan.review_out` the last cycle summary recorded (a repo-relative string, resolved against `root`), which a staging pass (`--review-out`) wrote as a whole corpus where the live pass never reads; then `var/staged-review` under `root`, the conventional staging directory. Every staging path derives from `root`, so a scratch repo never reads the live staged corpus. The caller asks only on a pass whose run_build skipped or reproduced its Stage A, because the check compares against the Stage A run_build recorded on disk, so a corpus built before a rune edit is never landed over it.
-
-    A candidate is promotable when it is a directory other than the live one, on the live directory's filesystem (the land swaps the two trees, which cannot cross filesystems, and a plan must never print a move it cannot make), when `corpus_build_skippable` returns True for it (that function defines "reproduces these inputs byte for byte", including the after font and every shard), and when its `generated_at` is not older than the live corpus's. The byte-identity check cannot supply the stamp condition: `generated_at` begins with the latest input mtime, not a build time (`generated_at` in engine/sweep-blood/corpus_files.blood), so a staged corpus can have a stamp older than the corpus it would replace, and a backwards promotion would land a corpus older than the one the store was carried onto. Two stamps of one second compare by the digests after it, which can rule out a candidate that is no older. That, and an unreadable manifest, which rules the candidate out, cost only a rebuild.
-    """
-    live_dir = live if live is not None else REVIEW_OUT
-    summary = summary_path if summary_path is not None else root / "engine" / "out" / "cycle_summary.json"
-    candidates: list[Path] = [next_corpus_dir(live_dir)]
-    try:
-        recorded = json.loads(summary.read_text()).get("plan", {}).get("review_out")
-    except OSError, ValueError, AttributeError:
-        recorded = None
-    if isinstance(recorded, str) and recorded:
-        candidates.append(root / recorded if not Path(recorded).is_absolute() else Path(recorded))
-    candidates.append(root / "var" / "staged-review")
-    live_stamp = _manifest_stamp_at(live_dir)
-    if live_stamp is None:
-        return None
-    for candidate in candidates:
-        if not candidate.is_dir():
-            continue
-        try:
-            if candidate.resolve() == live_dir.resolve():
-                continue
-            if candidate.stat().st_dev != live_dir.parent.stat().st_dev:
-                continue
-        except OSError:
-            continue
-        stamp = _manifest_stamp_at(candidate)
-        if stamp is None or stamp < live_stamp:
-            continue
-        if corpus_build_skippable(root, review_out=candidate):
-            return candidate
-    return None
+    return f"Deleted {target}, a corpus an earlier pass did not land."
 
 
 def recover_superseded_corpus(live: Path | None = None, *, delete: bool = True) -> str | None:
@@ -1242,7 +1187,6 @@ def conform_gate_argv(jobs: int, max_length: int = CONFORM_MAX_LENGTH_DEFAULT) -
 
 STEP_DESCRIPTIONS = {
     "build": "Builds the tables for every settlement configuration in the kernel (the ss10 overlay settles nothing and gets none), mints the glyphs, emits GSUB and GPOS, compiles the font, and reads it back. Then runs the defect gates and the Manual-pin gate over what it built.",
-    "build:gates-only": "Reruns the defect gates and the Manual-pin gate over the tables and font already on disk, rebuilding nothing. Taken when only gate-side inputs moved since the last green build.",
     "build:kern-only": "Recompiles the font over the tables already on disk after a kern edit or an edit to the font's non-Quikscript data: the kern stage, the defect gates, the GSUB and GPOS emission, the compile, read-back, and the kern inventory where the glyph-name map moved. Taken when only runes' kern blocks or the font data moved since the last green build, which no table or settlement reads.",
     "corpus-build": "Builds the table-diff corpus: the accepted snapshot of the build (engine/review-snapshot.json names it, var/keep/review-snapshot/ holds it) against engine/out/build, each unit one visible change, into engine/out/review.next beside the served corpus (in place only on a first run).",
     "assets-refresh": "Overwrites each served copy of the review app's JS, CSS, and HTML whose bytes changed, leaving the others in place, and restamps only the manifest's static component. No shard moves, so the open tab's store stays aligned.",
@@ -1257,7 +1201,7 @@ STEP_DESCRIPTIONS = {
 
 
 def step_description(name: str) -> str:
-    """Return a step's banner description from `STEP_DESCRIPTIONS`, printed on every run. The descriptions are kept beside the step definitions, not in a document, because a reader wants to know what a step checks while watching it run. Two keys are variants, not steps: `run_build:gates-only` is the gates-only rerun, which spawns under that name and reports under run_build's row, and `gates` is the placeholder --skip-gates leaves in place of the four gates. `_run_step` calls this instead of reading the plan because it receives a name, not a plan."""
+    """Return a step's banner description from `STEP_DESCRIPTIONS`, printed on every run. The descriptions are kept beside the step definitions, not in a document, because a reader wants to know what a step checks while watching it run. Two keys are variants, not steps: `build:kern-only` is the kern-only rebuild, which spawns under that name and reports under the build's row, and `gates` is the placeholder --skip-gates leaves in place of the four gates. `_run_step` calls this instead of reading the plan because it receives a name, not a plan."""
     return STEP_DESCRIPTIONS.get(name, "")
 
 
@@ -1275,7 +1219,7 @@ class Step:
 
 @dataclass
 class Plan:
-    """The resolved pass. `corpus_dir` is the corpus the pass serves when it ends (the staging directory on a staging pass), `update_corpus` the one the corpus build writes, and `next_corpus` the tree the land swaps in for the served one (`review.next` on a building pass, the staged directory on a promotion, None when the corpus does not move). `land` says whether the pass lands a corpus, carrying the verdict store onto it (`landing.land_argv`), with its scratch files under `scratch_dir`, and `broadcast` whether it tells the listening review server's tabs what moved, which it does not for a server serving another checkout. `snapshot_install` is the accepted snapshot's install that waits for run_build (`install_accepted_snapshot`), None on a pass without one."""
+    """The resolved pass. `next_corpus` is the tree the corpus build writes and the land swaps in for the served one, `review.next`, or None when the corpus does not move or, on a first run, is built in place. `land` says whether the pass lands a corpus, carrying the verdict store onto it (`landing.land_argv`), with its scratch files under `scratch_dir`, and `broadcast` whether it tells the listening review server's tabs what moved, which it does not for a server serving another checkout. `snapshot_install` is the accepted snapshot's install that waits for run_build (`install_accepted_snapshot`), None on a pass without one."""
 
     short_id: str
     first_run: bool
@@ -1285,14 +1229,12 @@ class Plan:
     make_test_note: str = ""
     make_test_fingerprint: str | None = None
     skip_run_build: bool = False
-    rerun_gates_only: bool = False
     rerun_kern_only: bool = False
     run_build_note: str = ""
     run_build_fingerprint: str | None = None
     fresh: bool = False
     skip_corpus: bool = False
     refresh_assets: bool = False
-    promote_corpus: Path | None = None
     corpus_note: str = ""
     skip_contracts: bool = False
     contracts_note: str = ""
@@ -1314,9 +1256,6 @@ class Plan:
     corpus_scan_threads: int = 0
     corpus_scan_reason: str = ""
     conform_max_length: int = CONFORM_MAX_LENGTH_DEFAULT
-    review_out: Path | None = None
-    corpus_dir: Path = REVIEW_OUT
-    update_corpus: Path = REVIEW_OUT
     next_corpus: Path | None = None
     land: bool = False
     broadcast: bool = True
@@ -1365,9 +1304,7 @@ class Plan:
         """Return whether gate:make-test is decided only after run_build, by its wrapper: a pass whose run_build rewrites the built Senior (a full or kern-only build), which `plan_rows` shows as `run?`. A forced pass runs the gate whatever run_build leaves."""
         step = self.step("gate:make-test")
         forced = step is not None and step.argv == make_test_gate_argv(force=True)
-        return not (
-            self.skip_gates or self.skip_make_test or self.skip_run_build or self.rerun_gates_only or forced
-        )
+        return not (self.skip_gates or self.skip_make_test or self.skip_run_build or forced)
 
     def contracts_type_check(self) -> bool:
         """Return whether gate:engine-contracts asks for the type check beside its suite (`engine.tools.pyright_gate`): on a pass that skips gate:make-test, which runs it otherwise, or that leaves the skip to that gate's wrapper. An edit under engine/ alone moves the engine suite's key and pyright's but not gate:make-test's. The check still skips on its own green record, and a run that begins it while the other gate's check runs waits for that check and skips on its green (`pyright_gate.begin`), so the second gate type-checks the tree only when the first gate's check did not record a green over the same closure, or when the lock file could not be opened or locked."""
@@ -1711,17 +1648,14 @@ def build_plan(
     force_make_test: bool = False,
     conform_max_length: int = CONFORM_MAX_LENGTH_DEFAULT,
     pool_policy: str = POOL_POLICY_DEFAULT,
-    review_out: Path | None = None,
     ncores: int | None = None,
     skip_run_build: bool = False,
-    rerun_gates_only: bool = False,
     rerun_kern_only: bool = False,
     run_build_note: str = "",
     run_build_fingerprint: str | None = None,
     fresh: bool = False,
     skip_corpus: bool = False,
     refresh_assets: bool = False,
-    promote_corpus: Path | None = None,
     corpus_note: str = "",
     skip_contracts: bool = False,
     contracts_note: str = "",
@@ -1733,7 +1667,7 @@ def build_plan(
     recipe_serves: bool = False,
     scratch_dir: Path | None = None,
 ) -> Plan:
-    """Resolve the pass's plan: run_build as a skip, a full build, a gates-only rerun or a kern-only rebuild, the table-diff corpus build into `review.next` beside the served corpus (in place on a first run, into `review_out` on a staging pass), the land that swaps it in and carries the verdict store onto it by unit id, the four gates and retention."""
+    """Resolve the pass's plan: run_build as a skip, a full build or a kern-only rebuild, the table-diff corpus build into `review.next` beside the served corpus (in place on a first run), the land that swaps it in and carries the verdict store onto it by unit id, the four gates and retention."""
     build_lane_runs = not (skip_run_build and skip_corpus)
     make_test_workers = make_test_pool_width(build_lane_runs=build_lane_runs, ncores=ncores)
     make_test_reason = make_test_pool_derivation(build_lane_runs=build_lane_runs, ncores=ncores)
@@ -1787,20 +1721,11 @@ def build_plan(
     )
     replay_threads = replay_threads_budget(ncores=ncores)
     replay_reason = "AMS_REPLAY_THREADS where set, else the cores; capped at the cores, and the replay itself at the combinations of the settlement sets"
-    corpus_dir = review_out if review_out is not None else REVIEW_OUT
-    do_retention = not keep_history and not first_run and review_out is None
-    live_pass = review_out is None and not first_run
-    next_corpus: Path | None = None
-    if live_pass and promote_corpus is not None:
-        next_corpus = promote_corpus
-    elif live_pass and not skip_corpus:
-        next_corpus = next_corpus_dir()
-    do_land = live_pass and next_corpus is not None
-    land_dir: Path | None = None
-    if do_land:
-        land_dir = scratch_dir if scratch_dir is not None else cycle_paths.CYCLE_VAR / short_id
+    do_retention = not keep_history and not first_run
+    next_corpus = None if first_run or skip_corpus else next_corpus_dir()
+    land_dir = scratch_dir if scratch_dir is not None else cycle_paths.CYCLE_VAR / short_id
+    if next_corpus is not None:
         scratch_dir = land_dir
-    update_corpus = review_out if review_out is not None else (next_corpus or REVIEW_OUT)
 
     plan = Plan(
         short_id=short_id,
@@ -1811,14 +1736,12 @@ def build_plan(
         make_test_note=make_test_note,
         make_test_fingerprint=make_test_fingerprint,
         skip_run_build=skip_run_build,
-        rerun_gates_only=rerun_gates_only and not skip_run_build,
-        rerun_kern_only=rerun_kern_only and not skip_run_build and not rerun_gates_only,
+        rerun_kern_only=rerun_kern_only and not skip_run_build,
         run_build_note=run_build_note,
         run_build_fingerprint=run_build_fingerprint,
         fresh=fresh,
         skip_corpus=skip_corpus,
         refresh_assets=refresh_assets,
-        promote_corpus=promote_corpus,
         corpus_note=corpus_note,
         skip_contracts=skip_contracts,
         contracts_note=contracts_note,
@@ -1842,11 +1765,8 @@ def build_plan(
         corpus_scan_threads=corpus_scan,
         corpus_scan_reason=corpus_scan_reason,
         conform_max_length=conform_max_length,
-        review_out=review_out,
-        corpus_dir=corpus_dir,
-        update_corpus=update_corpus,
         next_corpus=next_corpus,
-        land=do_land,
+        land=next_corpus is not None,
         scratch_dir=scratch_dir,
     )
 
@@ -1858,17 +1778,6 @@ def build_plan(
                 f"SKIPPED ({run_build_note}); gate re-evaluated from the recorded summaries",
                 lane="build",
                 skipped=True,
-            )
-        )
-    elif plan.rerun_gates_only:
-        rerun_argv = ["uv", "run", "python", "-m", "engine.pipeline.run_build", "--gates-only"]
-        plan.steps.append(
-            Step(
-                "build",
-                rerun_argv,
-                run_build_note,
-                lane="build",
-                describe=step_description(BUILD_GATES_ONLY_STEP),
             )
         )
     elif plan.rerun_kern_only:
@@ -1906,22 +1815,23 @@ def build_plan(
             )
     else:
         corpus_argv = ["uv", "run", "python", "-m", "engine.review.build"]
-        if not first_run or review_out is not None:
-            corpus_argv += ["--out", str(update_corpus)]
+        if next_corpus is not None:
+            corpus_argv += ["--out", str(next_corpus)]
         corpus_argv += ["--scan-threads", str(corpus_scan)]
-        corpus_note_text = f"the accepted snapshot against engine/out/build, into {update_corpus}" + (
-            ", which it empties first" if next_corpus is not None else ""
+        corpus_note_text = (
+            f"the accepted snapshot against engine/out/build, into {next_corpus or REVIEW_OUT}"
+            + (", which it empties first" if next_corpus is not None else "")
         )
         plan.steps.append(Step("corpus-build", corpus_argv, corpus_note_text, lane="build"))
 
-    if land_dir is not None:
+    if next_corpus is not None:
         land_argv = landing.land_argv(
             AUTOSAVE,
             land_dir,
-            next_corpus or REVIEW_OUT,
+            next_corpus,
             staged=next_corpus,
-            live=REVIEW_OUT if next_corpus is not None else None,
-            keep_discard=next_corpus is not None,
+            live=REVIEW_OUT,
+            keep_discard=True,
         )
         land_note = f"swaps {next_corpus} in for engine/out/review and, when the stamp moves, carries the verdict store onto it by unit id under the verdict store's lock: a verdict whose unit the new corpus still has stays, a skip is dropped, and the rest go to var/verdict-orphans/; the review server keeps running"
         plan.steps.append(Step("land", land_argv, land_note, lane="build"))
@@ -1990,18 +1900,9 @@ def build_plan(
         )
     elif keep_history:
         plan.steps.append(Step("retention", None, "SKIPPED (--keep-history)", skipped=True))
-    elif first_run:
-        plan.steps.append(
-            Step("retention", None, "SKIPPED (first run: nothing accumulated yet)", skipped=True)
-        )
     else:
         plan.steps.append(
-            Step(
-                "retention",
-                None,
-                "SKIPPED (staging: the live files are not this cycle's to prune)",
-                skipped=True,
-            )
+            Step("retention", None, "SKIPPED (first run: nothing accumulated yet)", skipped=True)
         )
 
     for step in plan.steps:
@@ -2026,11 +1927,6 @@ def resolve_short_id() -> str:
     except OSError, subprocess.SubprocessError:
         pass
     return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-
-
-def server_can_keep_running(*, skip_corpus: bool, promotes_corpus: bool = False) -> bool:
-    """Return whether this pass writes nothing under a listening review server: neither the corpus's units and stamp, which the land swaps, nor the verdict store the app saves into, which only the land writes. A pass that moves no corpus (a pass with no artifact work, or an assets refresh, which rewrites no shard and leaves `generated_at` unchanged) lands nothing, so it writes neither. A promotion sets the corpus skip flag but lands the staged corpus, so `promotes_corpus` makes it a write. `_preflight` keeps a server running other code, and a listener that gives no /capabilities answer, through a pass that writes nothing under it; a server on the tree's code keeps running through every pass."""
-    return skip_corpus and not promotes_corpus
 
 
 @dataclass(frozen=True)
@@ -2132,11 +2028,7 @@ def _overlap_note(pools: list[str]) -> str:
 
 def _no_fanout(plan: Plan) -> str:
     """The note that stands in for the table build's and the string replay's widths on a pass whose run_build enumerates and replays nothing, or the empty string."""
-    if plan.rerun_gates_only:
-        return "not passed (gates-only rerun)"
-    if plan.rerun_kern_only:
-        return "not passed (kern-only rebuild)"
-    return ""
+    return "not passed (kern-only rebuild)" if plan.rerun_kern_only else ""
 
 
 def _render_concurrency(plan: Plan) -> list[str]:
@@ -2220,17 +2112,17 @@ def _render_concurrency(plan: Plan) -> list[str]:
             )
         else:
             lines.append("                                       no other heavy pool running, so no queueing")
-    if plan.rerun_gates_only or plan.rerun_kern_only:
+    if plan.rerun_kern_only:
         lines.append(
-            f"    run_build --kernel-threads          : not passed (a {'gates-only rerun' if plan.rerun_gates_only else 'kern-only rebuild'} enumerates nothing, so there is no fan-out to size)"
+            "    run_build --kernel-threads          : not passed (a kern-only rebuild enumerates nothing, so there is no fan-out to size)"
         )
     else:
         lines.append(
             f"    run_build --kernel-threads          : {plan.kernel_threads}  ({plan.kernel_reason})"
         )
-    if plan.rerun_gates_only or plan.rerun_kern_only:
+    if plan.rerun_kern_only:
         lines.append(
-            f"    run_build --replay-threads          : not passed (a {'gates-only rerun' if plan.rerun_gates_only else 'kern-only rebuild'} replays nothing, so there is no wave to size)"
+            "    run_build --replay-threads          : not passed (a kern-only rebuild replays nothing, so there is no wave to size)"
         )
     else:
         lines.append(
@@ -2276,11 +2168,7 @@ def render_plan(plan: Plan) -> list[str]:
     rows = plan_rows(plan)
     lines.extend(["", console.counts_line(rows), *console.plan_lines(rows), ""])
     lines.append(f"  first run    : {plan.first_run}")
-    lines.append(f"  corpus       : {plan.update_corpus}")
-    if plan.review_out is not None:
-        lines.append(
-            f"  staging      : corpus writes redirected to {plan.review_out}; the live corpus at engine/out/review is never written."
-        )
+    lines.append(f"  corpus       : {plan.next_corpus or REVIEW_OUT}")
     lines.extend(_render_concurrency(plan))
     return lines
 
@@ -2289,7 +2177,7 @@ def render_plan(plan: Plan) -> list[str]:
 class CycleReport:
     """The pass's running record. The `*_status` strings are prose for the summary. The gate strings (`gate_js` and the others) are prose too, but `_step_outcome` reads their leading words (`not run`, `skipped`, `self-skipped`, `green`) to fill the table's outcome column. Decisions read the booleans (`gate_*_green`), which are set when each outcome is decided. A gate that was never joined, because it was skipped or never submitted, leaves its boolean None, which is neither green nor red.
 
-    `step_seconds` and `step_returncodes` fill the summary table's time and outcome columns, and `step_written` its written column: the write meter's figure over the step's window and whether another step's window overlapped it. They come from the same `_StepResult` the timings journal records, so the table and the journal agree, and they are keyed through STEP_ALIASES, so the gates-only child fills the run_build row. `written` is what the meter read over the whole pass (`cycle_timings.PassWrites`), set as the run line is written, for the summary's written line. `run_build_failed` records the cycle's own evaluation of the build gate from the two summary JSONs, which `_step_outcome` reads before the return code. `retention_outcome` is how `_finish`'s retention attempt ended (`ok` or `FAILED`, empty until the attempt ends), so the table reports it even when a stop signal lands after retention.
+    `step_seconds` and `step_returncodes` fill the summary table's time and outcome columns, and `step_written` its written column: the write meter's figure over the step's window and whether another step's window overlapped it. They come from the same `_StepResult` the timings journal records, so the table and the journal agree, and they are keyed through STEP_ALIASES, so the kern-only child fills the run_build row. `written` is what the meter read over the whole pass (`cycle_timings.PassWrites`), set as the run line is written, for the summary's written line. `run_build_failed` records the cycle's own evaluation of the build gate from the two summary JSONs, which `_step_outcome` reads before the return code. `retention_outcome` is how `_finish`'s retention attempt ended (`ok` or `FAILED`, empty until the attempt ends), so the table reports it even when a stop signal lands after retention.
     """
 
     pins_pass: bool | None = None
@@ -2557,10 +2445,9 @@ def classify_engine_suite_output(stdout: str, returncode: int, check: str) -> Ch
 # The failure reason for a run_build that left a summary missing, except a child that reported its red (`_reported_red`). The cycle's failure list and the timings journal's check line both use it, so the two record the same text.
 _NO_SUMMARIES_REASONS = ("run_build did not write both summary files",)
 
-BUILD_GATES_ONLY_STEP = "build:gates-only"
 BUILD_KERN_ONLY_STEP = "build:kern-only"
 
-STEP_ALIASES = {BUILD_GATES_ONLY_STEP: "build", BUILD_KERN_ONLY_STEP: "build"}
+STEP_ALIASES = {BUILD_KERN_ONLY_STEP: "build"}
 
 
 def _summary_object(path: Path) -> dict | None:
@@ -2611,42 +2498,35 @@ def _do_run_build(
     argv: list[str] | None = None,
     skip: bool = False,
     skip_note: str = "",
-    gates_only: bool = False,
     kern_only: bool = False,
     record: bool = False,
     fingerprint: str | None = None,
     timings: CycleTimings | None = None,
 ) -> CheckResult | None:
-    """Run the build, or reuse it when `skip` is set, and evaluate its gate from the two summary JSONs. The skip path leaves engine/out/build untouched and re-evaluates the summaries on disk, which is sound because run_build's outputs are deterministic and carry no timestamps; it reads them as one of the build directory's readers (`build_lock.reading`), so a build started by hand deletes none of them meanwhile. A live green is recorded only if the fingerprint still matches after the run, because an input edited mid-run means the tested content is no longer on disk, and only while no other run has taken the build directory since the child let it go (`build_lock.after`, held from before the summaries are read until the green is written): such a run has marked the record and may have replaced files, so the record is its own to settle. When it has deleted a summary of a child that passed, the pass is filed as overtaken (`OVERTAKEN_STATUS`). A live red whose fingerprint matches the green record deletes the record while the inputs still give that fingerprint (`green_record.settle_build_red`).
+    """Run the build, or reuse it when `skip` is set, and evaluate its gate from the two summary JSONs. The skip path leaves engine/out/build untouched and re-evaluates the summaries on disk, which is sound because run_build's outputs are deterministic and carry no timestamps; it reads them as one of the build directory's readers (`build_lock.reading`), so a build started by hand deletes none of them meanwhile. A live green is recorded only if the fingerprint still matches after the run, because an input edited mid-run means the tested content is no longer on disk, and only while no other run has taken the build directory since the child let it go (`build_lock.after`, held from before the summaries are read until the green is written): such a run has marked the record and may have replaced files, so the record is its own to settle. When it has deleted a summary of a child that passed, the pass is filed as overtaken (`OVERTAKEN_STATUS`). A live red whose fingerprint matches the green record deletes the record while the inputs still give that fingerprint (`green_record.settle_build_red`). The cycle alone records and clears a green for its children, and a nonzero exit overrides passing summaries; a child only marks the record before it replaces the files it vouches for (`green_record.mark_artifacts_replaced`).
 
-    With `gates_only`, the child is `run_build --gates-only` over the tables and font on disk. It rewrites the defect fields of `pipeline_summary.json` in place and exits with an error when that file is missing, so it is the one summary not deleted before the spawn. Its green rests on a prior green build with only gate-side changes since (`gates_only_rerun`; a failed run never vouches for the artifacts it left) and tables stamped before and after the child runs (`tables_stamped`), and the prior green is read again after the child, since a run the child waited for may have marked it. Its stop is filed from the red it reported (`_reported_red`), never from that summary, which a refusal before the defect gate leaves as the build wrote it. The cycle alone records and clears a green for its children, and a nonzero exit overrides passing summaries; a child only marks the record before it replaces the files it vouches for (`green_record.mark_artifacts_replaced`). The child spawns as `BUILD_GATES_ONLY_STEP`, not `run_build`, because `make cycle-timings ARGS='--by-step'` groups rows by step name and host, and a gates-only run of a few seconds recorded as `run_build` would distort the figures for a full build.
+    With `kern_only`, the child is `run_build --kern-only`, which recompiles the font over the tables on disk after an edit that moved only runes' kern blocks. No summary is deleted before the spawn: the child runs its glyph chain beside engine/out/build and replaces the font, the kern files and `pipeline_summary.json` only once read-back and the kern inventory's position check have passed, deleting that summary first and writing it last (`run_build._publish_kern_only`), and it keeps the Manual-pin summary, whose inputs the edit did not move. So a child that fails before it publishes leaves the prior font beside the summaries that describe it, and its nonzero exit files a red whatever those summaries say, while the next pass can plan a kern-only rebuild again; a child whose edit the defect gates reject has published the rejected font beside a summary that says so, over a marked green, and the pass after a fix or a revert is a kern-only rebuild; a child overtaken before it publishes (`OVERTAKEN_STATUS`) is filed under the red it reported, not under what the summaries say of an earlier build, and leaves the green record as it was; a child killed while it publishes leaves no pipeline summary, which is filed as a missing summary and makes the next pass rebuild. Its green rests on a prior green build with only kern lines moved since (`kern_only_rebuild`), tables stamped before and after the child runs (`tables_stamped`), and a Stage A record matching the sources before and after it (`stage_a_current`). It spawns as `BUILD_KERN_ONLY_STEP`, not `build`, because `make cycle-timings ARGS='--by-step'` groups rows by step name and host, and a rebuild of a few seconds recorded as `build` would distort the figures for a full build.
 
-    With `kern_only`, the child is `run_build --kern-only`, which recompiles the font over the tables on disk after an edit that moved only runes' kern blocks. No summary is deleted before the spawn: the child runs its glyph chain beside engine/out/build and replaces the font, the kern files and `pipeline_summary.json` only once read-back and the kern inventory's position check have passed, deleting that summary first and writing it last (`run_build._publish_kern_only`), and it keeps the Manual-pin summary, whose inputs the edit did not move. So a child that fails before it publishes leaves the prior font beside the summaries that describe it, and its nonzero exit files a red whatever those summaries say, while the next pass can plan a kern-only rebuild again; a child whose edit the defect gates reject has published the rejected font beside a summary that says so, over a marked green, and the pass after a fix or a revert is a kern-only rebuild; a child overtaken before it publishes (`OVERTAKEN_STATUS`) is filed under the red it reported, not under what the summaries say of an earlier build, and leaves the green record as it was; a child killed while it publishes leaves no pipeline summary, which is filed as a missing summary and makes the next pass rebuild. Its green rests on a prior green build with only kern lines moved since (`kern_only_rebuild`), tables stamped before and after the child runs, as a gates-only rerun's does, and a Stage A record matching the sources before and after it (`stage_a_current`). It spawns as `BUILD_KERN_ONLY_STEP`.
-
-    Every path, the skip included, records a check line in the timings journal, because a skip is an evaluation of this build's summaries. The child records none of its own, because it inherits CYCLE_RUN_ENV; it prints the result it would have recorded on a `console.CHECK` line instead. Any child that left a summary missing, or exited nonzero despite passing summaries, is recorded with the red it reported (`_reported_red`): for a full build whose run did not pass, that run's first red (`run_build_exec.Red.text`), whichever summaries it removed; for one stopped at the defect gate or the Manual-pin gate, that gate's failure; for one whose run gave no answer, what ended it; and for any child, a refusal before any gate. One that reported none, as a child killed outright does, is recorded with `_NO_SUMMARIES_REASONS` or its exit code. When every summary is present, one that does not parse to an object is recorded red naming the file (`_unreadable_summary_red`), on the skip path too. A run that left a summary missing is filed as above even when another summary does not parse, so a gates-only child killed while it rewrote pipeline_summary.json keeps `_NO_SUMMARIES_REASONS`. The cycle's failure list gets the same text in every case.
+    Every path, the skip included, records a check line in the timings journal, because a skip is an evaluation of this build's summaries. The child records none of its own, because it inherits CYCLE_RUN_ENV; it prints the result it would have recorded on a `console.CHECK` line instead. Any child that left a summary missing, or exited nonzero despite passing summaries, is recorded with the red it reported (`_reported_red`): for a full build whose run did not pass, that run's first red (`run_build_exec.Red.text`), whichever summaries it removed; for one stopped at the defect gate or the Manual-pin gate, that gate's failure; for one whose run gave no answer, what ended it; and for any child, a refusal before any gate. One that reported none, as a child killed outright does, is recorded with `_NO_SUMMARIES_REASONS` or its exit code. When every summary is present, one that does not parse to an object is recorded red naming the file (`_unreadable_summary_red`), on the skip path too. A run that left a summary missing is filed as above even when another summary does not parse. The cycle's failure list gets the same text in every case.
     """
     from engine.pipeline import build_lock
 
-    step = BUILD_GATES_ONLY_STEP if gates_only else BUILD_KERN_ONLY_STEP if kern_only else "build"
+    step = BUILD_KERN_ONLY_STEP if kern_only else "build"
     result: _StepResult | None = None
-    gates_only_eligible = False
-    current: dict[str, str] = {}
+    kern_only_eligible = False
     if skip:
         emit.step_skipped("build", f"{skip_note}; evaluating the gate from the recorded summaries")
     else:
-        if (gates_only or kern_only) and record and fingerprint is not None:
+        if kern_only and record and fingerprint is not None:
             prior = read_green_record(cycle_paths.BUILD_GREEN)
-            current = run_build_skip_files(ROOT)
-            rerun = gates_only_rerun if gates_only else kern_only_rebuild
-            gates_only_eligible = (
-                rerun(prior, current) is not None
+            kern_only_eligible = (
+                kern_only_rebuild(prior, run_build_skip_files(ROOT)) is not None
                 and tables_stamped()
-                and (gates_only or stage_a_current(ROOT))
+                and stage_a_current(ROOT)
             )
-        for name, path in cycle_paths.BUILD_SUMMARY_FILES.items():
-            if kern_only or (gates_only and name == "pipeline"):
-                continue
-            path.unlink(missing_ok=True)
+        if not kern_only:
+            for path in cycle_paths.BUILD_SUMMARY_FILES.values():
+                path.unlink(missing_ok=True)
         result = spawn(step, argv, emit=emit, registry=registry, stream=False)
     with contextlib.ExitStack() as holding:
         # From before the summaries are read: another run may begin at any moment after the child ends, and deletes them.
@@ -2740,18 +2620,10 @@ def _do_run_build(
                         "build",
                         "run_build green, but another run has taken engine/out/build since — green not recorded",
                     )
-                elif (gates_only or kern_only) and (
-                    not gates_only_eligible
-                    or not tables_stamped()
-                    or (
-                        gates_only
-                        and gates_only_rerun(read_green_record(cycle_paths.BUILD_GREEN), current) is None
-                    )
-                    or (kern_only and not stage_a_current(ROOT))
-                ):
+                elif kern_only and not (kern_only_eligible and tables_stamped() and stage_a_current(ROOT)):
                     emit.note(
                         "build",
-                        f"run_build {'gates-only' if gates_only else 'kern-only'} green, but the prior build or tables stamp does not permit reusing these artifacts — green not recorded",
+                        "run_build kern-only green, but the prior build or tables stamp does not permit reusing these artifacts — green not recorded",
                     )
                 elif not settle_green(
                     cycle_paths.BUILD_GREEN,
@@ -2761,8 +2633,7 @@ def _do_run_build(
                     files_of=lambda: run_build_skip_files(ROOT),
                     fonts=cycle_paths.BUILD_FONTS,
                 ):
-                    if not gates_only:
-                        mark_artifacts_replaced(cycle_paths.BUILD_GREEN)
+                    mark_artifacts_replaced(cycle_paths.BUILD_GREEN)
                     emit.note(
                         "build", "run_build green, but its inputs changed while it ran — green not recorded"
                     )
@@ -2865,7 +2736,7 @@ def land_detail(data: dict) -> str:
 
 
 def land_binary_stale() -> str | None:
-    """Why the sweep binary on disk is not the one its sources build (`sweep_binary.require_current`, whose refusal names `make sweep-build`), or None. It is read holding the binary's relink lock shared (`sweep_binary.spawn_held`): a build in another process unlinks the binary, copies the new one in and then rewrites its stamp, and a read between those would call a current binary stale. A live pass has built the binary by the land, in the driver when it first loads the accepted snapshot (`install_accepted_snapshot`) and in the corpus build's process when that runs, so it is stale here only when what it is built from changed after that build, an edit made while the pass ran, or when neither built it, on a checkout with no accepted snapshot whose pass promotes a corpus it did not build."""
+    """Why the sweep binary on disk is not the one its sources build (`sweep_binary.require_current`, whose refusal names `make sweep-build`), or None. It is read holding the binary's relink lock shared (`sweep_binary.spawn_held`): a build in another process unlinks the binary, copies the new one in and then rewrites its stamp, and a read between those would call a current binary stale. A live pass has built the binary by the land, in the driver when it first loads the accepted snapshot (`install_accepted_snapshot`) and in the corpus build's process when that runs, so it is stale here only when what it is built from changed after that build, an edit made while the pass ran."""
     from engine.tools import sweep_binary
 
     with sweep_binary.spawn_held():
@@ -2902,11 +2773,11 @@ def _do_land(
     from engine.tools import sweep_binary
 
     started = time.monotonic()
-    unmoved = "nothing moved; the corpus this pass built stays beside the served one, and the next pass lands it, or a new one when its inputs moved"
+    unmoved = "nothing moved; the next pass builds the corpus again and lands it"
     stale = land_binary_stale()
     if stale is not None:
         emit.note("land", "the sweep binary is not the one its sources build; rebuilding it before the land")
-        # A build here is rare: the binary is stale at the land only when what it is built from changed after the pass built it, an edit made while the pass ran, or when nothing in the pass built it (`land_binary_stale`). It is `build_binary` itself, since `ensure_built` does nothing in a driver that has built once. The compile runs `blood_build.BUILD_WORKERS` workers beside gate:conform's sweep, which slows the sweep and changes none of its results.
+        # A build here is rare: the binary is stale at the land only when what it is built from changed after the pass built it, an edit made while the pass ran (`land_binary_stale`). It is `build_binary` itself, since `ensure_built` does nothing in a driver that has built once. The compile runs `blood_build.BUILD_WORKERS` workers beside gate:conform's sweep, which slows the sweep and changes none of its results.
         try:
             sweep_binary.build_binary()
         except (sweep_binary.SweepBuildError, sweep_binary.SweepRunError) as error:
@@ -2966,7 +2837,7 @@ def _do_land(
 
 
 def _delete_discard(landed: dict | None) -> None:
-    """Delete the tree a land swapped out and left for the pass (`--keep-discard`), once the open tabs have been told to move off it. A delete cut short leaves it under its discard name, which the next pass's `recover_next_corpus` deletes."""
+    """Delete the tree a land swapped out and left for the pass (`--keep-discard`), once the open tabs have been told to move off it. A delete cut short leaves it under its discard name, which the next pass's `clear_next_corpus` deletes."""
     discard = (landed or {}).get("discard")
     if isinstance(discard, str) and discard:
         shutil.rmtree(discard, ignore_errors=True)
@@ -2985,7 +2856,7 @@ def _settle_interrupted_land(
             report.land_status = land_detail(data)
             report.step_seconds["land"] = time.monotonic() - report.land_started
             report.step_returncodes["land"] = 0
-    if plan.review_out is None and plan.broadcast and _served_generated_at() != served_before:
+    if plan.broadcast and _served_generated_at() != served_before:
         _broadcast_review_reload(emit, "land", "corpus")
     _delete_discard(report.land)
 
@@ -2996,13 +2867,12 @@ def _do_corpus_build(
     spawn,
     emit: console.CycleConsole,
     registry: _ChildRegistry,
-    review_out: Path | None,
+    corpus_dir: Path,
     argv: list[str] | None = None,
     skip: bool = False,
     skip_note: str = "",
 ) -> bool:
-    """Rebuild the review corpus, or reuse it when `skip` is set. Both paths read the totals from the corpus's manifest.json, whose unit and row totals the build checks against the shards it wrote, so the summary reports what the corpus on disk contains. A nonzero exit reads no totals, since the manifest beside it is the previous pass's."""
-    corpus_dir = review_out if review_out is not None else REVIEW_OUT
+    """Rebuild the review corpus into `corpus_dir`, or reuse the one there when `skip` is set. Both paths read the totals from the corpus's manifest.json, whose unit and row totals the build checks against the shards it wrote, so the summary reports what the corpus on disk contains. A nonzero exit reads no totals, since the manifest beside it is the previous pass's."""
     if skip:
         if not _read_corpus_totals(report, corpus_dir):
             emit.note(
@@ -3299,7 +3169,7 @@ def _record_conform_green(
 
 
 def _timed_spawn(spawn, report: CycleReport):
-    """Wrap `spawn` so each child's wall-clock time, exit status and write-meter window (`written_bytes`, which `CycleTimings.wrap_spawn` sets, and whether another step's window overlapped it) are recorded on the report under its plan step, for the summary table's time, outcome and written columns. The name goes through STEP_ALIASES, so `run_build --gates-only` fills the run_build row. It is a wrapper, not part of `_run_step`, because the tests drive the cycle with their own spawn callables and the table must be filled for them too."""
+    """Wrap `spawn` so each child's wall-clock time, exit status and write-meter window (`written_bytes`, which `CycleTimings.wrap_spawn` sets, and whether another step's window overlapped it) are recorded on the report under its plan step, for the summary table's time, outcome and written columns. The name goes through STEP_ALIASES, so `run_build --kern-only` fills the build's row. It is a wrapper, not part of `_run_step`, because the tests drive the cycle with their own spawn callables and the table must be filled for them too."""
 
     def recorded(name: str, argv, *, emit, registry, stream, **passthrough):
         result = spawn(name, argv, emit=emit, registry=registry, stream=stream, **passthrough)
@@ -3358,7 +3228,6 @@ def _run_cycle(
             argv=None if plan.skip_run_build else plan.argv("build"),
             skip=plan.skip_run_build,
             skip_note=plan.run_build_note,
-            gates_only=plan.rerun_gates_only,
             kern_only=plan.rerun_kern_only,
             record=plan.record_greens,
             fingerprint=plan.run_build_fingerprint,
@@ -3455,9 +3324,9 @@ def _run_cycle(
             _record_conform_green(report, plan, conform_key, emit)
             return _finish(report, failures, plan, timings, emit)
 
-        served_before = _served_generated_at() if plan.review_out is None else None
-        if plan.runs("corpus-build") and plan.next_corpus is not None and plan.promote_corpus is None:
-            # The table-diff build starts from an empty directory, so a `review.next` an earlier pass left (`recover_next_corpus`) that this pass does not promote goes before it.
+        served_before = _served_generated_at()
+        if plan.next_corpus is not None:
+            # The table-diff build starts from an empty directory.
             shutil.rmtree(plan.next_corpus, ignore_errors=True)
 
         if plan.runs("assets-refresh") and not _do_assets_refresh(
@@ -3470,7 +3339,7 @@ def _run_cycle(
             spawn=spawn,
             emit=emit,
             registry=registry,
-            review_out=plan.update_corpus,
+            corpus_dir=plan.next_corpus or REVIEW_OUT,
             argv=None if plan.skip_corpus else plan.argv("corpus-build"),
             skip=plan.skip_corpus,
             skip_note=plan.corpus_note,
@@ -3482,7 +3351,7 @@ def _run_cycle(
             landed = _do_land(report, spawn=spawn, emit=emit, registry=registry, plan=plan)
             if landed is None:
                 failures.append("land failed")
-        if plan.review_out is None and plan.broadcast and _served_generated_at() != served_before:
+        if plan.broadcast and _served_generated_at() != served_before:
             _broadcast_review_reload(emit, "land" if plan.runs("land") else "corpus-build", "corpus")
             served_before = _served_generated_at()
         _delete_discard(landed)
@@ -3610,7 +3479,7 @@ def _step_outcome(report: CycleReport, plan: Plan, step: Step, *, retention_ran:
 
     A gate's outcome comes from its status string. Any other step that ran takes its outcome from run_build's failure flag or the child's exit code, since having a recorded time only shows that it ran.
 
-    Retention runs inside `_finish`, so it reads `not run` when an upstream failure ended the pass before retention, or a stop signal ended it before retention finished. It reads `FAILED` when retention raised, which `_finish` records in `retention_outcome`; the pass verdict stays green. A stop signal that lands after retention finished leaves the row reading as retention ended (`ok` or `FAILED`), because `_finish_interrupted` reads the same field. It reads `skipped` only when the plan ruled it out (`--keep-history`, a first run, or a staging pass).
+    Retention runs inside `_finish`, so it reads `not run` when an upstream failure ended the pass before retention, or a stop signal ended it before retention finished. It reads `FAILED` when retention raised, which `_finish` records in `retention_outcome`; the pass verdict stays green. A stop signal that lands after retention finished leaves the row reading as retention ended (`ok` or `FAILED`), because `_finish_interrupted` reads the same field. It reads `skipped` only when the plan ruled it out (`--keep-history` or a first run).
     """
     status = _GATE_STATUS_FIELDS.get(step.name)
     if status is not None:
@@ -3821,21 +3690,18 @@ def cycle_summary_payload(report: CycleReport, failures: list[str], plan: Plan, 
             "skip_gates": plan.skip_gates,
             "skip_conform": plan.skip_conform,
             "skip_run_build": plan.skip_run_build,
-            "rerun_gates_only": plan.rerun_gates_only,
             "rerun_kern_only": plan.rerun_kern_only,
             "skip_corpus": plan.skip_corpus,
             "refresh_assets": plan.refresh_assets,
-            "promote_corpus": _as_str(plan.promote_corpus),
             "next_corpus": _as_str(plan.next_corpus),
             "land": plan.land,
             "skip_contracts": report.contracts_proven
             or (plan.skip_contracts and report.gate_contracts_green is None),
-            "review_out": _as_str(plan.review_out),
             "first_run": plan.first_run,
             "short_id": plan.short_id,
         },
         "argv": list(sys.argv),
-        "corpus": _corpus_block(plan.corpus_dir),
+        "corpus": _corpus_block(REVIEW_OUT),
     }
 
 
@@ -3863,15 +3729,8 @@ def _emit_cycle_summary(
         report.written = timings.finish(payload)
 
 
-def _preflight(
-    args: argparse.Namespace, *, can_keep_running: bool = False, probe: ServerProbe | None = None
-) -> bool:
-    """Decide what happens to a listening review server before the pass, and return whether the pass may run. A staging pass writes nothing the server reads and skips the check. A server from this checkout that speaks the land protocol with the working tree's code keeps running through every pass, and one running other code is restarted on the tree's code first (`restart_review_server`) when the pass writes under it, and otherwise keeps running. A server serving another checkout is left alone. A listener that gave no /capabilities answer (`unanswered`) is never stopped: a pass that writes nothing under it runs beside it, and any other refuses, since it cannot tell a stalled current server from a process that is not a review server. `can_keep_running` (`server_can_keep_running`) says whether the pass writes nothing under the server. `probe` is `probe_server`'s answer when the caller already has it."""
-    if args.review_out is not None:
-        print(
-            f"Staging pass: corpus writes redirected to {args.review_out}; the live corpus at engine/out/review is never written."
-        )
-        return True
+def _preflight(*, can_keep_running: bool = False, probe: ServerProbe | None = None) -> bool:
+    """Decide what happens to a listening review server before the pass, and return whether the pass may run. A server from this checkout that speaks the land protocol with the working tree's code keeps running through every pass, and one running other code is restarted on the tree's code first (`restart_review_server`) when the pass writes under it, and otherwise keeps running. A server serving another checkout is left alone. A listener that gave no /capabilities answer (`unanswered`) is never stopped: a pass that writes nothing under it runs beside it, and any other refuses, since it cannot tell a stalled current server from a process that is not a review server. `can_keep_running` says whether the pass writes nothing under the server: neither the corpus's units and stamp, which the land swaps, nor the verdict store the app saves into, which only the land writes. That is a pass that builds no corpus, an assets refresh included, which rewrites no shard and leaves `generated_at` unchanged. `probe` is `probe_server`'s answer when the caller already has it."""
     if probe is None:
         probe = probe_server()
     if probe.kind == "none":
@@ -3900,8 +3759,7 @@ def _preflight(
         )
         print(
             "Re-run once it answers: a review server busy with a long request answers again within seconds. "
-            "A process that is not a review server never answers: stop it, or pass --review-out <dir> for a "
-            "staging pass, which leaves it alone."
+            "A process that is not a review server never answers: stop it."
         )
         print("=" * 68)
         return False
@@ -3925,7 +3783,7 @@ def _preflight(
     return False
 
 
-# The plan steps that can each run for minutes, a full run_build among them but not its gates-only or kern-only rerun, which take seconds (`make cycle-timings ARGS='--by-step'` reports each step's cost on each machine).
+# The plan steps that can each run for minutes, a full run_build among them but not a kern-only rebuild, which takes seconds (`make cycle-timings ARGS='--by-step'` reports each step's cost on each machine).
 HEAVY_STEPS = ("build", "corpus-build", "gate:make-test", "gate:conform", "gate:engine-contracts")
 
 
@@ -3941,7 +3799,7 @@ def heavy_stages(plan: Plan | None) -> list[str]:
         return [] if missing is None else [ROUTE_STAGES[snapshot_route(*missing)]]
     stages: list[str] = []
     for name in HEAVY_STEPS:
-        if name == "build" and not (plan.rerun_gates_only or plan.rerun_kern_only) and plan.runs(name):
+        if name == "build" and not plan.rerun_kern_only and plan.runs(name):
             stages.append("run_build")
         elif name != "build" and plan.runs(name):
             stages.append(name)
@@ -4014,7 +3872,7 @@ _held_pass_lock: list[int] = []
 def pass_lock(*, blocking: bool = True) -> Iterator[None]:
     """Hold the pass lock, an exclusive `flock` on `pass_lock_path()` whose file holds the holder's pid, for a whole pass, from before the superseded-corpus recovery and the plan to the pass's end. A second pass prints the holder's pid once and waits; Ctrl-C stops the wait. With `blocking` false it raises `store_lock.LockBusy` instead of waiting. The land inherits the lock's descriptor (`_run_step`), and a `flock` belongs to the open file description, so the lock stays held until both the driver and the land have exited: a driver killed while its land still runs leaves the next pass waiting for the land. The kernel releases the lock when the last holder exits, `kill -9` included.
 
-    A staging pass holds it too: its recovery can rename a superseded corpus back into place, and a live pass's promotion reads the staged corpus it writes, so the two must not overlap. A dry run holds it without waiting (`main`), because its recovery can also rename a tree back; when a pass holds it, the dry run skips the recovery.
+    A dry run holds it without waiting (`main`), because its recovery can also rename a tree back; when a pass holds it, the dry run skips the recovery.
     """
 
     def waiting(fd: int) -> None:
@@ -4140,12 +3998,6 @@ def main(argv: list[str] | None = None, *, guard_foreground: bool = False) -> in
         choices=POOL_POLICIES,
         default=POOL_POLICY_DEFAULT,
         help="how the heavy gates share cores: 'overlap' (default; conform and the engine suite start once run_build's gate passes and run beside make-test and each other, and when make-test runs their widths also leave it its pool) or 'queue' (one pool at a time — make-test, then conform, then the engine suite, as a pass that runs make-test and neither run_build nor the corpus build does under either policy)",
-    )
-    parser.add_argument(
-        "--review-out",
-        type=Path,
-        default=None,
-        help="staging pass: redirect the corpus write to this dir and land nothing; the next live pass lands this dir in place of engine/out/review, instead of rebuilding, when it still reproduces the inputs byte for byte (promotable_corpus)",
     )
     parser.add_argument(
         "--keep-history",
@@ -4340,7 +4192,7 @@ def install_accepted_snapshot(*, dry_run: bool = False) -> str | DeferredInstall
     """Install the accepted snapshot on a machine that lacks it (`missing_accepted_snapshot`), as a pass's first act once its recovery is done or, on one route, once its run_build is done, so the pass builds its corpus against the snapshot and can end ready on a fresh clone and after a pull that brings another machine's accept. Which way it goes is `snapshot_route`'s answer. Each of the first two ways installs only a snapshot whose digest is the pointer's and whose windows rows give its table digest from the parts on disk, into a home that holds no directory under its name (`accept.install_built`), and remakes the snapshot otherwise:
 
     - `ROUTE_BUILT`: before the pass plans anything, it takes a snapshot of engine/out/build and installs it when it is the accepted one (`install_built_snapshot`);
-    - `ROUTE_AFTER_BUILD`: it returns a `DeferredInstall`, and the pass takes the snapshot of its own build once run_build is done, before it starts a gate but gate:js or builds its corpus (`_run_cycle`). A pass whose run_build writes no font, a skip or a gates-only rerun, remakes the snapshot instead before it decides whether to skip or promote its corpus (`_run_pass`), so that no such decision reads the snapshot current before run_build; a pass whose run_build writes its font, a full build or a kern-only rebuild, makes no such decision;
+    - `ROUTE_AFTER_BUILD`: it returns a `DeferredInstall`, and the pass takes the snapshot of its own build once run_build is done, before it starts a gate but gate:js or builds its corpus (`_run_cycle`). A pass whose run_build is skipped remakes the snapshot instead before it decides whether to skip its corpus (`_run_pass`), so that no such decision reads the snapshot current before run_build; a pass that runs run_build makes no such decision;
     - `ROUTE_REMAKE`: it runs the remake (`remake_accepted_snapshot`), the build of the commit that accepted the snapshot, a whole table build, alone, before the pass plans anything or starts a gate.
 
     A remake that refuses prints why, and the pass goes on against whatever snapshot is current, which the readiness checklist reports with its remedy. The remake records its own `snapshot-remake` check line in the timings journal (`accept.record_remake`), and the install its `snapshot-install` line (`accept.record_install`). Before the plan they run before the pass's `CycleTimings` begins, so their seconds and writes are on those lines and in neither the pass's run line nor its write class; after run_build they run inside them, outside any step, so their seconds and writes are in the pass's run line too, and a pass that remakes there, or whose install there raises, has no write class (`CycleTimings.unclass_writes`). A dry run prints what a pass would do and builds neither tables nor the sweep binary: it answers from the current snapshot's record (`missing_accepted_snapshot`'s `load`), though naming the route fingerprints the sources, which runs the spec loader's program and builds it when it is stale (`snapshot_route`), and returns the `DeferredInstall` too, for `_run_pass` to say what the plan makes of it. Returns the pass's refusal when the snapshot home's `current` names nothing (`snapshot.read_current`), before any build, the `DeferredInstall` of `ROUTE_AFTER_BUILD`, and None otherwise. The engine suite switches it off (`cycle_paths.SNAPSHOT_INSTALL_ENABLED`).
@@ -4386,16 +4238,16 @@ def install_accepted_snapshot(*, dry_run: bool = False) -> str | DeferredInstall
 
 
 def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
-    """Resolve the plan for the parsed arguments and run it, or print it on a dry run. `main` runs it under the pass lock (`pass_lock`), except a dry run that found the lock held, which passes `recover=False` and leaves what earlier passes left to the pass that holds it. A pass that holds the lock refuses first while a kern answer is half written (`unfinished_kern_refusal`). Recovery runs next, in order: a `.superseded` tree (`recover_superseded_corpus`), then the run directories and counts files (`sweep_run_dirs`), then an unfinished `review.next` (`recover_next_corpus`). A pass that is not a staging one then installs the accepted snapshot when the machine lacks it (`install_accepted_snapshot`), before anything is planned, or leaves the install for after its run_build in the plan (`Plan.snapshot_install`), which a pass whose run_build writes no font turns into the remake before it decides on its corpus."""
+    """Resolve the plan for the parsed arguments and run it, or print it on a dry run. `main` runs it under the pass lock (`pass_lock`), except a dry run that found the lock held, which passes `recover=False` and leaves what earlier passes left to the pass that holds it. A pass that holds the lock refuses first while a kern answer is half written (`unfinished_kern_refusal`). Recovery runs next, in order: a `.superseded` tree (`recover_superseded_corpus`), then the run directories and counts files (`sweep_run_dirs`), then a `review.next` that did not land (`clear_next_corpus`). The pass then installs the accepted snapshot when the machine lacks it (`install_accepted_snapshot`), before anything is planned, or leaves the install for after its run_build in the plan (`Plan.snapshot_install`), which a pass that skips run_build turns into the remake before it decides on its corpus."""
     if recover and (refusal := unfinished_kern_refusal()) is not None:
         print(refusal)
         return 2
     recovered = recover_superseded_corpus(delete=not args.dry_run) if recover else None
     if recover and not args.dry_run:
         sweep_run_dirs()
-    kept_next = recover_next_corpus(delete=not args.dry_run) if recover else None
+    cleared_next = clear_next_corpus(delete=not args.dry_run) if recover else None
     deferred: DeferredInstall | None = None
-    if recover and args.review_out is None:
+    if recover:
         if (refusal := foreground_refusal(args)) is not None:
             print(refusal)
             return 2
@@ -4412,12 +4264,10 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
 
     run_build_fp = run_build_skip_fingerprint(ROOT)
     skip_run_build = False
-    rerun_gates_only = False
     rerun_kern_only = False
     run_build_note = ""
     skip_corpus = False
     refresh_assets = False
-    promote_from: Path | None = None
     corpus_note = ""
     skip_contracts = False
     contracts_note = ""
@@ -4444,15 +4294,8 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
             run_build_note = "build inputs unchanged since the last green build; --fresh overrides"
         elif green is not None:
             current = run_build_skip_files(ROOT)
-            rerunnable = gates_only_rerun(green, current)
             kerned = kern_only_rebuild(green, current)
-            if rerunnable is not None and gates_only_base_present():
-                rerun_gates_only = True
-                run_build_note = (
-                    f"only gate-side inputs moved since the last green build ({capped_labels(rerunnable)}); "
-                    "the tables and font are reused and the gates re-run over them; --fresh overrides"
-                )
-            elif kerned is not None and gates_only_base_present() and stage_a_current(ROOT):
+            if kerned is not None and kern_only_base_present() and stage_a_current(ROOT):
                 rerun_kern_only = True
                 why = (
                     f"only kern blocks or font data moved since the last green build ({capped_labels(kerned)})"
@@ -4471,37 +4314,33 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
                     run_build_note = (
                         "nothing moved since its last green, but a later run replaced that build's files"
                     )
-    # A pass whose run_build writes no font, a skip or a gates-only rerun, can skip or promote its corpus below against the snapshot current before run_build, so it remakes the accepted snapshot here, before those decisions read it (`install_accepted_snapshot`).
-    if deferred is not None and (skip_run_build or rerun_gates_only):
-        said = f"This pass's run_build writes no font, so it {'would first remake' if args.dry_run else 'first remakes'} the accepted snapshot from a build of {deferred.commit[:12]}, the commit that accepted it, before it decides on its corpus."
+    # A pass that skips run_build can skip its corpus below against the snapshot current before run_build, so it remakes the accepted snapshot here, before those decisions read it (`install_accepted_snapshot`).
+    if deferred is not None and skip_run_build:
+        said = f"This pass skips run_build, so it {'would first remake' if args.dry_run else 'first remakes'} the accepted snapshot from a build of {deferred.commit[:12]}, the commit that accepted it, before it decides on its corpus."
         print(said, flush=True)
         if not args.dry_run:
             remake_accepted_snapshot(deferred.commit, functools.partial(print, flush=True))
         deferred = None
-    # gate:make-test's key covers the built Senior (`make_test_font_lines`), which a full or kern-only build rewrites, so the plan can skip the gate only on a pass whose run_build writes no font; on any other the wrapper decides once run_build has finished.
+    # gate:make-test's key covers the built Senior (`make_test_font_lines`), which a full or kern-only build rewrites, so the plan can skip the gate only on a pass that skips run_build; on any other the wrapper decides once run_build has finished.
     if not args.skip_gates:
         make_test_fp = make_test_closure_fingerprint(ROOT)
-        if (skip_run_build or rerun_gates_only) and make_test_skippable(
+        if skip_run_build and make_test_skippable(
             make_test_fp, prior_make_test_fingerprint(), force=args.force_make_test
         ):
             skip_make_test = True
             make_test_note = "closure unchanged since its last green run; --force-make-test overrides"
 
-    # A kern-only rebuild rewrites Senior-Regular.otf and kern.tsv, which the table-diff corpus's after font and kerning units show, so only a pass whose run_build writes no font may skip the corpus build.
-    if skip_run_build or (rerun_gates_only and stage_a_current(ROOT)):
-        if args.review_out is None and not first_run:
-            if corpus_build_skippable(ROOT):
-                skip_corpus = True
-                corpus_note = "the corpus already reflects these inputs byte for byte, stamp included; --fresh overrides"
-            elif corpus_build_skippable(ROOT, ignore=shards.ASSET_COMPONENTS):
-                skip_corpus = True
-                refresh_assets = True
-                corpus_note = ASSETS_REFRESH_NOTE
-            else:
-                promote_from = promotable_corpus(ROOT)
-                if promote_from is not None:
-                    skip_corpus = True
-                    corpus_note = CORPUS_PROMOTE_NOTE
+    # A build, a kern-only rebuild included, rewrites Senior-Regular.otf and kern.tsv, which the table-diff corpus's after font and kerning units show, so only a pass that skips run_build may skip the corpus build.
+    if skip_run_build and not first_run:
+        if corpus_build_skippable(ROOT):
+            skip_corpus = True
+            corpus_note = (
+                "the corpus already reflects these inputs byte for byte, stamp included; --fresh overrides"
+            )
+        elif corpus_build_skippable(ROOT, ignore=shards.ASSET_COMPONENTS):
+            skip_corpus = True
+            refresh_assets = True
+            corpus_note = ASSETS_REFRESH_NOTE
     if skip_run_build:
         if not args.skip_gates and not args.skip_conform:
             green = read_green_record(cycle_paths.CONFORM_GREEN)
@@ -4518,7 +4357,7 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
         preamble.append(text)
         print(text)
 
-    for line in (recovered, kept_next):
+    for line in (recovered, cleared_next):
         if line is not None:
             announce(line)
 
@@ -4535,16 +4374,13 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
         force_make_test=args.force_make_test,
         conform_max_length=args.conform_max_length,
         pool_policy=args.pool_policy,
-        review_out=args.review_out,
         skip_run_build=skip_run_build,
-        rerun_gates_only=rerun_gates_only,
         rerun_kern_only=rerun_kern_only,
         run_build_note=run_build_note,
         run_build_fingerprint=run_build_fp,
         fresh=args.fresh,
         skip_corpus=skip_corpus,
         refresh_assets=refresh_assets,
-        promote_corpus=promote_from,
         corpus_note=corpus_note,
         skip_contracts=skip_contracts,
         contracts_note=contracts_note,
@@ -4554,7 +4390,7 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
         record_greens=not args.dry_run,
         keep_history=args.keep_history,
         recipe_serves=args.recipe_serves,
-        scratch_dir=cycle_paths.CYCLE_VAR / f"{stamp}-{short_id}" if args.review_out is None else None,
+        scratch_dir=cycle_paths.CYCLE_VAR / f"{stamp}-{short_id}",
     )
     plan.snapshot_install = deferred
 
@@ -4564,7 +4400,7 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
     if (refusal := foreground_refusal(args, plan)) is not None:
         print(refusal)
         return 2
-    if cycle_paths.READINESS_ENABLED and args.review_out is None:
+    if cycle_paths.READINESS_ENABLED:
         from engine.tools import owed_gates
 
         plan.owed = owed_gates.summary_lines(ROOT)
@@ -4579,15 +4415,9 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
     with cycle_console:
         cycle_console.replay(preamble)
         cycle_console.plan_block(render_plan(plan))
-        probe = probe_server() if args.review_out is None else ServerProbe("none")
+        probe = probe_server()
         plan.broadcast = probe.kind != "foreign"
-        if not _preflight(
-            args,
-            can_keep_running=server_can_keep_running(
-                skip_corpus=skip_corpus, promotes_corpus=plan.promote_corpus is not None
-            ),
-            probe=probe,
-        ):
+        if not _preflight(can_keep_running=skip_corpus, probe=probe):
             return 2
 
         if first_run:
@@ -4620,9 +4450,7 @@ def _run_pass(args: argparse.Namespace, *, recover: bool = True) -> int:
 
 
 def readiness_block(plan: Plan) -> tuple[list[str], str | None]:
-    """Return the checklist `make verdict-ready` prints, so a green pass ends with it, and the summary's line counting the table-diff corpus's unaccepted changes (`verdict_ready.diff_summary_line`), None for another corpus. It reads the cycle summary, so it must run after `_emit_cycle_summary`. A staging pass returns neither, since its corpus is not the served one. When `--recipe-serves` is passed (as `make review-cycle` does), the server row is left out, because the recipe starts the server after the pass when none is up, or reports that it left none running. Any other pass shows a server that is not listening as a `!` row naming `make review-serve`, which leaves the checklist READY, since recording verdicts needs a server and finishing the pass does not; a server for another checkout still ends it NOT READY. The diff is a row and a line, never a red gate: a pass whose corpus holds unaccepted changes ends green and READY. The sweep binary computes the rows (`status.compute_status`), building nothing; the pass has built it from the sources on disk and run it by then, so it answers, and were its sources edited during the pass, every row it computes reads not checked, naming `make sweep-build`, the diff line says so, and the checklist ends NOT READY. The engine suite switches this off with `cycle_paths.READINESS_ENABLED`, because it reads the live corpus."""
-    if plan.review_out is not None:
-        return [], None
+    """Return the checklist `make verdict-ready` prints, so a green pass ends with it, and the summary's line counting the table-diff corpus's unaccepted changes (`verdict_ready.diff_summary_line`), None for another corpus. It reads the cycle summary, so it must run after `_emit_cycle_summary`. When `--recipe-serves` is passed (as `make review-cycle` does), the server row is left out, because the recipe starts the server after the pass when none is up, or reports that it left none running. Any other pass shows a server that is not listening as a `!` row naming `make review-serve`, which leaves the checklist READY, since recording verdicts needs a server and finishing the pass does not; a server for another checkout still ends it NOT READY. The diff is a row and a line, never a red gate: a pass whose corpus holds unaccepted changes ends green and READY. The sweep binary computes the rows (`status.compute_status`), building nothing; the pass has built it from the sources on disk and run it by then, so it answers, and were its sources edited during the pass, every row it computes reads not checked, naming `make sweep-build`, the diff line says so, and the checklist ends NOT READY. The engine suite switches this off with `cycle_paths.READINESS_ENABLED`, because it reads the live corpus."""
     from engine.tools import verdict_ready
 
     try:
@@ -4630,7 +4458,7 @@ def readiness_block(plan: Plan) -> tuple[list[str], str | None]:
             with_server=not plan.recipe_serves,
             absent_server_blocks=False,
             repo_root=ROOT,
-            review_dir=plan.corpus_dir,
+            review_dir=REVIEW_OUT,
             build_out=cycle_paths.BUILD_OUT,
             autosave_path=AUTOSAVE,
             cycle_summary_path=cycle_paths.CYCLE_SUMMARY,

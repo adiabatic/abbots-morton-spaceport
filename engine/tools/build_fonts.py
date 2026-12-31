@@ -88,10 +88,10 @@ def require_current_senior(root: Path = REPO_ROOT) -> None:
 
 
 def kern_only_suffices(root: Path = REPO_ROOT) -> bool:
-    """Whether `run_build --kern-only` rebuilds the stale Senior under `root` and records its green: only kern lines and font-data lines moved since the last green build, or nothing did and a later run replaced its font, and the build on disk is one that pass stands on. These are the artifact cycle's own conditions for planning that pass (`artifact_cycle.kern_only_rebuild`, `gates_only_base_present`, `stage_a_current`), so `make all` after a kern edit recompiles the font over the tables on disk, as a cycle pass does, instead of running the whole build. The two checks of the build on disk read the live checkout, so for any other `root` the answer is no."""
+    """Whether `run_build --kern-only` rebuilds the stale Senior under `root` and records its green: only kern lines and font-data lines moved since the last green build, or nothing did and a later run replaced its font, and the build on disk is one that pass stands on. These are the artifact cycle's own conditions for planning that pass (`artifact_cycle.kern_only_rebuild`, `kern_only_base_present`, `stage_a_current`), so `make all` after a kern edit recompiles the font over the tables on disk, as a cycle pass does, instead of running the whole build. The two checks of the build on disk read the live checkout, so for any other `root` the answer is no."""
     from engine.tools import cycle_paths
     from engine.tools.artifact_cycle import (
-        gates_only_base_present,
+        kern_only_base_present,
         kern_only_rebuild,
         read_green_record,
         run_build_skip_files,
@@ -104,7 +104,7 @@ def kern_only_suffices(root: Path = REPO_ROOT) -> bool:
     record = read_green_record(cycle_paths.BUILD_GREEN)
     return (
         kern_only_rebuild(record, run_build_skip_files(root)) is not None
-        and gates_only_base_present()
+        and kern_only_base_present()
         and stage_a_current(root)
     )
 

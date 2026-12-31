@@ -1,4 +1,4 @@
-"""Run `ams-build glyph-chain` (`engine/build-blood/glyph_chain.blood`, whose opening comment specifies the request, the files and the answer): glyph minting, the kern stage, the defect gates and the glyph-facts sidecar over a build directory's tables. A `--gates-only` pass runs it for the defect gates' findings (`run_build.glyph_chain_alone`); a build and a `--kern-only` pass run the chain inside the after-tables run (`engine/pipeline/after_tables_exec.py`), whose request holds the one `request_document` writes.
+"""Run `ams-build glyph-chain` (`engine/build-blood/glyph_chain.blood`, whose opening comment specifies the request, the files and the answer): glyph minting, the kern stage, the defect gates and the glyph-facts sidecar over a build directory's tables. A build and a `--kern-only` pass run the chain inside the after-tables run (`engine/pipeline/after_tables_exec.py`), whose request holds the one `request_document` writes.
 
 `request_document` writes the request: the windows head, head file and join table of the table under a build directory, named as `table.windows_head_path`, `table.windows_head_file` and `table.joins_path` name them, the stamp they carry, the combinations kern.tsv's `configs` column and the inventory name (`conform.SETTLEMENT_CONFIGS`), and the inputs the spec dump leaves out, each from the spec as `spec_load` built it (`kernel_io.kern_payload`, each rune's `cosmetic:` records, the registry's variation sequences), with the two the stages read from YAML beside the spec: the namer dot's drawings (`namer_dot_glyphs`) and the contact allow-list's signatures (`defects.read_allow`), and the emission's `emit` and the compile's `compile` for the after-tables run, which alone asks for them. `run` hands the binary the spec's dump (`kernel_io.write_spec`, once a spec, `kernel_exec._spec_dump`) and the request, written into a scratch directory it removes when it ends, through `build_exec.spawn`, drains the binary's stdout and stderr at once, reaps the process with its resident peak (`peak_rss.reap_peaks_bytes`), and decodes its answer strictly into `GlyphChain`.
 
@@ -48,7 +48,7 @@ ANSWER_KEYS = (
     "texts",
     "resolution",
 )
-# The files whose text the answer carries when the request names them in `answered`, in that order. A `--gates-only` pass asks for none, since it writes none of them.
+# The files whose text the answer carries when the request names them in `answered`, in that order.
 ANSWERABLE = ("kern_tsv", "kern_classes", "glyph_facts")
 SUMMARY_KEYS = (
     "rules",
@@ -63,7 +63,7 @@ SUMMARY_KEYS = (
     "notes",
     "variation_sequences",
 )
-# The `pipeline_summary.json` fields the defect gates own, in that file's order: the ones a `--gates-only` pass rewrites in the summary a build left.
+# The `pipeline_summary.json` fields the defect gates own, in that file's order.
 DEFECT_SUMMARY_KEYS = (
     "defect_errors",
     "defect_flags",

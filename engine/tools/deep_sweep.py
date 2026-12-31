@@ -251,7 +251,7 @@ def report_seconds() -> float:
 
 
 def tables_stamped() -> bool:
-    """Return whether the serialized enumeration under engine/out/build was produced from the sources on disk, by the same `tables_inputs()` stamp `run_build_gates.run_font_conformance` checks. It checks the artifacts themselves, not a record of a past run, so tables from a `--gates-only` pass or from another machine qualify the same way as a local build."""
+    """Return whether the serialized enumeration under engine/out/build was produced from the sources on disk, by the same `tables_inputs()` stamp `run_build_gates.run_font_conformance` checks. It checks the artifacts themselves, not a record of a past run, so tables from a build whose gates went red or from another machine qualify the same way as a local build."""
     return run_build.serialized_tables(run_build.OUT_DIR, run_build.tables_inputs()) is not None
 
 

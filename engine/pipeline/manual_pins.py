@@ -4,7 +4,7 @@ The pages are the repository's transcription of what The Manual requires letters
 
 A pin the engine disagrees with pending the author's ruling carries `pins_exec.PENDING_ATTRIBUTE`. The gate counts such a pin in its summary and does not fail on it, whether it fails as expected or passes; the suite fails on a pending pin that passes, so the mark cannot go stale. A pin the vocabulary or the grammar rejects (status `invalid`: a modifier outside the vocabulary, a token that does not fit a run) fails the gate whether or not it is pending, and so does a pin whose shaping the checker refuses (status `error`), which the summary counts among the page's failures. A pin none of whose runs the gate checks is left out of scope without its status counted: one whose runs are all Junior runs, and one whose expect string does not fit its text, which the checker finds before it checks any run; the font suite still fails the second as `invalid`.
 
-The build's skip key holds neither pin page, so an edit to a pin plans no build and no gates-only rerun, and the summary (`manual_pins_summary.json`) is as of the last build. `make test`, whose key holds the pages, checks the edited pin, and the pages' own attributes are the authority on which pins are pending.
+The build's skip key holds neither pin page, so an edit to a pin plans no build, and the summary (`manual_pins_summary.json`) is as of the last build. `make test`, whose key holds the pages, checks the edited pin, and the pages' own attributes are the authority on which pins are pending.
 
 What the gate leaves out, each counted in the summary with its reason (`skipped`):
 

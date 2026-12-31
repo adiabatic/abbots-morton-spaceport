@@ -1,6 +1,6 @@
 """Checks that the gate-side code (`fingerprint.gate_side_paths`: the modules `fingerprint.GATE_SIDE_CODE_MODULES` names) matches the import graph, and that the build runs no module outside the trees `fingerprint.pipeline_code_paths` hashes. The programs' sources are none of this file's: the keys over code carry the lines of every program's sources or of the kernel's alone (`blood_build.key_lines`), or of the sources some definitions reach (`blood_build.reach_lines`), which engine/test_blood_sources.py and engine/test_blood_code_closure.py check, and all of them are build-side.
 
-`GATE_SIDE_CODE_MODULES` lists, as repo-relative paths, the modules of `pipeline_code_paths` left out of a serialized window enumeration's stamp (`fingerprint.table_code_paths`, the code half of `tables_value`). Reusing the tables and Senior-Regular.otf on disk, as `run_build --gates-only` and `--conform-only` do, is safe only if no module on that list can change a table or the font. The first check walks the import graph from every build-side module and requires it to reach nothing on the list, nor the leaf that builds and spawns the sweep binary (`BINARY_LEAF`), through which alone Python reaches that program. It works at module grain and follows `if TYPE_CHECKING:` imports, which errs toward including too much. The driver, `engine/pipeline/run_build.py`, reaches the gate side through engine/pipeline/run_build_gates.py from `full_run` and its `python -m` entry, because a full run also runs the gates, so it is checked at function grain instead: no expression in `run_build.run_request` or `run_build._run_glyph_chain` (`BUILD_ENTRIES`), or in any module-level function it calls transitively, may name a gate-side module or anything imported from one.
+`GATE_SIDE_CODE_MODULES` lists, as repo-relative paths, the modules of `pipeline_code_paths` left out of a serialized window enumeration's stamp (`fingerprint.table_code_paths`, the code half of `tables_value`). Taking the tables and Senior-Regular.otf on disk for current after an edit to one, as `--conform-only` and `build_fonts.senior_staleness` do, is safe only if no module on that list can change a table or the font. The first check walks the import graph from every build-side module and requires it to reach nothing on the list, nor the leaf that builds and spawns the sweep binary (`BINARY_LEAF`), through which alone Python reaches that program. It works at module grain and follows `if TYPE_CHECKING:` imports, which errs toward including too much. The driver, `engine/pipeline/run_build.py`, reaches the gate side through engine/pipeline/run_build_gates.py from `full_run` and its `python -m` entry, because a full run also runs the gates, so it is checked at function grain instead: no expression in `run_build.run_request` or `run_build._run_glyph_chain` (`BUILD_ENTRIES`), or in any module-level function it calls transitively, may name a gate-side module or anything imported from one.
 
 The reverse also holds: every entry on the list must be a module the driver reaches, so the list names only modules the gates run.
 
@@ -277,7 +277,7 @@ def test_every_roster_entry_is_reached_from_the_driver():
 
 
 def test_the_kern_inventory_s_position_check_is_gate_side():
-    """The build's gates run the kern inventory's position check (`run_build_gates.kern_inventory_check_failure`) through engine/tools/check_inventory_exec.py in the sweep binary's `check-inventory`, so that module is gate-side as the pin checker's runner is: in the run_build key's code and out of the tables' stamp, so an edit to it plans a gates-only rerun, which runs the check again, and no build-side module reaches the runner."""
+    """The build's gates run the kern inventory's position check (`run_build_gates.kern_inventory_check_failure`) through engine/tools/check_inventory_exec.py in the sweep binary's `check-inventory`, so that module is gate-side as the pin checker's runner is: in the run_build key's code and out of the tables' stamp, so the build after an edit to it reuses the tables and runs the check again, and no build-side module reaches the runner."""
     from engine.tools import artifact_cycle
 
     code = set(fingerprint.pipeline_code_paths(REPO_ROOT))
@@ -334,7 +334,7 @@ def test_the_namer_dot_s_drawings_come_from_a_module_in_the_compile_key():
         for keyword in node.keywords
         if keyword.arg == "namer_dots"
     ]
-    assert [ast.unparse(value) for value in handed] == ["glyph_chain_exec.namer_dot_glyphs()"] * 2
+    assert [ast.unparse(value) for value in handed] == ["glyph_chain_exec.namer_dot_glyphs()"]
 
 
 def test_the_choice_of_the_compile_s_glyph_files_is_in_the_compile_key_and_fingerprint_is_not():
@@ -347,8 +347,8 @@ def test_the_choice_of_the_compile_s_glyph_files_is_in_the_compile_key_and_finge
     assert compile_exec.font_data() == (listed[:-1], listed[-1])
 
 
-def test_an_edit_to_the_sweeps_own_code_makes_both_sweeps_due_and_reruns_only_the_gates(tmp_path):
-    """Over a tree holding a behavior-class sidecar, every file of the sweep keys and the pipeline code, a code edit to either module that runs the facts or the driver, or to the Python that plans the sweeps and reads their answers (`conform.py`, `deep_sweep.py`) moves the per-edit sweep's key and the deep sweep's, so neither skips on a green its own code has outgrown. An edit to the two runners moves the run_build key through gate-side labels alone (`artifact_cycle.gate_side_label`) and leaves the tables' stamp where it was, so the cycle reruns the gates over the build on disk and builds nothing. An edit to `deep_sweep.py`, which no build or gate runs, moves no run_build label and leaves the tables' stamp where it was; one to `conform.py`, which the table build reads too, moves it as a build-side label."""
+def test_an_edit_to_the_sweeps_own_code_makes_both_sweeps_due_and_leaves_the_tables_stamp(tmp_path):
+    """Over a tree holding a behavior-class sidecar, every file of the sweep keys and the pipeline code, a code edit to either module that runs the facts or the driver, or to the Python that plans the sweeps and reads their answers (`conform.py`, `deep_sweep.py`) moves the per-edit sweep's key and the deep sweep's, so neither skips on a green its own code has outgrown. An edit to the two runners moves the run_build key through gate-side labels alone (`artifact_cycle.gate_side_label`) and leaves the tables' stamp where it was, so the font on disk stays current. An edit to `deep_sweep.py`, which no build or gate runs, moves no run_build label and leaves the tables' stamp where it was; one to `conform.py`, which the table build reads too, moves it as a build-side label."""
     import shutil
 
     from engine.tools import artifact_cycle

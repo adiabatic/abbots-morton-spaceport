@@ -312,7 +312,7 @@ def test_a_step_outside_the_plan_still_opens_a_banner(capsys):
 def test_execution_numbers_follow_concurrent_starts_and_match_logs_and_summary(tmp_path):
     names = ["snapshot", "build", "corpus-build", "gate:conform"]
     out = io.StringIO()
-    cycle_console = _cycle_console(log_dir=tmp_path, out=out, aliases={"build:gates-only": "build"})
+    cycle_console = _cycle_console(log_dir=tmp_path, out=out, aliases={"build:kern-only": "build"})
     cycle_console.step_skipped("snapshot", "no corpus")
     cycle_console.step_not_run("corpus-build", "not needed")
     cycle_console.note("build", "waiting")
@@ -326,14 +326,14 @@ def test_execution_numbers_follow_concurrent_starts_and_match_logs_and_summary(t
         cycle_console.child_line(name, console.STDOUT, name)
         cycle_console.step_end(name, None, "ok")
 
-    threads = [threading.Thread(target=start, args=(name,)) for name in ("build:gates-only", "extra")]
+    threads = [threading.Thread(target=start, args=(name,)) for name in ("build:kern-only", "extra")]
     for thread in threads:
         thread.start()
     barrier.wait(timeout=10)
     for thread in threads:
         thread.join(timeout=10)
         assert not thread.is_alive()
-    cycle_console.child_line("build:gates-only", console.STDOUT, "late output")
+    cycle_console.child_line("build:kern-only", console.STDOUT, "late output")
     rows = [console.SummaryRow(None, name, "ok") for name in [*names, "extra"]]
     cycle_console.summary(rows)
     rendered = out.getvalue()
@@ -342,7 +342,7 @@ def test_execution_numbers_follow_concurrent_starts_and_match_logs_and_summary(t
     assert starts[0] == ("1", "gate:conform")
     for number, name in starts[1:]:
         log = (tmp_path / f"{int(number):02d}-{name}.log").read_text()
-        assert ("build:gates-only" if name == "build" else name) in log
+        assert ("build:kern-only" if name == "build" else name) in log
         if name == "build":
             assert "late output" in log
     summary = rendered.split(console.SUMMARY_BANNER)[1]
@@ -351,9 +351,9 @@ def test_execution_numbers_follow_concurrent_starts_and_match_logs_and_summary(t
 
 
 def test_an_alias_reports_under_the_plan_row_it_stands_for(capsys):
-    cycle_console = _cycle_console(aliases={"build:gates-only": "build"})
-    cycle_console.step_start("build:gates-only", ["true"], "")
-    cycle_console.child_line("build:gates-only", console.STDOUT, "[warn] tables reused")
+    cycle_console = _cycle_console(aliases={"build:kern-only": "build"})
+    cycle_console.step_start("build:kern-only", ["true"], "")
+    cycle_console.child_line("build:kern-only", console.STDOUT, "[warn] tables reused")
     out = capsys.readouterr().out
     assert "---- step 1  build  step" in out
     assert _bodies(out, "build") == ["warn tables reused"]

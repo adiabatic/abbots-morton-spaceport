@@ -126,7 +126,7 @@ def replay_threads(stated: int | None) -> int:
 
 
 def outgoing_request(spec_path: Path, runes: Path, *, threads: int | None = None) -> dict[str, Any]:
-    """The request of `ams-build ligature-outgoing` (`engine/build-blood/outgoing.blood`), the check that each ligature stance keeps its trailing component's outgoing joins, over the spec's dump at `spec_path` and the rune files under `runes`, at `threads` units at once (`outgoing_threads` when None). It is the first section of a whole build's request; a `--kern-only`, `--gates-only` or `--conform-only` pass does not run the check, and neither does a caller that builds tables alone."""
+    """The request of `ams-build ligature-outgoing` (`engine/build-blood/outgoing.blood`), the check that each ligature stance keeps its trailing component's outgoing joins, over the spec's dump at `spec_path` and the rune files under `runes`, at `threads` units at once (`outgoing_threads` when None). It is the first section of a whole build's request; a `--kern-only` or `--conform-only` pass does not run the check, and neither does a caller that builds tables alone."""
     return {
         "format": OUTGOING_FORMAT,
         "kernel": str(kernel_exec.BINARY),

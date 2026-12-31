@@ -651,7 +651,6 @@ def _phases(*lines):
             "full-replay",
         ),
         ({"skip_run_build": False}, _phases("[t] replay_strings 2.0s scope=narrowed"), "narrowed"),
-        ({"rerun_gates_only": True}, _phases("[t] defect_gates 0.1s"), "gates-only"),
         ({"skip_run_build": True, "skip_corpus": False}, [], "corpus-only"),
         ({"skip_run_build": True, "skip_corpus": True, "refresh_assets": True}, [], "corpus-only"),
         ({"skip_run_build": True, "skip_corpus": True}, [{"name": "gate:js"}], "nothing"),
@@ -1511,7 +1510,7 @@ def test_main_by_step_leaves_out_a_run_that_checked_nothing(tmp_path, capsys, st
 
 
 def test_main_by_step_keeps_the_run_build_check_out_of_the_run_build_build_row(tmp_path, capsys):
-    """`run_build` is both a step name and a check name, and an interactive `--gates-only` run records the check with no step. Merging the rows would inflate the build row's count and report the `--gates-only` run as the latest full build's cost."""
+    """`run_build` is both a step name and a check name, and an interactive `--kern-only` run records the check with no step. Merging the rows would inflate the build row's count and report the `--kern-only` run as the latest full build's cost."""
     path = tmp_path / "j.ndjson"
     _write_journal(
         path,

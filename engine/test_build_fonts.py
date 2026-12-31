@@ -90,7 +90,7 @@ class TestTheSenior:
         )
         standing = {"base": True, "stage_a": True}
         monkeypatch.setattr(build_fonts, "REPO_ROOT", root)
-        monkeypatch.setattr(artifact_cycle, "gates_only_base_present", lambda: standing["base"])
+        monkeypatch.setattr(artifact_cycle, "kern_only_base_present", lambda: standing["base"])
         monkeypatch.setattr(artifact_cycle, "stage_a_current", lambda at: standing["stage_a"])
         assert not build_fonts.kern_only_suffices(root)
         rune.write_text(rune.read_text().replace("by: -2", "by: -1"))

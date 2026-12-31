@@ -92,11 +92,11 @@ def test_the_foreground_refusal_names_the_harness_the_stages_and_the_detached_co
     text = cc.foreground_refusal_text(
         "Claude Code",
         ["run_build", "gate:conform"],
-        ["--fresh", "--recipe-serves", "--review-out", "a b"],
+        ["--fresh", "--recipe-serves", "--pool-policy", "a b"],
         recipe_serves=True,
     )
     assert "Claude Code" in text and "run_build and gate:conform" in text
-    assert "make artifact-cycle ARGS='--detach --fresh --review-out '\"'\"'a b'\"'\"''" in text
+    assert "make artifact-cycle ARGS='--detach --fresh --pool-policy '\"'\"'a b'\"'\"''" in text
     assert "    make cycle-wait" in text
     assert "make review-cycle SERVE=bg" in text
     assert "make review-cycle" not in cc.foreground_refusal_text(
