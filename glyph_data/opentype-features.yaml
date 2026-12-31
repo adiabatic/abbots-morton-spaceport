@@ -162,6 +162,12 @@ kerning:
     right: *latin_letters
     apart: {regular: 1, bold: 2}
     closer_by_at_most: 1
+  # By their ink alone, the round side of a C, an O or a Q, or of a symbol with the same left side, would come right up to the box around a C before it, which looks too close. The boxes stand `apart` instead.
+  round-shapes-after-c:
+    left: [C]
+    right: [C, O, Q, cent, copyright, uni2117]
+    apart: {regular: 1, bold: 2}
+    closer_by_at_most: 0
   # Brackets and quotation marks beside a Latin letter, in the same way. No rule with a `value` takes them beside a letter, so where no single glyph has all the accents of the letter they come no closer to it: a quotation mark is as high as an accent, and an accent can be wider than its letter.
   brackets-and-quotes-after-letters-by-their-ink:
     left: *latin_letters

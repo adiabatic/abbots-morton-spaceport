@@ -1,6 +1,6 @@
 """How far apart Latin letters stand in Senior and Junior, and Shavian ones: where their ink comes nearest, a pixel in Regular and two in Bold, before its strokes widen.
 
-Ink is near on level rows of pixels and on rows next to each other, so letters a pixel apart touch at no side and no corner. No letter goes more than a column into the box around another, so some stand farther apart than that. The marks that end a sentence or a part of one stand beside a letter in the same way, but never in its box, and so do those of them that stand outside numbers beside a digit. So do symbols, brackets and quotation marks beside a letter, and two marks side by side. A digit stands beside a Latin letter as another letter does. Digits stand a pixel apart in Regular and two in Bold, by the boxes around them, and a period, a comma, a colon, the symbols set against a number, and the brackets and quotation marks stand as far from every digit. A letter with one combining mark typed after it is one glyph, whose ink is the letter's and the mark's. One with more, or with one on a letter that has an accent of its own, is spaced by the boxes around the plain letters.
+Ink is near on level rows of pixels and on rows next to each other, so letters a pixel apart touch at no side and no corner. No letter goes more than a column into the box around another, so some stand farther apart than that. A C, an O, a Q, a ¢, a © or a ℗ after a C stands that far from it by the boxes around the two, not by their ink. The marks that end a sentence or a part of one stand beside a letter in the same way, but never in its box, and so do those of them that stand outside numbers beside a digit. So do symbols, brackets and quotation marks beside a letter, and two marks side by side. A digit stands beside a Latin letter as another letter does. Digits stand a pixel apart in Regular and two in Bold, by the boxes around them, and a period, a comma, a colon, the symbols set against a number, and the brackets and quotation marks stand as far from every digit. A letter with one combining mark typed after it is one glyph, whose ink is the letter's and the mark's. One with more, or with one on a letter that has an accent of its own, is spaced by the boxes around the plain letters.
 
 The letters are the ones the fonts map that are neither Quikscript nor Shavian, µ, π, Ω, ℓ, ª and º among them, so a letter that is added to a font and to no kern rule of glyph_data/opentype-features.yaml fails here. Kerning is all that differs between the weights beside a Latin letter, whose advances are the same. Beside a Quikscript glyph Bold has half a pixel more, as much as its strokes reach past Regular's: in the glyph's own advance after it, and in the kerning before it (`BOLD_REACH`).
 """
@@ -31,6 +31,8 @@ SHORT = "acegimnopqrsuvwxyz\u00b5\u00e6\u00f8"
 SENTENCE_MARKS = "!,.:;?\u2026\u00a1\u00bf"
 # The ones of them that stand inside a number too.
 NUMBER_MARKS = ",.:"
+# The capitals and the symbols that are spaced after a C by the boxes around the two. All have the same left side.
+ROUND_AFTER_C = "COQ\u00a2\u00a9\u2117"
 DIGITS = "0123456789"
 # The figure space and the figure dash, which hold a digit's place, and the punctuation space, which holds a period's.
 FIGURES = DIGITS + "\u2007\u2012"
@@ -309,7 +311,7 @@ def placed_by_edges(first: Edges, second: Edges, apart: int, shared: int) -> flo
 def spaced_by_their_ink(
     font: Font, ink: dict[str, dict[int, tuple[int, int]]], apart: int
 ) -> dict[str, float]:
-    """How far each two letters of `ink`, or a letter and a digit, are from where they belong in a font, less the pairs that are there. They belong where their ink is `apart` pixels apart, but the boxes around them share no more than a column, or none where one of the two is a pixel or two wide: such a pair stands as close as that lets it, with its ink farther apart. Bold's boxes are measured as Regular draws them, a pixel farther apart. Where a pair stands is where the first one's kerned advance in a run of such pairs puts the second."""
+    """How far each two letters of `ink`, or a letter and a digit, are from where they belong in a font, less the pairs that are there. They belong where their ink is `apart` pixels apart, but the boxes around them share no more than a column, or none where one of the two is a pixel or two wide: such a pair stands as close as that lets it, with its ink farther apart. The boxes themselves are `apart` pixels apart where one of `ROUND_AFTER_C` follows a C. Bold's boxes are measured as Regular draws them, a pixel farther apart. Where a pair stands is where the first one's kerned advance in a run of such pairs puts the second."""
     edges = {letter: Edges(rows) for letter, rows in ink.items()}
     narrow = {letter: one.right - one.left < 3 for letter, one in edges.items()}
     astray = {}
@@ -319,7 +321,10 @@ def spaced_by_their_ink(
             if letter in DIGITS and other in DIGITS:
                 continue
             pair = letter + other
-            wanted = placed_by_edges(first, second, apart, 0 if narrow[letter] or narrow[other] else 1)
+            shared = 0 if narrow[letter] or narrow[other] else 1
+            if plain(letter) == "C" and plain(other) in ROUND_AFTER_C:
+                shared = -1
+            wanted = placed_by_edges(first, second, apart, shared)
             if starts[pair] != wanted:
                 astray[pair] = starts[pair] - wanted
     return astray
@@ -359,7 +364,7 @@ def test_edges_place_two_glyphs_as_their_ink_does(family):
 
 @pytest.mark.parametrize("weight, apart", [("Regular", 1), ("Bold", 2)])
 def test_a_mark_stands_where_its_ink_and_its_box_let_it(family, weight, apart):
-    """Each of `SENTENCE_MARKS`, `SYMBOLS` and `BRACKETS_AND_QUOTES` does before and after each Latin letter, with one combining mark or without, and each Shavian one, and is never over or under it. So does each of `SENTENCE_MARKS` but `NUMBER_MARKS` beside each digit."""
+    """Each of `SENTENCE_MARKS`, `SYMBOLS` and `BRACKETS_AND_QUOTES` does before and after each Latin letter, with one combining mark or without, and each Shavian one, and is never over or under it. So does each of `SENTENCE_MARKS` but `NUMBER_MARKS` beside each digit. The boxes are `apart` pixels apart where one of `ROUND_AFTER_C` follows a C."""
     font, regular = family[weight], family["Regular"]
     marks = {
         mark: regular.inked(regular.cmap[ord(mark)])
@@ -374,8 +379,9 @@ def test_a_mark_stands_where_its_ink_and_its_box_let_it(family, weight, apart):
         for mark, drawn in marks.items():
             if letter in DIGITS and (mark in NUMBER_MARKS or mark not in SENTENCE_MARKS):
                 continue
+            boxed = plain(letter) == "C" and mark in ROUND_AFTER_C
             for pair, start, wanted in (
-                (letter + mark, advance, placed(ink, drawn, apart, 0)),
+                (letter + mark, advance, placed(ink, drawn, apart, -1 if boxed else 0)),
                 (mark + letter, advances[mark], placed(drawn, ink, apart, 0)),
             ):
                 if start + kerns[pair] != wanted:
