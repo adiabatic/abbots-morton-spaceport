@@ -116,9 +116,8 @@ pub struct CheckFont {
     priv traits: Set<str>,
     /// The bitmaps the sidecar names.
     priv bitmaps: Set<str>,
-    /// What the glyphs draw from: None for a font whose every glyph draws nothing.
-    priv outlines: Result<Option<CffOutlines>, FontFault>,
-    priv reader: CharstringReader,
+    /// What the glyphs draw from.
+    priv cff: CffFont,
     priv drawings: Map<u32, GlyphDrawing>,
 }
 
@@ -159,8 +158,8 @@ pub fn CheckFont.open(path: str, glyph_facts: Option<str>, cursive: bool) -> Che
             if held.bitmap is .Some(bitmap) && !bitmap.is_empty() && !bitmaps.contains(bitmap) { let _ = bitmaps.insert(bitmap.clone()) }
         }
     }
-    let outlines = try file.strict_outlines()
-    CheckFont { file_name: file_name_of(path), file, shaper, glyph_names, classifier, feature_tags, has_sidecar: glyph_facts.is_some(), facts, traits, bitmaps, outlines, reader: CharstringReader.new(), drawings: Map.new() }
+    let cff = file.cff_font() catch { FontFault { message } => fail sweep_failure("$path: $message") }
+    CheckFont { file_name: file_name_of(path), file, shaper, glyph_names, classifier, feature_tags, has_sidecar: glyph_facts.is_some(), facts, traits, bitmaps, cff, drawings: Map.new() }
 }
 
 pub fn CheckFont.close(move f: CheckFont) needs { Harfbuzz } { f.shaper.close() }
@@ -255,23 +254,13 @@ pub fn CheckFont.joins_at(f: CheckFont, junction: u8, y: Option<i64>) -> bool {
 priv fn CheckFont.draw(mut f: CheckFont, id: u32) fails { CheckStop } {
     if f.drawings.contains(id) { return }
     let drawing = GlyphDrawing.new()
-    try {
-        let raw = GlyphDrawing.new()
-        match f.outlines {
-            .Ok(held) => {
-                if held is .Some(font) {
-                    let outlines = f.file.glyph_outlines(font, id.to_u64())?
-                    f.reader.draw(f.file, outlines, id.to_u64(), mut raw)?
-                    clean_drawing(outlines, f.file.units_per_em()?, raw, mut drawing)
-                }
-            },
-            .Err(fault) => { fail font_fault(fault.message) },
-        }
-    } catch { FontFault { message } => fail CheckStop { kind: .Refused, message: "${f.file_name}: glyph ${f.name(id)} does not draw: $message" } }
+    let refused = "${f.file_name}: glyph ${f.name(id)} does not draw"
+    let .Some(code) = f.cff.charstrings.object(f.file.data, id.to_u64()) else { fail CheckStop { kind: .Refused, message: "$refused: the font has no charstring for it" } }
+    let _ = draw_charstring(f.file.data.view_of()[code.start..code.end], mut drawing) catch { FontFault { message } => fail CheckStop { kind: .Refused, message: "$refused: its charstring $message" } }
     f.drawings.insert(id, drawing)
 }
 
-/// A glyph's outline as skrifa's pen draws it.
+/// A glyph's outline as its charstring draws it.
 pub fn CheckFont.outline(mut f: CheckFont, id: u32) -> GlyphDrawing fails { CheckStop } {
     f.draw(id)?
     f.drawings.get(id) catch { std.NotFound {} => GlyphDrawing.new() }

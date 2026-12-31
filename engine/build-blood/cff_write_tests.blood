@@ -210,7 +210,6 @@ priv fn cff_points_told(ops: [CffOp]) -> str {
         match op.kind {
             .MoveTo => out.push("[${op.x},${op.y}"),
             .LineTo => out.push(" ${op.x},${op.y}"),
-            .CurveTo => out.push(" a curve"),
             .ClosePath => out.push("]"),
         }
     }

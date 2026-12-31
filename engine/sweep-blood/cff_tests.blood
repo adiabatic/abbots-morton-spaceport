@@ -1,0 +1,26 @@
+namespace ams_sweep
+
+/// The real number the nibbles in `hex` spell, or the refusal's message.
+priv fn real_text(hex: str) -> str {
+    let data = hex_bytes(hex)
+    let at: u64 = 0
+    let value = read_real(data, mut at, data.len()) catch { FontFault { message } => { return message } }
+    "$value after $at"
+}
+
+test "a real number of a DICT reads with a sign, a point first and an exponent of either sign" {
+    // The bytes after the 30 that begins a real number: `a` is the point, `b` is E, `c` is E-, `e` is the minus and `f` the end.
+    assert real_text("0A 03 7F") == "0.037 after 3"
+    assert real_text("A0 37 FF") == "0.037 after 3"
+    assert real_text("E1 2A 5F") == "-12.5 after 3"
+    assert real_text("EA 5F") == "-0.5 after 2"
+    assert real_text("E2 5C 1F") == "-2.5 after 3"
+    assert real_text("2B 2F") == "200.0 after 2"
+}
+
+test "a real number of a DICT that spells none is refused" {
+    assert real_text("FF").contains("which does not read") && real_text("EF").contains("which does not read")
+    assert real_text("1E 2F").contains("1-2")
+    assert real_text("1D FF").contains("nibble 13")
+    assert real_text("12 34") == "font data was malformed"
+}

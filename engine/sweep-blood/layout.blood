@@ -44,14 +44,14 @@ pub fn feature_lookups(f: FontFile, table: LayoutTable, tag: str) -> Vec<u64> fa
 
 /// The name of each glyph of a CFF font, by glyph id, as fontTools' `TTFont.getGlyphOrder` reads it.
 pub fn glyph_order(f: FontFile) -> Vec<str> fails { SweepError } {
-    let table = f.cff() catch { FontFault { message } => fail sweep_failure("the font's CFF table, the only glyph order this reader reads: $message") }
-    let .Some(ids) = f.glyph_string_ids(table) else { fail sweep_failure("the font's CFF table has no charset this reader reads") }
-    let out: Vec<str> = Vec.with_capacity(ids.len())
-    for glyph in 0..ids.len() {
-        let .Some(name) = f.cff_string(table, ids[glyph]) else { fail sweep_failure("the font's CFF charset names no glyph $glyph") }
-        out.push(name)
+    let read = try {
+        let font = f.cff_font()?
+        font.glyph_names(f.data)?
     }
-    out
+    match read {
+        .Ok(names) => names,
+        .Err(fault) => { fail sweep_failure("the font's CFF table, the only glyph order this reader reads: ${fault.message}") },
+    }
 }
 
 /// The heights at which each glyph of a font enters and exits a join.

@@ -102,7 +102,7 @@ SHARED_FILES = {"build-blood/main.blood", "build-blood/pyjson.blood", "build-blo
 SHARED_READERS = {
     "kernel-blood": {"json", "main", "text", "unseen", "words"},
     "spec-blood": {"parse", "pytext", "scan", "value", "yaml"},
-    "sweep-blood": {"cff", "cff_matrix", "cff_tables", "pyform", "pystr", "reading", "sfnt"},
+    "sweep-blood": {"cff", "cff_tables", "charstring", "pyform", "pystr", "reading", "sfnt"},
 }
 
 

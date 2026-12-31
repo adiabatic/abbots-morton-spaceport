@@ -6,9 +6,8 @@ test "a number under a ten-thousandth or from ten quadrillion up has an exponent
     assert debug_float(0.0000015) == "1.5e-6" && debug_float(0.0) == "0.0" && debug_float(1.5) == "1.5" && debug_float(1.0e16) == "1e16" && debug_float(1.0e-10) == "1e-10"
 }
 
-test "a matrix scales to the em within 16 binary places" {
-    // 0.5 and 1.0 as 16.16 numbers.
-    assert scales_to(0x8000, 500, 1000) && scales_to(0x1_0000, 1000, 1000) && !scales_to(0x1_0004, 1000, 1000) && !scales_to(0xFFFC, 1000, 1000) && scales_to(0x1_0001, 1000, 1000)
+test "a matrix scales to the em within two parts in 100,000" {
+    assert scales_to(0.002, 500) && scales_to(0.0018181818, 550) && scales_to(0.00100001, 1000) && !scales_to(0.00100003, 1000) && !scales_to(0.00099997, 1000)
 }
 
 test "a font of runes alone is read back against the metadata its compile writes" {

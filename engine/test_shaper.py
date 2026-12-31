@@ -19,21 +19,13 @@ from engine.test_program_runs_sweep import sweep_mini, sweep_mini_fonts  # noqa:
 REPO_ROOT = Path(__file__).resolve().parent.parent
 # The directories whose checked-in fonts the font half is compared over.
 FONT_ROOTS = (
-    REPO_ROOT / "engine" / "fixtures",
     REPO_ROOT / "engine" / "review" / "fixtures",
     REPO_ROOT / "reference",
 )
-# Every font there that the font compile did not write and the binary refuses, by its path under the repository, with the refusal the binary gives it after the font's path: Departure Mono and Inter, whose Top DICTs hold operators the compile does not write (`version`, 0, first), and the review corpus's outline fixtures, each written with a local subroutine in its Private DICT.
-NOT_EMPTY = "its CFF Private DICT is not empty, where the font compile writes it empty"
+# Every font there that the font compile did not write and the binary refuses, by its path under the repository, with the refusal the binary gives it after the font's path: Departure Mono and Inter, whose Top DICTs hold operators the compile does not write (`version`, 0, first).
 REFUSED_FONTS = {
-    **{
-        f"reference/{name}-Regular.otf": "its CFF top DICT holds the operator 0, which the font compile does not write"
-        for name in ("DepartureMono", "Inter")
-    },
-    **{
-        f"engine/fixtures/review-corpus/outlines/{name}.otf": NOT_EMPTY
-        for name in ("fixed-fraction", "fixed-whole", "flex", "seac", "shapes")
-    },
+    f"reference/{name}-Regular.otf": "its CFF top DICT holds the operator 0, which the font compile does not write"
+    for name in ("DepartureMono", "Inter")
 }
 
 

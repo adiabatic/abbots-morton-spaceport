@@ -67,11 +67,11 @@ test "a glyph's name is a standard string or one of the font's own" {
     let f = FontFile.open(font_bytes([("CFF ", cff.clone())]))?
     assert glyph_order(f)? == [".notdef", "qsPea", "qsPea.alt"]
     // Standard strings, by a charset of one range from string 1 on.
-    let table = f.cff()?
-    assert f.cff_string(table, 34) == .Some("A") && f.cff_string(table, 390) == .Some("Semibold") && f.cff_string(table, 393).is_none()
+    let font = f.cff_font()?
+    assert font.string(f.data, 34) == .Some("A") && font.string(f.data, 390) == .Some("Semibold") && font.string(f.data, 393).is_none()
 }
 
-test "a character set lists string ids one by one, in ranges, or by its number" {
+test "a character set lists string ids one by one or in ranges" {
     let span = TableSpan { start: 0, end: 14 }
     let one_by_one = hex_bytes("000000 00 0005 0009 0007 0000 0000 00")
     assert cff_string_ids(one_by_one, span, 3, 4) == .Some([0, 5, 9, 7])
@@ -79,7 +79,6 @@ test "a character set lists string ids one by one, in ranges, or by its number" 
     assert cff_string_ids(short_ranges, span, 3, 5) == .Some([0, 5, 6, 400, 401])
     let long_ranges = hex_bytes("000000 02 FFFF 0001 0007 0000 00 00")
     assert cff_string_ids(long_ranges, span, 3, 4) == .Some([0, 0xFFFF, NO_STRING_ID, 7])
-    assert cff_string_ids(one_by_one, span, 0, 3) == .Some([0, 1, 2]) && cff_string_ids(one_by_one, span, 1, 3) == .Some([0, 1, 229]) && cff_string_ids(one_by_one, span, 2, 3) == .Some([0, 1, 231])
     assert cff_string_ids(hex_bytes("000000 03 0000 0000 0000 0000 0000"), span, 3, 4).is_none() && cff_string_ids(one_by_one, span, 14, 4).is_none()
 }
 

@@ -12,21 +12,8 @@ pub fn LayoutTable.tag(t: LayoutTable) -> str { if t == .Gsub { "GSUB" } else { 
 /// The font's GSUB or GPOS table.
 pub fn FontFile.layout(f: FontFile, which: LayoutTable) -> TableSpan fails { FontFault } { f.table(which.tag(), 10)? }
 
-/// One list of a layout table's header: its offset, and whether that is one of the 32-bit offsets of version 1.2, which are read ahead of the 16-bit ones where they are not null.
-priv fn FontFile.layout_offset(f: FontFile, layout: TableSpan, short: u64, wide: u64) -> (u64, bool) fails { FontFault } {
-    if be16(f.data, layout.start) == 1 && be16(f.data, layout.start + 2) >= 2 {
-        layout.need(wide + 4)?
-        let offset = be32(f.data, layout.start + wide)
-        if offset != 0 { return (offset, true) }
-    }
-    (be16(f.data, layout.start + short), false)
-}
-
 /// The FeatureList of a layout table.
-pub fn FontFile.feature_list(f: FontFile, layout: TableSpan) -> TableSpan fails { FontFault } {
-    let found = f.layout_offset(layout, 6, 18)?
-    layout.follow(found.0, 2)?
-}
+pub fn FontFile.feature_list(f: FontFile, layout: TableSpan) -> TableSpan fails { FontFault } { layout.follow(be16(f.data, layout.start + 6), 2)? }
 
 /// How many feature records a FeatureList holds.
 pub fn FontFile.feature_count(f: FontFile, list: TableSpan) -> u64 { list.items(list.start + 2, be16(f.data, list.start), 6) }
@@ -44,22 +31,19 @@ pub fn FontFile.push_feature_lookups(f: FontFile, list: TableSpan, at: u64, mut 
 @derive(Copy)
 pub struct LookupList {
     priv span: TableSpan,
-    priv wide: bool,
     pub count: u64,
 }
 
 /// The lookups of the font's GPOS table.
 pub fn FontFile.position_lookups(f: FontFile, gpos: TableSpan) -> LookupList fails { FontFault } {
-    let found = f.layout_offset(gpos, 8, 22)?
-    let span = gpos.follow(found.0, 2)?
-    LookupList { span, wide: found.1, count: span.items(span.start + 2, be16(f.data, span.start), if found.1 { 4 } else { 2 }) }
+    let span = gpos.follow(be16(f.data, gpos.start + 8), 2)?
+    LookupList { span, count: span.items(span.start + 2, be16(f.data, span.start), 2) }
 }
 
 /// One GPOS lookup. A lookup whose type is not one of GPOS's nine is refused.
 pub fn FontFile.position_lookup(f: FontFile, lookups: LookupList, at: u64) -> TableSpan fails { FontFault } {
-    if at >= lookups.count { fail FontFault { message: "Invalid index $at for font collection" } }
-    let offset = if lookups.wide { be32(f.data, lookups.span.start + 2 + 4 * at) } else { be16(f.data, lookups.span.start + 2 + 2 * at) }
-    let lookup = lookups.span.follow(offset, 2)?
+    if at >= lookups.count { fail FontFault { message: "the lookup list has no lookup $at" } }
+    let lookup = lookups.span.follow(be16(f.data, lookups.span.start + 2 + 2 * at), 2)?
     let kind = be16(f.data, lookup.start)
     if kind == 0 || kind > 9 { fail invalid_format(kind) }
     lookup.need(6)?
@@ -128,21 +112,17 @@ pub fn FontFile.cursive_glyphs(f: FontFile, c: CursiveSubtable, mut out: Vec<u64
     let coverage = c.span.follow(be16(f.data, c.span.start + 2), 2)?
     let start = coverage.start
     let format = be16(f.data, start)
-    if format == 0 || format > 4 { fail invalid_format(format) }
-    let wide = format > 2
-    coverage.need(if wide { 5 } else { 4 })?
-    let declared = if wide { be24(f.data, start + 2) } else { be16(f.data, start + 2) }
-    let first = if wide { start + 5 } else { start + 4 }
-    let width: u64 = if wide { 3 } else { 2 }
-    if format == 1 || format == 3 {
-        for at in 0..std.num.min(coverage.items(first, declared, width), c.count) { out.push(if wide { be24(f.data, first + 3 * at) } else { be16(f.data, first + 2 * at) }) }
+    if format == 0 || format > 2 { fail invalid_format(format) }
+    coverage.need(4)?
+    let declared = be16(f.data, start + 2)
+    let first = start + 4
+    if format == 1 {
+        for at in 0..std.num.min(coverage.items(first, declared, 2), c.count) { out.push(be16(f.data, first + 2 * at)) }
         return
     }
-    for at in 0..coverage.items(first, declared, 3 * width) {
-        let record = first + 3 * width * at
-        let low = if wide { be24(f.data, record) } else { be16(f.data, record) }
-        let high = if wide { be24(f.data, record + 3) } else { be16(f.data, record + 2) }
-        for glyph in low..high + 1 {
+    for at in 0..coverage.items(first, declared, 6) {
+        let record = first + 6 * at
+        for glyph in be16(f.data, record)..be16(f.data, record + 2) + 1 {
             if out.len() == c.count { return }
             out.push(glyph)
         }
@@ -198,17 +178,9 @@ pub fn FontFile.push_invoked_lookups(f: FontFile, lookup: TableSpan, mut out: Ve
         let table = f.position_subtable(subtables, at)?
         let start = table.start
         let format = be16(f.data, start)
-        if format == 0 || format > (if chained { 5 } else { 6 }) { fail invalid_format(format) }
-        let least: u64 = match format {
-            1 => 6,
-            2 => if chained { 12 } else { 8 },
-            3 => if chained { 10 } else { 6 },
-            4 => 9,
-            5 => if chained { 20 } else { 13 },
-            _ => 6,
-        }
+        if format == 0 || format > 3 { fail font_fault("a contextual GPOS subtable is in format $format, which this reader does not read") }
+        let least: u64 = if format == 1 { 6 } else if format == 2 { if chained { 12 } else { 8 } } else { if chained { 10 } else { 6 } }
         table.need(least)?
-        if format > 3 { fail font_fault("a contextual GPOS subtable is in a format past 3, which fontTools and this reader do not read") }
         if format == 3 {
             if chained { f.push_chained(table, start + 2, 0, mut out) } else { f.push_records(table, start + 6 + 2 * be16(f.data, start + 2), be16(f.data, start + 4), mut out) }
             continue

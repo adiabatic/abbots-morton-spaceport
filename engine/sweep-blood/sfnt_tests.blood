@@ -94,8 +94,7 @@ test "a contextual lookup invokes its records' lookups" {
     assert invoked_text("0009 0000 0001 0008 0001 0008 00000008${chained[19..]}") == "[3, 4]"
     let context = "0007 0000 0001 0008 0003 0002 0001 0000 0000 0000 0009"
     assert invoked_text(context) == "[9]"
-    assert invoked_text(context.replace("0003 0002", "0004 0002")) == "a contextual GPOS subtable is in a format past 3, which fontTools and this reader do not read"
-    assert invoked_text(context.replace("0003 0002", "0007 0002")) == "Invalid format '7'"
+    for format in ["0004", "0007"] { assert invoked_text(context.replace("0003 0002", "$format 0002")) == "a contextual GPOS subtable is in format ${format[3..]}, which this reader does not read" }
     assert invoked_text(context.replace("0007 0000", "0002 0000")) == "[]"
 }
 
@@ -111,7 +110,7 @@ test "a list that does not fit is empty, and a null offset is told apart from on
     let f = FontFile.open(font_bytes([("GPOS", gpos.clone())]))?
     let table = f.layout(.Gpos)?
     let lookups = f.position_lookups(table)?
-    assert lookups.count == 1 && fault_of(try f.position_lookup(lookups, 1)) == "Invalid index 1 for font collection"
+    assert lookups.count == 1 && fault_of(try f.position_lookup(lookups, 1)) == "the lookup list has no lookup 1"
     let list = f.feature_list(table)?
     assert f.feature_count(list) == 1 && tag_text(f.feature_tag(list, 0)) == "curs"
     // A count of 0xFF00 features.

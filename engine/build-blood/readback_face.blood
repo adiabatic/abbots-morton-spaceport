@@ -333,8 +333,6 @@ priv fn debug_float(value: f64) -> str {
     "${shown[0..at]}e-${power ?? 0}"
 }
 
-priv fn fixed_float(value: i32) -> f64 { value.to_f64() / 65536.0 }
-
 priv fn floats_text(values: [f64]) -> str {
     let out = "["
     for at in 0..values.len() {
@@ -345,9 +343,9 @@ priv fn floats_text(values: [f64]) -> str {
     out
 }
 
-/// Whether a matrix's scale of one axis makes an em of `em` units, to the 16 binary places it is read to.
-priv fn scales_to(value: i32, scale: i32, em: i64) -> bool {
-    let off = fixed_float(value) * em.to_f64() / scale.to_f64() - 1.0
+/// Whether a matrix's scale of one axis makes an em of `em` units, within two parts in 100,000.
+priv fn scales_to(value: f64, em: i64) -> bool {
+    let off = value * em.to_f64() - 1.0
     off < 0.00002 && off > -0.00002
 }
 
@@ -371,17 +369,14 @@ priv fn check_cff_frame(mut ctx: ReadCtx, style: str, font: ReadFont, face: Read
     }
     if face.metadata.units_per_em is .Some(em) {
         if top.matrix is .Some(m) {
-            if !(scales_to(m.xx, m.upem, em) && scales_to(m.yy, m.upem, em) && m.yx == 0 && m.xy == 0 && m.dx == 0 && m.dy == 0) {
-                let shown = floats_text([fixed_float(m.xx), fixed_float(m.yx), fixed_float(m.xy), fixed_float(m.yy), fixed_float(m.dx), fixed_float(m.dy)])
-                ctx.diverge("tables: $style's CFF FontMatrix is $shown over ${m.upem}, where the font has $em units per em")
-            }
+            if !(scales_to(m[0], em) && scales_to(m[3], em) && m[1] == 0.0 && m[2] == 0.0 && m[4] == 0.0 && m[5] == 0.0) { ctx.diverge("tables: $style's CFF FontMatrix is ${floats_text(m)}, where the font has $em units per em") }
         } else if em != CFF_EM {
             ctx.diverge("tables: $style's CFF FontMatrix is left out, which scales by 1/1000, where the font has $em units per em")
         }
     }
     let grown = if bold { half_down(face.pixel) } else { 0 }
     let have: Option<[f64; 4]> = .None
-    if top.bounds is .Some(b) { have = .Some([fixed_float(b.0), fixed_float(b.1), fixed_float(b.2), fixed_float(b.3)]) }
+    if top.bounds is .Some(b) { have = .Some([b[0], b[1], b[2], b[3]]) }
     let want: Option<[f64; 4]> = .None
     if face.bounds is .Some(b) { want = .Some([b.left.to_f64(), b.bottom.to_f64(), b.right.saturating_add(grown).to_f64(), b.top.to_f64()]) }
     let held = bounds_text(have)

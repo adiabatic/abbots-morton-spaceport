@@ -1,4 +1,4 @@
-"""The checked-in fixtures are what their writers in `engine/fixtures/` write: the review corpus fixtures' outline fonts and the build package's emission inputs and read-back cases. The other writers there are held where their fixtures are read: `engine/test_compile_readings.py` and `engine/test_review_accept_sweep.py`."""
+"""The checked-in fixtures are what their writers in `engine/fixtures/` write: the build package's emission inputs and read-back cases. The other writers there are held where their fixtures are read: `engine/test_compile_readings.py`, `engine/test_review_accept_sweep.py` and `engine/test_review_corpus.py`."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ import pytest
 from engine.fixtures import (
     make_emit_fixtures,
     make_readback_fixtures,
-    make_review_corpus,
 )
 
 
@@ -26,12 +25,6 @@ def _files(root: Path) -> dict[str, bytes]:
         for path in root.rglob("*")
         if path.is_file()
     }
-
-
-def test_the_review_corpus_outline_fonts_are_what_their_writer_writes(tmp_path):
-    """`review-corpus/outlines/`. The corpus build's inputs are written when a test runs, and `golden/` is what `engine/test_review_corpus.py` holds the build to."""
-    make_review_corpus.write_outlines(tmp_path)
-    assert _files(tmp_path) == _files(make_review_corpus.OUT / "outlines")
 
 
 @pytest.mark.parametrize("name", [fixture.name for fixture in make_emit_fixtures.FIXTURES])

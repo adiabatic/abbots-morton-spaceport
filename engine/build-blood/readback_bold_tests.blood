@@ -1,7 +1,9 @@
 // The tests of outlines as filled bands, and of a sidecar's coverage.
 namespace ams_build
 
-priv fn pen_to(kind: CffPen, x: i32, y: i32) -> CffOp { CffOp { kind, x1: 0, y1: 0, x2: 0, y2: 0, x, y } }
+priv fn pen_to(kind: CffPen, x: i32, y: i32) -> CffOp { CffOp { kind, x, y } }
+
+priv const CFF_CLOSE: CffOp = CffOp { kind: .ClosePath, x: 0, y: 0 }
 
 priv fn push_square(mut ops: Vec<CffOp>, x: i32, y: i32, size: i32) {
     ops.push(pen_to(.MoveTo, x, y))
@@ -78,7 +80,6 @@ priv fn bands_refusal(ops: [CffOp]) -> str {
 test "a segment that no pixel outline draws is named" {
     assert bands_refusal([pen_to(.MoveTo, 0, 0), pen_to(.LineTo, 10, 10), CFF_CLOSE]) == "g: the outline holds a diagonal line, which no pixel outline draws"
     assert bands_refusal([pen_to(.MoveTo, 0, 0), pen_to(.LineTo, 10, 0), pen_to(.LineTo, 10, 10), CFF_CLOSE]).contains("a diagonal line")
-    assert bands_refusal([pen_to(.MoveTo, 0, 0), CffOp { kind: .CurveTo, x1: 0, y1: 1, x2: 1, y2: 1, x: 1, y: 0 }]) == "g: the outline holds a curveTo, which no pixel outline draws"
     assert bands_refusal([pen_to(.LineTo, 0, 10)]) == "g: the outline holds a lineTo, which no pixel outline draws"
 }
 

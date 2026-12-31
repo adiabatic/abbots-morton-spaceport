@@ -62,7 +62,6 @@ pub fn ink_bands(name: str, ops: [CffOp]) -> InkBands fails { BuildError } {
             let operator = match op.kind {
                 .MoveTo => "moveTo",
                 .LineTo => "lineTo",
-                .CurveTo => "curveTo",
                 .ClosePath => "closePath",
             }
             fail build_failure("$name: the outline holds a $operator, which no pixel outline draws")
@@ -161,7 +160,6 @@ pub fn ink_bounds(font: ReadFont, name: str, glyph: u64) -> Option<InkBounds> fa
     let found: Option<InkBounds> = .None
     for op in ops {
         if op.kind == .ClosePath { continue }
-        if op.kind == .CurveTo { fail build_failure("the outline of $name holds a curve, which no pixel outline draws") }
         let x = op.x.to_i64()
         let y = op.y.to_i64()
         found = if found is .Some(b) { .Some(InkBounds { left: std.num.min(b.left, x), bottom: std.num.min(b.bottom, y), right: std.num.max(b.right, x), top: std.num.max(b.top, y) }) } else { .Some(InkBounds { left: x, bottom: y, right: x, top: y }) }

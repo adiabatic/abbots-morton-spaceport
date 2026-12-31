@@ -117,12 +117,12 @@ test "a table the font compile does not write is refused" {
     cut.private = [0]
     let short = cff_bytes(cut)
     for at in 0..4 { short[CFF_CHARSET_FIELD + at] = (((short.len() - 1) >> (24 - 8 * at)) & 0xFF).to_u8() }
-    assert cff_told(short) == "its CFF charset names 1 glyphs for its 2 charstrings"
+    assert cff_told(short) == "the CFF charset names 1 glyphs for its 2 charstrings"
     let varied = cff_bytes(cff_recipe([1], two_charstrings()))
     let last = CFF_CHARSET_FIELD - 1 + 22
     assert varied[last] == 18
     varied[last] = 24
-    assert cff_told(varied).contains("variable font's operator")
+    assert cff_told(varied).contains("the byte 24, which CFF 1 reserves")
     let later = cff_bytes(cff_recipe([1], two_charstrings()))
     later[0] = 2
     assert cff_told(later).contains("major version 2")
@@ -140,23 +140,16 @@ priv fn cff_drawn(program: [i32]) -> str {
         out.push(match op.kind {
             .MoveTo => "M ${op.x},${op.y} ",
             .LineTo => "L ${op.x},${op.y} ",
-            .CurveTo => "C ${op.x1},${op.y1} ${op.x2},${op.y2} ${op.x},${op.y} ",
             .ClosePath => "Z ",
         })
     }
     out
 }
 
-test "each operator draws what fontTools' pen records" {
-    assert cff_drawn([10, 20, RMOVE, 1, 2, 3, 4, 5, 6, 1008, END]) == "M 10,20 C 11,22 14,26 19,32 Z "
-    assert cff_drawn([0, 0, RMOVE, 5, 10, 20, 30, 40, 1027, END]) == "M 0,0 C 10,5 30,35 70,35 Z "
-    assert cff_drawn([0, 0, RMOVE, 10, 20, 30, 40, 1026, END]) == "M 0,0 C 0,10 20,40 20,80 Z "
-    assert cff_drawn([0, 0, RMOVE, 10, 20, 30, 40, 50, 1031, END]) == "M 0,0 C 10,0 30,30 80,70 Z "
-    assert cff_drawn([0, 0, RMOVE, 1, 2, 3, 4, 5, 6, 7, 8, 1030, END]) == "M 0,0 C 0,1 2,4 6,4 C 11,4 17,11 17,19 Z "
-    assert cff_drawn([0, 0, RMOVE, 1, 2, 3, 4, 5, 6, 7, 8, 1024, END]) == "M 0,0 C 1,2 4,6 9,12 L 16,20 Z "
-    assert cff_drawn([0, 0, RMOVE, 1, 2, 3, 4, 5, 6, 7, 8, 1025, END]) == "M 0,0 L 1,2 C 4,6 9,12 16,20 Z "
+test "each operator draws what fontTools' pen records, and a curve is refused" {
     // A line before any move opens a contour at the origin.
     assert cff_drawn([5, 1006, 10, 20, RMOVE, 5, 1006, 30, 40, RMOVE, 6, 1007, END]) == "M 0,0 L 5,0 Z M 15,20 L 20,20 Z M 50,60 L 50,66 Z "
+    assert cff_drawn([10, 20, RMOVE, 1, 2, 3, 4, 5, 6, 1008, END]) == "the charstring of space holds a curve, which the font compile does not write"
 }
 
 test "a charstring's width is its own over the nominal one, or the default" {
@@ -170,22 +163,22 @@ test "a charstring's width is its own over the nominal one, or the default" {
     assert cff.draw(bytes, "space", 1, mut ops)? == 47 && ops.len() == 2
 }
 
-priv fn walked(items: [u8]) -> str { walk_charstring(items) ?? "it reads" }
+/// What the charstring reader refuses in a charstring, or `it reads`.
+priv fn walked(items: [u8]) -> str {
+    let drawing = ams_sweep.GlyphDrawing.new()
+    let read = try ams_sweep.draw_charstring(items, mut drawing)
+    match read {
+        .Ok(_width) => "it reads",
+        .Err(fault) => fault.message.clone(),
+    }
+}
 
 /// Zeros as a charstring's operands.
 priv fn zeros(count: u64) -> Vec<u8> { Vec.filled(count, 139) }
 
-test "a charstring of what the compile writes passes the walk" {
+test "a charstring of what the compile writes reads" {
     // A width before the operands of a move, and the lines of both directions.
     assert walked([239, 149, 159, 21, 169, 6, 179, 7, 14]) == "it reads" && walked([239, 149, 22, 14]) == "it reads"
-    let curves: [(u64, u8)] = [(6, 8), (5, 27), (4, 26), (5, 31), (4, 30), (8, 24), (8, 25)]
-    for (operands, operator) in curves {
-        let program: Vec<u8> = [139, 139, 21]
-        for _ in 0..operands { program.push(140) }
-        program.push(operator)
-        program.push(14)
-        assert walked(program) == "it reads"
-    }
 }
 
 test "a charstring of what the compile does not write is refused by name" {
@@ -196,9 +189,11 @@ test "a charstring of what the compile does not write is refused by name" {
     assert walked([139, 139, 139, 139, 14]).contains("seac")
     assert walked([14, 139]).contains("after its endchar")
     assert walked([139, 139, 139, 5]).contains("rlineto whose operands")
-    assert walked([139, 139, 139, 139, 139, 8]).contains("rrcurveto whose operands")
+    for operator in [8u8, 24, 25, 26, 27, 30, 31] { assert walked([139, 139, 21, 140, 140, 140, 140, 140, 140, operator, 14]).contains("a curve") }
     assert walked([139, 2]).contains("reserves")
     assert walked([139, 139, 139, 139, 21, 14]).contains("rmoveto whose operands") && walked([139, 139, 139, 22, 14]).contains("hmoveto whose operands")
     assert walked([28, 1]).contains("cut short") && walked([247]).contains("cut short")
-    assert walked(zeros(49)).contains("stack") && walked(zeros(48)) == "it reads"
+    let full = zeros(48)
+    full.push(6)
+    assert walked(zeros(49)).contains("stack") && walked(full) == "it reads"
 }

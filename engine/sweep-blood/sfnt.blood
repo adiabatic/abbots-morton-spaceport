@@ -1,6 +1,6 @@
 // An OpenType font file: its table directory, its horizontal metrics and its character maps. `sfnt_layout.blood` reads GSUB and GPOS, `cff.blood` the CFF table, and `charstring.blood` its outlines.
 //
-// A font is one buffer of bytes, and a table inside it is a [`TableSpan`]: two offsets into that buffer. Nothing is decoded before it is asked for. The rules are read-fonts': a table is refused when its fixed part does not fit, or its format is unknown, and a list whose declared length runs past the table is read as empty. A [`FontFault`]'s message is the one read-fonts gives, so a caller's message built on it reads the same.
+// A font is one buffer of bytes, and a table inside it is a [`TableSpan`]: two offsets into that buffer. Nothing is decoded before it is asked for. A table is refused when its fixed part does not fit or its format is unknown, and a list whose declared length runs past the table is read as empty.
 namespace ams_sweep
 
 /// Why a part of a font does not read.

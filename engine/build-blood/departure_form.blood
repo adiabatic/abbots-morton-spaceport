@@ -2,7 +2,7 @@
 //
 // It handles what Departure Mono holds: GSUB's single (formats 1 and 2), alternate, ligature and chained-context (formats 1 and 3) substitutions, GPOS's mark-to-base and mark-to-mark attachments, features with no parameters or a stylistic set's, and GDEF's glyph classes and mark glyph sets.
 //
-// The reader accepts and refuses what read-fonts does, in the same order: a table's fixed part must lie in the file, and a list that runs past the end is an empty one.
+// A table's fixed part must lie in the data, and a list that runs past the end of the data is read as empty.
 namespace ams_build
 
 /// The value of a place that holds nothing.
@@ -344,7 +344,7 @@ priv fn DepartureForm.read_position(mut form: DepartureForm, data: [u8], at: u64
     form.push_keyed(based, bases, what)?
 }
 
-/// A tag as read-fonts writes it, a byte that is no printable character in hexadecimal.
+/// A tag as text, a byte that is no printable character in hexadecimal.
 priv fn departure_tag_text(data: [u8], at: u64) -> str {
     let out = ""
     for i in 0..4 {

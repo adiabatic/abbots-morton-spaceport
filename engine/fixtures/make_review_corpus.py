@@ -4,18 +4,16 @@
 - `new/`: `Senior-Regular.otf`, the same font with ·C (`qsC`) a pixel taller and a lookup that moves ·A's and ·B's cursive anchors, which the junction classifier refuses; `kern.tsv`, the kern table with one value moved, one pair gone, one added, and one between two glyphs outside Quikscript; `kern-inventory.json`, whose pairs are that table's rows, the first with a witness; and the table for every combination, which `make_snapshot.write_table` writes.
 - `static/`: two app files, one in a subdirectory, and a dot file the copy leaves out, and no `index.html`, so the build writes its placeholder.
 
-`review-corpus/` beside this file holds what is checked in: `outlines/`, fonts of a few hand-written charstrings with a local and a global subroutine, which the font compile never writes and the facts refuse (`engine/test_shaper.py`): the shapes (`SHAPES`), and one font a construct an outline reader may refuse (`REFUSED`); and `golden/`, the corpus `build.build_table_diff` writes of the inputs, in the form `engine/test_review_corpus.py` holds a build to (`golden_corpus` there).
+`review-corpus/golden/` beside this file holds the corpus `build.build_table_diff` writes of the inputs, in the form `engine/test_review_corpus.py` holds a build to (`golden_corpus` there).
 
-Run it from the repository root, after a change to the outline fonts, with `uv run python -m engine.fixtures.make_review_corpus`, which writes `outlines/` again. With `--golden` it writes the golden corpus again as well, through the sweep binary, for a change to the inputs or to what the build writes: read the corpus's diff against that change. `engine/test_fixture_writers.py` holds `outlines/` to what it writes.
+Run it from the repository root, for a change to the inputs or to what the build writes, with `uv run python -m engine.fixtures.make_review_corpus`, which writes the golden corpus again through the sweep binary: read the corpus's diff against that change.
 """
 
 from __future__ import annotations
 
-import argparse
 import gzip
 import json
 import shutil
-import struct
 import tempfile
 from pathlib import Path
 
@@ -138,139 +136,6 @@ def _table(rows) -> str:
     return HEADER + "".join("\t".join(map(str, row)) + "\n" for row in rows)
 
 
-# The shapes font's glyphs, each a Type 2 program: a contour closed by an explicit line back to its start, a lone `moveTo` before a contour and one at the end, a line of no length, lines with no `moveTo` before them, lines and curves of every operator the compile's specializer writes, a hinted glyph and one drawn through a local and a global subroutine.
-SHAPES = {
-    "closed": [
-        50,
-        0,
-        "rmoveto",
-        100,
-        0,
-        "rlineto",
-        0,
-        100,
-        "rlineto",
-        -100,
-        0,
-        "rlineto",
-        0,
-        -100,
-        "rlineto",
-        "endchar",
-    ],
-    "lone": [100, 100, "rmoveto", 50, 0, "rmoveto", 50, 0, "rlineto", 0, 50, "rlineto", "endchar"],
-    "trailing": [0, 0, "rmoveto", 100, 0, "rlineto", 0, 100, "rlineto", 10, 10, "rmoveto", "endchar"],
-    "zero": [0, 0, "rmoveto", 100, 0, "rlineto", 0, 0, "rlineto", 0, 100, "rlineto", "endchar"],
-    "nomove": [100, 0, "rlineto", 0, 100, "rlineto", "endchar"],
-    "lines": [
-        0,
-        0,
-        "rmoveto",
-        100,
-        50,
-        -100,
-        "hlineto",
-        50,
-        30,
-        "vlineto",
-        10,
-        10,
-        20,
-        20,
-        "rlineto",
-        "endchar",
-    ],
-    "curves": [
-        *(0, 0, "rmoveto"),
-        *(10, 20, 30, 40, 50, 60, "rrcurveto"),
-        *(5, 10, 20, 30, 40, "hhcurveto"),
-        *(5, 10, 20, 30, 40, "vvcurveto"),
-        *(10, 20, 30, 40, 50, "hvcurveto"),
-        *(10, 20, 30, 40, "vhcurveto"),
-        *(10, 20, 30, 40, 50, 60, 70, 80, "rcurveline"),
-        *(10, 20, 10, 20, 30, 40, 50, 60, "rlinecurve"),
-        "endchar",
-    ],
-    "hinted": [
-        10,
-        20,
-        "hstem",
-        30,
-        40,
-        "vstem",
-        "hintmask",
-        b"\xc0",
-        0,
-        0,
-        "rmoveto",
-        50,
-        0,
-        "rlineto",
-        "hintmask",
-        b"\x80",
-        0,
-        50,
-        "rlineto",
-        "endchar",
-    ],
-    "subrs": [0, 0, "rmoveto", -107, "callsubr", -107, "callgsubr", "endchar"],
-}
-# One font a refusal, each with one glyph: a fixed-point operand whose point is whole, one whose point is not, a flex, and an accented character.
-REFUSED = {
-    "fixed-whole": [0, 0, "rmoveto", 50.0, 0, "rlineto", 0, 50, "rlineto", "endchar"],
-    "fixed-fraction": [0, 0, "rmoveto", 50.5, 0, "rlineto", 0, 50, "rlineto", "endchar"],
-    "flex": [0, 0, "rmoveto", 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 50, "flex", "endchar"],
-    "seac": [0, 0, 65, 66, "endchar"],
-}
-
-
-def _program_font(path: Path, programs: dict) -> None:
-    """A CFF font of `.notdef` and one glyph a program, with a local and a global subroutine that each draw a line. A `float` in a program is written as a fixed-point operand, which fontTools' own compiler writes as an integer where it is whole, and which fontTools reads back as a `float` either way."""
-    from fontTools.cffLib import GlobalSubrsIndex, SubrsIndex
-    from fontTools.misc.psCharStrings import T2CharString
-
-    def encode_fixed(f, pack=struct.pack):
-        return b"\xff" + pack(">l", round(f * 65536))
-
-    class FixedT2CharString(T2CharString):
-        def getFixedEncoder(self):
-            return encode_fixed
-
-    order = [".notdef", *programs]
-    builder = FontBuilder(UPEM, isTTF=False)
-    builder.setupGlyphOrder(order)
-    builder.setupCharacterMap({})
-    blank = {name: _charstring(None, ADVANCE) for name in order}
-    builder.setupCFF("OutlineFixture", {"FullName": "Outline Fixture"}, blank, {})
-    cff = builder.font["CFF "].cff
-    top = cff.topDictIndex[0]
-    private = top.Private
-    private.Subrs = SubrsIndex()
-    private.Subrs.append(T2CharString(program=[100, 0, "rlineto", "return"], private=private))
-    cff.GlobalSubrs = GlobalSubrsIndex()
-    cff.GlobalSubrs.append(T2CharString(program=[0, 100, "rlineto", "return"], private=private))
-    top.GlobalSubrs = cff.GlobalSubrs
-    for name, program in programs.items():
-        top.CharStrings[name] = FixedT2CharString(
-            program=program, private=private, globalSubrs=cff.GlobalSubrs
-        )
-    builder.setupHorizontalMetrics({name: (ADVANCE, 0) for name in order})
-    builder.setupHorizontalHeader(ascent=800, descent=-200)
-    builder.setupNameTable({"familyName": "Outline Fixture", "styleName": "Regular"})
-    builder.setupOS2()
-    builder.setupPost()
-    _save(builder, path)
-
-
-def write_outlines(directory: Path) -> None:
-    """Write the fonts of hand-written charstrings into `directory`, which it empties first: the shapes font, and one font a refusal."""
-    shutil.rmtree(directory, ignore_errors=True)
-    directory.mkdir(parents=True)
-    _program_font(directory / "shapes.otf", SHAPES)
-    for name, program in REFUSED.items():
-        _program_font(directory / f"{name}.otf", {name: program})
-
-
 def write_golden() -> None:
     """Write `golden/`, the manifest and the shards the build makes of the inputs beside it."""
     from engine.test_review_corpus import golden_corpus, golden_inputs
@@ -353,13 +218,8 @@ def write_inputs(out: Path) -> Path:
     return out
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Write the outline fonts of the review corpus fixtures.")
-    parser.add_argument("--golden", action="store_true", help="write the golden corpus again too")
-    args = parser.parse_args(argv)
-    write_outlines(OUT / "outlines")
-    if args.golden:
-        write_golden()
+def main() -> None:
+    write_golden()
 
 
 if __name__ == "__main__":

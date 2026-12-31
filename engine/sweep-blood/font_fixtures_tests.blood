@@ -126,8 +126,7 @@ priv fn drawing_text(d: GlyphDrawing) -> str {
         out.push(["Z", "C", "L", "M"][op.to_u64()])
         for number in 0..draw_numbers(op) {
             if number > 0 { out.push(",") }
-            let bits = d.points[at]
-            out.push(if bits & 0xFFFF == 0 { "${bits >> 16}" } else { "${bits.to_f64() / 65536.0}" })
+            out.push("${d.points[at]}")
             at += 1
         }
     }
