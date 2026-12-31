@@ -121,6 +121,11 @@ def _named(spec) -> list[frozenset[str]]:
     return [conform.features_for_config(config) for config in configs]
 
 
+def _settlement_sets(spec) -> tuple[str, ...]:
+    """The stylistic sets the registry gives no `overlay:`, sorted: the ones that change what letters settle to."""
+    return tuple(sorted(name for name, info in spec.registry.features.items() if info.overlay is None))
+
+
 class TestCombinations:
     """`combined_configs` gives every subset of the table's sets that no settlement configuration names, once each."""
 
@@ -163,7 +168,7 @@ class TestCombinations:
         from engine.pipeline.model import relevant_marker_features
 
         marked = {feature for name in live.runes for feature in relevant_marker_features(live, name)}
-        assert set(conform.settlement_sets(live)) == marked
+        assert set(_settlement_sets(live)) == marked
         for config in conform.combined_configs(live):
             groups = conform.combined_groups(live, config)
             assert set(groups) == {
@@ -172,7 +177,7 @@ class TestCombinations:
         assert len(conform.combined_groups(live, "ss03+ss04+ss05")) == 2
 
     def test_the_table_combines_the_settlement_sets_and_reports_every_configuration(self, live):
-        assert conform.table_sets(live) == conform.settlement_sets(live)
+        assert conform.table_sets(live) == _settlement_sets(live)
         assert conform.reported_configs(conform.table_sets(live)) == conform.SETTLEMENT_CONFIGS
 
     def test_a_narrowed_alphabet_reports_only_the_configurations_of_the_sets_its_letters_have(self, live):
@@ -201,7 +206,7 @@ class TestCombinations:
         combined = conform.combined_configs(live)
         assert conform.swept_configs(live) == (
             *conform.ACCEPTANCE_CONFIGS,
-            "+".join(sorted({*conform.settlement_sets(live), "ss06"})),
+            "+".join(sorted({*_settlement_sets(live), "ss06"})),
             *combined,
         )
         assert set(conform.combined_triggers(live)) == set(combined)

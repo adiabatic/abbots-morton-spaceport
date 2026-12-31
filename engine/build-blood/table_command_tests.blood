@@ -9,7 +9,7 @@ priv const TABLES_ENDS_VARIABLE: str = "AMS_BUILD_TEST_ENDS"
 priv const TABLES_HANGS: str = ": >\"$$here/reached\"\nexec sleep 60\n"
 
 /// Runs the command in place of the test, in a process that a test started for it.
-priv fn be_the_build() needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
+priv fn be_the_build() needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
     let .Some(words) = std.sys.Env.var(TABLES_ARGUMENTS_VARIABLE) else { return }
     std.sys.Process.ignore_sigpipe()
     let arguments: Vec<str> = ["build-tables"]
@@ -147,7 +147,7 @@ priv fn full_pipe() -> (i32, i32) needs { ams_sweep.Posix, KernelPosix } fails {
 }
 
 test "the command tells what each build did, over a base, a head, a segment and a prior part that does not read" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_build()
         let dir = std.r#test.TempDir.with_prefix("ams-tables-tells")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -200,7 +200,7 @@ test "the command tells what each build did, over a base, a head, a segment and 
 }
 
 test "a build with no stamp withdraws the last build's head files and its record" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_build()
         let dir = std.r#test.TempDir.with_prefix("ams-tables-unstamped")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -221,7 +221,7 @@ test "a build with no stamp withdraws the last build's head files and its record
 }
 
 test "a build with nothing moved changes no byte but the head's and has no record until it is settled" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_build()
         let dir = std.r#test.TempDir.with_prefix("ams-tables-reuse")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -254,7 +254,7 @@ priv fn digest_of(end: TablesEnd) -> str {
 }
 
 test "a build that runs the kernel tells why, first and in its answer" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_build()
         let dir = std.r#test.TempDir.with_prefix("ams-tables-miss")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -291,7 +291,7 @@ test "a build that runs the kernel tells why, first and in its answer" {
 }
 
 test "a settle's answer and its warning say why there is no record, and a record is counted" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_build()
         let dir = std.r#test.TempDir.with_prefix("ams-tables-settle")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -336,7 +336,7 @@ test "a settle's answer and its warning say why there is no record, and a record
 }
 
 test "a derived spec that does not hold ends the build before it changes anything" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_build()
         let dir = std.r#test.TempDir.with_prefix("ams-tables-derived")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -360,7 +360,7 @@ test "a derived spec that does not hold ends the build before it changes anythin
 }
 
 test "a request that does not hold is refused before anything is written" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_build()
         let dir = std.r#test.TempDir.with_prefix("ams-tables-refused")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -399,7 +399,7 @@ test "a request that does not hold is refused before anything is written" {
 }
 
 test "a file that is two is refused before the command writes anything" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_build()
         let dir = std.r#test.TempDir.with_prefix("ams-tables-aliases")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -452,7 +452,7 @@ test "a file that is two is refused before the command writes anything" {
 }
 
 test "a kernel that does not read the dump or cuts a payload short fails the command" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_build()
         let dir = std.r#test.TempDir.with_prefix("ams-tables-short")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -480,7 +480,7 @@ test "a kernel that does not read the dump or cuts a payload short fails the com
 }
 
 test "a payload's reader that stops has the kernel killed at once" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_build()
         let dir = std.r#test.TempDir.with_prefix("ams-tables-reader")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -500,7 +500,7 @@ test "a payload's reader that stops has the kernel killed at once" {
 }
 
 test "a kernel that does not end is killed at its limit, and the last build's head stays" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_build()
         let dir = std.r#test.TempDir.with_prefix("ams-tables-limits")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -525,7 +525,7 @@ test "a kernel that does not end is killed at its limit, and the last build's he
 }
 
 test "a relink lock that is held is waited for as long as the request says, and a stop ends the wait" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_build()
         let dir = std.r#test.TempDir.with_prefix("ams-tables-relink")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -593,7 +593,7 @@ priv fn TableStand.stopped_at(stand: TableStand, signal: i32, name: str, point: 
 priv const TABLES_HALF: str = "cat() { case $$1 in *.segment) head -1 \"$$1\"; echo half; : >\"$$here/reached\"; exec sleep 60 ;; *) command cat \"$$@\" ;; esac; }\n"
 
 test "a stop kills the kernel wherever it is and leaves the last build's head" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_build()
         let dir = std.r#test.TempDir.with_prefix("ams-tables-stop")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -605,7 +605,7 @@ test "a stop kills the kernel wherever it is and leaves the last build's head" {
 }
 
 test "an interrupt and a hang-up stop a build as a termination does" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_build()
         let dir = std.r#test.TempDir.with_prefix("ams-tables-hang-up")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -615,7 +615,7 @@ test "an interrupt and a hang-up stop a build as a termination does" {
 }
 
 test "a stop that reaches the kernel too, comes twice or was ignored from the start ends the command as it should" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_build()
         let dir = std.r#test.TempDir.with_prefix("ams-tables-signals")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -650,7 +650,7 @@ test "a stop that reaches the kernel too, comes twice or was ignored from the st
 }
 
 test "a stop while the request is read, or while a line waits for its reader, ends the command as stopped" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_build()
         let dir = std.r#test.TempDir.with_prefix("ams-tables-reads")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -686,7 +686,7 @@ test "a stop while the request is read, or while a line waits for its reader, en
 }
 
 test "a stop after the commit is too late, and an answer that nothing takes is told once the grace has passed" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_build()
         for (stopped, taken, grace, status) in [(true, true, "20", 0i32), (true, false, "3", 1), (false, false, "1", 1)] {
             if stopped && signal_ignored(std.os.SIGTERM)? { continue }
@@ -727,7 +727,7 @@ test "a stop after the commit is too late, and an answer that nothing takes is t
 }
 
 test "the longest chain is fed past the descriptor limit, and folds once it is overrun" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_build()
         let dir = std.r#test.TempDir.with_prefix("ams-tables-chains")?
         defer std.r#test.TempDir.close_quiet(move dir)

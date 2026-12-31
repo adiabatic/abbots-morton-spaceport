@@ -1,13 +1,13 @@
 """Make a whole build of the current sources twice, with the program (`ams`) of another Blood version or commit and with today's, and compare every file the two leave: `make blood-compare ARGS=0.0.21`. It is the check on a move to another version of Blood, and on a change to the packages that is meant to change no output.
 
-The builds go into folders of their own under `HOME`, one after the other, and nothing under engine/out/ is read or written. Each is made in a child of its own and runs what a build runs: the build package's own whole run over tables made from scratch, the four fonts of Mono and Junior, the Manual-pin gate and the kern inventory's position check, so every group of the program's commands (`blood_build.GROUPS`) takes part. `AMS_RUNES` narrows both builds to a small alphabet, without Mono and Junior, which hold every rune. The stamps a build takes of the program's sources differ between the two by design, so both builds carry `STAMP` in their place, and a difference that is left is one between what the two programs write.
+The builds go into folders of their own under `HOME`, one after the other, and nothing under engine/out/ is read or written. Each is made in a child of its own, as a build of candidate rune files (`run_build.build_candidates`) over this checkout's: every stage and gate of a build over tables made from scratch, and then Mono and Junior (`build_fonts.build_mono_and_junior`). No command of the sweeps and of the review is part of it. `AMS_RUNES` narrows both builds to a small alphabet, without Mono and Junior, which hold every rune. The files of such a build carry a stamp that names no sources and is the same whatever program made them, so a difference is one between what the two programs write.
 
 A file that differs is named, and so, apart from those, is one that differs only where it records the folder it was built in. The command exits 1 when a file differs otherwise or only one build has it, 2 when a build failed or the sources moved between the two, and 0 when they agree. It ends with the largest process of each table build. The verdict names the two builds, and the alphabet where `AMS_RUNES` narrows it. Both folders stay for a look until the next run, which deletes what `MADE` lists, apart from the checkouts it keeps, what stands where its sides' builds or runs go, with `--runs` `INPUTS` and `WORK` too, its own checkout where `MADE` does not list it, and `GONE`, and nothing else under `HOME` outside a checkout it keeps, where `_make_checkout` says what it deletes.
 
 The argument is a Blood version or a commit. A build with that one is made first, and then a build with today's packages and the version `engine/package.lock` pins:
 
 - A version, such as `0.0.21`, compiles today's packages, with their lock made again for that version. It has to be installed beside the pinned one, and a line says how to install it when it is not. The HarfBuzz library both builds link is compiled with the command of the Blood release `blood_harfbuzz.COMMAND_BLOOD` names, so the comparison does not cover how the other version compiles a C source.
-- A commit, for packages that only one of the two versions compiles, gives the first build that commit's packages and the version its lock pins. The Python, the glyph data and the HarfBuzz source are today's in both builds, so a difference can come from the packages' own changes as well as from the compiler. The commit must hold `engine/ams-blood`, the package that makes the one program, and the other packages `blood_build.PACKAGES` names, and its program must take the command lines and requests that today's Python gives it: today's Python runs both sides, and it starts nothing but `ams`. A commit that lacks one of the packages is refused, and so is one whose packages and lock are today's. One that differs in the packages alone is a check of that change, with one compiler on both sides, and the verdict says so.
+- A commit, for packages that only one of the two versions compiles, gives the first build that commit's packages and the version its lock pins. The Python, the glyph data and the HarfBuzz source are today's in both builds, so a difference can come from the packages' own changes as well as from the compiler. The commit must hold the packages that `blood_build.PACKAGES` names, and its program must take the command lines that today's Python gives it, `ams build` and `ams fonts` for a whole build, since today's Python starts both sides. A commit that lacks one of the packages is refused, and so is one whose packages and lock are today's. One that differs in the packages alone is a check of that change, with one compiler on both sides, and the verdict says so.
 
 The build with the other version is made in a checkout of its own under `HOME`, named by the version and what it is made from (`_checkout_name`): a copy of this checkout's files, with its own lock, compiler's store and `engine/blood-target`, and compiled without Blood's object cache. So nothing the other version compiles there stands where a build of this checkout looks for the program. That holds for the other version's checkout alone: the machine's `~/.cache/blood`, where the compiler keeps this checkout's store too, can hold work of both versions, from the compiles made here before and after a move, and the build with the pinned version uses them as any build here does. Each build's child says which version its program was compiled with, and any but the one meant fails it. A run keeps the checkout for the next one that compiles the same packages, a commit's or today's, with the same version, and brings its files to what a copy made anew would hold (`_make_checkout`), so a repeat with no edit between compiles nothing there, by the same currency check as every build here. `MADE` lists the kept checkouts, and a run keeps its own and the one used last before it, if a run used that within `KEPT_DAYS` days. Under Blood 0.0.25 and later, a checkout's store is in the Blood cache, and the pruning that Blood does on its own covers the stores of deleted worktrees, so deleting a checkout here takes no step for its store.
 
@@ -44,8 +44,6 @@ from engine.tools.peak_rss import format_gb
 
 ROOT = Path(__file__).resolve().parents[2]
 HOME = ROOT / "tmp" / "blood-compare"
-# What both builds carry where a build records a digest of the program's sources: the tables' stamp, the table build record's digests and the replay's structure stamp.
-STAMP = hashlib.sha256(b"blood-compare").hexdigest()
 # The variable that turns off, at `0`, the store of compiled objects that every Blood version on the machine shares.
 OBJECT_CACHE_ENV = "BLOOD_OBJ_CACHE"
 # The exit status of a child whose program did not compile.
@@ -247,32 +245,16 @@ def _compiler() -> str:
 
 def build(directory: Path) -> dict:
     """Make a whole build of the sources on disk into `directory` with the program `compile_programs` left, and return its seconds, the program's own compile left out, and its table build's peaks. Raises `SystemExit` with the reason when the build is red."""
-    from engine.pipeline import (
-        build_family,
-        run_build,
-        run_build_exec,
-        run_build_gates,
-        spec_load,
-    )
+    from engine.pipeline import run_build, spec_load
+    from engine.tools import build_fonts
 
-    spec = spec_load.load_default_spec()
     started = time.perf_counter()
-    request = run_build.run_request(spec, directory, STAMP, commit=run_build.head_commit(), fresh_tables=True)
-    request["tables"]["record"].update(structure=STAMP, code=STAMP)
-    request["tables"]["reuse"]["lines"]["structure"] = STAMP
-    request["gates"]["structure"] = STAMP
-    answer = run_build_exec.run(request)
+    answer = run_build.build_candidates(spec_load.DEFAULT_RUNES_DIR, directory)
     if answer.red is not None:
-        raise SystemExit(answer.red.text)
+        raise SystemExit(answer.red.message)
     if spec_load.alphabet_token() is None:
-        build_family.build_mono_and_junior(directory)
-    for failure in (
-        run_build_gates.manual_pin_gate_failure(run_build_gates.run_manual_pin_gate(directory, spec)),
-        run_build_gates.kern_inventory_check_failure(directory, STAMP, spec),
-    ):
-        if failure is not None:
-            raise SystemExit(failure)
-    return {"seconds": time.perf_counter() - started, "peaks": dict(answer.peaks)}
+        build_fonts.build_mono_and_junior(directory)
+    return {"seconds": time.perf_counter() - started, "peaks": answer.peaks}
 
 
 def _sources() -> str:
@@ -588,7 +570,7 @@ def _made(side: Side, inputs: Path | None = None) -> dict | None:
 
 
 def _peak(made: dict) -> str:
-    tables = made["peaks"].get("tables") or {}
+    tables = made["peaks"] or {}
     readings = [
         f"{format_gb(tables[name])} GB {name}" for name in ("resident", "footprint") if tables.get(name)
     ]
@@ -809,7 +791,7 @@ def run_inputs(inputs: Path, directory: Path) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m engine.tools.blood_compare",
-        description="Make a whole build with the Blood programs of another version or commit and one with today's, and compare every file the two leave; with --runs, run both sides' programs over the test inputs instead.",
+        description="Make a whole build with the program of another Blood version or commit and one with today's, and compare every file the two leave; with --runs, run each side's program over the test inputs instead.",
     )
     parser.add_argument(
         "against",

@@ -1,0 +1,127 @@
+// Runs of `ams fonts` in this process over a small checkout, each held to its exit status, its two streams and what it leaves in the directory. Its glyph files, beside the one that holds the namer dot and the zero-width non-joiner, are the ones the compile's runs of Junior read (`fixtures/compile-runs/junior/base/`), and it holds the checkout's own schemas and Departure Mono.
+namespace ams_build
+
+priv const FAMILY_REGISTRY: str = """
+    heights: {baseline: 0, x-height: 5, y6: 6, top: 8}
+    boundary_tokens:
+      space: {codepoint: 0x0020, splits_runs: true}
+    features:
+      ss10: {kind: taste, label: "No joins", description: "isolated forms overlay", overlay: isolated}
+    predicate_classes:
+      shorts: {height_class: short}
+    variation_sequences:
+    - {selector: 0xFE00, fonts: [mono, junior], runes: {qsTea: sole}}
+    families:
+      qsPea: {codepoint: 0xE650}
+      qsTea: {codepoint: 0xE652}
+
+    """
+
+/// ·Pea, of the one stance `sole`. ·Tea is the same under its own name.
+priv const FAMILY_PEA: str = """
+    rune: qsPea
+    codepoint: 0xE650
+    ductus:
+      sole: |
+        A vertical stroke.
+    mono:
+      bitmap: ["  #  ", "  #  ", "  #  ", "  #  ", "  #  ", "  #  "]
+    stances:
+      sole:
+        motion: sole
+        bitmap: ["#####", "  #  ", "  #  ", "  #  ", "  #  ", "  #  "]
+        surface:
+          entries:
+            baseline: {x: 2}
+
+    """
+
+priv const FAMILY_PUNCTUATION: str = """
+    glyphs:
+      periodcentered.prop: {y_offset: 3, bitmap: ["#"]}
+      periodcentered.lowered.prop: {y_offset: 2, bitmap: ["#"]}
+      uni200C.prop: {advance_width: 0}
+
+    """
+
+priv const FAMILY_FILES: [str; 4] = ["AbbotsMortonSpaceportMono-Bold.otf", "AbbotsMortonSpaceportMono-Regular.otf", "AbbotsMortonSpaceportSansJunior-Bold.otf", "AbbotsMortonSpaceportSansJunior-Regular.otf"]
+
+/// Writes the checkout under a folder, ·Pea as `pea` writes it.
+priv fn family_checkout(root: str, pea: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for folder in ["glyph_data/runes", "engine/schema", "reference"] { std.sys.Fs.make_dir_all("$root/$folder")? }
+    put_text("$root/glyph_data/script.yaml", FAMILY_REGISTRY)?
+    put_text("$root/glyph_data/punctuation.yaml", FAMILY_PUNCTUATION)?
+    put_text("$root/glyph_data/runes/qsPea.yaml", pea)?
+    put_text("$root/glyph_data/runes/qsTea.yaml", FAMILY_PEA.replace("qsPea", "qsTea").replace("0xE650", "0xE652"))?
+    put_text("$root/engine/ligature-omissions.yaml", "[]\n")?
+    let given = "fixtures/compile-runs/junior/base"
+    for (from, to) in [
+        ("$given/metadata.yaml", "glyph_data/metadata.yaml"), ("$given/letters.yaml", "glyph_data/letters.yaml"), ("$given/kerning.yaml", "glyph_data/kerning.yaml"), ("$given/names.yaml", "postscript_glyph_names.yaml"),
+        ("../schema/rune.schema.json", "engine/schema/rune.schema.json"), ("../schema/script.schema.json", "engine/schema/script.schema.json"), ("../../reference/DepartureMono-Regular.otf", "reference/DepartureMono-Regular.otf"),
+    ] { std.sys.Fs.write_atomic("$root/$to", std.sys.Fs.read(package_file(from))?)? }
+}
+
+/// The names of a folder's files in order, none for a folder that is not there.
+priv fn family_left(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let listed = (try std.sys.Fs.list(folder)).ok() ?? []
+    let names: Vec<str> = []
+    for entry in listed { names.push(entry.name.clone()) }
+    names.sort()
+    names
+}
+
+test "`fonts` makes both fonts from a checkout, or the one it is asked for, under their shipped names" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-family")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = "${dir.path()}/checkout"
+        family_checkout(root, FAMILY_PEA)?
+        let out = "${dir.path()}/made/fonts"
+        let ran = command_run(["fonts", "--root=$root", "--out=$out"])
+        assert ran.err == "" && ran.status == 0
+        assert family_left(out) == FAMILY_FILES.to_vec()
+        let mono = ran.out.find("$out/${FAMILY_FILES[1]}")?
+        assert mono < ran.out.find("$out/${FAMILY_FILES[0]}")? && ran.out.find("$out/${FAMILY_FILES[0]}")? < ran.out.find("$out/${FAMILY_FILES[3]}")?
+        for (only, from) in [("mono", 0u64), ("junior", 2u64)] {
+            let one = "${dir.path()}/$only"
+            let alone = command_run(["fonts", "--only=$only", "--out=$one", "--root=$root"])
+            assert alone.err == "" && alone.status == 0
+            assert family_left(one) == FAMILY_FILES[from..from + 2].to_vec()
+            for name in FAMILY_FILES[from..from + 2] { assert std.sys.Fs.read("$one/$name")? == std.sys.Fs.read("$out/$name")? }
+        }
+        assert command_run(["fonts", "--only=junior,mono", "--out=$out", "--root=$root"]).out == ran.out
+    }
+}
+
+test "`fonts` writes nothing for a checkout it refuses" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-family")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = "${dir.path()}/checkout"
+        let out = "${dir.path()}/fonts"
+        let asked = ["fonts", "--root=$root", "--out=$out"]
+        family_checkout(root, FAMILY_PEA.replace("mono:\n  bitmap: [\"  #  \", \"  #  \", \"  #  \", \"  #  \", \"  #  \", \"  #  \"]\n", ""))?
+        let bare = command_run(asked)
+        assert bare.err == "ams: qsPea has no `mono:` drawing for Mono\n" && bare.status == 1 && bare.out == ""
+        family_checkout(root, FAMILY_PEA.replace("baseline: {x: 2}", "baseline: {x: 2, pairings: {}}"))?
+        let unread = command_run(asked)
+        assert unread.err.starts_with("ams: the rune files do not load: glyph_data/runes/qsPea.yaml:") && unread.status == 1 && unread.out == ""
+        provide { std.sys.Env.Fixed(std.sys.Env.snapshot().set(ams_spec.RUNES_ENV, "")?) } {
+            let narrowed = command_run(asked)
+            assert narrowed.err == "ams: the alphabet switch (AMS_RUNES) narrows the spec, and the shipped fonts hold every rune\n" && narrowed.status == 1 && narrowed.out == ""
+        }
+        assert !std.sys.Fs.exists(out)?
+    }
+}
+
+test "`fonts` passes on what the loader warns of" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-family")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = "${dir.path()}/checkout"
+        family_checkout(root, FAMILY_PEA.replace("        baseline: {x: 2}\n", "        baseline: {x: 2}\n      pairings: {never: [{entry: top, exit: none}]}\n"))?
+        let ran = command_run(["fonts", "--root=$root", "--out=${dir.path()}/fonts", "--only=junior"])
+        assert ran.err == "[warn] glyph_data/runes/qsPea.yaml: stances.sole.surface.pairings.never[0] names entry 'top', which 'sole' never declares; the pairing is vacuous\n"
+        assert ran.status == 0 && family_left("${dir.path()}/fonts") == FAMILY_FILES[2..4].to_vec()
+    }
+}

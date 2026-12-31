@@ -10,9 +10,9 @@
 //
 // **The texts.** The rune feature code is the statements of `substitution`, of `cursive` and of `kern`, which has none where no pair is kerned, each a JSON list (`fea_code.blood`). `behavior_classes` is `behavior_classes.json`: `{"format", "classes"}`, the sorted tokens of the shapes the substitution half and the kern lookup ask of a shaper. `emitted_order` is the shipped settlement order ([`emitted_order_tsv`]), and the context is [`emitted_context_tsv`]'s, both for the kernel's replay.
 //
-// **The answer's `emission`** is `{"refused": [exception, message]}`, or `{"gsub_rule_count", "kern_rules", "texts", "context"}`: how many settlement rows and kern rules there are, `{name: text}` for the texts `answered` names, and the table's label context, null where the request asks for none.
+// **The answer's `emission`** is `{"refused": [class, message]}`, or `{"gsub_rule_count", "kern_rules", "texts", "context"}`: how many settlement rows and kern rules there are, `{name: text}` for the texts `answered` names, and the table's label context, null where the request asks for none.
 //
-// An emission that refuses its input names the Python exception it stands for: `KernPlanError` for the kern rules, which are planned first, and `EmitError` for the rest.
+// An emission that refuses its input names its class: `KernPlanError` for the kern rules, which are planned first, and `EmitError` for the rest.
 //
 // **The plan** is one line of JSON, `{"format", "classes", "gsub", "cursive", "kern", "labels"}`. It and its `gsub` have their fields in the order given here, a mapping keyed by glyph or by stylistic set is in key order, and every set of glyphs is a sorted list.
 //
@@ -128,7 +128,7 @@ pub struct Emitted {
     pub rune: Option<Vec<FeaStatement>>,
 }
 
-/// What an emission comes to. A refusal is the Python exception it stands for and its message.
+/// What an emission comes to. A refusal is its class and its message.
 pub enum Emission {
     Refused(str, str),
     Emitted(Emitted),
@@ -416,7 +416,7 @@ priv fn pen_plan_end(mut pen: ams_sweep.JsonPen, plan: GsubPlan) {
     pen.end_map()
 }
 
-/// Writes the answer's `emission` where the emission refused: the exception it stands for and its message.
+/// Writes the answer's `emission` where the emission refused: the refusal's class and its message.
 pub fn pen_refused_emission(mut pen: ams_sweep.JsonPen, error: str, message: str) {
     pen.begin_map()
     pen.key("refused")

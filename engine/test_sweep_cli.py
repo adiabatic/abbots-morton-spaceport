@@ -19,8 +19,8 @@ from typing import Any
 
 import pytest
 
-from engine.fixtures import tree_copy
-from engine.pipeline import fingerprint, fixtures, table_build_exec
+from engine.fixtures import table_readings, table_runs, tree_copy
+from engine.pipeline import fingerprint, fixtures
 from engine.pipeline import table as table_module
 from engine.review import accept, snapshot, snapshot_exec
 from engine.review.verdict_store import AUTOSAVE_NAME
@@ -52,7 +52,7 @@ def _built() -> None:
 @pytest.fixture(scope="module")
 def built(tmp_path_factory) -> Path:
     out = tmp_path_factory.mktemp("sweep-cli-build")
-    table_build_exec.build_tables(SPEC, out, inputs="fp-cli")
+    table_runs.build_tables(SPEC, out, inputs="fp-cli")
     shutil.copyfile(MINI_FONT, out / "Senior-Regular.otf")
     (out / "kern.tsv").write_text("# kern table\nleading\tleading_side\n", encoding="utf-8")
     snapshot_exec.write_spec(SPEC, REPO_ROOT, out / "spec.json")
@@ -433,10 +433,10 @@ REFUSED_BUILDS: dict[str, Callable[[Path], None]] = {
     "head": lambda build: table_module.windows_head_path(build).unlink(),
     "head-file": lambda build: table_module.windows_head_file(build).unlink(),
     "base-part": lambda build: next(build.glob(f"{table_module.WINDOWS_OUTPUT}.*.base")).unlink(),
-    "settlement": lambda build: table_module.settlement_path(build).unlink(),
+    "settlement": lambda build: table_readings.settlement_path(build).unlink(),
     "joins": lambda build: table_module.joins_path(build).unlink(),
     "kern": lambda build: (build / "kern.tsv").unlink(),
-    "rule-short": lambda build: _drop_line(table_module.settlement_path(build)),
+    "rule-short": lambda build: _drop_line(table_readings.settlement_path(build)),
 }
 
 

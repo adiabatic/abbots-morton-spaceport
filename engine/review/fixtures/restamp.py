@@ -1,6 +1,6 @@
 """Stamp the hand-written contract fixture beside this file after a unit is added or edited.
 
-A unit's id is `unit_ids.unit_id_for` of its `content_key`, and a fixture unit's key is `fixture_identity`: the sha256 of its kinds, its row key, its configurations, its code points and both runs' glyph names. A built unit's key holds the digests of its pictures instead of names (`UnitWriter.identity` in `engine/sweep-blood/review_fragment.blood`), and a hand-written unit has no picture. So editing one of those gives the unit a new id, and every place that names the old one goes stale. This recomputes every unit's key and id, keeps each shard sorted by id, rewrites every file outside the fixture that names an old id, and recomputes the manifest's triage index (`human_unit_ids`, in `audit.triage_key` order), each class's `batches`, unit and machine-approved counts, and the totals and the machine-approval record those counts give. Row counts are hand-set and left alone. Write a new unit into its class's shard under `units/` by copying the nearest unit, so it has every key the corpus build writes (`UnitWriter.write` in `engine/sweep-blood/review_fragment.blood`), in its order; it can carry any id no other file contains, as a placeholder.
+A unit's id is `unit_ids.unit_id_for` of its `content_key`, and a fixture unit's key is `fixture_identity`: the sha256 of its kinds, its row key, its configurations, its code points and both runs' glyph names. A built unit's key holds the digests of its pictures instead of names (`UnitWriter.identity` in `engine/sweep-blood/review_fragment.blood`), and a hand-written unit has no picture. So editing one of those gives the unit a new id, and every place that names the old one goes stale. This recomputes every unit's key and id, keeps each shard sorted by id, rewrites every file outside the fixture that names an old id, and recomputes the manifest's triage index (`human_unit_ids`, in `contract_stamps.triage_key` order), each class's `batches`, unit and machine-approved counts, and the totals and the machine-approval record those counts give. Row counts are hand-set and left alone. Write a new unit into its class's shard under `units/` by copying the nearest unit, so it has every key the corpus build writes (`UnitWriter.write` in `engine/sweep-blood/review_fragment.blood`), in its order; it can carry any id no other file contains, as a placeholder.
 
     uv run python engine/review/fixtures/restamp.py
 
@@ -19,7 +19,8 @@ HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
-from engine.review.audit import (  # noqa: E402
+from engine.fixtures.contract_stamps import (
+    LETTERS,
     MACHINE_CHECKS,
     family_ranks,
     machine_approved,
@@ -27,8 +28,7 @@ from engine.review.audit import (  # noqa: E402
     parse_codepoints,
     triage_key,
 )
-from engine.review.enrich import LETTERS  # noqa: E402
-from engine.review.unit_ids import is_content_id, unit_id_for  # noqa: E402
+from engine.fixtures.unit_ids import is_content_id, unit_id_for  # noqa: E402
 
 MANIFEST = HERE / "manifest.json"
 UNITS = HERE / "units"

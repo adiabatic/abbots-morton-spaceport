@@ -8,7 +8,7 @@ pub fn GatesTrial.refused(trial: GatesTrial, request: str, said: str) needs { st
 }
 
 test "a plan names the runes whose texts a replay would walk, starts nothing and writes nothing" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-plan")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -26,7 +26,7 @@ test "a plan names the runes whose texts a replay would walk, starts nothing and
 }
 
 test "gates that cannot check what they are asked to are refused before anything starts" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-refused")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -55,7 +55,7 @@ test "gates that cannot check what they are asked to are refused before anything
 }
 
 test "a summary that is a file the gates read, or no file, is refused before anything is written" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-own")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -90,7 +90,7 @@ test "a summary that is a file the gates read, or no file, is refused before any
 }
 
 test "a pipe in place of a file the gates read is refused and not waited on" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-pipes")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -111,7 +111,7 @@ test "a pipe in place of a file the gates read is refused and not waited on" {
 }
 
 test "the walk's kernel starts with a raised limit on open descriptors" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-descriptors")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -124,7 +124,7 @@ test "the walk's kernel starts with a raised limit on open descriptors" {
 }
 
 test "each kernel of the gates has its stage's limit, one that closed its pipes or reads nothing included" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-limits")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -146,7 +146,7 @@ test "each kernel of the gates has its stage's limit, one that closed its pipes 
 }
 
 test "a stop kills every kernel of the gates and stops the set-table check, and nothing is written or answered" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-stop")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -216,7 +216,7 @@ pub fn WholeBench.outgoing_words(bench: WholeBench, grace: str) -> Vec<str> need
 }
 
 test "a stop while a line waits for its reader is told as the stop" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-full")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -231,7 +231,7 @@ test "a stop while a line waits for its reader is told as the stop" {
 }
 
 test "a stop after a kernel's answer records nothing of it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-unrecorded")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -249,7 +249,7 @@ test "a stop after a kernel's answer records nothing of it" {
 }
 
 test "a stop after the outgoing check's line answers nothing" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-unanswered")?
         defer std.r#test.TempDir.close_quiet(move dir)

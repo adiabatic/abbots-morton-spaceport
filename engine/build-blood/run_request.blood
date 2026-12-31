@@ -63,7 +63,7 @@ priv fn waits_text(relink: u64, grace: u64) -> str { "${span_text(relink)} and $
 priv fn check_said(section: str, field: str, value: str, held: str) fails { BuildError } { if value != held { fail build_failure("$section.$field is ${ams_kernel.debug_str(value)}, where the table build's is ${ams_kernel.debug_str(held)}") } }
 
 /// Holds what two sections both say to be one thing.
-priv fn RunRequest.check_agreement(request: RunRequest) fails { BuildError } {
+pub fn RunRequest.check_agreement(request: RunRequest) fails { BuildError } {
     let tables = request.tables
     let gates = request.gates
     let chain = request.after.chain
@@ -88,7 +88,7 @@ priv fn RunRequest.check_agreement(request: RunRequest) fails { BuildError } {
 }
 
 /// Holds the glyph chain's section to a build's files: it names every one of [`RUN_OUTPUTS`], each at its own name in the directory. One left null would not be written, and an earlier build's would stand beside this one's font.
-priv fn RunRequest.check_outputs(request: RunRequest) fails { BuildError } {
+pub fn RunRequest.check_outputs(request: RunRequest) fails { BuildError } {
     let after = request.after
     let behavior: Option<str> = .None
     if after.chain.emit is .Some(emit) {
@@ -126,12 +126,17 @@ priv fn path_components(path: str) -> Vec<str> {
     out
 }
 
-/// Every path the run reads or the caller holds but the tables, each with what names it, the request's at `request_name` and the counts file among them.
-pub fn RunRequest.reads(request: RunRequest, request_name: str) -> Vec<FieldPath> needs { std.sys.Env, std.sys.Fs } {
+/// Every path the run reads or the caller holds but the tables, each with what names it, the counts file among them. `request_name` is where the request was read, or None for one that a command made in this process from a checkout, whose spec is a folder of rune files that the run reads nothing of.
+pub fn RunRequest.reads(request: RunRequest, request_name: Option<str>) -> Vec<FieldPath> needs { std.sys.Env, std.sys.Fs } {
     let tables = request.tables
-    let read: Vec<FieldPath> = [field_path("the request", request_name), field_path("spec", tables.spec), field_path("kernel", tables.kernel), field_path("relink_lock", tables.relink_lock), field_path("claims", tables.claims)]
+    let read: Vec<FieldPath> = []
+    if request_name is .Some(name) {
+        read.push(field_path("the request", name))
+        read.push(field_path("spec", tables.spec))
+    }
+    for held in [field_path("kernel", tables.kernel), field_path("relink_lock", tables.relink_lock), field_path("claims", tables.claims)] { read.push(held.clone()) }
     if counts_file() is .Some(counts) { read.push(field_path("the counts file", counts.path)) }
-    if request.outgoing is .Some(asked) { read.push(field_path("outgoing.runes", asked.runes)) }
+    if request_name.is_some() && request.outgoing is .Some(asked) { read.push(field_path("outgoing.runes", asked.runes)) }
     if request.after.fonts.glyph_files is .Some(files) { for path in files { read.push(field_path("a glyph file", path)) } }
     read.push(field_path("glyph_names", request.after.fonts.glyph_names))
     if request.after.inventory is .Some(inventory) {

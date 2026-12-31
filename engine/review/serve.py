@@ -41,7 +41,6 @@ __all__ = [
     "missing_character_font",
     "namer_dot_stand_in_font",
     "parse_autosave_payload",
-    "receive_autosave",
     "receive_autosave_locked",
 ]
 
@@ -164,11 +163,6 @@ def capabilities_payload(code: str) -> dict:
         "root": str(REPO_ROOT),
         "autosave": str(AUTOSAVE_PATH),
     }
-
-
-def receive_autosave(raw: bytes, path: Path, served: ServedCorpus | None = None) -> tuple[int, dict]:
-    """Apply one autosave POST body to the file at `path` through a store loaded for this call, and return the HTTP status and response body. The server itself keeps one store for its lifetime."""
-    return VerdictStore(path).receive(raw, served)
 
 
 def receive_autosave_locked(

@@ -1,8 +1,8 @@
-"""Write the sweep facts with `ams sweep-facts` (`engine/build-blood/sweep_facts.blood`, whose opening comment specifies the request, the facts and the answer): the facts file every `ams sweep sweep-font` unit reads for a font. gate:conform's sweep and `make conform-deep` write it through `sweep_run_exec.facts_written` before the sweep driver starts, and the sweeps' session build (`engine/fixtures/sweep_cases.py`) writes its own with it.
+"""Write the sweep facts with `ams sweep-facts` (`engine/build-blood/sweep_facts.blood`, whose opening comment specifies the request, the facts and the answer): the facts file every `ams sweep sweep-font` unit reads for a font. `make conform-deep` writes it through `sweep_run_exec.facts_written` before the sweep driver starts, and the sweeps' session build (`engine/fixtures/sweep_cases.py`) writes its own with it.
 
-`request_document` writes the request: the glyph chain's `inputs`, `table` and `cosmetic` fields as `glyph_chain_exec.request_document` writes them (`table_field`, `cosmetic_field`, which `engine/test_sweep_boundary.py` holds to the glyph chain's request), the font, the kern assignment's path or None, and where the facts go. `run` hands the binary the spec's dump (`kernel_exec._spec_dump`) and the request, written into a scratch directory it removes when it ends, and reaps the process with its peaks (`peak_rss.reap_peaks_bytes`); `decode` reads the answer. `sweep_facts` puts the three together.
+`request_document` writes the request: the `inputs`, `table` and `cosmetic` fields a glyph chain's request has (`table_field`, `cosmetic_field`), the font, the kern assignment's path or None, and where the facts go. `run` hands the binary the spec's dump (`kernel_exec._spec_dump`) and the request, written into a scratch directory it removes when it ends, and reaps the process with its peaks (`peak_rss.reap_peaks_bytes`); `decode` reads the answer. `sweep_facts` puts the three together.
 
-The binary's exit 1, a refusal of its input, raises `SweepFactsRunError` with its message; an answer outside the specification, a usage error, a binary that does not build or start and any other failure raise it too, naming what was wrong, so a caller handles one error for every way the facts are not written. The module is gate-side code (`fingerprint.GATE_SIDE_CODE_MODULES`), in the run_build skip key and the sweeps' keys (`skip_keys.SWEEP_CODE_FILES`) and out of the tables' stamp.
+The binary's exit 1, a refusal of its input, raises `SweepFactsRunError` with its message; an answer outside the specification, a usage error, a binary that does not build or start and any other failure raise it too, naming what was wrong, so a caller handles one error for every way the facts are not written. The module is in the deep sweep's key (`skip_keys.SWEEP_CODE_FILES`).
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ class Ran:
 
 
 def table_field(tables_dir: Path) -> dict[str, str]:
-    """The glyph chain's `table`: the table's windows head, head file and join table under `tables_dir`, as `glyph_chain_exec.request_document` names them."""
+    """The glyph chain's `table`: the table's windows head, head file and join table under `tables_dir`, as a glyph chain's request names them."""
     tables_dir = Path(tables_dir)
     return {
         "head": str(table.windows_head_path(tables_dir)),
@@ -59,7 +59,7 @@ def table_field(tables_dir: Path) -> dict[str, str]:
 
 
 def cosmetic_field(spec: ResolvedSpec) -> dict[str, list[dict[str, Any]]]:
-    """The glyph chain's `cosmetic`: each modeled rune's `cosmetic:` records, a rune with none left out, as `glyph_chain_exec.request_document` writes them."""
+    """The glyph chain's `cosmetic`: each modeled rune's `cosmetic:` records, a rune with none left out, as a glyph chain's request holds them (`minting.spec_extras`)."""
     return {
         name: [
             {

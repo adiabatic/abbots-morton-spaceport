@@ -523,7 +523,7 @@ def test_a_moved_structure_stamp_makes_the_replay_due_and_walks_every_text(bench
 
 
 def test_the_structure_stamp_hashes_the_kernel_the_structure_and_the_capabilities(tmp_path, monkeypatch):
-    """The deep replay's structure stamp moves with the kernel package's code and manifest, the workspace's lock, the cross-rune structure and the capability features. A whole-line comment of the kernel's and an edit to the build-side Python leave it alone."""
+    """The deep replay's structure stamp moves with the kernel package's code and manifest, the workspace's lock, the cross-rune structure and the capability features. A whole-line comment of the kernel's and an edit to the pipeline's Python leave it alone."""
     kernel = tmp_path / "engine" / "kernel-blood"
     kernel.mkdir(parents=True)
     manifest = kernel / "package.blood"

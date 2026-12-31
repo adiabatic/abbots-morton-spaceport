@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from engine.fixtures import drawn_glyphs, kern_payloads, table_runs
 from engine.pipeline import (
     build_exec,
     conform,
@@ -27,10 +28,9 @@ from engine.pipeline import (
     kernel_exec,
     minting,
     spec_load,
-    table_build_exec,
 )
 from engine.pipeline import table as table_module
-from engine.pipeline.settle import cell_label
+from engine.fixtures.settlement import cell_label
 from engine.pipeline.table import DecisionTable, JoinRow, JoinTable
 from engine.review import kern_changes, kern_routes, store_lock
 from engine.test_glyph_chain_exec import kernable_spec
@@ -82,8 +82,8 @@ def row_cells(rows: list) -> list:
 
 
 def glyphs(spec, rows: list) -> dict:
-    """The glyph record of every cell `rows` names, as `ams draw` draws them (`minting.realized`)."""
-    return minting.realized(spec, row_cells(rows))
+    """The glyph record of every cell `rows` names, as `ams draw` draws them (`drawn_glyphs.realized`)."""
+    return drawn_glyphs.realized(spec, row_cells(rows))
 
 
 class Tree:
@@ -120,21 +120,19 @@ def reached(spec, decision):
 
 @pytest.fixture
 def no_kernel(monkeypatch):
-    """Fail the test if anything builds the program, or settles or forms through the kernel, while the routes answer. The routes may run the program a build left, to resolve the kern records (`kernel_exec.resolve_kern` with `build` false) and to draw the glyphs and check the kerned breaks (`minting.draw` with `build` false), so it is built first, as a build would have left it, and a load of the runes, which asks for a built program, finds it so."""
+    """Fail the test if anything builds the program while the routes answer. The routes may run the program a build left, to resolve the kern records (`kernel_exec.resolve_kern` with `build` false) and to draw the glyphs and check the kerned breaks (`minting.draw` with `build` false), so it is built first, as a build would have left it, and a load of the runes, which asks for a built program, finds it so."""
     ams_program.ensure_built()
 
     def refuse(*_args, **_kwargs):
-        raise AssertionError("the kern routes built the program or settled through the kernel")
+        raise AssertionError("the kern routes built the program")
 
     def only_to_load() -> None:
-        # Loading the runes may look at the program's sources; a settlement or a formation may not ask for a build.
+        # Loading the runes may look at the program's sources; a resolution or a draw may not ask for a build.
         if sys._getframe(1).f_globals["__name__"] in (kernel_exec.__name__, minting.__name__):
             refuse()
 
     monkeypatch.setattr(ams_program, "build_binary", refuse)
     monkeypatch.setattr(ams_program, "ensure_built", only_to_load)
-    monkeypatch.setattr(kernel_exec, "_settle_cases", refuse)
-    monkeypatch.setattr(kernel_exec, "guard_sweep", refuse)
 
 
 @pytest.fixture
@@ -188,7 +186,7 @@ class TestTheValues:
         tree = Tree(tmp_path, {"qsNo": FLIPPED_HALF})
         tree.classes([["qsNo[loop]", "qsTea[full]", -1], ["qsNo[flipped]", "qsTea[half]", 0]])
         payload = tree.routes.values_payload()
-        assert kern_routes.check_values_payload(payload) == []
+        assert kern_payloads.check_values_payload(payload) == []
         assert payload["live"]["error"] is None
         (value,) = payload["live"]["values"]
         assert (value["lead"], value["follow"], value["by"]) == ("qsNo[flipped]", "qsTea[half]", -1)
@@ -211,7 +209,7 @@ class TestTheValues:
         payload = tree.routes.values_payload()
         assert payload["live"]["values"] == []
         assert [code for code, _message in payload["live"]["error"]["issues"]] == ["E-KERN-UNMATCHED"]
-        assert kern_routes.check_values_payload(payload) == []
+        assert kern_payloads.check_values_payload(payload) == []
 
     def test_the_inventory_s_stamp_is_checked_against_the_tables_the_manual_pages_and_the_glyph_name_map(
         self, tmp_path, no_kernel, minted
@@ -228,7 +226,7 @@ class TestTheValues:
 
         stamp = current()
         path = tree.build_out / kern_inventory.KERN_INVENTORY_JSON
-        path.write_text(json.dumps({"format": kern_inventory.INVENTORY_FORMAT, "stamp": stamp}))
+        path.write_text(json.dumps({"format": "ams-kern-inventory/1", "stamp": stamp}))
         assert tree.routes.values_payload()["inventory"] == {
             "present": True,
             "stamp": stamp,
@@ -239,13 +237,11 @@ class TestTheValues:
         inventory = tree.routes.values_payload()["inventory"]
         assert (inventory["tables_current"], inventory["manual_current"]) == (True, False)
         stamp = current()
-        path.write_text(json.dumps({"format": kern_inventory.INVENTORY_FORMAT, "stamp": stamp}))
+        path.write_text(json.dumps({"format": "ams-kern-inventory/1", "stamp": stamp}))
         assert tree.routes.values_payload()["inventory"]["manual_current"] is True
         (tmp_path / "site").mkdir()
         (tmp_path / "site" / "the-manual.html").write_text("")
-        path.write_text(
-            json.dumps({"format": kern_inventory.INVENTORY_FORMAT, "stamp": {**stamp, "tables": "older"}})
-        )
+        path.write_text(json.dumps({"format": "ams-kern-inventory/1", "stamp": {**stamp, "tables": "older"}}))
         inventory = tree.routes.values_payload()["inventory"]
         assert (inventory["tables_current"], inventory["manual_current"]) == (False, False)
         assert tree.routes.inventory_bytes() == path.read_bytes()
@@ -261,7 +257,7 @@ class TestTheValues:
         assert payload["live"]["values"] == []
         message = payload["live"]["error"]["message"]
         assert "StaleError" in message and "no-such-program" in message, message
-        assert kern_routes.check_values_payload(payload) == []
+        assert kern_payloads.check_values_payload(payload) == []
 
     def test_a_running_pass_is_named_by_its_pid(self, tmp_path, no_kernel, minted):
         tree = Tree(tmp_path)
@@ -290,7 +286,7 @@ class TestTheValues:
 class TestTheShape:
     def test_the_app_fixture_is_an_answer(self):
         assert (
-            kern_routes.check_values_payload(
+            kern_payloads.check_values_payload(
                 json.loads((FIXTURES / "kern-values.json").read_text(encoding="utf-8"))
             )
             == []
@@ -327,7 +323,7 @@ class TestTheShape:
     )
     def test_a_broken_answer_is_named(self, broken):
         payload = {**json.loads((FIXTURES / "kern-values.json").read_text(encoding="utf-8")), **broken}
-        assert kern_routes.check_values_payload(payload)
+        assert kern_payloads.check_values_payload(payload)
 
 
 def get(port: int, path: str) -> tuple[int, dict, bytes]:
@@ -356,7 +352,7 @@ def test_both_routes_answer_on_a_real_server_with_no_store(tmp_path):
         status, headers, body = get(port, "/kern")
         payload = json.loads(body)
         assert (status, headers.get("Cache-Control")) == (200, "no-store")
-        assert kern_routes.check_values_payload(payload) == []
+        assert kern_payloads.check_values_payload(payload) == []
         assert (
             "cannot be read" in payload["live"]["error"]["message"]
             or "do not load" in payload["live"]["error"]["message"]
@@ -397,7 +393,7 @@ class TestTheTable:
         ams_program.ensure_built()
         ams_program.ensure_built()
         whole, partial = tmp_path / "whole", tmp_path / "partial"
-        table_build_exec.build_tables(kernable_spec(), whole, inputs="run-1")
+        table_runs.build_tables(kernable_spec(), whole, inputs="run-1")
         routes = self._routes(whole, monkeypatch)
         members, live = self._members(routes)
         assert live["error"] is None
@@ -432,7 +428,7 @@ class TestFailures:
 
         tree.routes.live = broken  # pyright: ignore[reportAttributeAccessIssue]
         payload = tree.routes.values_payload()
-        assert kern_routes.check_values_payload(payload) == []
+        assert kern_payloads.check_values_payload(payload) == []
         assert "RuntimeError: the disk went away" in payload["live"]["error"]["message"]
 
     def test_a_spec_that_does_not_load_is_not_loaded_again_until_a_file_moves(
@@ -451,7 +447,7 @@ class TestFailures:
         second = tree.routes.values_payload()
         assert calls == [1]
         assert "TypeError" in first["live"]["error"]["message"] and second == first
-        assert kern_routes.check_values_payload(first) == []
+        assert kern_payloads.check_values_payload(first) == []
 
 
 LOOP_FULL = ("qsNo[loop]", "qsTea[full]")
@@ -545,7 +541,7 @@ class TestTheWrites:
                 "after": "- {stance: loop, right: {family: qsTea, stance: full}, by: -1}",
             }
         ]
-        assert kern_routes.check_values_payload(reply["values"]) == []
+        assert kern_payloads.check_values_payload(reply["values"]) == []
         (event,) = [json.loads(line) for line in tree.routes.journal.path.read_text().splitlines()]
         assert event["event"] == "applied" and event["seq"] == reply["seq"]
         assert (event["before"], event["after"]) == ("", block(tree))
@@ -1314,7 +1310,7 @@ class TestApartMarks:
         assert (status, reply["status"]) == (200, "apart")
         assert reply["pairs"] == ["qsNo[flipped]|qsTea[half]", "qsNo[loop]|qsTea[full]"]
         assert reply["values"]["apart"]["pairs"] == reply["pairs"]
-        assert kern_routes.check_values_payload(reply["values"]) == []
+        assert kern_payloads.check_values_payload(reply["values"]) == []
         assert json.loads(tree.routes.apart_path.read_text())["format"] == kern_routes.APART_FORMAT
         status, reply = tree.routes.post_apart({"pairs": both[:1], "apart": False})
         assert (status, reply["status"]) == (200, "together")
@@ -1398,7 +1394,7 @@ class TestKeptAnswers:
         assert reply["pairs"] == ["qsNo[flipped]|qsTea[half]", "qsNo[loop]|qsTea[full]"]
         flipped = {**kept(FLIPPED_HALF_PAIR, -1, 2), "time": "first"}
         assert reply["values"]["feed"]["kept"] == [flipped, {**kept(LOOP_FULL, 0, -1), "time": "first"}]
-        assert kern_routes.check_values_payload(reply["values"]) == []
+        assert kern_payloads.check_values_payload(reply["values"]) == []
         assert json.loads(tree.routes.feed_path.read_text())["format"] == kern_routes.FEED_FORMAT
         status, reply = tree.routes.post_feed({"pairs": [kept(LOOP_FULL, 0, -2)], "kept": True})
         again = {**kept(LOOP_FULL, 0, -2), "time": "second"}
@@ -1459,7 +1455,7 @@ class TestKeptAnswers:
         tree.routes.feed_path.write_bytes(written)
         payload = tree.routes.values_payload()
         assert says in payload["feed"]["error"] and payload["live"]["error"] is None
-        assert kern_routes.check_values_payload(payload) == []
+        assert kern_payloads.check_values_payload(payload) == []
         status, reply = tree.routes.post_feed({"pairs": [kept(LOOP_FULL, 0, -1)], "kept": True})
         assert (status, reply["status"]) == (409, "refused")
         assert tree.routes.feed_path.read_bytes() == written
@@ -1500,7 +1496,7 @@ class TestApprovedChanges:
         write_accepted(tree.routes.snapshot_home, {LOOP_FULL: -2, FLIPPED_HALF_PAIR: 0})
         payload = tree.routes.values_payload()
         assert payload["accepted"]["present"] and payload["accepted"]["values"] == [[*LOOP_FULL, -2]]
-        assert kern_routes.check_values_payload(payload) == []
+        assert kern_payloads.check_values_payload(payload) == []
 
     def test_another_accepted_build_is_read_at_once_and_the_same_one_only_once(self, tmp_path, monkeypatch):
         tree = self._tree(tmp_path)
@@ -1527,7 +1523,7 @@ class TestApprovedChanges:
             "stale": [],
             "error": None,
         }
-        assert kern_routes.check_values_payload(reply["values"]) == []
+        assert kern_payloads.check_values_payload(reply["values"]) == []
         reply = tree.routes.post_approve({"pairs": [change(LOOP_FULL, -2, -1)], "approved": True})[1]
         again = {**change(LOOP_FULL, -2, -1), "time": "second"}
         assert reply["values"]["approved"]["pairs"] == [flipped, again]
@@ -1590,7 +1586,7 @@ class TestApprovedChanges:
         tree.routes.approved_path.write_bytes(written)
         payload = tree.routes.values_payload()
         assert "is not a list of approved changes" in payload["approved"]["error"]
-        assert payload["live"]["error"] is None and kern_routes.check_values_payload(payload) == []
+        assert payload["live"]["error"] is None and kern_payloads.check_values_payload(payload) == []
         status, reply = tree.routes.post_approve({"pairs": [change(LOOP_FULL, -2, 0)], "approved": True})
         assert (status, reply["status"]) == (409, "refused")
         assert tree.routes.approved_path.read_bytes() == written

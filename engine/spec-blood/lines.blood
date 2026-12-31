@@ -69,7 +69,7 @@ pub fn read_document(text: str, mut t: Tree) -> Read fails { YamlError } {
 }
 
 /// The walk that refuses a key that is a collection, a key twice and an expansion past the limit.
-priv fn Composed.check(c: Composed, id: u32, mut trail: Vec<Step>, mut budget: u64) fails { YamlError } {
+pub fn Composed.check(c: Composed, id: u32, mut trail: Vec<Step>, mut budget: u64) fails { YamlError } {
     let node = c.node(id)
     spend(mut budget, node.line)?
     if !is_collection(node.kind) { return }

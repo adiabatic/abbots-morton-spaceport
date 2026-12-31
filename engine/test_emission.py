@@ -1,4 +1,4 @@
-"""Tests of what the font builder emits for a font of the pipeline's mini fixture (`engine/build-blood/emit.blood`, run through `fixtures.emission`), which hold for any alphabet and which no golden text states: every rule of the table ships as one row and no other row ships, each row's outcome is in a lookup of its own kind defined ahead of the settlement lookup, the isolated copies stay out of the join pipeline, and the table's windows settle by the shipped rows as the table settles them. The texts themselves, the refusals and the shapes of single rules are the build package's tests' (engine/build-blood/emit_build_tests.blood, which holds the texts to parts written by hand and to the answer's counts, `emit_gsub_tests.blood`, which holds a hand-made table's code to `fixtures/emit/golden/units/hand.json`, and `emit_gpos_tests.blood`), and that a font compiled from them holds the plan is read-back's (engine/test_mini_fonts.py)."""
+"""Tests of what the font builder emits for a font of the pipeline's mini fixture (`engine/build-blood/emit.blood`, run through `chain_runs.emission`), which hold for any alphabet and which no golden text states: every rule of the table ships as one row and no other row ships, each row's outcome is in a lookup of its own kind defined ahead of the settlement lookup, the isolated copies stay out of the join pipeline, and the table's windows settle by the shipped rows as the table settles them. The texts themselves, the refusals and the shapes of single rules are the build package's tests' (engine/build-blood/emit_build_tests.blood, which holds the texts to parts written by hand and to the answer's counts, `emit_gsub_tests.blood`, which holds a hand-made table's code to `fixtures/emit/golden/units/hand.json`, and `emit_gpos_tests.blood`), and that a font compiled from them holds the plan is read-back's (engine/test_mini_fonts.py)."""
 
 from __future__ import annotations
 
@@ -15,7 +15,8 @@ from typing import Any
 
 import pytest
 
-from engine.pipeline import fixtures, kernel_exec, labels, minting, model, row_delta, table_build_exec
+from engine.fixtures import chain_runs, drawn_glyphs, table_readings, table_runs
+from engine.pipeline import kernel_exec, labels, model, row_delta
 from engine.pipeline import table as table_module
 from engine.test_glyph_chain_exec import kernable_spec
 from engine.tools import ams_program
@@ -27,9 +28,9 @@ STAMP = "emission"
 def built(tmp_path_factory) -> SimpleNamespace:
     """The mini fixture (`kernable_spec`), its table on disk and as its head reads, and what the font builder emits for it."""
     spec, directory = kernable_spec(), tmp_path_factory.mktemp("emission")
-    table_build_exec.build_tables(spec, directory, inputs=STAMP)
+    table_runs.build_tables(spec, directory, inputs=STAMP)
     decision = table_module.read_windows_head(directory)[1]
-    emission = fixtures.emission(spec, directory, inputs=STAMP)
+    emission = chain_runs.emission(spec, directory, inputs=STAMP)
     return SimpleNamespace(spec=spec, directory=directory, decision=decision, emission=emission)
 
 
@@ -47,7 +48,7 @@ def walked(directory: Path, order: str, context: str, scratch: Path) -> subproce
             *kernel_exec.COMMAND,
             "replay-emitted",
             str(scratch / "windows.tsv"),
-            f"--table={table_module.settlement_path(directory)}",
+            f"--table={table_readings.settlement_path(directory)}",
             f"--order={scratch / 'order.tsv'}",
             f"--order-rules={len(order.splitlines()) - 2}",
             f"--context={scratch / 'context.tsv'}",
@@ -87,7 +88,7 @@ def context_of(spec: model.ResolvedSpec, deep_classes: dict[str, tuple[str, ...]
     renames: list[tuple[str, str]] = []
     for rune in spec.runes:
         relevant = model.relevant_marker_features(spec, rune)
-        for glyph, state in minting.marker_states(rune, relevant).items():
+        for glyph, state in drawn_glyphs.marker_states(rune, relevant).items():
             label = copy_label(rune, tuple(name for name in relevant if name in state))
             renames += [(model.locked_glyph_name(label), model.locked_glyph_name(glyph)), (label, glyph)]
     lines = [f"rename\t{label}\t{name}" for label, name in sorted(renames)]
@@ -107,7 +108,7 @@ def combination_context_of(
     for rune in spec.runes:
         relevant = model.relevant_marker_features(spec, rune)
         if relevant:
-            states = {rune: frozenset(), **minting.marker_states(rune, relevant)}
+            states = {rune: frozenset(), **drawn_glyphs.marker_states(rune, relevant)}
             for glyph, state in states.items():
                 if state != frozenset(relevant) & features:
                     foreign |= {glyph, model.locked_glyph_name(glyph)}
@@ -124,7 +125,7 @@ def test_every_rule_of_the_table_is_the_source_of_one_emitted_row(built):
     assert set(sourced) == {(table_module.TABLE, index) for index in range(len(built.decision.rules))}
 
 
-def _substitution(emission: fixtures.Emission) -> list[Any]:
+def _substitution(emission: chain_runs.Emission) -> list[Any]:
     return json.loads(emission.texts["substitution"])
 
 
@@ -197,7 +198,7 @@ def test_every_label_after_a_zwnj_is_a_locked_copy(built):
     assert lock["before"] == ["uni200C"] and lock["after"] == []
     spelled = set(built.spec.runes)
     for rune in built.spec.runes:
-        spelled |= set(minting.marker_states(rune, model.relevant_marker_features(built.spec, rune)))
+        spelled |= set(drawn_glyphs.marker_states(rune, model.relevant_marker_features(built.spec, rune)))
     assert set(inputs) == spelled
     assert outputs == [model.locked_glyph_name(name) for name in inputs]
     assert built.emission.plan["gsub"]["locked_glyphs"] == dict(sorted(zip(outputs, inputs)))
@@ -223,7 +224,7 @@ def test_a_rule_put_ahead_of_another_reaches_the_walk(built, tmp_path):
     other = next(row[6] for row in head["rules"] if row[0] == rule[0] and row[6] != rule[6])
     wrong = [rule[0], rule[1][:1], *rule[2:6], other, *rule[7:]]
 
-    def leading(extra: list, name: str) -> fixtures.Emission:
+    def leading(extra: list, name: str) -> chain_runs.Emission:
         directory = tmp_path / name
         shutil.copytree(built.directory, directory)
 
@@ -232,7 +233,7 @@ def test_a_rule_put_ahead_of_another_reaches_the_walk(built, tmp_path):
             document["combinations"]["rules"].insert(0, head["combinations"]["rules"][index])
 
         edit_head(directory, ahead)
-        emission = fixtures.emission(built.spec, directory, inputs=STAMP)
+        emission = chain_runs.emission(built.spec, directory, inputs=STAMP)
         assert emission.refused is None, emission.refused
         assert emission.context is not None
         return emission

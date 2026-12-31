@@ -9,7 +9,8 @@ import warnings
 
 import pytest
 
-from engine.pipeline import fixtures, kernel_exec, kernel_io, spec_load
+from engine.fixtures import kernel_runs, spec_dumps
+from engine.pipeline import fixtures, kernel_io, spec_load
 from engine.pipeline.model import (
     KERNEL_FIELD,
     Bitmap,
@@ -25,7 +26,6 @@ from engine.pipeline.model import (
     Unlock,
     When,
 )
-from engine.tools import ams_program
 
 CONTEXT = 48
 
@@ -128,11 +128,11 @@ def _replace_stances(spec: ResolvedSpec, rune_name: str, stances) -> ResolvedSpe
 
 class TestRoundTrip:
     def test_the_dump_parses_back_to_an_equal_spec(self, spec):
-        assert kernel_io.spec_of(kernel_io.spec_json(spec)) == spec
+        assert spec_dumps.spec_of(kernel_io.spec_json(spec)) == spec
 
     def test_dumping_a_parsed_dump_returns_the_same_text(self, spec):
         text = kernel_io.spec_json(spec)
-        assert kernel_io.spec_json(kernel_io.spec_of(text)) == text
+        assert kernel_io.spec_json(spec_dumps.spec_of(text)) == text
 
     def test_two_dumps_of_one_spec_are_identical(self, spec):
         assert kernel_io.spec_json(spec) == kernel_io.spec_json(spec)
@@ -154,10 +154,10 @@ class TestRoundTrip:
         path = tmp_path / "nested" / "spec.json"
         kernel_io.write_spec(spec, path)
         assert path.read_bytes() == kernel_io.spec_bytes(spec)
-        assert kernel_io.read_spec(path) == spec
+        assert spec_dumps.read_spec(path) == spec
 
     def test_the_declared_container_types_come_back(self, spec):
-        parsed = kernel_io.spec_of(kernel_io.spec_json(spec))
+        parsed = spec_dumps.spec_of(kernel_io.spec_json(spec))
         rune = next(iter(parsed.runes.values()))
         assert isinstance(rune.stances[rune.default_stance].traits, tuple)
         assert all(isinstance(members, frozenset) for members in parsed.registry.predicate_classes.values())
@@ -168,22 +168,22 @@ class TestRoundTrip:
 
 class TestOrderIsPreserved:
     def test_the_runes_keep_their_resolved_order(self, spec):
-        parsed = kernel_io.spec_of(kernel_io.spec_json(spec))
+        parsed = spec_dumps.spec_of(kernel_io.spec_json(spec))
         assert list(parsed.runes) == list(spec.runes)
 
     def test_a_runes_stances_keep_their_declaration_order(self, spec):
         name, rune = _multi_stance_rune(spec)
-        parsed = kernel_io.spec_of(kernel_io.spec_json(spec))
+        parsed = spec_dumps.spec_of(kernel_io.spec_json(spec))
         assert list(parsed.runes[name].stances) == list(rune.stances)
 
     def test_a_stances_exits_keep_their_declaration_order(self, spec):
         rune_name, stance_name = _multi_exit_stance(spec)
-        parsed = kernel_io.spec_of(kernel_io.spec_json(spec))
+        parsed = spec_dumps.spec_of(kernel_io.spec_json(spec))
         expected = list(spec.runes[rune_name].stances[stance_name].surface.exits)
         assert list(parsed.runes[rune_name].stances[stance_name].surface.exits) == expected
 
     def test_the_registry_heights_keep_their_order(self, spec):
-        parsed = kernel_io.spec_of(kernel_io.spec_json(spec))
+        parsed = spec_dumps.spec_of(kernel_io.spec_json(spec))
         assert list(parsed.registry.heights) == list(spec.registry.heights)
 
     def test_reordering_stances_moves_the_dump(self, spec):
@@ -191,7 +191,7 @@ class TestOrderIsPreserved:
         reversed_stances = dict(reversed(list(rune.stances.items())))
         shuffled = _replace_stances(spec, name, reversed_stances)
         assert kernel_io.spec_json(shuffled) != kernel_io.spec_json(spec)
-        assert list(kernel_io.spec_of(kernel_io.spec_json(shuffled)).runes[name].stances) == list(
+        assert list(spec_dumps.spec_of(kernel_io.spec_json(shuffled)).runes[name].stances) == list(
             reversed_stances
         )
 
@@ -209,10 +209,10 @@ class TestTheDumpSeesTheWholeTree:
         )
         moved = _replace_stances(spec, rune_name, stances)
         assert kernel_io.spec_json(moved) != kernel_io.spec_json(spec)
-        assert kernel_io.spec_of(kernel_io.spec_json(moved)) == moved
+        assert spec_dumps.spec_of(kernel_io.spec_json(moved)) == moved
 
     def test_prose_survives_the_round_trip(self, spec):
-        parsed = kernel_io.spec_of(kernel_io.spec_json(spec))
+        parsed = spec_dumps.spec_of(kernel_io.spec_json(spec))
         assert all(parsed.runes[name].ductus == rune.ductus for name, rune in spec.runes.items())
         assert all(parsed.runes[name].notes == rune.notes for name, rune in spec.runes.items())
 
@@ -265,34 +265,34 @@ class TestFieldsOutsideTheKernel:
         """A narrowed alphabet's spec dumps as the same runes unmarked would, so the mark moves no byte the kernel reads and no stamp over the dump, and a spec read back from a dump is never marked."""
         marked = dataclasses.replace(spec, narrowed=True)
         assert kernel_io.spec_json(marked) == kernel_io.spec_json(spec)
-        assert not kernel_io.spec_of(kernel_io.spec_json(marked)).narrowed
+        assert not spec_dumps.spec_of(kernel_io.spec_json(marked)).narrowed
 
 
 class TestRefusals:
     def test_text_without_a_format_marker_is_refused(self):
         with pytest.raises(ValueError):
-            kernel_io.spec_of(json.dumps({"runes": {}, "registry": {}}))
+            spec_dumps.spec_of(json.dumps({"runes": {}, "registry": {}}))
 
     def test_text_marked_as_another_format_is_refused(self):
         with pytest.raises(ValueError):
-            kernel_io.spec_of(json.dumps({"format": "ams-spec/0", "runes": {}, "registry": {}}))
+            spec_dumps.spec_of(json.dumps({"format": "ams-spec/0", "runes": {}, "registry": {}}))
 
     def test_text_that_is_not_an_object_is_refused(self):
         with pytest.raises(ValueError):
-            kernel_io.spec_of(json.dumps([kernel_io.SPEC_FORMAT]))
+            spec_dumps.spec_of(json.dumps([kernel_io.SPEC_FORMAT]))
 
     def test_a_record_missing_a_field_is_refused(self, spec):
         payload = json.loads(kernel_io.spec_json(spec))
         rune = next(iter(payload["runes"].values()))
         del rune["notes"]
         with pytest.raises(ValueError):
-            kernel_io.spec_of(json.dumps(payload))
+            spec_dumps.spec_of(json.dumps(payload))
 
     def test_a_record_carrying_an_unknown_field_is_refused(self, spec):
         payload = json.loads(kernel_io.spec_json(spec))
         next(iter(payload["runes"].values()))["ligature"] = None
         with pytest.raises(ValueError):
-            kernel_io.spec_of(json.dumps(payload))
+            spec_dumps.spec_of(json.dumps(payload))
 
 
 class TestTheMiniReachesEveryShapeTheLiveDumpDoes:
@@ -321,16 +321,13 @@ class TestTheMiniReachesEveryShapeTheLiveDumpDoes:
 
 @pytest.mark.parametrize("case", ["mini", "live"])
 class TestTheKernelEchoesTheDumpByteForByte:
-    """Checks that the kernel's spec ingest loses nothing: `spec-echo` parses the dump into the kernel's model and emits it again from that model alone, so a field the model does not carry, a reordered mapping, or a differently escaped string shows up as a byte difference. A `model.py` change the kernel has not followed fails here. The mini case runs beside the live one because it is cheap and exercises the kernel's `against`, `mono`, and `when: null` emit paths even if the live alphabet has none of those shapes. The spawn goes through `kernel_exec._run_kernel` so the relink lock orders it against a concurrent `ensure_built`."""
+    """Checks that the kernel's spec ingest loses nothing: `spec-echo` parses the dump into the kernel's model and emits it again from that model alone, so a field the model does not carry, a reordered mapping, or a differently escaped string shows up as a byte difference. A `model.py` change the kernel has not followed fails here. The mini case runs beside the live one because it is cheap and exercises the kernel's `against`, `mono`, and `when: null` emit paths even if the live alphabet has none of those shapes."""
 
     def test_the_dump_comes_back_out_of_the_binary_unchanged(self, case, live_spec, tmp_path):
         subject = SPEC if case == "mini" else live_spec
         path = tmp_path / f"spec-{case}.json"
         kernel_io.write_spec(subject, path)
-        ams_program.ensure_built()
-        finished = kernel_exec._run_kernel(
-            [*kernel_exec.COMMAND, "spec-echo", str(path)], "spec-echo", timeout=kernel_exec.TIMEOUT
-        )
+        finished = kernel_runs.run("spec-echo", path)
         written = path.read_bytes()
         assert (
             finished.returncode == 0
@@ -387,14 +384,8 @@ def _kerned_mini() -> ResolvedSpec:
     )
 
 
-INVENTORY = kernel_io.inventory_section(
-    [(0xE670, 0x200C, 0xE652), (0x2E,)], {"period": 0x2E}, {"tables": "tables-é", "manual": "manual"}
-)
-"""An inventory section for `_kerned_mini`, whose one kern glyph is the period: two of the Manual's words, the period's code point, and a stamp with a character outside ASCII."""
-
-
-def _kern_request(subject: ResolvedSpec, inventory: dict | None = None) -> str:
-    """A kern request over `subject`: its kern records, the isolated cells of its first two letters as minted cells and its third's as a realized one, each with the glyph record `ams draw` draws for it (`minting.draw`), the reported configurations `default` and `ss03`, the table with the sets `ss03` whose head lists two of them under every key but one, the first under both combinations and the second under `ss03` alone, an ss10 copy of each, and the inventory section `inventory`."""
+def _kern_request(subject: ResolvedSpec) -> str:
+    """A kern request over `subject`: its kern records, the isolated cells of its first two letters as minted cells and its third's as a realized one, each with the glyph record `ams draw` draws for it (`minting.draw`), the reported configurations `default` and `ss03`, the table with the sets `ss03` whose head lists two of them under every key but one, the first under both combinations and the second under `ss03` alone, and an ss10 copy of each."""
     from engine.pipeline import minting
     from engine.pipeline import table as table_module
 
@@ -410,52 +401,10 @@ def _kern_request(subject: ResolvedSpec, inventory: dict | None = None) -> str:
         masks={key: tuple(under[label] for label in found) for key, found in listed.items()},
     )
     ss10 = [(f"{cell.rune}.ss10", index) for index, (cell, _record) in enumerate(cells)]
-    return kernel_io.kern_request_json(
-        subject, cells[:2], cells[2:], ["default", "ss03"], table, ss10, inventory
-    )
+    return kernel_io.kern_request_json(subject, cells[:2], cells[2:], ["default", "ss03"], table, ss10)
 
 
 class TestTheKernRequest:
-    def test_the_inventory_section_follows_the_copies_and_is_null_for_a_resolution(self):
-        """The request's keys come in the kernel's order, the inventory section last: `null` for a resolution, and for an inventory the Manual's words as code point lists, each kern glyph's code point and the stamp's two parts."""
-        assert list(json.loads(_kern_request(_kerned_mini()))) == [
-            "format",
-            "kern",
-            "cells",
-            "realized",
-            "configs",
-            "table",
-            "ss10",
-            "inventory",
-        ]
-        assert json.loads(_kern_request(_kerned_mini()))["inventory"] is None
-        assert json.loads(_kern_request(_kerned_mini(), INVENTORY))["inventory"] == {
-            "words": [[0xE670, 0x200C, 0xE652], [0x2E]],
-            "marks": {"period": 0x2E},
-            "stamp": {"tables": "tables-é", "manual": "manual"},
-        }
-
-    def test_the_canned_answers_spell_each_slot_as_a_cell_or_a_label(self):
-        """A canned-answer document names its configuration or `null` for every one, the text's code points and its slots, a cell as `[rune, stance, entry, exit, [adjustments]]` and a boundary as its label, or `null` for a refusal; an `unlisted` other than `refused` or `error` is refused."""
-        from engine.pipeline.model import CellId
-
-        cell = CellId("qsIt", "sole", None, "baseline", ("locked",))
-        document = json.loads(
-            kernel_io.settle_answers_json(
-                [(None, (0xE670, 0x200C), [cell, "uni200C"]), ("ss03", (0xE670,), None)], unlisted="error"
-            )
-        )
-        assert document == {
-            "format": kernel_io.SETTLE_ANSWERS_FORMAT,
-            "unlisted": "error",
-            "answers": [
-                [None, [0xE670, 0x200C], [["qsIt", "sole", None, "baseline", ["locked"]], "uni200C"]],
-                ["ss03", [0xE670], None],
-            ],
-        }
-        with pytest.raises(ValueError, match="unlisted"):
-            kernel_io.settle_answers_json([], unlisted="ignored")
-
     def test_the_request_carries_the_kern_records_the_dump_leaves_out(self):
         """The kern payload holds every rune's kern block in the spec's order, the kern glyphs and the kern groups, and the spec dump of the same spec holds none of them."""
         kerned = _kerned_mini()
@@ -472,25 +421,20 @@ class TestTheKernRequest:
         assert text == json.dumps(json.loads(text), separators=(",", ":"), ensure_ascii=True)
 
 
-class TestTheLigatureOutgoingAnswers:
-    def test_the_canned_answers_hold_a_pair_of_projections_per_configuration(self):
-        """The canned-answer document holds, for each mapping and configuration, the actual projection's case results and the expected one's, a list of strings or `null` each."""
-        text = kernel_io.outgoing_answers_json([[(["a\tb"], None), (None, [])]])
-        assert text == '{"format":"ams-outgoing-answers/1","answers":[[[["a\\tb"],null],[null,[]]]]}'
-
-
 @pytest.mark.parametrize("case", ["mini", "inventory", "live"])
 class TestTheKernelEchoesTheKernRequestByteForByte:
-    """Checks that the kernel's kern request ingest loses nothing, as the spec-echo test checks the dump's: `kern-echo` parses the request into the kernel's model and emits it again from that model alone, so a `KernRecord`, `KernFollower`, `KernGlyph`, `KernGroup` or `GlyphRecord` field the kernel does not carry, or a request key it reads otherwise, shows up as a byte difference. The mini case carries a kern record of every key, a kern glyph and a kern group (`_kerned_mini`); the inventory case the same with an inventory section (`INVENTORY`); the live case every kern record of the live alphabet."""
+    """Checks that the kernel's kern request ingest loses nothing, as the spec-echo test checks the dump's: `kern-echo` parses the request into the kernel's model and emits it again from that model alone, so a `KernRecord`, `KernFollower`, `KernGlyph`, `KernGroup` or `GlyphRecord` field the kernel does not carry, or a request key it reads otherwise, shows up as a byte difference. The mini case carries a kern record of every key, a kern glyph and a kern group (`_kerned_mini`); the inventory case the same with an inventory section, two of the Manual's words, the period's code point and a stamp with a character outside ASCII; the live case every kern record of the live alphabet."""
 
     def test_the_request_comes_back_out_of_the_binary_unchanged(self, case, live_spec, tmp_path):
         subject = live_spec if case == "live" else _kerned_mini()
         path = tmp_path / f"kern-request-{case}.json"
-        path.write_text(_kern_request(subject, INVENTORY if case == "inventory" else None) + "\n")
-        ams_program.ensure_built()
-        finished = kernel_exec._run_kernel(
-            [*kernel_exec.COMMAND, "kern-echo", str(path)], "kern-echo", timeout=kernel_exec.TIMEOUT
-        )
+        request = _kern_request(subject)
+        if case == "inventory":
+            words = [(0xE670, 0x200C, 0xE652), (0x2E,)]
+            stamp = {"tables": "tables-é", "manual": "manual"}
+            request = kernel_runs.with_inventory(request, words, {"period": 0x2E}, stamp)
+        path.write_text(request + "\n")
+        finished = kernel_runs.run("kern-echo", path)
         written = path.read_bytes()
         assert (
             finished.returncode == 0

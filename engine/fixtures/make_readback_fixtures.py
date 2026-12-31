@@ -1,6 +1,6 @@
 """The read-back cases of whole fonts, in `engine/build-blood/fixtures/whole-read-backs/`, whose fonts and plans `build` makes when the tests run. `engine/test_program_runs_readback.py` reads them back.
 
-`cases.json` there lists every case (`BUILT_CASES`), its entry its name, refusal, description and `expect`. `build` makes a case's files into a folder for its base, through the emit and compile path `engine/test_mini_fonts.py` takes (`compiled`: the font builder's emission and its compile), over the pipeline's mini fixture under `default` and `ss03`. The bases are three. `full` is the mini fixture with two kern records and a variation sequence, compiled as `run_build` compiles the shipped font (with the glyph files, `compile_exec.font_data`: the Latin features, the namer dot's mid-word glyphs, the variation glyphs) with Bold beside it, from the copies of glyph_data/'s glyph files and of postscript_glyph_names.yaml under `full/` there (`GLYPH_ROOT`, less what `_glyph_files` leaves out), which every base takes its glyph-name map from too, whose settlement lookup is dispatched and which carries the foreign lookups. `undispatched` is the mini fixture narrowed to `UNDISPATCHED_ALPHABET`, whose settlement lookup holds its rules itself. `cosmetic` is the mini fixture with a cosmetic set (`engine/test_cosmetic.py`'s `_redrawn_spec`).
+`cases.json` there lists every case (`BUILT_CASES`), its entry its name, refusal, description and `expect`. `build` makes a case's files into a folder for its base, through the emit and compile path `engine/test_mini_fonts.py` takes (`compiled`: the font builder's emission and its compile), over the pipeline's mini fixture under `default` and `ss03`. The bases are three. `full` is the mini fixture with two kern records and a variation sequence, compiled as `run_build` compiles the shipped font (with the glyph files, `compile_runs.font_data`: the Latin features, the namer dot's mid-word glyphs, the variation glyphs) with Bold beside it, from the copies of glyph_data/'s glyph files and of postscript_glyph_names.yaml under `full/` there (`GLYPH_ROOT`, less what `_glyph_files` leaves out), which every base takes its glyph-name map from too, whose settlement lookup is dispatched and which carries the foreign lookups. `undispatched` is the mini fixture narrowed to `UNDISPATCHED_ALPHABET`, whose settlement lookup holds its rules itself. `cosmetic` is the mini fixture with a cosmetic set (`engine/test_cosmetic.py`'s `_redrawn_spec`).
 
 The other cases are corruptions of them, each a named edit: of a font (`FONT_CORRUPTIONS`), among them the settlement dispatch's outer and nested lookups rewritten one format-3 subtable a rule and then broken (`_rewrite_outer`, `_rewrite_nested`, `_rewrite_whole`); of a Bold (`BOLD_CORRUPTIONS`); or of a plan (`PLAN_CORRUPTIONS`); with the coverage check's sidecars; corruptions read back against the build's intent for them, which the binary's own read-back computes (`_intent`) and `build` writes as JSON, of the font's glyphs, advances, cmap and GDEF (`INTENT_CORRUPTIONS`, and `BYTE_CORRUPTIONS` for an edit fontTools would undo as it saves); and `full` compiled again with Latin features of lookup types the copied Latin features do not use, or that pad its GSUB to either side of read-back's subtable offset floor (`FOREIGN_FEATURES`), two of them with a single substitution rewritten as a multiple one (`FOREIGN_SEQUENCES`) and one of those also with its contextual positioning rewritten as GPOS type 7 (`CONTEXTUAL_CASE`). An edit finds what it changes through fontTools and the plan (`gsub_rules`), never through read-back. The plans are the ones the emission writes, and a plan's corruption edits one. Only the cases whose name holds `intent` carry an intent; the others read back without one. Since the binary computes that intent, those cases show that a font which departs from it is refused, and not that the intent is right, which `engine/build-blood/intent_goldens_tests.blood` checks. `request` lays a case's files from its base's folder and gives its read-back request.
 
@@ -25,12 +25,11 @@ from typing import Any, NamedTuple
 import yaml
 
 from engine.fixtures.program_runs import AT, ProgramRun
-from engine.pipeline import compile_exec, glyph_facts, readback_exec
-from engine.tools import gsub_rules
+from engine.fixtures import compile_runs, gsub_rules, readback_runs
 
 FIXTURES = Path(__file__).resolve().parents[1] / "build-blood" / "fixtures" / "whole-read-backs"
 CASES = FIXTURES / "cases.json"
-# The checkout the bases compile from (`compile_exec.font_data`): copies of glyph_data/'s glyph files but the registry and of postscript_glyph_names.yaml, so that what a case's report says follows these and not glyph_data/.
+# The checkout the bases compile from (`compile_runs.font_data`): copies of glyph_data/'s glyph files but the registry and of postscript_glyph_names.yaml, so that what a case's report says follows these and not glyph_data/.
 GLYPH_ROOT = FIXTURES / "full"
 
 # Where a settlement row of a plan holds its outcome.
@@ -48,7 +47,7 @@ def _glyph_files(directory: Path) -> list[Path]:
     """The glyph files of `GLYPH_ROOT`, one that holds Latin kern rules for one weight alone (`weights`), or that set the ink of each weight apart (`apart`), as a copy under `directory` without those. A case carries its intent as it is, or none, and read-back then has no glyph files to hold Bold's Latin kerning to, so the rules are the same for both weights here. The one with `letters_with_marks` is a copy too, with a few of its letters and marks, which keeps the fonts small: a letter that loses its dot, the letter it becomes, and one with a mark on each side."""
     directory.mkdir(parents=True, exist_ok=True)
     files = []
-    for path in compile_exec.font_data(GLYPH_ROOT)[0]:
+    for path in compile_runs.font_data(GLYPH_ROOT)[0]:
         document = yaml.safe_load(path.read_text())
         kerning = document.get("kerning") or {}
         even = {name: rule for name, rule in kerning.items() if not {"weights", "apart"} & set(rule)}
@@ -62,9 +61,9 @@ def _glyph_files(directory: Path) -> list[Path]:
     return files
 
 
-def _intent(font: Path, plan: Plan, sources: readback_exec.IntentSources) -> dict[str, Any]:
+def _intent(font: Path, plan: Plan, sources: readback_runs.IntentSources) -> dict[str, Any]:
     """The build's intent for `font`, in the request's `intent` form, as `ams readback` computes it from `sources` when it reads the font back against `plan`. The cases carry it as it is, so a corruption of the font is held to the intent of the font it corrupts."""
-    intent = readback_exec.verify(font, plan_bytes(plan), intent_sources=sources).intent
+    intent = readback_runs.verify(font, plan_bytes(plan), intent_sources=sources).intent
     assert intent is not None
     return intent
 
@@ -2084,7 +2083,7 @@ BASES = {"full": "read-back-full", "undispatched": "read-back-undispatched", "co
 
 
 def build(base: str, directory: Path) -> None:
-    """Build `base` and every file a built case of it reads into `directory`: the font as `font.otf`, its plan as the emission writes it as `plan.json`, the build's intent for the font as `intent.json`, each corruption of the base as `<case>.otf` or `<case>.json`, and `build.json`, the runes, the glyphs minted, the settlement rules the emission counts, the variation sequences in the request's form, and what the binary computes the intent from (`readback_exec.IntentSources.document`). `full` adds Bold as `bold.otf`, the font compiled again with each of `FOREIGN_FEATURES`' Latin features, and the glyph-facts sidecars `facts.json`, which names every rune glyph of the font, and `facts-short.json`, which lacks the first and names one the font does not hold."""
+    """Build `base` and every file a built case of it reads into `directory`: the font as `font.otf`, its plan as the emission writes it as `plan.json`, the build's intent for the font as `intent.json`, each corruption of the base as `<case>.otf` or `<case>.json`, and `build.json`, the runes, the glyphs minted, the settlement rules the emission counts, the variation sequences in the request's form, and what the binary computes the intent from (`readback_runs.IntentSources.document`). `full` adds Bold as `bold.otf`, the font compiled again with each of `FOREIGN_FEATURES`' Latin features, and the glyph-facts sidecars `facts.json`, which names every rune glyph of the font, and `facts-short.json`, which lacks the first and names one the font does not hold."""
     from fontTools.ttLib import TTFont
 
     from engine.test_mini_fonts import compiled, kerned_spec, undispatched_spec
@@ -2148,7 +2147,7 @@ def build(base: str, directory: Path) -> None:
         return
     for name, extra, _description, _refused in FOREIGN_FEATURES:
         # The compile takes the Latin features ahead of the Quikscript feature code, so statements written ahead of the rune statements follow the Latin features where glyph_data/'s own would.
-        compile_exec.build_font(
+        compile_runs.build_font(
             emission.glyphs,
             [*extra, *emission.code()],
             directory / f"{name}.otf",
@@ -2160,7 +2159,7 @@ def build(base: str, directory: Path) -> None:
         gsub_rules.write_sequences(directory / f"{name}.otf", replaced)
     _as_contextual_positioning(directory / f"{CONTEXTUAL_SOURCE}.otf", directory / f"{CONTEXTUAL_CASE}.otf")
     facts = sorted(name for name in TTFont(str(built.font)).getGlyphOrder() if name.startswith("qs"))
-    sidecar = {"format": glyph_facts.GLYPH_FACTS_FORMAT, "glyphs": {name: {} for name in facts}}
+    sidecar = {"format": "ams-glyph-facts/1", "glyphs": {name: {} for name in facts}}
     short = {**sidecar, "glyphs": {name: {} for name in facts[1:]} | {"qsGone": {}}}
     (directory / "facts.json").write_text(json.dumps(sidecar, indent=2) + "\n")
     (directory / "facts-short.json").write_text(json.dumps(short, indent=2) + "\n")
@@ -2181,7 +2180,7 @@ def request_at(case: Case, built: Path, place: str) -> dict[str, Any]:
     if case.coverage is not None:
         coverage = {"facts": (built / f"{case.coverage}.json").read_text(), "runes": record["runes"]}
     return {
-        "format": readback_exec.FORMAT,
+        "format": readback_runs.FORMAT,
         "font": f"{place}/font.otf",
         "bold": None if case.bold is None else f"{place}/bold.otf",
         "plan": f"{place}/plan.json",

@@ -17,7 +17,6 @@ from pathlib import Path
 
 from engine.pipeline import fingerprint, output_sink, spec_load
 from engine.review import review_corpus, shards, snapshot, sweep_record
-from engine.review.audit import BATCH_SIZE
 from engine.tools import ams_program, console
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -29,6 +28,8 @@ SERVE_COMMAND = "uv run python -m engine.review.serve"
 REVIEW_SERVER_PORT = 7294
 
 BUILD_OUT = REPO_ROOT / "engine" / "out" / "build"
+# How many human units a batch of the review app's Queue holds.
+BATCH_SIZE = 300
 
 _FALLBACK_INDEX = """<!DOCTYPE html>
 <html lang="en">

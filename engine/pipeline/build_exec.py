@@ -1,12 +1,13 @@
 """Run the font builder's commands, `ams <command>`, which make a build and settle in process: the Blood package `engine/build-blood`. The opening comment of `engine/build-blood/main.blood` lists the subcommands, each with the file whose opening comment gives its request and its answer. `engine/tools/ams_program.py` builds the program and holds the lock its starts take.
 
-`spawn` waits for a build that is replacing the binary, or, for a caller that must not (the review app's live kern preview), refuses at once while a build holds the lock (`ams_program.BusyError`), or when the binary does not run the code on disk (`ams_program.StaleError`). `run` returns a clean run's stdout and raises on any other exit; `invoke` returns the exit status, stdout and stderr whatever they are. `run_command_line` is the command lines' path: `python -m engine.pipeline.explain` and `engine/tools/probe.py` are the program's subcommands over the rune files' dump. `follow` runs the commands that start kernels and replace a build's files.
+`spawn` waits for a build that is replacing the binary, or, for a caller that must not (the review app's live kern preview), refuses at once while a build holds the lock (`ams_program.BusyError`), or when the binary does not run the code on disk (`ams_program.StaleError`). `invoke` returns the exit status, stdout and stderr whatever they are. `run_command_line` is the command lines' path: `python -m engine.pipeline.explain` and `engine/tools/probe.py` are the program's subcommands over the rune files' dump. `follow` runs the commands that start kernels and replace a build's files.
 
-The module lives under `engine/pipeline`, in the tables' stamp (`fingerprint.pipeline_code_paths`), because every build runs the program's after-tables run through it.
+No build key holds this module, since the program it starts decides what a build makes.
 """
 
 from __future__ import annotations
 
+import math
 import os
 import subprocess
 import sys
@@ -87,17 +88,6 @@ def invoke(
     return subprocess.CompletedProcess([*COMMAND, *arguments], process.returncode, stdout, stderr)
 
 
-def run(arguments: Sequence[str], *, timeout: float = TIMEOUT) -> bytes:
-    """Run the binary to completion and return its stdout. Raises `ams_program.RunError` as `invoke` does, and for a nonzero exit, with the binary's stderr in the message."""
-    finished = invoke(arguments, timeout=timeout)
-    if finished.returncode != 0:
-        errors = finished.stderr.decode(errors="replace").strip()
-        raise ams_program.RunError(
-            f"the build binary exited {finished.returncode} on {arguments[0]}: {errors}"
-        )
-    return finished.stdout
-
-
 # The start of the line a failed run ends its stderr with.
 ERROR_PREFIX = "ams: "
 # How long `follow` waits for its readers of a process that has ended, whose pipes close with it unless something else holds them open.
@@ -118,13 +108,13 @@ def follow(
     arguments: Sequence[str],
     *,
     say: Callable[[str], None],
-    timeout: float,
+    timeout: float | None,
     grace: float,
     env: Mapping[str, str] | None = None,
     pass_fds: Sequence[int] = (),
     error: type[ams_program.RunError] = ams_program.RunError,
 ) -> Followed:
-    """Run the binary to its end, handing `say` each line it writes on stderr as it comes, on a thread of this call's own, up to the line that starts its error message (`ERROR_PREFIX`), and return how it ended, whatever the status. It is how the subcommands that start kernels and replace a build's files are run (`build-tables` and `run`), and the one that makes the fonts alone (`after-tables`), so a run that has to be stopped is stopped with a SIGTERM, on which the binary kills its kernels, takes back what no longer describes the build and exits (`engine/build-blood/run_watch.blood`, **The rule for a stop.**), and is killed only when it is still there `grace` seconds later. The binary inherits the descriptors `pass_fds` names.
+    """Run the binary to its end, handing `say` each line it writes on stderr as it comes, on a thread of this call's own, up to the line that starts its error message (`ERROR_PREFIX`), and return how it ended, whatever the status. It is how a build and the conformance gate are run (`run_build.build`, `run_build.conform_run`), so a run that has to be stopped is stopped with a SIGTERM, on which the binary kills its kernels, takes back what no longer describes the build and exits (`engine/build-blood/run_watch.blood`, **The rule for a stop.**), and is killed only when it is still there `grace` seconds later. The binary inherits the descriptors `pass_fds` names.
 
     It is stopped when it has not ended within `timeout` seconds, which raises `error`, as does a run that has ended while something it started holds its pipes open `DRAIN_SECONDS` later; when `say` raises, whose exception is raised here; and when this process is told to stop, by a SIGINT, a SIGTERM or a SIGHUP, each of which raises `KeyboardInterrupt` in the main thread for the length of the call (`kernel_exec._stop_signals_interrupt`), so a stop that reaches this process alone leaves no build running, one that arrives while a run is being stopped for another reason among them.
     """
@@ -156,7 +146,7 @@ def follow(
     with kernel_exec._stop_signals_interrupt():
         try:
             process = spawn(arguments, stdin=subprocess.DEVNULL, pass_fds=pass_fds, env=env)
-            deadline = time.monotonic() + timeout
+            deadline = math.inf if timeout is None else time.monotonic() + timeout
             assert process.stdout is not None and process.stderr is not None
             for read, stream in ((read_stdout, process.stdout), (read_stderr, process.stderr)):
                 readers[stream] = threading.Thread(target=read, args=(stream,), daemon=True)

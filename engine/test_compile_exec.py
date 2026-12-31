@@ -1,4 +1,4 @@
-"""Tests for `engine/pipeline/compile_exec.py`, the boundary to the program's font compile (`engine/build-blood/compile.blood`), and for the fonts it compiles, through the binary: the request and the answer, a refusal raised as `FontCompileError`; the mini font, six glyphs of four mini-spec letters beside the mini spec's bare glyphs and a hand-written settlement lookup, shaped and classified; and the full font, the checked-in runes' raw glyphs and variation glyphs with the namer dot pair and the glyph files, held to Junior, which `build_family` compiles from the same glyph files, and Bold held to Regular through read-back. What the compile writes table by table is the build package's own tests' (`engine/build-blood/compile_tests.blood` and the tests of its compile modules) and `engine/test_program_runs_compile.py`'s."""
+"""Tests for `engine/pipeline/compile_exec.py`, the boundary to the program's font compile (`engine/build-blood/compile.blood`), and for the fonts it compiles from requests the tests write (`engine/fixtures/compile_runs.py`): the kern request and the answer, a refusal raised as `FontCompileError`; the mini font, six glyphs of four mini-spec letters beside the mini spec's bare glyphs and a hand-written settlement lookup, shaped and classified; and the full font, the checked-in runes' raw glyphs and variation glyphs with the namer dot pair and the glyph files, held to Junior, which `ams fonts` compiles from the same glyph files, and Bold held to Regular through read-back. What the compile writes table by table is the build package's own tests' (`engine/build-blood/compile_tests.blood` and the tests of its compile modules) and `engine/test_program_runs_compile.py`'s."""
 
 import json
 from types import SimpleNamespace
@@ -6,11 +6,12 @@ from typing import Any
 
 import pytest
 
-from engine.pipeline import build_family, compile_exec, fixtures, glyph_chain_exec, minting, readback_exec
+from engine.fixtures import chain_runs, compile_runs, readback_runs, sweep_exec
+from engine.pipeline import compile_exec, fixtures, minting
 from engine.pipeline.fixtures import mini_spec
 from engine.pipeline.model import CellId, GlyphRecord
 from engine.pipeline.spec_load import load_default_spec
-from engine.tools import ams_program
+from engine.tools import ams_program, build_fonts
 
 NAME_IDS = (0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 13, 14, 19)
 LAYOUT_TABLES = ("GDEF", "GSUB", "GPOS")
@@ -71,7 +72,7 @@ def inputs():
 def built(inputs, tmp_path_factory):
     glyphs, code, names = inputs
     out_path = tmp_path_factory.mktemp("senior-font") / "SeniorTest.otf"
-    compile_exec.build_font(glyphs, code, out_path)
+    compile_runs.build_font(glyphs, code, out_path)
     return out_path, names
 
 
@@ -126,49 +127,22 @@ class TestBuildMiniFont:
 
 
 class TestTheBoundary:
-    def test_a_request_names_its_fields_as_compile_rs_specifies(self, tmp_path):
-        records = [GlyphRecord(name="qsPea", bitmap=("#",), y_offset=2, advance_width=None)]
-        request = compile_exec.request_document(
-            "senior",
-            compile_exec.glyph_entries(records),
-            variation_sequences={0xFE00: {0xE652: "qsTea.half", 0xE650: "qsPea"}},
-            glyph_files=None,
-            glyph_names=tmp_path / "names.yaml",
-            layout=compile_exec.compiled_layout(tmp_path / "q.json"),
-            regular=tmp_path / "R.otf",
-            bold=None,
-        )
-        assert request == {
-            "format": compile_exec.REQUEST_FORMAT,
-            "variant": "senior",
-            "glyphs": [{"name": "qsPea", "bitmap": ["#"], "y_offset": 2, "advance_width": None}],
-            "variation_sequences": [[0xFE00, [[0xE650, "qsPea"], [0xE652, "qsTea.half"]]]],
-            "glyph_files": None,
-            "glyph_names": str(tmp_path / "names.yaml"),
-            "layout": {"compile": {"features": str(tmp_path / "q.json")}},
-            "outputs": {"regular": str(tmp_path / "R.otf"), "bold": None},
-        }
-        assert compile_exec.departure_layout(tmp_path) == {
-            "departure": str(tmp_path / "reference" / "DepartureMono-Regular.otf")
-        }
-        assert compile_exec.kern_request([tmp_path / "s.otf"], [tmp_path / "o.otf"], None) == {
+    def test_a_kern_request_names_its_fonts_and_its_kerning(self, tmp_path):
+        source, output = tmp_path / "s.otf", tmp_path / "o.otf"
+        assert compile_exec.kern_request([source], [output], None) == {
             "format": compile_exec.KERN_REQUEST_FORMAT,
-            "fonts": {
-                "regular": {"source": str(tmp_path / "s.otf"), "output": str(tmp_path / "o.otf")},
-                "bold": None,
-            },
+            "fonts": {"regular": {"source": str(source), "output": str(output)}, "bold": None},
             "kern": None,
         }
         given = [compile_exec.kern_request([], [], kern)["kern"] for kern in (tmp_path / "k.json", {"a": 1})]
         assert given == [str(tmp_path / "k.json"), {"a": 1}]
-        assert compile_exec.compiled_layout(None) == {"compile": {"features": None}}
 
     def test_a_refused_request_raises_with_the_binary_s_message_and_writes_nothing(self, tmp_path):
         records = {0: GlyphRecord(name="qsPea", bitmap=("#####",) * 6)}
         out = tmp_path / "Senior-Regular.otf"
         with pytest.raises(compile_exec.FontCompileError) as refused:
             code = [{"feature": "calt", "statements": [{"sub": ["qsMissing"], "by": "qsPea"}]}]
-            compile_exec.build_font(records, code, out)
+            compile_runs.build_font(records, code, out)
         assert "qsMissing" in str(refused.value) and not str(refused.value).startswith("ams")
         assert not out.exists()
 
@@ -183,7 +157,7 @@ class TestTheBoundary:
 
     def test_glyph_files_the_compile_refuses_raise_with_the_file_named(self, tmp_path):
         records = {0: GlyphRecord(name="qsPea", bitmap=("#####",) * 6)}
-        metadata = (compile_exec.REPO_ROOT / "glyph_data" / "metadata.yaml").read_text()
+        metadata = (compile_runs.REPO_ROOT / "glyph_data" / "metadata.yaml").read_text()
         cases = [
             ("glyph_families:\n  qsPea: {mono: {bitmap: []}}\n", "glyph_families"),
             (
@@ -201,7 +175,7 @@ class TestTheBoundary:
             (directory / "metadata.yaml").write_text(metadata)
             (directory / "extra.yaml").write_text(text)
             with pytest.raises(compile_exec.FontCompileError, match=phrase):
-                compile_exec.build_font(
+                compile_runs.build_font(
                     records,
                     None,
                     directory / "Senior-Regular.otf",
@@ -218,12 +192,12 @@ class TestTheBoundary:
             "U.prop.narrow",
         ]
         (tmp_path / "metadata.yaml").write_text(
-            (compile_exec.REPO_ROOT / "glyph_data" / "metadata.yaml").read_text()
+            (compile_runs.REPO_ROOT / "glyph_data" / "metadata.yaml").read_text()
         )
         (tmp_path / "extra.yaml").write_text(
             "glyphs:\n" + "".join(f"  {name}: {{bitmap: ['#']}}\n" for name in names)
         )
-        font = compile_exec.build_font(
+        font = compile_runs.build_font(
             {0: GlyphRecord(name="qsPea", bitmap=("#####",) * 6)},
             None,
             tmp_path / "Senior-Regular.otf",
@@ -241,7 +215,7 @@ class TestTheBoundary:
         (glyph_data / "script.yaml").write_text(spec_load.DEFAULT_REGISTRY_PATH.read_text(encoding="utf-8"))
         (glyph_data / "latin_letters.yaml").write_text("glyphs:\n  a: {bitmap: ['#']}\n")
         assert fingerprint.registry_path(tmp_path) == glyph_data / spec_load.DEFAULT_REGISTRY_PATH.name
-        assert compile_exec.font_data(tmp_path)[0] == [glyph_data / "latin_letters.yaml"]
+        assert compile_runs.font_data(tmp_path)[0] == [glyph_data / "latin_letters.yaml"]
 
 
 def _open(path) -> Any:
@@ -264,40 +238,10 @@ def _drawing(font, name):
     return tuple(pen.value), font["hmtx"][name]
 
 
-# A plan that plans nothing, for holding a Bold to its Regular through the read-back, whose Bold check needs no plan.
-EMPTY_PLAN = (
-    json.dumps(
-        {
-            "format": readback_exec.PLAN_FORMAT,
-            "classes": [],
-            "gsub": {
-                "rule_count": 0,
-                "marker_glyphs": {},
-                "locked_glyphs": {},
-                "named_glyphs": [],
-                "ss10_input": {},
-                "formation_guarded_rows": [],
-                "formation_plain": [],
-                "marker_lines": {},
-                "settle_rules": [],
-                "namer_dot_stage": None,
-                "namer_midword": [],
-                "calt_stages": [],
-                "cosmetic_lines": {},
-            },
-            "cursive": [],
-            "kern": [],
-            "labels": {},
-        },
-        separators=(",", ":"),
-    )
-    + "\n"
-)
-
-
 def _bold_check(regular, bold) -> tuple[list[str], dict]:
     """The read-back's check of `bold` against `regular` (`verify_bold` in engine/build-blood/readback_bold.blood): its divergences and the report's `bold` counts. The plan plans nothing, so the report's other lines are about the plan, and none of them is Bold's."""
-    report = readback_exec.verify(regular, EMPTY_PLAN.encode(), bold=bold).report
+    plan = json.dumps(readback_runs.EMPTY_PLAN).encode()
+    report = readback_runs.verify(regular, plan, bold=bold).report
     assert not any(
         line.startswith("\u2026 and ") for line in report["divergences"]
     ), "the report lists every divergence"
@@ -318,22 +262,22 @@ def _cmap14_sequences(font) -> dict[int, dict[int, str]]:
 
 @pytest.fixture(scope="module")
 def full(tmp_path_factory):
-    """The checked-in runes' raw glyphs, the glyphs their variation sequences select, and the namer dot pair, compiled twice over rune feature code that substitutes nothing: once with the glyph files and Bold beside it, and once without, as the tests' mini fonts are. Junior Regular, which `build_family` builds from the same glyph files, is built beside them."""
+    """The checked-in runes' raw glyphs, the glyphs their variation sequences select, and the namer dot pair, compiled twice over rune feature code that substitutes nothing: once with the glyph files and Bold beside it, and once without, as the tests' mini fonts are. Junior Regular, which `ams fonts` makes from the same glyph files, is built beside them."""
     spec = load_default_spec()
     drawn = minting.draw(spec)
     variation = SimpleNamespace(glyphs=drawn.glyphs["variation"], sequences=drawn.variation_sequences)
-    glyphs = {**drawn.glyphs["bare"], **variation.glyphs, **glyph_chain_exec.namer_dot_glyphs()}
+    glyphs = {**drawn.glyphs["bare"], **variation.glyphs, **chain_runs.namer_dot_glyphs()}
     directory = tmp_path_factory.mktemp("full-font")
-    regular = compile_exec.build_font(
+    regular = compile_runs.build_font(
         glyphs,
         NOOP_CODE,
         directory / "Senior-Regular.otf",
-        glyph_files=compile_exec.font_data()[0],
+        glyph_files=compile_runs.font_data()[0],
         variation_sequences=variation.sequences,
         bold_path=directory / "Senior-Bold.otf",
     )
-    mini = compile_exec.build_font(glyphs, NOOP_CODE, directory / "Mini.otf")
-    junior = build_family.build_mono_and_junior(directory, ("junior",))[0]
+    mini = compile_runs.build_font(glyphs, NOOP_CODE, directory / "Mini.otf")
+    junior = build_fonts.build_mono_and_junior(directory, ("junior",))[0]
     return SimpleNamespace(
         spec=spec,
         glyphs=glyphs,
@@ -388,7 +332,7 @@ class TestTheFullFont:
         assert [name for name in runes if built["hmtx"][name] != mini["hmtx"][name]] == []
 
     def test_the_midword_glyphs_are_the_latin_letters_and_digits(self):
-        midword = set(fixtures.midword_glyphs())
+        midword = set(compile_runs.midword_glyphs())
         assert {"a", "Z", "zero", "nine", "aacute", "oslash"} <= midword
         assert not midword & {"qsPea", "periodcentered", "space", "uni200C", "hyphen", "u10450"}
 
@@ -433,8 +377,6 @@ class TestSweepBinaryShapes:
     def test_the_binary_links_the_harfbuzz_uharfbuzz_bundles(self):
         import uharfbuzz
 
-        from engine.tools import sweep_exec
-
         bundled = uharfbuzz.version_string()  # pyright: ignore[reportAttributeAccessIssue]
         assert sweep_exec.harfbuzz_version() == bundled
 
@@ -443,7 +385,6 @@ class TestSweepBinaryShapes:
         import itertools
 
         from engine.test_shaper import Shaper
-        from engine.tools import sweep_exec
 
         out_path, _names = built
         alphabet = [chr(0xE670), chr(0xE665), chr(0xE650), chr(0xE652), " ", "\u200c"]
@@ -463,8 +404,6 @@ class TestSweepBinaryShapes:
 
     def test_a_feature_reaches_the_shaper(self, built):
         """A feature the font does not define changes nothing, and one HarfBuzz cannot read as a tag is the binary's error, not a silent no-op."""
-        from engine.tools import sweep_exec
-
         out_path, _names = built
         text = chr(0xE670) + chr(0xE665)
         assert sweep_exec.shape(out_path, [text], features={"ss03"}) == sweep_exec.shape(out_path, [text])

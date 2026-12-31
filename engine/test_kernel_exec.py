@@ -1,64 +1,28 @@
-"""Tests for `engine/pipeline/kernel_exec.py`, the kernel interface, and for the `run_build` code that calls it: the arguments passed to the kernel, the product and tables it returns, the table build record's structure stamp, the table-reuse record that lets a build re-stamp the tables a green run left instead of running the kernel, the thread widths, the CLI, and the string replay. Every table is built on the mini fixture, which is enough to check the shape of the results; enumerating the live alphabet is the build's job.
+"""Tests for `engine/pipeline/kernel_exec.py`, the kernel's commands that something beside a build starts: how a run is waited for, killed and reaped, the resolution of the kern records (`resolve_kern`), the string replay (`replay_strings`) and the thread widths, with the builds and the lock of the program (`engine/tools/ams_program.py`). Every table is built on the mini fixture, which is enough to check the shape of the results; enumerating the live alphabet is the build's job.
 
 No test skips. On a machine where the program does not build, these tests fail with the remedy `ams_program.BuildError` carries, because the build cannot run there either.
 """
 
-import dataclasses
 import fcntl
-import hashlib
-import itertools
 import json
 import os
-import shutil
 import signal
 import subprocess
 import sys
 import threading
 import time
 from collections import OrderedDict
-from dataclasses import fields, replace
-from pathlib import Path
+from dataclasses import replace
 
 import pytest
 
-from engine.pipeline import (
-    conform,
-    fingerprint,
-    fixtures,
-    kernel_exec,
-    kernel_io,
-    run_build,
-    run_build_exec,
-    spec_load,
-    table_build_exec,
-)
+from engine.fixtures import table_runs
+from engine.pipeline import conform, fixtures, kernel_exec, kernel_io
 from engine.pipeline import table as table_module
-from engine.pipeline.model import (
-    KERNEL_FIELD,
-    CellId,
-    KernBlock,
-    KernFollower,
-    KernRecord,
-    ResolvedSpec,
-    Settled,
-)
-from engine.pipeline.settle import (
-    EDGE,
-    NAMER_DOT,
-    SPACE,
-    UNKNOWN,
-    ZWNJ,
-    LeftContext,
-    RightToken,
-    SettleError,
-)
-from engine.test_blood_build import table_driver_answer
-from engine.tools import ams_program, blood_build, build_record
-from engine.tools import cycle_timings as ct
+from engine.pipeline.model import CellId, KernBlock, KernFollower, KernRecord
+from engine.tools import ams_program, build_record
 
 SPEC = fixtures.mini_spec()
-STAMP = "kernel-pinned-stamp"
-CONFIG_COUNT = len(conform.SETTLEMENT_CONFIGS)
 # The combinations the fixture's table reports, which are the ones a replay over it may name.
 REPLAYED = conform.reported_configs(conform.table_sets(SPEC))
 
@@ -83,104 +47,33 @@ def spawned(arguments, **rest):
 kernel_exec._spawn_kernel = spawned
 try:
     with kernel_exec._stop_signals_interrupt():
-        kernel_exec._run_kernel_reaped(["/bin/sleep", "120"], "build-tables", timeout=600)
+        kernel_exec._run_kernel_reaped(["/bin/sleep", "120"], "replay-strings", timeout=600)
 except KeyboardInterrupt:
     print("interrupted", flush=True)
 """
 
 
-class Reached(Exception):
-    """Raised from a stubbed stage to end a run the moment the arguments under test have arrived."""
-
-
 class TestTheInvocationInterface:
-    def test_settle_cases_batches_case_lines_with_canonical_features(self, monkeypatch, tmp_path):
-        """Stdin carries only the case lines, one per line, and the cases path is `-`. The argv carries the sorted feature list and no other flag. Each output line is its case line, a tab, and the case result, which decodes to parsed JSON by default."""
-        case = kernel_exec.case_line(LeftContext("edge"), RightToken("letter", "qsMay"), (EDGE,) * 4)
-        calls = []
-
-        class Finished:
-            returncode = 0
-            stdout = (case + '\t{"settled":"trace"}\n').encode()
-            stderr = b""
-
-        def run(arguments, verb, stdin=None, *, timeout):
-            calls.append((arguments, stdin))
-            return Finished()
-
-        monkeypatch.setattr(kernel_exec, "_run_kernel", run)
-        got = kernel_exec._settle_cases(
-            tmp_path / "spec.json",
-            [case],
-            frozenset({"ss05", "ss03"}),
-        )
-        assert got == [{"settled": "trace"}]
-        arguments, stdin = calls[0]
-        assert stdin == (case + "\n").encode()
-        assert arguments[2:5] == ["settle-cases", str(tmp_path / "spec.json"), "-"]
-        assert arguments[5:] == ["--features=ss03,ss05"]
-
-    def test_settle_cases_refuses_a_result_for_a_different_case_line(self, monkeypatch, tmp_path):
-        """Each output line must begin with its case line's exact bytes followed by a tab. A result for another case line fails, and so does a result with no tab after its case line."""
-        case = kernel_exec.case_line(LeftContext("edge"), RightToken("letter", "qsMay"), (EDGE,) * 4)
-        changed = kernel_exec.case_line(LeftContext("edge"), RightToken("letter", "qsIt"), (EDGE,) * 4)
-        for stdout in (changed + "\t{}\n", case + "{}\n", case + "\n"):
-
-            class Finished:
-                returncode = 0
-                stderr = b""
-
-                def __init__(self, stdout: bytes) -> None:
-                    self.stdout = stdout
-
-            monkeypatch.setattr(
-                kernel_exec, "_run_kernel", lambda *args, out=stdout, **kwargs: Finished(out.encode())
-            )
-            with pytest.raises(kernel_exec.KernelRunError, match="changed"):
-                kernel_exec._settle_cases(
-                    tmp_path / "spec.json",
-                    [case],
-                    frozenset(),
-                )
-
-    def test_each_verb_waits_with_its_own_limit(self, monkeypatch, tmp_path):
-        """Each verb hands the call its own limit: `TIMEOUT` for `settle-cases` and `guard-sweep`; for `build-tables`, `build_tables_timeout` over the alphabet size its caller states; for `replay-strings`, `replay_timeout` over the spec's alphabet, the maximum length, the configurations, the width, and whether one last symbol narrows the walk. A call past its limit fails naming the limit and the verb."""
+    def test_a_replay_waits_by_what_it_walks(self, monkeypatch, tmp_path):
+        """`replay_strings` hands its call `replay_timeout` over the spec's alphabet, the maximum length, the configurations, the width, and whether one last symbol narrows the walk. A call past its limit fails naming the limit and the verb."""
         waited = []
 
-        def run(arguments, verb, stdin=None, *, timeout):
+        def reaped(arguments, verb, *, timeout, env=None, pipes=None):
             waited.append((verb, timeout))
             raise kernel_exec._no_answer(arguments, verb, timeout)
 
-        def reaped(arguments, verb, *, timeout, env=None, pipes=None):
-            return run(arguments, verb, timeout=timeout)
-
-        monkeypatch.setattr(kernel_exec, "_run_kernel", run)
         monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", reaped)
         monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
-        spec_path = tmp_path / "spec.json"
-        symbols = len(conform.spec_alphabet(SPEC))
-        configs = conform.SETTLEMENT_CONFIGS
-        case = kernel_exec.case_line(LeftContext("edge"), RightToken("letter", "qsMay"), (EDGE,) * 4)
-        calls = [
-            lambda: kernel_exec.build_table_files(
-                kernel_io.spec_bytes(SPEC), tmp_path / "tables", inputs=STAMP, threads=2, symbols=47
-            ),
-            lambda: kernel_exec._settle_cases(spec_path, [case], frozenset()),
-            lambda: kernel_exec._guard_verdicts(SPEC, spec_path),
-            lambda: kernel_exec.replay_strings(
-                SPEC, tmp_path, configs, max_length=5, families=None, threads=len(configs)
-            ),
-            lambda: kernel_exec.replay_strings(
-                SPEC, tmp_path, ["ss03"], max_length=5, families=["qsPea"], threads=1, last="\ue650"
-            ),
-        ]
-        for call in calls:
-            with pytest.raises(kernel_exec.KernelRunError, match="gave no answer within"):
-                call()
+        symbols, configs = len(conform.spec_alphabet(SPEC)), conform.SETTLEMENT_CONFIGS
+        for walk in (
+            {"configs": configs, "families": None, "threads": len(configs)},
+            {"configs": ["ss03"], "families": ["qsPea"], "threads": 1, "last": "\ue650"},
+        ):
+            with pytest.raises(
+                kernel_exec.KernelRunError, match="gave no answer within .* on replay-strings"
+            ):
+                kernel_exec.replay_strings(SPEC, tmp_path, walk.pop("configs"), max_length=5, **walk)
         assert waited == [
-            ("build-tables", kernel_exec.build_tables_timeout(47)),
-            ("settle-cases", kernel_exec.TIMEOUT),
-            ("guard-sweep", kernel_exec.TIMEOUT),
             (
                 "replay-strings",
                 kernel_exec.replay_timeout(
@@ -193,90 +86,41 @@ class TestTheInvocationInterface:
             ),
         ]
 
-    def test_on_macos_the_table_build_and_the_replay_run_with_the_allocators_large_cache_off(
-        self, monkeypatch, tmp_path
-    ):
-        """On macOS, `build_table_files` spawns `build-tables`, and `replay_strings` spawns `replay-strings` for the string replay and for each deep replay unit, with this process's environment and `KERNEL_ALLOCATOR_ENVIRONMENT` (`MallocLargeCache=0`), so the tables a memo outgrows go back to the system as they are freed. Elsewhere each passes no environment, which leaves the child this process's own."""
+    def test_on_macos_a_replay_runs_with_the_allocators_large_cache_off(self, monkeypatch, tmp_path):
+        """On macOS, `replay_strings` spawns `replay-strings` with this process's environment and `KERNEL_ALLOCATOR_ENVIRONMENT` (`MallocLargeCache=0`), so the tables a memo outgrows go back to the system as they are freed. Elsewhere it passes no environment, which leaves the child this process's own."""
         environments = []
 
         def reaped(arguments, verb, *, timeout, env=None, pipes=None):
-            environments.append((verb, env))
+            environments.append(env)
             raise kernel_exec._no_answer(arguments, verb, timeout)
 
         monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", reaped)
         monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
         monkeypatch.setenv("AMS_SOME_SETTING", "kept")
-        calls = [
-            lambda: kernel_exec.build_table_files(
-                kernel_io.spec_bytes(SPEC),
-                tmp_path / "tables",
-                inputs=STAMP,
-                threads=1,
-                symbols=47,
-            ),
-            lambda: kernel_exec.replay_strings(
-                SPEC, tmp_path, ["default"], max_length=4, families=None, threads=1
-            ),
-            lambda: kernel_exec.replay_strings(
-                SPEC,
-                tmp_path,
-                ["default"],
-                max_length=5,
-                families=None,
-                threads=1,
-                memo_windows=8,
-                last="\ue650",
-            ),
-        ]
         for platform in ("darwin", "linux"):
             monkeypatch.setattr(kernel_exec.sys, "platform", platform)
-            for call in calls:
-                with pytest.raises(kernel_exec.KernelRunError):
-                    call()
-        verbs = ["build-tables", "replay-strings", "replay-strings"]
-        allocator = {**os.environ, "MallocLargeCache": "0"}
-        assert environments == [(verb, allocator) for verb in verbs] + [(verb, None) for verb in verbs]
-        assert environments[0][1]["AMS_SOME_SETTING"] == "kept"
+            with pytest.raises(kernel_exec.KernelRunError):
+                kernel_exec.replay_strings(
+                    SPEC, tmp_path, ["default"], max_length=4, families=None, threads=1
+                )
+        assert environments == [{**os.environ, "MallocLargeCache": "0"}, None]
+        assert environments[0]["AMS_SOME_SETTING"] == "kept"
 
-    def test_the_two_growing_verbs_limits_grow_with_the_alphabet_and_never_fall_below_the_fixed_one(self):
-        """At the measured alphabets a table build and a deep replay unit wait `TIMEOUT`, the floor, as a table build over the full alphabet's 47 symbols does. A table build's limit grows with the alphabet past that, and at 47 symbols a whole replay at maximum length 5 in one call, five walks at once, waits longer than `TIMEOUT`. A narrower width, which walks configurations one after another, waits longer; a walk narrowed to one last symbol waits less."""
-        measured = kernel_exec.MEASURED_SYMBOLS
-        assert (
-            kernel_exec.build_tables_timeout(measured)
-            == kernel_exec.build_tables_timeout(47)
-            == kernel_exec.TIMEOUT
-        )
-        assert (
-            kernel_exec.build_tables_timeout(56) > kernel_exec.build_tables_timeout(52) > kernel_exec.TIMEOUT
-        )
+    def test_a_replays_limit_grows_with_the_alphabet_and_never_falls_below_the_fixed_one(self):
+        """Over the 37 symbols its measurement was taken over, a deep replay unit waits `TIMEOUT`, the floor. Over the full alphabet's 47 a whole replay at maximum length 5 in one call, five walks at once, waits longer. A narrower width, which walks configurations one after another, waits longer still; a walk narrowed to one last symbol waits less."""
 
         def replay(symbols, *, configs=5, threads=5, last=False):
             return kernel_exec.replay_timeout(
                 symbols=symbols, max_length=5, configs=configs, threads=threads, last=last
             )
 
-        assert replay(measured, configs=1, threads=1, last=True) == kernel_exec.TIMEOUT
+        assert replay(37, configs=1, threads=1, last=True) == kernel_exec.TIMEOUT
         assert replay(47) > kernel_exec.TIMEOUT
         assert replay(47, threads=1) > replay(47) > replay(47, last=True)
 
     def test_a_call_past_its_limit_is_killed_after_waiting_that_long(self, monkeypatch):
-        """Both runners wait for the limit the caller passes and no other. `_run_kernel` hands it to `communicate` and kills the child once it runs out. `_run_kernel_reaped` stops waiting on the child's pipes at that deadline and kills it, which closes them."""
+        """`_run_kernel_reaped` waits for the limit the caller passes and no other: it stops waiting on the child's pipes at that deadline and kills it, which closes them."""
         killed = []
-
-        class Silent:
-            def communicate(self, stdin=None, timeout=None):
-                if timeout is not None:
-                    killed.append(("waited", timeout))
-                    raise subprocess.TimeoutExpired("ams kernel", timeout)
-                return b"", b""
-
-            def kill(self):
-                killed.append("killed")
-
-        monkeypatch.setattr(kernel_exec, "_spawn_kernel", lambda arguments, *, stdin: Silent())
-        with pytest.raises(kernel_exec.KernelRunError, match="within 7 seconds on settle-cases"):
-            kernel_exec._run_kernel(["ams kernel"], "settle-cases", b"", timeout=7)
-        assert killed == [("waited", 7), "killed"]
 
         class Hung:
             def __init__(self):
@@ -286,7 +130,7 @@ class TestTheInvocationInterface:
                 self.stderr = os.fdopen(err, "rb")
 
             def kill(self):
-                killed.append("hung killed")
+                killed.append("killed")
                 os.close(self._out)
                 os.close(self._err)
 
@@ -300,14 +144,14 @@ class TestTheInvocationInterface:
         with pytest.raises(kernel_exec.KernelRunError, match="on replay-strings"):
             kernel_exec._run_kernel_reaped(["ams kernel"], "replay-strings", timeout=0.2)
         assert time.monotonic() - started >= 0.2
-        assert killed[-1] == "hung killed"
+        assert killed == ["killed"]
 
     @pytest.mark.parametrize("stop", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
     def test_an_interrupt_kills_and_reaps_the_child_before_it_propagates(self, stop):
         """A real stop signal sent to the waiting process alone, as `kill -INT`, `kill -TERM` or `kill -HUP` sends one, reaches its caller as `KeyboardInterrupt` only once `_run_kernel_reaped` has killed and reaped the child, so no kernel outlives the caller's cleanup. A SIGTERM or SIGHUP would otherwise end the process with no cleanup at all (`kernel_exec._stop_signals_interrupt`). A `sleep` stands in for the kernel. The waiting process starts from the dispositions a run started from a terminal inherits, so the test does not depend on whether the suite was started under `nohup` or in the background."""
         waiter = subprocess.Popen(
             [sys.executable, "-c", _INTERRUPTED_RUN],
-            cwd=kernel_exec.REPO_ROOT,
+            cwd=ams_program.REPO_ROOT,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -331,77 +175,25 @@ class TestTheInvocationInterface:
         os.kill(child, signal.SIGKILL)
         pytest.fail("the child outlived the interrupt")
 
-    def test_a_kernel_that_exits_before_it_reads_its_spec_fails_and_leaves_no_writer_behind(self, tmp_path):
-        """A configuration named twice to be built alone is a usage error `build-tables` gives before it reads its spec, so the kernel exits without reading the pipe its spec comes through. The dump is padded past what a pipe holds with the whitespace JSON allows, so its writer is still writing when the kernel exits and must end on the broken pipe instead of blocking. The build fails as a usage error, and no thread the call started outlives it."""
+    def test_a_kernel_that_exits_before_it_reads_its_inputs_leaves_no_writer_behind(self):
+        """A usage error is answered before the kernel reads anything, so the kernel exits without reading the pipe its spec comes through. The spec is padded past what a pipe holds, so its writer is still writing when the kernel exits and must end on the broken pipe instead of blocking. No thread the call started outlives it."""
         ams_program.ensure_built()
         before = set(threading.enumerate())
-        with pytest.raises(kernel_exec.KernelRunError, match="usage error"):
-            kernel_exec.build_table_files(
-                kernel_io.spec_bytes(SPEC).ljust(1 << 20),
-                tmp_path / "tables",
-                inputs=STAMP,
-                threads=1,
-                symbols=len(conform.spec_alphabet(SPEC)),
-                alone=["default", "default"],
+        padded = kernel_io.spec_bytes(SPEC).ljust(1 << 20)
+        with kernel_exec._InheritedPipes({"spec": kernel_exec._feed_bytes(padded)}) as pipes:
+            finished, _peaks = kernel_exec._run_kernel_reaped(
+                [*kernel_exec.COMMAND, "resolve-kern", pipes.path("spec")],
+                "resolve-kern",
+                timeout=60,
+                pipes=pipes,
             )
+        assert finished.returncode == 2
         assert [thread for thread in threading.enumerate() if thread not in before] == []
-
-    @pytest.mark.parametrize(
-        "line",
-        [
-            b'{"digest":"d0"}',
-            b'{"digest":"d0","windows_bytes":"12"}',
-            b'{"digest":"d0","windows_bytes":12.0}',
-            b'{"digest":"d0","windows_bytes":true}',
-            b'{"digest":"d0","windows_bytes":null}',
-            b'{"digest":"d0","windows_bytes":1,"extra":1}',
-            b'{"config":"every-set","digest":"d0","windows_bytes":1}',
-        ],
-        ids=["no count", "a string", "a float", "a boolean", "null", "an extra key", "a config"],
-    )
-    def test_an_answer_line_without_an_integer_byte_count_is_refused(self, monkeypatch, line):
-        """An answer line whose `windows_bytes` is missing or is not an integer, or that carries any other key, a configuration among them, raises `KernelRunError`, since the kernel states one on the table's line and names no configuration there."""
-        from engine.tools.peak_rss import ReapedPeaks
-
-        def reaped(arguments, verb, *, timeout, env=None, pipes=None):
-            return subprocess.CompletedProcess(arguments, 0, line + b"\n", b""), ReapedPeaks(1, 1, 0.1)
-
-        monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", reaped)
-        with pytest.raises(kernel_exec.KernelRunError, match=r"line 1 is not a \{digest, windows_bytes\}"):
-            kernel_exec.build_table_files(
-                kernel_io.spec_bytes(SPEC), Path("tables"), inputs=STAMP, threads=1, symbols=1
-            )
-
-    def test_an_alone_build_answers_one_line_a_configuration_in_the_order_named(self, monkeypatch):
-        """A build of configurations alone answers a line for each with its token, in the order they were named, and `TableBuild.digests` keys each digest by it; an answer for another set raises `KernelRunError`."""
-        from engine.tools.peak_rss import ReapedPeaks
-
-        def answering(text: bytes):
-            def reaped(arguments, verb, *, timeout, env=None, pipes=None):
-                assert "--alone=ss03,default" in arguments
-                return subprocess.CompletedProcess(arguments, 0, text, b""), ReapedPeaks(1, 1, 0.1)
-
-            monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", reaped)
-            return kernel_exec.build_table_files(
-                kernel_io.spec_bytes(SPEC),
-                Path("tables"),
-                inputs=STAMP,
-                threads=1,
-                symbols=1,
-                alone=["ss03", "default"],
-            )
-
-        built = answering(
-            b'{"config":"ss03","digest":"d3","windows_bytes":1}\n{"config":"default","digest":"d0","windows_bytes":1}\n'
-        )
-        assert built.digests == {"ss03": "d3", "default": "d0"}
-        with pytest.raises(kernel_exec.KernelRunError, match="answered for"):
-            answering(b'{"config":"default","digest":"d0","windows_bytes":1}\n')
 
     def test_a_missing_binary_names_the_recipe_that_builds_one(self, monkeypatch, tmp_path):
         monkeypatch.setattr(kernel_exec, "COMMAND", (str(tmp_path / "ams kernel"),))
         with pytest.raises(kernel_exec.KernelRunError) as raised:
-            kernel_exec._guard_verdicts(SPEC, tmp_path / "spec.json")
+            kernel_exec._run_kernel_reaped([*kernel_exec.COMMAND], "replay-strings", timeout=60)
         assert "make ams" in str(raised.value)
 
     def test_a_build_keeps_the_relink_lock_through_the_new_binarys_first_run(self, monkeypatch, tmp_path):
@@ -452,7 +244,7 @@ class TestTheInvocationInterface:
             binary.write_bytes(b"built")
             record = build_record.record_path(binary)
             record.write_text(
-                build_record.record_text(binary, ams_program.sources_digest(), ams_program.code_digest())
+                build_record.record_text(binary, ams_program.sources_digest(), code=ams_program.code_digest())
             )
         checker.join(10)
         assert answers == [None]
@@ -469,7 +261,7 @@ class TestTheInvocationInterface:
         """A `make ams` by hand beside a running suite replaces the binary like any other build, so its recipe runs `ams_program` and not the compiler. An author still sees all of the compiler's output, not the first run's usage text, and a failed build ends in one line."""
         recipe = subprocess.run(
             ["make", "-n", "ams"],
-            cwd=kernel_exec.REPO_ROOT,
+            cwd=ams_program.REPO_ROOT,
             capture_output=True,
             text=True,
             check=True,
@@ -511,128 +303,15 @@ class TestTheInvocationInterface:
         ams_program.ensure_built()
         assert builds == [1]
 
-    def test_a_refused_window_carries_the_kernels_bucket_and_sentence(self, monkeypatch):
-        """A kernel refusal is `{raise, message}`. The caller gets a `SettleError` whose bucket is the `raise` value and whose message is the kernel's message verbatim. It is not a `KernelRunError`, which is reserved for a failure of the kernel interface itself."""
-        case = kernel_exec.case_line(LeftContext("edge"), RightToken("letter", "qsMay"), (EDGE,) * 4)
-        message = (
-            "E-UNACCEPTED-EXIT: qsPea.half.ex-y5 committed an exit at x-height but qsTea has no acceptor cell"
-        )
-        refusal = json.dumps({"raise": "E-UNREACHABLE", "message": message}, separators=(",", ":"))
-
-        class Finished:
-            returncode = 0
-            stdout = (case + "\t" + refusal + "\n").encode()
-            stderr = b""
-
-        monkeypatch.setattr(kernel_exec, "_run_kernel", lambda *arguments, **rest: Finished())
-        with pytest.raises(SettleError) as traced:
-            kernel_exec.settle_cases(SPEC, [case], frozenset(), decode=kernel_exec.trace_of)
-        assert traced.value.bucket == "E-UNREACHABLE"
-        assert str(traced.value) == message
-        assert not isinstance(traced.value, kernel_exec.KernelRunError)
-
-    def test_a_forged_left_record_survives_the_case_line(self):
-        """The seven left-record fields pass through the case line intact, and the kernel settles the window after that left: ·It enters at the x-height, which it does after this ·May only when the left's record says the junction is there (with no junction, ·It settles with no entry). Where the kernel refuses such a left, the E-UNACCEPTED-EXIT message, the only place the left's full `cell_label` is written out with its adjustments, names every adjustment."""
-        forged = Settled(
-            CellId("qsMay", "full", None, "x-height", ("locked", "en-ext-1")),
-            junction="x-height",
-            extension=1,
-        )
-        joined = LeftContext("letter", forged)
-        case = kernel_exec.case_line(joined, RightToken("letter", "qsIt"), (EDGE,) * 4)
-        assert case.split("\t")[: kernel_exec.CASE_INPUT_FIELD] == [
-            "letter",
-            "qsMay",
-            "full",
-            "",
-            "x-height",
-            "locked,en-ext-1",
-            "x-height",
-            "1",
-        ]
-        assert case.split("\t")[kernel_exec.CASE_INPUT_FIELD] == "qsIt"
-        traced = kernel_exec.settle_cases(SPEC, [case], frozenset(), decode=kernel_exec.trace_of)[0]
-        assert traced.settled.cell == CellId("qsIt", "sole", "x-height", None, ())
-        unjoined = LeftContext("letter", replace(forged, junction=None))
-        case = kernel_exec.case_line(unjoined, RightToken("letter", "qsIt"), (EDGE,) * 4)
-        traced = kernel_exec.settle_cases(SPEC, [case], frozenset(), decode=kernel_exec.trace_of)[0]
-        assert traced.settled.cell == CellId("qsIt", "sole", None, None, ())
-        unaccepted = LeftContext(
-            "letter",
-            Settled(
-                CellId("qsTea", "full", None, "top", ("locked", "en-ext-1")), junction="top", extension=1
-            ),
-        )
-        case = kernel_exec.case_line(unaccepted, RightToken("letter", "qsIt"), (EDGE,) * 4)
-        with pytest.raises(SettleError) as trace:
-            kernel_exec.settle_cases(SPEC, [case], frozenset(), decode=kernel_exec.trace_of)
-        assert trace.value.bucket == "E-UNREACHABLE"
-        assert "locked" in str(trace.value) and "en-ext-1" in str(trace.value)
-
     def test_one_spec_is_dumped_once_however_many_calls_read_it(self, monkeypatch):
-        """The guard sweep and every settlement batch for one spec read one `spec.json`, written once per process and removed with its entry."""
-        dumps = []
-        original = kernel_exec.kernel_io.write_spec
-
-        def counting(spec, path):
-            dumps.append(path)
-            return original(spec, path)
-
+        """Every run over one spec reads one `spec.json`, written once per process and removed with its entry."""
         monkeypatch.setattr(kernel_exec, "_SPEC_DUMPS", OrderedDict())
-        monkeypatch.setattr(kernel_exec, "_GUARD_SWEEPS", OrderedDict())
-        monkeypatch.setattr(kernel_exec.kernel_io, "write_spec", counting)
-        guard = kernel_exec.guard_sweep(SPEC)
-        settled = kernel_exec.settle_codepoints(SPEC, [0xE665, 0xE670], frozenset(), guard)
-        assert [outcome.cell.rune for outcome in settled] == ["qsMay", "qsIt"]
-        assert len(dumps) == 1
-
+        dump = kernel_exec._spec_dump(SPEC)
+        assert kernel_exec._spec_dump(SPEC) == dump and dump.read_bytes() == kernel_io.spec_bytes(SPEC)
         held = [fixtures.mini_spec() for _ in range(kernel_exec._SPEC_DUMPS_CAP)]
         for spec in held:
             kernel_exec._spec_dump(spec)
-        assert id(SPEC) not in kernel_exec._SPEC_DUMPS and not dumps[0].exists()
-
-    def test_a_second_sweep_of_one_spec_runs_no_second_process(self, monkeypatch):
-        """`guard_sweep` memoizes on spec identity: repeated calls with one spec run one `guard-sweep` invocation, and a second spec object that is equal to the first gets its own invocation."""
-        sweeps = []
-        original = kernel_exec._guard_verdicts
-
-        def counting(spec, spec_path):
-            sweeps.append(spec_path)
-            return original(spec, spec_path)
-
-        monkeypatch.setattr(kernel_exec, "_GUARD_SWEEPS", OrderedDict())
-        monkeypatch.setattr(kernel_exec, "_guard_verdicts", counting)
-        first = kernel_exec.guard_sweep(SPEC)
-        assert kernel_exec.guard_sweep(SPEC) is first
-        assert len(sweeps) == 1
-        assert kernel_exec.guard_sweep(fixtures.mini_spec()) == first
-        assert len(sweeps) == 2
-
-    def test_guard_sweep_returns_the_complete_guard_verdict_map(self):
-        verdicts = kernel_exec.guard_sweep(SPEC)
-        letters = tuple(RightToken("letter", name) for name in sorted(SPEC.runes))
-        ligatures = tuple(name for name, rune in SPEC.runes.items() if rune.sequence)
-        second_slots = (*letters, EDGE, SPACE, ZWNJ, NAMER_DOT, UNKNOWN)
-        assert len(verdicts) == len(ligatures) * len(letters) * len(second_slots)
-        assert set(verdicts.values()) <= {False, True}
-        first = letters[0]
-        for ligature in ligatures:
-            assert (ligature, first, ZWNJ) in verdicts
-            assert (ligature, first, NAMER_DOT) in verdicts
-
-    def test_one_configuration_sweeps_the_same_keys_and_the_quantified_verdict_needs_every_one_to_block(self):
-        """`guard_sweep_under` returns one configuration's guard verdict map with the same keys as the quantified map from `guard_sweep`, and runs the kernel on every call. A quantified verdict blocks only where the verdict under every subset of the capability-unlock features blocks; `guard.blood` quantifies over the same powerset."""
-        quantified = kernel_exec.guard_sweep(SPEC)
-        features = spec_load.capability_features(SPEC)
-        maps = [
-            kernel_exec.guard_sweep_under(SPEC, frozenset(subset))
-            for size in range(len(features) + 1)
-            for subset in itertools.combinations(features, size)
-        ]
-        assert len(maps) == 2 ** len(features)
-        assert all(verdict_map.keys() == quantified.keys() for verdict_map in maps)
-        for key, blocked in quantified.items():
-            assert blocked == all(verdict_map[key] for verdict_map in maps), key
+        assert id(SPEC) not in kernel_exec._SPEC_DUMPS and not dump.exists()
 
 
 class TestResolveKern:
@@ -943,490 +622,6 @@ def one_break_table(left: str = "qsPea.half") -> tuple[table_module.DecisionTabl
     return decision, joins
 
 
-class TestKernInventory:
-    """`kern_inventory`, the kernel's `kern-inventory` subcommand, as plain data; only the tests call it, and a build writes the inventory in its after-tables run (engine/build-blood/kern_inventory.blood), whose tests hold the document to the witness search and the layout the kernel's `kern_ladder` and `kern_document` give (engine/build-blood/kern_inventory_cases_tests.blood)."""
-
-    PEA = TestResolveKern.PEA
-    TEA = TestResolveKern.TEA
-    SUMMARY = b'{"texts":1,"pairs":2,"settled":3,"sources":{"bare":1,"letters":1}}\n'
-    DOCUMENT = '{"format":"ams-kern-inventory/1","notation":"·Pea | ·Tea"}\n'.encode()
-
-    @classmethod
-    def _answered(cls, monkeypatch, stdout: bytes, returncode: int = 0, answers=None):
-        """Run `kern_inventory` over two mini cells and a `default` table with one break row, the Manual's one word, a stamp and, given, canned `answers`, against a stubbed `kern-inventory` that exits `returncode` with `stdout`. Return what it returns beside the arguments the stub ran with and every input the stub read, by label."""
-        from engine.pipeline.model import GlyphRecord
-        from engine.tools.peak_rss import ReapedPeaks
-
-        calls = []
-
-        def reaped(arguments, verb, *, timeout, env=None, pipes=None):
-            assert pipes is not None and pipes.stdin is not None
-            descriptors = dict(pipes._read)
-            pipes.start()
-            read = {}
-            for label, descriptor in descriptors.items():
-                with os.fdopen(descriptor, "rb", closefd=False) as handle:
-                    read[label] = handle.read()
-            calls.append((arguments, read))
-            pipes.close_read_ends()
-            pipes.finish(verb, returncode)
-            stderr = b"" if returncode == 0 else b"the stub's failure"
-            return subprocess.CompletedProcess(arguments, returncode, stdout, stderr), ReapedPeaks(1, 1, 0.1)
-
-        monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", reaped)
-        monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
-        answer = kernel_exec.kern_inventory(
-            SPEC,
-            [(cls.PEA, GlyphRecord("qsPea.half", ("#",))), (cls.TEA, GlyphRecord("qsTea.full", ("##",)))],
-            [],
-            ["default"],
-            one_break_table(),
-            [],
-            words=[(0xE650, 0xE652)],
-            marks={},
-            stamp={"tables": "tables-1", "manual": "manual-1"},
-            answers=answers,
-            unlisted="error",
-        )
-        return answer, calls
-
-    def test_the_inputs_go_in_on_pipes_with_the_inventory_and_the_canned_answers(self, monkeypatch):
-        """The kern request on standard input carries the inventory section, the Manual's words, the marks and the stamp; canned answers reach the kernel on a pipe of their own, which `--settle-answers=` names."""
-        _answer, calls = self._answered(
-            monkeypatch,
-            self.SUMMARY + self.DOCUMENT,
-            answers=[(None, (0xE650, 0xE652), [self.PEA, self.TEA]), ("default", (0xE650,), None)],
-        )
-        ((arguments, read),) = calls
-        assert arguments[2] == "kern-inventory" and arguments[3].startswith("/dev/fd/")
-        assert arguments[4] == "-"
-        assert arguments[5] == f"--settle-answers=/dev/fd/{arguments[5].rsplit('/', 1)[1]}"
-        request = json.loads(read["request"])
-        assert request["inventory"] == {
-            "words": [[0xE650, 0xE652]],
-            "marks": {},
-            "stamp": {"tables": "tables-1", "manual": "manual-1"},
-        }
-        canned = json.loads(read["answers"])
-        assert canned["unlisted"] == "error"
-        assert canned["answers"] == [
-            [None, [0xE650, 0xE652], [["qsPea", "half", None, None, []], ["qsTea", "full", None, None, []]]],
-            ["default", [0xE650], None],
-        ]
-        _answer, calls = self._answered(monkeypatch, self.SUMMARY + self.DOCUMENT)
-        ((arguments, read),) = calls
-        assert "answers" not in read and not any(word.startswith("--settle-answers") for word in arguments)
-
-    def test_the_answer_decodes_into_the_document_s_bytes_and_its_counts(self, monkeypatch):
-        """The summary line's counts come back as numbers and the rest of the answer as the document's bytes, its trailing newline included and non-ASCII as UTF-8, beside the process's resident peak."""
-        answer, _calls = self._answered(monkeypatch, self.SUMMARY + self.DOCUMENT)
-        assert answer.document == self.DOCUMENT
-        assert (answer.texts, answer.pairs, answer.settled, answer.resident) == (1, 2, 3, 1)
-        assert answer.sources == {"bare": 1, "letters": 1}
-        assert answer.internal is None and answer.issues is None and answer.refused is None
-
-    def test_the_three_error_answers_are_their_messages(self, monkeypatch):
-        """An invariant that fails, the authoring errors beside the configurations, and what `KernInventoryError` carries each come back as data with no document."""
-        answer, _calls = self._answered(monkeypatch, b'{"internal":"default join row a\\tb\\tbreak: no"}\n')
-        assert answer.internal == "default join row a\tb\tbreak: no" and answer.document == b""
-        answer, _calls = self._answered(
-            monkeypatch, b'{"configs":["default","ss03"],"issues":[["E-KERN-UNMATCHED","one"]]}\n'
-        )
-        assert answer.issues == (("E-KERN-UNMATCHED", "one"),) and answer.configs == ("default", "ss03")
-        answer, _calls = self._answered(monkeypatch, b'{"inventory_error":"E650 breaks between a and b"}\n')
-        assert answer.refused == "E650 breaks between a and b" and answer.document == b""
-
-    @pytest.mark.parametrize(
-        "stdout",
-        [
-            b"not json\n",
-            b"[1]\n",
-            b'{"texts":1,"pairs":2,"settled":3}\n' + DOCUMENT,
-            b'{"texts":1,"pairs":2,"settled":3,"sources":{"bare":1,"letters":1},"extra":0}\n' + DOCUMENT,
-            b'{"texts":-1,"pairs":2,"settled":3,"sources":{"bare":1,"letters":1}}\n' + DOCUMENT,
-            b'{"texts":true,"pairs":2,"settled":3,"sources":{"bare":1,"letters":1}}\n' + DOCUMENT,
-            b'{"texts":1,"pairs":2,"settled":3,"sources":{"bare":1}}\n' + DOCUMENT,
-            b'{"texts":1,"pairs":2,"settled":3,"sources":{"bare":2,"letters":0}}\n' + DOCUMENT,
-            SUMMARY,
-            SUMMARY + b"{}",
-            SUMMARY + b"{}\n{}\n",
-            b'{"internal":"x"}\n' + DOCUMENT,
-            b'{"inventory_error":3}\n',
-            b'{"configs":["default"],"issues":[]}\n',
-        ],
-        ids=[
-            "not JSON",
-            "no object",
-            "no sources",
-            "an extra key",
-            "a negative count",
-            "a count that is no integer",
-            "sources that do not add up to the pairs",
-            "a step that witnessed nothing",
-            "no document",
-            "a document without its newline",
-            "a document of two lines",
-            "an error answer with a document",
-            "a refusal that is no message",
-            "no issue",
-        ],
-    )
-    def test_an_answer_that_is_not_an_inventory_is_refused(self, monkeypatch, stdout):
-        """An answer that does not parse, a summary line that is not the four counts with sources adding up to the pairs, a document that is not one line ending in its newline, and an error answer that is not one of the three alone raise `KernelRunError`."""
-        with pytest.raises(kernel_exec.KernelRunError, match="kern-inventory"):
-            self._answered(monkeypatch, stdout)
-
-    def test_a_usage_error_and_a_failed_run_raise_naming_the_verb(self, monkeypatch):
-        """Exit 2 is a usage error and any other nonzero exit the kernel's own failure, a text the canned answers lack among them; each raises `KernelRunError` naming `kern-inventory`."""
-        with pytest.raises(
-            kernel_exec.KernelRunError, match="support kern-inventory yet, or rejected the invocation"
-        ):
-            self._answered(monkeypatch, b"", returncode=2)
-        with pytest.raises(kernel_exec.KernelRunError, match="exited 1 on kern-inventory"):
-            self._answered(monkeypatch, b"", returncode=1)
-
-    def test_without_a_build_a_missing_binary_raises_and_nothing_is_built(self, monkeypatch, tmp_path):
-        """With `build` false the call runs the binary already built and builds none: with no binary it raises `ams_program.StaleError` naming the path."""
-
-        def refuse(*_args, **_kwargs):
-            raise AssertionError("kern_inventory built the kernel")
-
-        monkeypatch.setattr(ams_program, "BINARY", tmp_path / "ams")
-        monkeypatch.setattr(ams_program, "ensure_built", refuse)
-        monkeypatch.setattr(ams_program, "build_binary", refuse)
-        with pytest.raises(ams_program.StaleError, match="no program at .*ams.*never builds one"):
-            kernel_exec.kern_inventory(
-                SPEC,
-                [],
-                [],
-                ["default"],
-                one_break_table(),
-                [],
-                words=[],
-                marks={},
-                stamp={"tables": "t", "manual": "m"},
-                build=False,
-            )
-
-    def test_the_real_binary_builds_an_inventory_of_the_mini_spec(self):
-        """The built binary builds the mini spec's inventory over one break, from canned answers and through its own walks: from the answers, ·Pea·Tea settles to the half ·Pea and witnesses the pair, written with its stance's `half` trait, and a text the answers lack fails the run when they say so; the walks settle ·Pea·Tea to the full ·Pea, which witnesses a pair of full ·Pea and refuses a table whose only break is the half ·Pea's, since no facing pair holds the break the text settles to."""
-        from engine.pipeline.model import GlyphRecord
-
-        def inputs(pea: CellId) -> tuple:
-            label = f"qsPea.{pea.stance}"
-            return (
-                SPEC,
-                [(pea, GlyphRecord(label, ("#",))), (self.TEA, GlyphRecord("qsTea.full", ("##",)))],
-                [],
-                ["default"],
-                one_break_table(label),
-                [],
-            )
-
-        rest = {"words": [], "marks": {}, "stamp": {"tables": "t", "manual": "m"}}
-        canned = kernel_exec.kern_inventory(
-            *inputs(self.PEA), **rest, answers=[(None, (0xE650, 0xE652), [self.PEA, self.TEA])]
-        )
-        assert canned.pairs == 1 and canned.sources == {"letters": 1}
-        document = json.loads(canned.document)
-        assert document["texts"][0]["notation"] == "·Pea.half | ·Tea"
-        with pytest.raises(kernel_exec.KernelRunError, match="the canned answers hold no answer"):
-            kernel_exec.kern_inventory(*inputs(self.PEA), **rest, answers=[], unlisted="error")
-        full = CellId("qsPea", "full", None, None, ())
-        walked = kernel_exec.kern_inventory(*inputs(full), **rest)
-        assert walked.pairs == 1 and walked.sources == {"letters": 1}
-        assert json.loads(walked.document)["texts"][0]["notation"] == "·Pea | ·Tea"
-        refused = kernel_exec.kern_inventory(*inputs(self.PEA), **rest)
-        assert refused.refused == (
-            "E650:E652 breaks between qsPea.full and qsTea.full under default, which no facing pair holds"
-        )
-
-
-def test_the_table_holds_deep_classes():
-    """The mini fixture's table, built as `build-tables` builds it, carries deep classes, each a content-addressed `#C` id standing for more than one letter."""
-    decision, _joins = kernel_exec.build_every_set(SPEC)
-    assert decision.deep_classes
-    for token, members in decision.deep_classes.items():
-        assert token.startswith(table_module.DEEP_CLASS_PREFIX)
-        assert len(members) > 1
-
-
-class TestTheKernelInvocation:
-    def test_the_digest_and_every_class_id_match_python_hashlib(self, tmp_path):
-        """The digest returned by `table_build_exec.build_tables` and the deep-class tokens of the table match Python's independent `hashlib` contracts. The returned table holds only its head, so the digest comparison reads the synthetic build's retained windows to include every row the kernel hashes."""
-        (head, joins), digest = table_build_exec.build_tables(SPEC, tmp_path, inputs=STAMP)
-        assert head.deep_classes
-        stamp, decision = table_module.read_materialized_windows(tmp_path)
-        assert stamp == STAMP
-        assert decision.transitions
-        assert digest == table_module.table_digest(decision, joins)
-        for token, members in decision.deep_classes.items():
-            assert token == table_module.deep_class_id(members), (token, members)
-
-    def test_a_caller_with_nowhere_to_write_still_gets_its_table(self, tmp_path, monkeypatch):
-        """A caller with no `out_dir` gets the table and leaves no files: the kernel writes into a temporary directory, and the call returns the table's decision head and join rows."""
-        monkeypatch.chdir(tmp_path)
-        (decision, joins), _digest = table_build_exec.build_tables(SPEC)
-        assert decision.rules and joins.rows
-        assert not sorted(tmp_path.iterdir())
-
-    def test_a_request_names_the_stamp_and_no_configuration(self, tmp_path):
-        """A request (`table_build_exec.request_document`) names the stamp, and no configuration: the build makes the one table."""
-        named = table_build_exec.request_document(SPEC, tmp_path / "spec", tmp_path, STAMP, kernel_threads=2)
-        assert named["inputs"] == STAMP
-        assert not {"configs", "settlement_configs", "every_set"} & named.keys()
-
-    def test_a_build_with_a_record_says_what_pairs_it_with_another(self, tmp_path):
-        """A build whose request carries a record ends its `[t] kernel_build_tables` line with that `TableBuildRecord`, which `cycle_timings.parse_inner_timings` reads back: the structure stamp, the digest of the code the table build runs, the width and the rune count, then the kernel's own resident peak and, on Darwin, its peak footprint. A rebuild after a rune edit keeps the structure stamp and the code digest. The answer's lines, which a bare run keeps for its check line, hold the kernel's phase lines and end with that one."""
-
-        def recorded(spec):
-            width = table_build_exec.table_build_threads(2)
-            request = table_build_exec.request_document(
-                spec,
-                kernel_exec._spec_dump(spec),
-                tmp_path,
-                STAMP,
-                kernel_threads=2,
-                record=dataclasses.asdict(run_build.table_build_record(spec, width)),
-            )
-            said: list[str] = []
-            answer = table_build_exec.build(request, say=said.append)
-            (entry,) = [
-                phase
-                for phase in ct.parse_inner_timings("\n".join(said))
-                if phase["label"] == "kernel_build_tables"
-            ]
-            assert (entry["width"], entry["runes"]) == (width, len(spec.runes))
-            return entry, answer.lines
-
-        ams_program.ensure_built()
-        first, lines = recorded(SPEC)
-        assert first["structure"] == run_build.memo_structure_stamp(SPEC)
-        assert first["code"] == run_build.table_build_code_digest()
-        assert "rss_gb" in first and ("footprint_gb" in first or sys.platform != "darwin")
-        tea = SPEC.runes["qsTea"]
-        edited = replace(
-            SPEC, runes={**SPEC.runes, "qsTea": replace(tea, policy=replace(tea.policy, refuse=()))}
-        )
-        second, _lines = recorded(edited)
-        assert (second["structure"], second["code"]) == (first["structure"], first["code"])
-        labels = [phase["label"] for phase in ct.parse_inner_timings("\n".join(lines))]
-        assert f"enumerate[{table_module.TABLE}]" in labels and labels[-1] == "kernel_build_tables"
-
-    def test_the_records_code_digest_keeps_through_an_alphabet_change_and_moves_with_the_kernel(
-        self, tmp_path
-    ):
-        """A letter added to the alphabet adds its code point to `alphabet.ALPHABET`, and the same commit can touch a gate such as `conform`, so the record's `code` keeps through both edits, or no build before the change could pair with the first build after it. An edit to the kernel's code moves it."""
-        pipeline = tmp_path / "engine" / "pipeline"
-        main = tmp_path / "engine" / "kernel-blood" / "main.blood"
-        pipeline.mkdir(parents=True)
-        main.parent.mkdir(parents=True)
-        (pipeline / "alphabet.py").write_text("ALPHABET = frozenset({0xE650})\n", encoding="utf-8")
-        (pipeline / "conform.py").write_text("UNCOVERED = frozenset({'qsAh'})\n", encoding="utf-8")
-        main.write_text("fn main() {}\n", encoding="utf-8")
-
-        def code() -> str:
-            return run_build.table_build_record(SPEC, 1, root=tmp_path).code
-
-        before = code()
-        (pipeline / "alphabet.py").write_text("ALPHABET = frozenset({0xE650, 0xE661})\n", encoding="utf-8")
-        (pipeline / "conform.py").write_text("UNCOVERED = frozenset({'qsAh', 'qsThaw'})\n", encoding="utf-8")
-        assert code() == before
-        main.write_text("fn main() { exit(1) }\n", encoding="utf-8")
-        assert code() != before
-
-
-class TestTheTableReuseKey:
-    """Tests for `run_build.table_reuse_lines`, whose docstring states the rule: which line of the key an edit moves. What a build does with the key is the font builder's, and its tests hold it (`engine/build-blood/table_build_tests.blood`)."""
-
-    @staticmethod
-    def _key(spec: ResolvedSpec = SPEC, root: Path = run_build.REPO_ROOT) -> dict[str, str]:
-        """The key of a build of `spec`, as `run_build.run_request` takes it, from the sources under `root`."""
-        digest = hashlib.sha256(kernel_io.spec_bytes(spec)).hexdigest()
-        structure = run_build.memo_structure_stamp(spec, root)
-        return run_build.table_reuse_lines(digest, structure, root)
-
-    @staticmethod
-    def _tree(root: Path) -> Path:
-        """A copy under `root` of every file the key hashes."""
-        for path in (*blood_build.source_paths(run_build.REPO_ROOT), run_build.REPO_ROOT / "uv.lock"):
-            target = root / path.relative_to(run_build.REPO_ROOT)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, target)
-        return root
-
-    def _moved(self, root: Path, relative: str) -> set[str]:
-        """The names of the lines a definition added to `relative` moves. Each file gets a name of its own, since the files of a package share one namespace and a name defined twice would not compile."""
-        before = self._key(root=root)
-        name = "added_" + relative.replace("/", "_").replace("-", "_").replace(".", "_")
-        with (root / relative).open("a", encoding="utf-8") as source:
-            source.write(f"\nfn {name}() {{}}\n")
-        after = self._key(root=root)
-        assert list(before) == list(after)
-        return {line for line in before if before[line] != after[line]}
-
-    def test_an_edit_to_what_makes_the_tables_moves_its_line_and_an_edit_elsewhere_none(
-        self, tmp_path, monkeypatch
-    ):
-        """An edit to a source that the table driver reaches (`run_build.TABLE_DRIVER_ENTRIES`), to the file of one of its homes (`run_build.TABLE_DRIVER_HOMES`), or to a package's manifest moves `driver`, and one to the kernel's packages or the workspace's lock moves `structure` as well. An edit to the code that makes the font, reads it back, names it, builds Mono or Junior, takes the review snapshot or loads the spec moves neither: the font is made over the tables, and the spec loader reaches them through the dump alone. A package's tests and Python move neither. The compiler is asked about this checkout alone, so the copy is answered with what it says the table driver reaches here, which a definition nothing calls leaves as it is."""
-        answer = table_driver_answer()
-        monkeypatch.setattr(blood_build, "_ask_reach", lambda _root, _entries, _homes: answer)
-        root = self._tree(tmp_path)
-        for relative in (
-            "build-blood/table_build.blood",
-            "build-blood/table_files.blood",
-            "build-blood/run_request.blood",
-            "build-blood/run_build.blood",
-            "sweep-blood/hb.blood",
-            "build-blood/package.blood",
-            "sweep-blood/package.blood",
-        ):
-            assert self._moved(root, f"engine/{relative}") == {"driver"}, relative
-        for relative in (
-            "kernel-blood/fold.blood",
-            "ams-blood/main.blood",
-            "kernel-blood/package.blood",
-            "package.lock",
-        ):
-            assert self._moved(root, f"engine/{relative}") == {"structure", "driver"}, relative
-        for relative in (
-            "sweep-blood/snapshot.blood",
-            "sweep-blood/review_corpus.blood",
-            "build-blood/font_names.blood",
-            "build-blood/font_tables.blood",
-            "build-blood/departure.blood",
-            "build-blood/junior.blood",
-            "build-blood/compile.blood",
-            "build-blood/emit_gsub.blood",
-            "build-blood/readback_face.blood",
-            "build-blood/after_tables.blood",
-            "spec-blood/load.blood",
-            "kernel-blood/fold_tests.blood",
-            "pipeline/run_build.py",
-        ):
-            (root / "engine" / relative).parent.mkdir(parents=True, exist_ok=True)
-            assert self._moved(root, f"engine/{relative}") == set(), relative
-
-    def test_the_driver_line_covers_every_program_where_the_compiler_cannot_say(self, tmp_path, monkeypatch):
-        """Without an answer from the compiler, `driver` is taken over every package's sources, so an edit the driver does not reach moves it too."""
-        root = self._tree(tmp_path)
-        monkeypatch.setattr(blood_build, "_REACHES", {})
-        monkeypatch.setattr(blood_build, "_UNANSWERED", set())
-        monkeypatch.setattr(blood_build, "_ask_reach", lambda *_args: None)
-        assert self._moved(root, "engine/sweep-blood/snapshot.blood") == {"driver"}
-        assert run_build.table_build_code_digest(root) == fingerprint.digest_lines(
-            blood_build.key_lines(root)
-        )
-
-    def test_the_spec_and_the_binary_each_move_the_key(self, monkeypatch):
-        base = self._key()
-
-        def moved(spec=SPEC) -> set[str]:
-            lines = self._key(spec)
-            return {name for name in base if base[name] != lines[name]}
-
-        tea = SPEC.runes["qsTea"]
-        edited = replace(
-            SPEC, runes={**SPEC.runes, "qsTea": replace(tea, policy=replace(tea.policy, refuse=()))}
-        )
-        assert moved(edited) == {"spec"}, "the structure leaves each rune's content out"
-        with monkeypatch.context() as patch:
-            patch.setattr(ams_program, "compiler_sha256", lambda: "another compiler")
-            assert moved() == {"compiler"}
-
-
-class TestThePayloadPath:
-    """Tests for where the kernel writes a window payload: at `kernel_exec.windows_payload`, through whatever stands there."""
-
-    def test_the_kernel_writes_its_payload_through_what_the_caller_put_at_the_path(self, tmp_path):
-        """With nothing at the path, as a test leaves it, the kernel writes the payload as a file whose head reads back under the build's stamp. With a symbolic link to the null device there, as a caller that wants no file there puts, the link is left as it was and nothing is written through it, and the build answers with the same digest and settlement table. The build is the table over the mini fixture narrowed to ·Tea, ·May and ·It."""
-        spec = spec_load.narrowed(SPEC, ("qsTea", "qsMay", "qsIt"))
-        ams_program.ensure_built()
-        built = {}
-        for put in ("nothing", "null device"):
-            out_dir = tmp_path / put
-            out_dir.mkdir()
-            if put == "null device":
-                kernel_exec.windows_payload(out_dir).symlink_to(os.devnull)
-            built[put] = kernel_exec.build_table_files(
-                kernel_io.spec_bytes(spec),
-                out_dir,
-                inputs=STAMP,
-                threads=1,
-                symbols=len(conform.spec_alphabet(spec)),
-            )
-        written = kernel_exec.windows_payload(tmp_path / "nothing")
-        assert written.is_file() and not written.is_symlink()
-        with written.open("rt", encoding="utf-8") as handle:
-            stamp, head = table_module.read_windows(handle, windows=False)
-        assert stamp == STAMP and head.rules
-        linked = kernel_exec.windows_payload(tmp_path / "null device")
-        assert linked.is_symlink() and os.readlink(linked) == os.devnull
-        assert built["null device"].digests == built["nothing"].digests
-        assert (tmp_path / "null device" / "settlement-every-set.tsv").read_bytes() == (
-            tmp_path / "nothing" / "settlement-every-set.tsv"
-        ).read_bytes()
-
-
-class TestTheStructureStamp:
-    """Tests for `run_build.memo_structure_stamp`, the structure a `run_build.TableBuildRecord` carries."""
-
-    def test_a_class_whose_membership_moved_moves_no_structure(self):
-        """When a rune joins a predicate class, the structure stamp holds still, because it leaves out class membership."""
-        registry = SPEC.registry
-        name, members = next(iter(registry.predicate_classes.items()))
-        joined = replace(
-            SPEC,
-            registry=replace(
-                registry,
-                predicate_classes={**registry.predicate_classes, name: frozenset(members) | {"qsGone"}},
-            ),
-        )
-        assert run_build.memo_structure_stamp(joined) == run_build.memo_structure_stamp(SPEC)
-
-    def test_the_structure_keeps_through_an_edit_the_kernel_never_reads_and_moves_with_the_code_that_runs_it(
-        self, tmp_path
-    ):
-        """The run after the tables, read-back, run_build.py and the spec loader are none of the structure stamp's code lines, so an edit there moves the stamp only where it changes the dump or what run_build.py's stamp code and `spec_load.capability_features` compute from it (`run_build.memo_structure_stamp`), and these edits change neither. The same edits move the string replay's stamp, so the replay walks every text. An edit to the kernel moves the structure stamp."""
-        main = tmp_path / "engine" / "kernel-blood" / "main.blood"
-        unread = [
-            tmp_path / "engine" / "pipeline" / f"{name}.py"
-            for name in ("after_tables_exec", "readback_exec", "run_build", "spec_load", "table_build_exec")
-        ]
-        for path in unread:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("VALUE = 1\n", encoding="utf-8")
-        main.parent.mkdir(parents=True)
-        main.write_text("fn main() {}\n", encoding="utf-8")
-        base = run_build.memo_structure_stamp(SPEC, tmp_path)
-        replay = run_build.replay_structure_stamp(SPEC, tmp_path)
-        for path in unread:
-            path.write_text("VALUE = 2\n", encoding="utf-8")
-        assert run_build.memo_structure_stamp(SPEC, tmp_path) == base
-        assert run_build.replay_structure_stamp(SPEC, tmp_path) != replay
-        main.write_text("fn main() {}\nfn other() {}\n", encoding="utf-8")
-        assert run_build.memo_structure_stamp(SPEC, tmp_path) != base
-
-    def test_the_structure_moves_with_the_dumped_registry_and_the_rune_order(self):
-        """The registry and the order of the runes reach the kernel through the dump, so each moves the structure stamp."""
-        assert [entry.name for entry in fields(ResolvedSpec) if entry.metadata.get(KERNEL_FIELD, True)] == [
-            "runes",
-            "registry",
-        ], (
-            "the structure stamp hashes the spec dump as its runes and its registry, so a new top-level ResolvedSpec field "
-            "the dump carries reaches the kernel unhashed until run_build.memo_structure_stamp hashes it"
-        )
-        base = run_build.memo_structure_stamp(SPEC)
-        heights = SPEC.registry.heights
-        height = next(iter(heights))
-        raised = replace(
-            SPEC, registry=replace(SPEC.registry, heights={**heights, height: heights[height] + 1})
-        )
-        reordered = replace(SPEC, runes=dict(reversed(list(SPEC.runes.items()))))
-        for changed in (raised, reordered):
-            assert run_build.memo_structure_stamp(changed) != base
-
-
 class TestTheThreadDefaults:
     """Tests for the widths a caller that states none gets: `kernel_exec.kernel_threads_default` and `kernel_exec.replay_threads_default`."""
 
@@ -1445,7 +640,7 @@ class TestTheThreadDefaults:
 
     @pytest.mark.parametrize("stated, wanted", [("1", 1), ("3", 3), ("12", 12), ("0", 1), ("-3", 1)])
     def test_a_stated_width_is_floored_at_one_and_not_capped(self, monkeypatch, stated, wanted):
-        """`table_build_exec.table_build_threads` applies the core cap."""
+        """The artifact cycle applies the core cap (`artifact_cycle.kernel_threads_budget`)."""
         monkeypatch.setenv("AMS_KERNEL_THREADS", stated)
         assert kernel_exec.kernel_threads_default() == wanted
 
@@ -1466,7 +661,7 @@ class TestTheStringReplay:
     @pytest.fixture(scope="class")
     def tables_dir(self, tmp_path_factory):
         out_dir = tmp_path_factory.mktemp("tables")
-        table_build_exec.build_tables(SPEC, out_dir)
+        table_runs.build_tables(SPEC, out_dir)
         return out_dir
 
     def test_a_clean_walk_answers_every_combination_and_default_over_every_text(self, tables_dir):
@@ -1546,7 +741,6 @@ class TestTheStringReplay:
         def spawned(arguments, verb, **rest):
             raise AssertionError(f"a refused walk spawned {verb}")
 
-        monkeypatch.setattr(kernel_exec, "_run_kernel", spawned)
         monkeypatch.setattr(kernel_exec, "_run_kernel_reaped", spawned)
         with pytest.raises(ValueError, match="at least one window"):
             kernel_exec.replay_strings(
@@ -1576,14 +770,3 @@ class TestTheStringReplay:
         assert "replay disagreement" in str(caught.value)
         assert "at position" in str(caught.value)
         assert ".perturbed" in str(caught.value)
-
-
-class TestTheReplaysStamps:
-    """Tests for what a build's request hands the string replay to say whether it may walk less than every text: the structure stamp. Which texts the replay walks is the font builder's to choose (`engine/build-blood/gates_narrow.blood`)."""
-
-    def test_the_structure_stamp_moves_with_the_max_length(self, monkeypatch):
-        base = run_build.replay_structure_stamp(SPEC)
-        assert run_build.replay_structure_stamp(SPEC) == base
-        with monkeypatch.context() as patch:
-            patch.setattr(run_build_exec, "REPLAY_MAX_LENGTH", run_build_exec.REPLAY_MAX_LENGTH + 1)
-            assert run_build.replay_structure_stamp(SPEC) != base

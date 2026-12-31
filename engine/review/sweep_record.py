@@ -110,12 +110,6 @@ def has_finds(record: Mapping | None) -> bool:
     return any(texts(record).values())
 
 
-def unwitnessed(record: Mapping | None) -> list[dict]:
-    """The cell changes the record says no text shows, as it lists them; none for no record."""
-    found = (record or {}).get("unwitnessed")
-    return [dict(entry) for entry in found or () if isinstance(entry, dict)]
-
-
 def changes(record: Mapping | None) -> list[str]:
     """The distinct changes the record names, in its order: what the refusal counts."""
     if record is None:

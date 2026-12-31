@@ -1,14 +1,14 @@
-"""Run the sweep driver, `ams sweep sweep-run` (`engine/sweep-blood/sweep_run.blood`, whose head describes the run and its stops; `sweep_request.blood` beside it reads the request, and `sweep_merge.blood` writes the answer): gate:conform's sweep (`run_build_gates.run_font_conformance`) and `make conform-deep`'s, exhaustive and targeted (`engine/tools/deep_sweep.py`).
+"""Run the sweep driver, `ams sweep sweep-run` (`engine/sweep-blood/sweep_run.blood`, whose head describes the run and its stops; `sweep_request.blood` beside it reads the request, and `sweep_merge.blood` writes the answer): `make conform-deep`'s sweeps, exhaustive and targeted (`engine/tools/deep_sweep.py`). gate:conform makes its own run in one process (`ams conform`, `engine/build-blood/conform_gate.blood`).
 
-`facts_written` writes the facts file every unit reads into a scratch directory it removes when its block ends, through the font builder (`sweep_facts_exec.sweep_facts`, over the table a build left and the kern assignment beside its font). `request_document` writes the request over those facts, `plan` asks the binary for the units it would run (`--plan`), and `run` runs it and returns its answer, which `Answer.of` reads and refuses unless every field the driver writes is there and its counts agree with one another. `conform_sweep` is gate:conform's whole sweep: the facts, the request and the run.
+`facts_written` writes the facts file every unit reads into a scratch directory it removes when its block ends, through the font builder (`sweep_facts_exec.sweep_facts`, over the table a build left and the kern assignment beside its font). `request_document` writes the request over those facts, `plan` asks the binary for the units it would run (`--plan`), and `run` runs it and returns its answer, which `Answer.of` reads and refuses unless every field the driver writes is there and its counts agree with one another.
 
 `run` passes the binary a lifeline (`--lifeline`), the read end of a pipe whose write end this process holds until the binary is reaped and passes to no other child, so however this process ends the binary stops and kills its units, and each unit stops through a lifeline of its own if the binary itself is killed outright. Each line the binary writes to stderr that is not its error, the `[progress]` lines and the deep sweep's report, goes to `say` as it arrives, `console.say` by default, so the lines reach this process's stdout as the run makes them. An exception that ends the wait, a stop signal's `KeyboardInterrupt` among them (`cycle_stop.CycleStopped`, which `cycle_stop.stop_signals` raises), forwards the stop to the binary by closing the lifeline and then the request's standard input, so a binary still reading its request meets the end of it, and gives the binary `STOP_GRACE_SECONDS` to kill its units, wait for their pipes to close and exit before it is killed, and the exception then propagates.
 
-What was asked holds the answer: `expected_texts` counts here, apart from the driver, the texts each configuration's units shape between them, `plan_texts` reads a plan's counts and refuses one for other configurations, `expected_units` the units gate:conform's sweep cuts, and `Answer.held_to` refuses an answer for other configurations, other counts of texts, another count of units or, in the targeted mode, other counts of rules, guards or texts than were planned, so a driver that swept something other than what it was asked to gives no green whatever its summary says.
+What was asked holds the answer: `expected_texts` counts here, apart from the driver, the texts each configuration's units shape between them, `plan_texts` reads a plan's counts and refuses one for other configurations, and `Answer.held_to` refuses an answer for other configurations, other counts of texts, another count of units or, in the targeted mode, other counts of rules, guards or texts than were planned, so a driver that swept something other than what it was asked to gives no green whatever its summary says.
 
-The binary's exit decides what is raised: 1, a unit that failed, a count that did not add up or a request it refused, raises `ams_program.RunError` with the binary's message; 128 plus SIGINT's, SIGTERM's or SIGHUP's number, a stop signal that reached the binary, raises `cycle_stop.CycleStopped` with that signal, as `deep_sweep.main` catches it; and anything else, the lifeline's 3 among them, or exit 0 beside an error line (`ams sweep: `) on stderr, raises `SweepRunError` naming the status and the binary's lines. A binary that does not build or start raises `SweepRunError` too, so a caller handles one error for every way the sweep ends without an answer. Exit 0 says only that the run finished: a run whose units diverged exits 0 too, and only the answer's `summary["pass"]` says whether the font passed, so every caller reads `pass`.
+The binary's exit decides what is raised: 1, a unit that failed, a count that did not add up or a request it refused, raises `ams_program.RunError` with the binary's message; 128 plus SIGINT's, SIGTERM's or SIGHUP's number, a stop signal that reached the binary, raises `cycle_stop.CycleStopped` with that signal, as `deep_sweep.main` catches it; and anything else, the lifeline's 3 among them, or exit 0 beside an error line (`ams sweep: `) on stderr, raises `ams_program.RunError` naming the status and the binary's lines. A binary that does not build or start raises it too, so a caller handles one error for every way the sweep ends without an answer. Exit 0 says only that the run finished: a run whose units diverged exits 0 too, and only the answer's `summary["pass"]` says whether the font passed, so every caller reads `pass`.
 
-The module lives under `engine/tools` and is gate-side code (`fingerprint.GATE_SIDE_CODE_MODULES`): it is in the run_build skip key and the sweeps' keys (`skip_keys.SWEEP_CODE_FILES`), and out of the tables' stamp.
+The module is in the deep sweep's key (`skip_keys.SWEEP_CODE_FILES`).
 """
 
 from __future__ import annotations
@@ -162,12 +162,6 @@ def expected_texts(
     }
 
 
-def expected_units(spec: ResolvedSpec) -> int:
-    """How many units gate:conform's sweep cuts, counted here from the spec's alphabet: each overlay, each cosmetic and each combined configuration whole, and each settlement configuration once per symbol its texts end in."""
-    symbols = len(conform.spec_alphabet(spec))
-    return sum(symbols if roster == "settlement" else 1 for roster in rosters(spec).values())
-
-
 def _unplanned(what: str, answered: object, asked: object) -> list[str]:
     return [] if answered == asked else [f"{what} {answered}, not the {asked} asked for"]
 
@@ -316,7 +310,7 @@ def _abandon(stdin: IO[bytes]) -> None:
 
 
 def _answer(stdout: bytes, format_: str, plan: bool) -> dict:
-    """The one JSON line the binary answered, an object in `format_`: a plan with its fields in shape (`_misplanned`), or an answer, whose fields `Answer.of` reads. Raises `SweepRunError` for anything else."""
+    """The one JSON line the binary answered, an object in `format_`: a plan with its fields in shape (`_misplanned`), or an answer, whose fields `Answer.of` reads. Raises `ams_program.RunError` for anything else."""
     if not stdout.endswith(b"\n") or b"\n" in stdout[:-1]:
         raise ams_program.RunError("sweep-run answered other than one line")
     try:
@@ -505,7 +499,7 @@ def _contradictions(document: Mapping) -> list[str]:
 
 @dataclass(frozen=True)
 class Answer:
-    """What a run answers: the dict `run_font_conformance` returns (`summary`, whose `pass` alone says whether the font passed), the texts each configuration shaped, each configuration's merged result as the answer spells it, each configuration's highest unit peak, the driver's own peak footprint and resident peak, the unit count and width, and for the targeted mode each configuration's rules and texts."""
+    """What a run answers: its summary (`summary`, whose `pass` alone says whether the font passed), the texts each configuration shaped, each configuration's merged result as the answer spells it, each configuration's highest unit peak, the driver's own peak footprint and resident peak, the unit count and width, and for the targeted mode each configuration's rules and texts."""
 
     summary: dict
     sequences_by_config: dict[str, int]
@@ -577,37 +571,6 @@ class Answer:
         }
         summary.update((key, value) for key, value in self.summary.items() if key != "sequences")
         return summary
-
-
-def conform_sweep(
-    spec: ResolvedSpec,
-    out_dir: Path,
-    max_length: int,
-    jobs: int,
-    inputs: str,
-    kern_classes: Path | None,
-    summary_name: str = "conform_summary.json",
-    *,
-    say: Callable[[str], None] | None = console.say,
-    unit_program: Path | None = None,
-) -> Answer:
-    """gate:conform's sweep: the facts for the font under `out_dir` (`facts_written`, over its tables stamped `inputs` and the kern assignment at `kern_classes`), then every unit at `max_length`, `jobs` at a time, the summary written at `out_dir / summary_name`, and the answer, held to every configuration the sweeps cover, every text it needs (`conform.combined_triggers` gives a combined configuration's trigger groups) and every unit (`expected_texts`, `expected_units`, `Answer.held_to`). Raises `sweep_facts_exec.SweepFactsRunError` when the facts are refused, `ams_program.RunError` for an answer outside the specification or to another run, and what `run` raises."""
-    font_path = Path(out_dir) / FONT_NAME
-    triggers = conform.combined_triggers(spec)
-    with facts_written(spec, out_dir, inputs, kern_classes, "ams-conform-") as facts:
-        request = request_document(
-            spec,
-            facts,
-            font_path,
-            Path(out_dir) / summary_name,
-            driver="conform",
-            jobs=jobs,
-            texts=exhaustive_texts(max_length, triggers),
-            unit_program=unit_program,
-        )
-        return Answer.of(run(request, say=say)).held_to(
-            expected_texts(spec, max_length, triggers), expected_units(spec)
-        )
 
 
 def plan(request: Mapping) -> dict:

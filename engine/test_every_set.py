@@ -6,6 +6,7 @@ import subprocess
 
 import pytest
 
+from engine.fixtures import table_readings
 from engine.pipeline import kernel_exec, labels, spec_load, table
 from engine.test_emission import combination_context_of
 from engine.tools import ams_program
@@ -174,7 +175,7 @@ def test_the_joins_each_combination_reaches_are_its_own_table_s(built, alone):
     for config in COMBINATIONS:
         own = joins_of(alone, config)
         assert own.sets == () and all(row.under == 1 for row in own.rows)
-        under = table.joins_under(joins, config)
+        under = table_readings.joins_under(joins, config)
         assert plain(under) == plain(own.rows), config
         reached.update(plain(under))
     assert reached == set(plain(joins.rows))

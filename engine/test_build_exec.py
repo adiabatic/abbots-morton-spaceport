@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from engine.fixtures import builder_runs
 from engine.pipeline import build_exec, conform, fixtures, kernel_io, labels, spec_load
 from engine.pipeline import explain as explain_module
 from engine.tools import ams_program, probe
@@ -172,7 +173,7 @@ def test_the_probe_walks_the_settlement_configurations_and_the_overlay(tmp_path)
     """The configurations the binary probes are, as a set, `conform.SETTLEMENT_CONFIGS` and `conform.OVERLAY_CONFIGS` together, so a configuration conform adds is probed or this fails."""
     dump = tmp_path / "spec.json"
     kernel_io.write_spec(fixtures.mini_spec(), dump)
-    block = build_exec.run(["probe", str(dump), "E650"]).decode()
+    block = builder_runs.run(["probe", str(dump), "E650"]).decode()
     probed = [line[1:-1] for line in block.split("\n") if line.startswith("[") and line.endswith("]")]
     assert len(probed) == len(set(probed))
     assert set(probed) == set(conform.SETTLEMENT_CONFIGS) | set(conform.OVERLAY_CONFIGS)
@@ -185,10 +186,10 @@ def test_every_short_text_of_the_live_alphabet_explains_and_probes(live_dump):
     for config in conform.ACCEPTANCE_CONFIGS:
         features = sorted(labels.features_for_config(config))
         flags = ["--features", ",".join(features)] if features else []
-        output = build_exec.run(["explain", str(live_dump), *texts, *flags]).decode()
+        output = builder_runs.run(["explain", str(live_dump), *texts, *flags]).decode()
         headers = [line for line in output.split("\n") if line.startswith("sequence ")]
         assert headers == [f"sequence {text}   config {config}" for text in texts], config
-    blocks = build_exec.run(["probe", str(live_dump), *texts]).decode()
+    blocks = builder_runs.run(["probe", str(live_dump), *texts]).decode()
     assert [line for line in blocks.split("\n") if line.startswith("=== window ")] == [
         f"=== window {text} ===" for text in texts
     ]

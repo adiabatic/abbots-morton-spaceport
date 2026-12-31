@@ -1,4 +1,4 @@
-"""A whole build of the table `every-set` (`ams run`, `engine/build-blood/run_build.blood`), over six letters of the rune files with the real kernel: what it answers and writes, that it reuses the table, that a pass over the gates alone reads it, and that the deep tools hold it to every combination. The build package's own tests hold the refusals and what goes wrong, over a stand-in for the kernel, and engine/test_run_build_exec.py the request and the answers taken."""
+"""A whole build of the table `every-set` (`ams run`, `engine/build-blood/run_build.blood`), over six letters of the rune files with the real kernel: what it answers and writes, that it reuses the table, and that the deep tools hold it to every combination. The build package's own tests hold the refusals and what goes wrong, over a stand-in for the kernel."""
 
 import gzip
 import hashlib
@@ -10,18 +10,8 @@ from typing import Any
 
 import pytest
 
-from engine.pipeline import (
-    compile_exec,
-    conform,
-    fixtures,
-    model,
-    row_delta,
-    run_build,
-    run_build_exec,
-    run_build_gates,
-    spec_load,
-    table,
-)
+from engine.fixtures import chain_runs, compile_runs, table_readings, whole_runs
+from engine.pipeline import conform, fingerprint, model, run_build, spec_load, table
 from engine.test_combined_sweep import _short, with_it_and_tea
 from engine.test_emission import edit_head
 from engine.tools import ams_program, deep_replay, deep_sweep, sweep_run_exec
@@ -51,32 +41,24 @@ def spec():
     return spec_load.narrowed(spec_load.load_default_spec(), LETTERS)
 
 
-def _request(spec, directory: Path, stamp: str) -> dict[str, Any]:
-    directory.mkdir(exist_ok=True)
-    return run_build.run_request(spec, directory, stamp, commit=None)
-
-
-def _answer(request: dict[str, Any]) -> run_build_exec.Answer:
-    return run_build_exec.run(request, say=lambda _line: None)
-
-
-def _built(spec, directory: Path, stamp: str) -> tuple[run_build_exec.Answer, bool]:
+def _built(spec, directory: Path, stamp: str) -> tuple[dict[str, Any], bool]:
     """The answer of a build that passes, its record settled, and whether it reused the table."""
-    request = _request(spec, directory, stamp)
-    answer = _answer(request)
-    assert answer.red is None, answer.red
-    run_build._settle_table_reuse(directory, spec, request["tables"]["reuse"], answer.pending)
-    return answer, any("kernel_build_tables" in line and "reused=true" in line for line in answer.lines)
+    directory.mkdir(exist_ok=True)
+    request = whole_runs.request_document(spec, directory, stamp)
+    answer, _lines = whole_runs.run(request)
+    assert answer["red"] is None, answer["red"]
+    assert whole_runs.settle(request, answer)
+    lines = [line for line in answer["lines"] if "kernel_build_tables" in line]
+    return answer, any("reused=true" in line for line in lines)
 
 
 def test_a_build_makes_and_reuses_the_table_for_every_combination(spec, tmp_path):
     directory = tmp_path / "build"
     answer, reused = _built(spec, directory, "run-1")
     assert not reused
-    assert answer.summary is not None and answer.summary["rules"] > 0
-    assert "configs" not in answer.summary
-    assert answer.peaks["walk"] is not None
-    assert answer.peaks["replay"]["walks"] > 0
+    assert answer["summary"]["rules"] > 0 and "configs" not in answer["summary"]
+    assert answer["peaks"]["walk"] is not None
+    assert answer["peaks"]["replay"]["walks"] > 0
 
     def summary(name: str) -> dict:
         return json.loads((directory / name).read_text())
@@ -95,27 +77,11 @@ def test_a_build_makes_and_reuses_the_table_for_every_combination(spec, tmp_path
     assert summary("replay_summary.json")["walked"] is False
 
 
-def test_a_kern_only_pass_refuses_a_build_without_its_join_table_or_its_head_file(spec, tmp_path):
-    """The pass runs its glyph chain over the table the build left, so it stands on a build as it was left and refuses one without either file."""
-    directory = tmp_path / "build"
-    _built(spec, directory, "run-1")
-    assert run_build_gates.kern_only_base_refusal(directory, "run-1") is None
-
-    joins = table.joins_path(directory)
-    text = joins.read_text()
-    joins.unlink()
-    assert joins.name in (run_build_gates.kern_only_base_refusal(directory, "run-1") or "")
-    joins.write_text(text)
-    assert run_build.serialized_tables(directory, "run-1") is not None
-    table.windows_head_file(directory).unlink()
-    assert run_build.serialized_tables(directory, "run-1") is None
-    assert run_build_gates.kern_only_base_refusal(directory, "run-1") is not None
-
-
 def test_a_build_that_goes_red_after_its_font_is_made_leaves_no_summary(spec, tmp_path):
-    """The font is made and read back while the walk of the shipped order is still to find something, and the answer is taken for the red it is. The font stays, as it does after any late red, without the summary that would let a reader take it for a passing build's."""
+    """The font is made and read back while the walk of the shipped order is still to find something. The font stays, as it does after any late red, without the summary that would let a reader take it for a passing build's."""
     directory = tmp_path / "build"
-    request = _request(spec, directory, "run-1")
+    directory.mkdir()
+    request = whole_runs.request_document(spec, directory, "run-1")
     real = request["gates"]["kernel"]
     kernel = tmp_path / "kernel"
     kernel.write_text(f"""#!/bin/sh
@@ -127,11 +93,12 @@ exec "{real}" "$@"
     kernel.chmod(0o755)
     request = json.loads(json.dumps(request).replace(json.dumps(real), json.dumps(str(kernel))))
     request["tables"]["reuse"]["binary"] = hashlib.sha256(kernel.read_bytes()).hexdigest()
-    answer = _answer(request)
-    assert answer.red is not None and answer.red.stage == "shipped_order", answer.red
-    assert answer.red.finding and answer.red.message.endswith("ams kernel: a row")
-    assert answer.stages["glyph_chain"] == "passed"
-    assert answer.summary is None and answer.pending is None
+    answer, _lines = whole_runs.run(request)
+    red = answer["red"]
+    assert red is not None and red["stage"] == "shipped_order", red
+    assert red["class"] is not None and red["message"].endswith("ams kernel: a row")
+    assert answer["stages"]["glyph_chain"] == "passed"
+    assert answer["summary"] is None and answer["pending"] is None
     assert (directory / "Senior-Regular.otf").exists()
     assert not (directory / "pipeline_summary.json").exists()
 
@@ -143,7 +110,7 @@ def _write_head(root: Path, decision: table.DecisionTable) -> None:
     head = {
         "inputs": "stamp",
         "config": table.TABLE,
-        "rules": [table._rule_row(rule) for rule in decision.rules],
+        "rules": [table_readings.rule_row(rule) for rule in decision.rules],
         "identity_guard_rules": 0,
         "cited_provenance": [],
         "deep_classes": [],
@@ -169,7 +136,7 @@ def _write_head(root: Path, decision: table.DecisionTable) -> None:
             table.HEAD_FILE_STAMP: {
                 "name": head_file.name,
                 "size": head_file.stat().st_size,
-                "sha256": row_delta.file_sha256(head_file),
+                "sha256": fingerprint.file_sha256(head_file),
             },
         },
         "base": {"name": f"{output}.1.base", "size": 0, "sha256": "unread", "rows": 0, "rows_bytes": 0},
@@ -268,10 +235,10 @@ def test_the_targeted_sweep_shapes_the_table_s_own_rules_under_every_combination
     short = tmp_path / "short"
     shutil.copytree(directory, short)
     edit_head(short, _short)
-    emission = fixtures.emission(spec, short, inputs="run-1")
+    emission = chain_runs.emission(spec, short, inputs="run-1")
     assert emission.refused is None, emission.refused
     font = tmp_path / "Short.otf"
-    compile_exec.build_font(emission.glyphs, emission.code(), font, glyph_files=compile_exec.font_data()[0])
+    compile_runs.build_font(emission.glyphs, emission.code(), font, glyph_files=compile_runs.font_data()[0])
     with sweep_run_exec.facts_written(
         spec, directory, "run-1", directory / "kern-classes.json", "ams-targeted-"
     ) as facts:
@@ -382,7 +349,7 @@ def test_the_deep_replay_holds_the_table_to_every_combination(spec, tmp_path, mo
             every - walk.texts,
         )
     # A first rule for ·It with ss04 before ·Owe with ss07, which no configuration has on together, that answers with ·Ah.
-    path = table.settlement_path(directory)
+    path = table_readings.settlement_path(directory)
     lines = path.read_text(encoding="utf-8").splitlines()
     first = next(at for at, line in enumerate(lines) if line.split("\t")[0] == "qsIt@ss04")
     wrong = dict.fromkeys(lines[1].split("\t"), "-") | {

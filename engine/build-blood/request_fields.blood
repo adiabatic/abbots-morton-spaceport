@@ -45,7 +45,7 @@ priv fn check_field_names(move held: Vec<str>, what: str, fields: [str]) fails {
     if held != wanted { fail build_failure("$what holds the fields ${ams_kernel.debug_strs(held)}, where it holds exactly ${ams_kernel.debug_strs(wanted)}") }
 }
 
-priv fn sorted_texts(items: [str]) -> Vec<str> {
+pub fn sorted_texts(items: [str]) -> Vec<str> {
     let out = items.to_vec()
     out.sort()
     out

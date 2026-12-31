@@ -22,7 +22,6 @@ from engine.tools import blood_build, blood_harfbuzz, harfbuzz_source
 ROOT = blood_build.REPO_ROOT
 PACKAGE = blood_build.WORKSPACE / "spec-blood"
 CASES = PACKAGE / "fixtures" / "cases"
-TESTS = PACKAGE / "case_tests.blood"
 TEST = "the answers of the named cases are written"
 VARIABLE = "AMS_SPEC_WRITE_CASES"
 ANSWER = "expected.json"

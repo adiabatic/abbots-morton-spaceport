@@ -1,4 +1,4 @@
-// The command line: every input named, usage mistakes exiting 2, the `ams-spec-load/1` document for a store that loads and for one that does not, and `read-yaml` and `read-glyph-files` over texts on the standard input.
+// The command line: every input named, usage mistakes exiting 2, the `ams-spec-load/1` document for a store that loads and for one that does not, `read-yaml` over texts on the standard input, and `digests` over a checkout.
 namespace ams_spec
 
 /// What one command line did.
@@ -162,40 +162,47 @@ test "read-yaml answers each text in one document" {
     }
 }
 
-test "read-glyph-files answers each text in one document" {
+test "digests answers for the data files under a root" {
     provide { std.sys.Host } {
-        let shared: str = "glyphs:\\n  acute: {bitmap: &A ['#']}\\n  uni0301: {bitmap: *A}\\n"
-        let answer = ran(["read-glyph-files"], "[\"$shared\", \"metadata: {version: 17.100}\\n\", \"a: 1\\na: 2\\n\"]")?
-        assert answer.status == 0
-        assert answer.err.is_empty()
-        assert answer.out == "{\"format\":\"ams-spec-glyph-files/1\",\"texts\":[{\"documents\":[{\"glyphs\":{\"acute\":{\"bitmap\":[\"#\"]},\"uni0301\":{\"bitmap\":[\"#\"]}}}],\"shared_bitmaps\":[[[\"acute\",\"uni0301\"]]]},{\"documents\":[{\"metadata\":{\"version\":[17.1,\"17.100\"]}}],\"shared_bitmaps\":[[]]},{\"error\":\"the key 'a' is already in this mapping, at line 1\",\"line\":2}]}\n"
+        let made = std.r#test.TempDir.with_prefix("ams-spec-digests")?
+        defer std.r#test.TempDir.close_quiet(move made)
+        let root = made.path()
+        let bare = ran(["digests", root.clone()], "")?
+        assert bare.status == 0 && bare.err.is_empty()
+        assert bare.out == "{\"format\":\"ams-spec-digests/1\",\"data\":{},\"kern\":{},\"font\":{},\"documents\":{},\"allow\":{}}\n"
+        std.sys.write_text("$root/postscript_glyph_names.yaml", "a: 97\n")?
+        let answer = ran(["digests", root.clone()], "")?
+        assert answer.status == 0 && answer.err.is_empty()
+        assert answer.out == data_digests(root)?.document() && answer.out.contains("\"font\":{\"postscript_glyph_names.yaml#font\":\"")
+        let extra: Vec<str> = ["digests", root.clone(), "extra"]
+        for arguments in [extra.slice(0, 1), extra] {
+            let mistaken = ran(arguments, "")?
+            assert mistaken.status == 2 && mistaken.out.is_empty()
+            assert mistaken.err.starts_with("ams spec: digests takes the root of a checkout\nusage: ")
+        }
     }
 }
 
-test "the readers refuse arguments and input that is not an array of texts" {
+test "read-yaml refuses arguments and input that is not an array of texts" {
     provide { std.sys.Host } {
-        for command in ["read-yaml", "read-glyph-files"] {
-            let extra = ran([command.clone(), "extra"], "[]")?
-            assert extra.status == 2 && extra.out.is_empty()
-            assert extra.err.starts_with("ams spec: $command takes no arguments\nusage: ")
-            for stdin in ["{}", "[1]", "not json"] {
-                let answer = ran([command.clone()], stdin)?
-                assert answer.status == 2
-                assert answer.out.is_empty()
-            }
+        let extra = ran(["read-yaml", "extra"], "[]")?
+        assert extra.status == 2 && extra.out.is_empty()
+        assert extra.err.starts_with("ams spec: read-yaml takes no arguments\nusage: ")
+        for stdin in ["{}", "[1]", "not json"] {
+            let answer = ran(["read-yaml"], stdin)?
+            assert answer.status == 2
+            assert answer.out.is_empty()
         }
     }
 }
 
 test "an escape that is half of a character is no text" {
     provide { std.sys.Host } {
-        for command in ["read-yaml", "read-glyph-files"] {
-            for text in ["[\"\\ud800\"]", "[\"\\udc00a\"]", "[\"\\ud800\\u0041\"]"] {
-                let answer = ran([command.clone()], text)?
-                assert answer.status == 2 && answer.out.is_empty()
-                assert answer.err.starts_with("ams spec: $command reads a JSON array of strings on its standard input\n")
-            }
-            assert ran([command.clone()], "[\"\\ud83d\\ude00\"]")?.status == 0
+        for text in ["[\"\\ud800\"]", "[\"\\udc00a\"]", "[\"\\ud800\\u0041\"]"] {
+            let answer = ran(["read-yaml"], text)?
+            assert answer.status == 2 && answer.out.is_empty()
+            assert answer.err.starts_with("ams spec: read-yaml reads a JSON array of strings on its standard input\n")
         }
+        assert ran(["read-yaml"], "[\"\\ud83d\\ude00\"]")?.status == 0
     }
 }

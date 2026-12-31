@@ -1,23 +1,23 @@
-"""The decision-table and join-table data model, and the readers and digests for the table artifacts the kernel writes.
+"""The decision-table and join-table data model, and the readers and the digest for the table artifacts the kernel writes.
 
-The kernel (`engine/kernel-blood`) builds both tables and nothing here folds. `engine/kernel-blood/enumerate.blood` enumerates the windows. `engine/kernel-blood/grain.blood`, `engine/kernel-blood/rulefold.blood` and `engine/kernel-blood/fold.blood` hold the prospect-divergence pass, the per-input rule fold, and the join fold, `engine/kernel-blood/artifacts.blood` gives the text of the settlement TSV and the join TSV, and `engine/kernel-blood/windows.blood` writes the windows payload. What reads its rules, reachable cells, and join rows back goes through `read_windows` and `read_join_tsv`. `engine/test_table.py` replays the kernel's rules against its rows on the mini fixture as an independent check of the fold, and `gate:conform` checks that the compiled font agrees with settlement.
+The kernel (`engine/kernel-blood`) builds both tables and nothing here folds. `engine/kernel-blood/enumerate.blood` enumerates the windows. `engine/kernel-blood/grain.blood`, `engine/kernel-blood/rulefold.blood` and `engine/kernel-blood/fold.blood` hold the prospect-divergence pass, the per-input rule fold, and the join fold, `engine/kernel-blood/artifacts.blood` gives the text of the settlement TSV and the join TSV, and `engine/kernel-blood/windows.blood` writes the windows payload. What reads its reachable cells, rules and join rows back goes through `read_windows_head` and `read_join_tsv`, and the tests read the window rows too (`read_windows`, `read_materialized_windows`). `engine/test_table.py` replays the kernel's rules against its rows on the mini fixture as an independent check of the fold, and `gate:conform` checks that the compiled font agrees with settlement.
 
-A build makes one table, `every-set` (`TABLE`), for every combination of the settlement sets: each join row carries the mask of combinations whose texts reach it (`JoinRow.under`), the head the same masks for each cell beside a boundary (`Combinations`), and a configuration's view is what is reached under its combination (`joins_under`). The kernel tabulates settlement over every (settled left, rune, right1, right2) window reachable, by fixpoint over reachable left states, so the table is exact. Windows that formation makes impossible are left out, except that a ligature's component pair is enumerated where the late-formation guard blocks the ligature. A window with a formed ligature as its input or at right1 is enumerated only where that ligature's guard does not block. A ZWNJ-locked entry-bearing input is enumerated under its locked copy's name (`model.locked_glyph_name`).
+A build makes one table, `every-set` (`TABLE`), for every combination of the settlement sets: each join row carries the mask of combinations whose texts reach it (`JoinRow.under`), the head the same masks for each cell beside a boundary (`Combinations`), and a configuration's view is what is reached under its combination. The kernel tabulates settlement over every (settled left, rune, right1, right2) window reachable, by fixpoint over reachable left states, so the table is exact. Windows that formation makes impossible are left out, except that a ligature's component pair is enumerated where the late-formation guard blocks the ligature. A window with a formed ligature as its input or at right1 is enumerated only where that ligature's guard does not block. A ZWNJ-locked entry-bearing input is enumerated under its locked copy's name (`model.locked_glyph_name`).
 
-Rows carry two deep slots, `right3` and `right4`. The kernel splits a window by the third raw token only where both nearer slots are letters and the window's outcome can still depend on that token, and by the fourth token likewise one slot deeper. Elsewhere the slot holds `#NA`. `engine/kernel-blood/live.blood` decides which windows are split. A deep slot the kernel splits holds a class id (`deep_class_id`) standing for the letters that settle identically there, listed in `deep_classes`. Class rows are expanded back to labels before folding (`expanded_transitions` on this side), and the fold, the joint-flag pass, the join fold, and the rules all read that expanded stream, so `Rule` objects hold labels only. `_assert_window_arity` checks at import that `Window` and `Rule` have `model.RIGHT_WINDOW_SLOTS` right slots.
+Rows carry two deep slots, `right3` and `right4`. The kernel splits a window by the third raw token only where both nearer slots are letters and the window's outcome can still depend on that token, and by the fourth token likewise one slot deeper. Elsewhere the slot holds `#NA`. `engine/kernel-blood/live.blood` decides which windows are split. A deep slot the kernel splits holds a class id (`class_label` in `engine/kernel-blood/product.blood`) standing for the letters that settle identically there, listed in `deep_classes`. Class rows are expanded back to labels before folding (`expanded_transitions` on this side), and the fold, the joint-flag pass, the join fold, and the rules all read that expanded stream, so `Rule` objects hold labels only. `_assert_window_arity` checks at import that `Window` and `Rule` have `model.RIGHT_WINDOW_SLOTS` right slots.
 
 `engine/kernel-blood/rulefold.blood` specifies how each input's rows are compressed into rules and the order of those rules. The kernel checks the rules by replaying the rows against them under first-match-wins (`engine/kernel-blood/first_rows.blood`).
 
 A row is joint when either of two conditions holds: the final tiebreak broke a ranking tie between candidates that differ in junction, or the optimistic prospect differs from the follower's settled choice. Both TSV artifacts are diff-stable: a deterministic row order, provenance pointers, and deterministic labels.
 
-The windows artifact stores a built table so the conformance sweep does not rebuild from unchanged sources: the rules, the reachable cells, one certificate per rule, and the enumerated windows, stamped with `fingerprint.tables_value` over the sources the enumeration read. `read_windows` returns the windows as `Window` rows, labels only, which is all a replay reads. The head alone gives the reachable cells, the witness stage's certificates, and the cells settled immediately before and after a ZWNJ (`zwnj_before`, `zwnj_after`; `Grain.beside` in `engine/kernel-blood/fold.blood`), whose product is the set of pairs a ZWNJ separates and which the kern stage reads as breaks, since no join row crosses a boundary, and the same two sets beside the run edge and beside the namer dot (`BESIDE_KEYS`), the cells a non-letter glyph the stage kerns stands beside, each list with the combinations each of its cells is beside under (`combinations`, which also holds each rule's combinations). `table_digest` hashes `combinations`; neither digest in this module reads the certificates, which are evidence about the rules, not part of what the rules say, or the beside lists, which are a function of the window rows the digests already cover.
+The windows artifact stores a built table so that what reads it does not rebuild from unchanged sources: the rules, the reachable cells, one certificate per rule, and the enumerated windows, stamped with `fingerprint.tables_value` over the sources the enumeration read. `read_windows` returns the windows as `Window` rows, labels only, which is all a replay reads. The head alone gives the reachable cells, the witness stage's certificates, and the cells settled immediately before and after a ZWNJ (`zwnj_before`, `zwnj_after`; `Grain.beside` in `engine/kernel-blood/fold.blood`), whose product is the set of pairs a ZWNJ separates and which the kern stage reads as breaks, since no join row crosses a boundary, and the same two sets beside the run edge and beside the namer dot (`BESIDE_KEYS`), the cells a non-letter glyph the stage kerns stands beside, each list with the combinations each of its cells is beside under (`combinations`, which also holds each rule's combinations). `table_digest` hashes `combinations`; it reads neither the certificates, which are evidence about the rules, not part of what the rules say, nor the beside lists, which are a function of the window rows it already covers.
 
 The table's windows artifact is held in two files and the segment format (`engine/pipeline/row_delta.py`), all written by the font builder's table build (`engine/build-blood/table_build.blood`):
 
 - The head file, `windows-every-set.head.json.gz` (`windows_head_file`): the payload's head line exactly as the kernel writes it, the marker, a tab, the JSON head and a newline, gzipped as a base is, so `read_windows` reads it with `windows=False` as it reads a whole payload.
 - The rows, the output `windows-every-set.tsv.gz` (`WINDOWS_OUTPUT`): a head, `windows-every-set.tsv.gz.head` (`windows_head_path`), which merges its parts by key (`row_delta.MERGE_KEY`), lists a base, a whole payload as the kernel wrote it once, its inline head line included, and the segments of the rows that differ that later builds wrote over it. Its stamps are the build's `inputs`, the kernel's `table_digest` over the table's own rows and the head file's name, size and sha256, so the head is the single commit point for both files.
 
-`read_windows_head` is the one Python reader of the table's head, and the review's table diff (`engine/sweep-blood/table_diff.blood`) and the glyph chain (`engine/build-blood/tables.blood`) are the two others, which their own tests hold to the same checks. It checks the head file against the head's stamps before it parses it (`read_head_line`), so a head file a build left without committing its head reads as a missing build, never as a current stamp over old rows. Every Python reader of the head (`run_build.serialized_tables` and through it the conformance sweep, `--kern-only`, the artifact cycle's stamp checks and the deep tools, `deep_sweep.targeted_lines`, and the review server's kern routes, which read only the cells (`cells_only`)) goes through it, and `engine/test_windows.py`'s contract test fails on any other. The materialized form of the rows (`materialized_windows`) is the head file's line, the column line and the base and segments merged by key: the whole payload the kernel would write for the same table, byte for byte (#618's decision 48), which `read_materialized_windows` reads, and `materialized_table_digest` hashes as it streams without building the rows, for the check of an accepted snapshot's rows in `engine/review/accept.py`.
+`read_windows_head` is the one Python reader of the table's head, and the review's table diff (`engine/sweep-blood/table_diff.blood`) and the glyph chain (`engine/build-blood/tables.blood`) are the two others, which their own tests hold to the same checks. It checks the head file against the head's stamps before it parses it (`read_head_line`), so a head file a build left without committing its head reads as a missing build, never as a current stamp over old rows. Every Python reader of the head (`run_build.serialized_tables`, and through it the stamp checks of the artifact cycle, of the plan of a kern-only pass and of the deep tools; `deep_sweep.targeted_lines`; and the review server's kern routes, which read only the cells (`cells_only`)) goes through it, and `engine/test_windows.py`'s contract test fails on any other. The materialized form of the rows (`materialized_windows`) is the head file's line, the column line and the base and segments merged by key: the whole payload the kernel would write for the same table, byte for byte (#618's decision 48), which `read_materialized_windows` reads, and `materialized_table_digest` hashes as it streams without building the rows, for the check of an accepted snapshot's rows in `engine/review/accept.py`.
 """
 
 from __future__ import annotations
@@ -37,19 +37,6 @@ from engine.pipeline.model import RIGHT_WINDOW_SLOTS, CellId
 
 # The one table a build makes, for every combination of the settlement sets, and the name its files carry.
 TABLE = "every-set"
-
-EDGE_LABEL = "#EDGE"
-NA_LABEL = "#NA"
-BOUNDARYISH = {EDGE_LABEL, NA_LABEL, "space", "uni200C", "periodcentered"}
-BOUNDARY_LOOKAHEAD_CLASS = ("uni200C", "space", "periodcentered")
-
-DEEP_CLASS_PREFIX = "#C"
-
-
-def deep_class_id(members: tuple[str, ...]) -> str:
-    """Return the content-addressed id for a deep-slot member set: `#C` plus the first 12 hex digits of the SHA-256 of the tab-joined members, which the caller passes sorted. Identical member sets therefore share one id across contexts, configurations, and builds, which keeps cross-configuration artifact comparison meaningful. The `#` prefix keeps ids out of the glyph namespace, and no id is in `BOUNDARYISH`. The kernel mints the ids (`class_label` in `engine/kernel-blood/product.blood`), and `engine/test_table.py` checks a kernel-built table's tokens against this function."""
-    digest = hashlib.sha256("\t".join(members).encode()).hexdigest()
-    return f"{DEEP_CLASS_PREFIX}{digest[:12]}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,12 +114,6 @@ class Combinations:
                 )
             number |= 1 << self.sets.index(name)
         return number
-
-
-def joins_under(joins: JoinTable, config: str) -> tuple[JoinRow, ...]:
-    """The join rows a configuration's texts reach, in the table's order: those whose `under` holds its combination's bit."""
-    bit = 1 << Combinations(joins.sets).number(config)
-    return tuple(row for row in joins.rows if row.under & bit)
 
 
 @dataclass
@@ -308,11 +289,6 @@ def joins_path(out_dir: Path) -> Path:
     return Path(out_dir) / f"joins-{TABLE}.tsv"
 
 
-def settlement_path(out_dir: Path) -> Path:
-    """The table's settlement TSV."""
-    return Path(out_dir) / f"settlement-{TABLE}.tsv"
-
-
 def windows_head(out_dir: Path) -> row_delta.Head:
     """Read the table's windows output's head. Raises `FileNotFoundError` when there is none, and `row_delta.HeadError`, a `ValueError`, when it does not read or does not merge by key."""
     path = windows_head_path(out_dir)
@@ -339,7 +315,7 @@ def _head_file_bytes(out_dir: Path, head: row_delta.Head) -> bytes:
 
 
 def read_head_line(out_dir: Path) -> tuple[row_delta.Head, bytes]:
-    """Read the table's windows output's head and its head file's line, the payload's head line as the kernel wrote it, checking the head file against the name, size and sha256 the head's stamps record before it is decompressed. Raises what `read_windows_head` raises for a head or a head file that is missing, does not read, or is not the one the head records. `read_windows_head` parses the line; The font builder re-stamps it on a pass that reuses the tables."""
+    """Read the table's windows output's head and its head file's line, the payload's head line as the kernel wrote it, checking the head file against the name, size and sha256 the head's stamps record before it is decompressed. Raises what `read_windows_head` raises for a head or a head file that is missing, does not read, or is not the one the head records. `read_windows_head` parses the line."""
     head = windows_head(out_dir)
     raw = _head_file_bytes(out_dir, head)
     with gzip.GzipFile(fileobj=io.BytesIO(raw), mode="rb") as stream:
@@ -440,17 +416,6 @@ def _cell_key(cell: CellId) -> tuple:
     return (cell.rune, cell.stance, cell.entry or "", cell.exit or "", cell.adjustments)
 
 
-def _rule_row(rule: Rule) -> list:
-    slots = (rule.backtrack, rule.look1, rule.look2, rule.look3, rule.look4)
-    return [
-        rule.input_glyph,
-        *(list(slot) if slot is not None else None for slot in slots),
-        rule.outcome,
-        list(rule.provenance),
-        rule.joint,
-    ]
-
-
 def _rule_of(row: list) -> Rule:
     input_glyph, *slots, outcome, provenance, joint = row
     backtrack, look1, look2, look3, look4 = (tuple(slot) if slot is not None else None for slot in slots)
@@ -516,29 +481,8 @@ def _windows_of(
     return head["inputs"], replace(decision, **beside)
 
 
-def windows_digest(decision: DecisionTable) -> str:
-    """Return a hash of a table's settlement rows: the ordered rules, the deep-class map, and the enumerated windows, in the forms the windows artifact stores them, without the inputs stamp. The stamp changes on any hashed source edit, but this digest changes only when settlement does, so it answers whether an ink-only rune edit changed any window. The class map is hashed because a token's member set is part of what a row says."""
-    digest = hashlib.sha256()
-    digest.update(decision.config.encode())
-    digest.update(json.dumps([_rule_row(rule) for rule in decision.rules], separators=(",", ":")).encode())
-    digest.update(
-        json.dumps(
-            [[token, list(members)] for token, members in sorted(decision.deep_classes.items())],
-            separators=(",", ":"),
-        ).encode()
-    )
-    for row in decision.transitions:
-        digest.update(
-            "\t".join(
-                (row.input_glyph, row.left, row.right1, row.right2, row.right3, row.right4, row.outcome)
-            ).encode()
-        )
-        digest.update(b"\n")
-    return digest.hexdigest()
-
-
 def table_digest(decision: DecisionTable, joins: JoinTable) -> str:
-    """Return a hash of everything a table's build produces: the ordered rules with their provenance and joint flags, every stored window row, the join rows with the combinations each reaches under, the reachable cells, the cited provenance, the identity-guard count, and the head's `combinations` (`combinations_json`), so a change to which combinations reach a row, a cell or a rule moves it. Two builds that should agree, such as before and after a refactor, are compared with this digest. The kernel computes the same digest over what it writes (`engine/kernel-blood/windows.blood`), and the tests hold it to this one. `windows_digest` is narrower: it leaves out the join rows, the cells, the cited provenance, and the guard count, so it answers only whether the settlement rows changed. The deep-class map is not hashed separately, because class ids are content-addressed, so a changed member set changes the ids in the rows that cite it."""
+    """Return a hash of everything a table's build produces: the ordered rules with their provenance and joint flags, every stored window row, the join rows with the combinations each reaches under, the reachable cells, the cited provenance, the identity-guard count, and the head's `combinations` (`combinations_json`), so a change to which combinations reach a row, a cell or a rule moves it. Two builds that should agree, such as before and after a refactor, are compared with this digest. The kernel computes the same digest over what it writes (`engine/kernel-blood/windows.blood`), and the tests hold it to this one. The deep-class map is not hashed separately, because class ids are content-addressed, so a changed member set changes the ids in the rows that cite it."""
     rows = (
         "\t".join(
             (row.input_glyph, row.left, row.right1, row.right2, row.right3, row.right4, row.outcome)

@@ -1,0 +1,398 @@
+// The content digests of a build's data files ([`data_digests`]), which every key and stamp over that data is made of. `engine/pipeline/fingerprint.py` takes them by the command `ams spec digests <root>`, and says which key holds which of them.
+//
+// A digest is of what a file says to its readers, not of its bytes. The file is parsed by the reader its readers use, what no build step reads is left out ([`Place`]), and the SHA-256 is taken over a form of what is left that no other content has. Comments and formatting are never in it. The order of a mapping's keys always is, because no reader has been shown not to depend on it. So is each value's type: `"1"`, `1`, `1.0`, `true` and null are five values. A file that does not parse or decode has the SHA-256 of its bytes, so its failure to load stays visible, and two broken drafts have two digests. A file that is not there has none.
+//
+// - A rune file has three. Its `data` digest leaves out the prose (the texts under `ductus`, `notes`, and every `why`, a refusal's included) and the `kern` block whole. It keeps every geometric and policy field, the ductus keys (motion names, which the lints check), that each prose field is there, because the schema requires `why` on some records, and whether a `why` is blank, because the loader refuses a blank one where it is mandatory. Its `kern` digest is of the block alone, its records less the text of each `why`. Its `documents` digest is of both together, the whole of what a reader of the file sees. No table or settlement reads the `kern` block, so no `data` digest covers it.
+// - The registry, `glyph_data/script.yaml`, is hashed whole, in `data`.
+// - A schema under `engine/schema/` is hashed as its parsed JSON, in `data`, without the `title` and `description` annotations of its schemas, which the schema check reads past (`keyword_of` in `schema.blood`). A member of `properties` or `$defs` with one of those names is a name and stays, as does a `const`, `enum` or `required` value whole, and so do `$schema` and `$id`, which name the dialect and the reference scope.
+// - `glyph_data/punctuation.yaml`, the glyph file the kern glyphs are drawn in, has a `data` digest without its records' `kern` lists and its kern groups, because the namer dot's glyphs come from it, and a `kern` digest of those alone, each record less the text of its `why`. Its `font` digest is only of which of its glyph records share a bitmap, which the first cannot see and no table reads.
+// - Every other glyph file and the glyph-name map, `postscript_glyph_names.yaml`, which the font compile reads and no table does, has a `font` digest alone: every document, each float as its text, since the compile holds the metadata's `version` to the digits it is written with, and which glyph records share a bitmap. It is read as the compile reads it (`engine/build-blood/font_data.blood`), so a file the compile refuses, for a key a mapping holds twice or one that is not a string, has the digest of its bytes.
+// - `engine/contact-allow.yaml`, the reviewed list of defects, is hashed without the text of each entry's `why`, in `allow`.
+//
+// Which glyph records share a bitmap is of the file's nodes and not of its values: an accented letter takes its accent's adjustments from the combining mark that reaches the accent's bitmap through an alias (`BitmapId` in `font_data.blood`), so writing out the alias can move an accent though the file says the same.
+namespace ams_spec
+
+/// One file's digest. The label is the file's path from the root, with `#kern` after it for a kern digest and `#font` for a font digest.
+pub struct FileDigest {
+    pub label: str,
+    pub digest: str,
+}
+
+/// The digests of the data files under one root, each list in its labels' order.
+pub struct DataDigests {
+    /// What the tables read: the rune files, the schemas, the registry and the kern glyphs' file.
+    pub data: Vec<FileDigest>,
+    /// The kern records of the rune files and of the kern glyphs' file.
+    pub kern: Vec<FileDigest>,
+    /// What the font compile reads beside the runes and no table does.
+    pub font: Vec<FileDigest>,
+    /// Each rune file with its kern records.
+    pub documents: Vec<FileDigest>,
+    /// The reviewed list of defects, or None where there is none.
+    pub allow: Option<FileDigest>,
+}
+
+pub const DIGESTS_FORMAT: str = "ams-spec-digests/1"
+
+priv const RUNE_FILES: str = "glyph_data/runes"
+priv const GLYPH_FILES: str = "glyph_data"
+priv const REGISTRY_FILE: str = "glyph_data/script.yaml"
+priv const KERN_GLYPH_FILE: str = "glyph_data/punctuation.yaml"
+priv const GLYPH_NAME_MAP: str = "postscript_glyph_names.yaml"
+priv const SCHEMA_FILES: str = "engine/schema"
+priv const ALLOW_LIST: str = "engine/contact-allow.yaml"
+
+/// What stands at a place of a file, which decides what of it a digest keeps. A value of another shape than its place asks for, which no reader takes, is kept whole.
+@derive(Copy, Eq)
+priv enum Place {
+    /// Kept whole.
+    Whole
+    /// Left out, with its key.
+    Left
+    /// A text no build step reads, of which a digest keeps that it is there.
+    Prose
+    /// A record's reason, of which a digest keeps that it is there and whether it is blank.
+    Why
+    Rune
+    RuneWithKern
+    Ductus
+    Policy
+    Stances
+    Stance
+    Surface
+    /// Records, each of which may give its reason.
+    Records
+    Record
+    GlyphFile
+    Glyphs
+    Glyph
+    KernGroups
+    KernGroup
+    Schema
+    SchemaList
+    /// Schemas by names of the file's own.
+    SchemaMap
+}
+
+/// The place of what a mapping at this place holds under `key`, a value of `kind`.
+priv fn Place.under(place: Place, key: str, kind: Kind) -> Place {
+    match place {
+        .Rune | .RuneWithKern => match key {
+            "kern" => if place == .Rune { .Left } else { .Records },
+            "ductus" => .Ductus,
+            "notes" => .Prose,
+            "policy" => .Policy,
+            "stances" => .Stances,
+            _ => .Whole,
+        },
+        .Ductus => .Prose,
+        .Policy => match key {
+            "prefer" | "extend" | "contract" | "pad_left" | "kern_apart" | "resolve" | "refuse" => .Records,
+            _ => .Whole,
+        },
+        .Stances => .Stance,
+        .Stance => if key == "surface" { .Surface } else { .Whole },
+        .Surface => if key == "unlocks" { .Records } else { .Whole },
+        .Record => if key == "why" { .Why } else { .Whole },
+        .GlyphFile => if key == KERN_GROUPS_KEY { .Left } else if key == "glyphs" { .Glyphs } else { .Whole },
+        .Glyphs => .Glyph,
+        .Glyph => if key == "kern" { .Left } else { .Whole },
+        .KernGroups => .KernGroup,
+        .KernGroup => if key == "kern" { .Records } else { .Whole },
+        .Schema => match keyword_of(key) {
+            .Ignored => if kind == .Str && (key == "title" || key == "description") { .Left } else { .Whole },
+            .Items | .AdditionalProperties | .PropertyNames | .Not | .If | .Then => .Schema,
+            .AllOf | .AnyOf | .OneOf => .SchemaList,
+            .Properties | .PatternProperties | .Defs => .SchemaMap,
+            _ => .Whole,
+        },
+        .SchemaMap => .Schema,
+        .Whole | .Left | .Prose | .Why | .Records | .SchemaList => .Whole,
+    }
+}
+
+/// The place of each item of a list at this place.
+priv fn Place.of_items(place: Place) -> Place {
+    match place {
+        .Records => .Record,
+        .SchemaList => .Schema,
+        _ => .Whole,
+    }
+}
+
+/// Appends a text's form: a letter for what it is, its length and itself, so no text's form is another's or runs into what follows.
+priv fn push_text_form(mut out: str, letter: str, text: str) {
+    out.push(letter)
+    out.push_u64(text.len())
+    out.push(":")
+    out.push(text)
+}
+
+/// Appends the form of a value less what its place leaves out. Each kind of value starts with a character of its own and says where it ends.
+priv fn Tree.push_form(t: Tree, mut out: str, v: Ref, place: Place) {
+    match t.kind(v) {
+        .Absent | .None => out.push("n"),
+        .Bool => out.push(if t.as_int(v) != 0 { "t" } else { "f" }),
+        .Int => out.push("i${t.as_int(v)};"),
+        .Float => out.push("d${t.as_float(v).to_bits()};"),
+        .Str => match place {
+            .Prose => out.push("p"),
+            .Why => out.push(if strip(t.text(v)).is_empty() { "b" } else { "p" }),
+            _ => push_text_form(mut out, "s", t.text(v)),
+        },
+        .List => {
+            out.push("[")
+            for item in t.items(v) { t.push_form(mut out, item, place.of_items()) }
+            out.push("]")
+        }
+        .Dict => {
+            out.push("{")
+            for i in 0..t.len(v) {
+                let entry = t.entry(v, i)
+                let held: Place = if t.is_str(entry.key) { place.under(t.text(entry.key), t.kind(entry.value)) } else { .Whole }
+                if held == .Left { continue }
+                t.push_form(mut out, entry.key, .Whole)
+                t.push_form(mut out, entry.value, held)
+            }
+            out.push("}")
+        }
+    }
+}
+
+/// A file that parsed: its value, `ABSENT` for a text that holds no document.
+priv struct Parsed {
+    t: Tree,
+    root: Ref,
+    document: bool,
+}
+
+/// A file the spec loader reads, read by its YAML reader, or None for one that is refused.
+priv fn parse_loaded(bytes: [u8]) -> Option<Parsed> {
+    let text = std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => return .None }
+    let t = Tree.new()
+    let read = read_document(universal_newlines(text), mut t) catch { YamlError { .. } => return .None }
+    .Some(Parsed { t, root: read.data, document: read.document })
+}
+
+/// A schema file, or None for one that is not JSON or holds a number no float does.
+priv fn parse_schema(bytes: [u8]) -> Option<Parsed> {
+    let text = std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => return .None }
+    let doc = ams_kernel.parse_json(text) catch { ams_kernel.JsonError { .. } => return .None }
+    let t = Tree.new()
+    let root = t.from_json(doc, doc.root) catch { UnheldNumber {} => return .None }
+    .Some(Parsed { t, root, document: true })
+}
+
+/// The form of the file's value as what stands at `place`.
+priv fn Parsed.as_place(file: Parsed, place: Place) -> str {
+    let out: str = ""
+    file.t.push_form(mut out, file.root, place)
+    out
+}
+
+/// The same, with a text that holds no document told from one whose document is null.
+priv fn Parsed.as_document(file: Parsed, place: Place) -> str { if file.document { file.as_place(place) } else { "" } }
+
+/// The form of a rune file's `kern` block. A file that is no mapping is kept whole.
+priv fn Parsed.rune_kern(file: Parsed) -> str {
+    if !file.t.is_dict(file.root) { return file.as_place(.Whole) }
+    let out: str = ""
+    file.t.push_form(mut out, file.t.get(file.root, "kern"), .Records)
+    out
+}
+
+/// The form of what `Place.GlyphFile` leaves out: the `kern` lists by their records' names, then the kern groups.
+priv fn Parsed.glyph_kern(file: Parsed) -> str {
+    let t = file.t
+    let out: str = "{"
+    for entry in t.fields(t.get(file.root, "glyphs")) {
+        if !t.has(entry.value, "kern") { continue }
+        t.push_form(mut out, entry.key, .Whole)
+        t.push_form(mut out, t.get(entry.value, "kern"), .Records)
+    }
+    out.push("}")
+    if t.has(file.root, KERN_GROUPS_KEY) { t.push_form(mut out, t.get(file.root, KERN_GROUPS_KEY), .KernGroups) }
+    out
+}
+
+/// What a glyph file or the glyph-name map gives the font compile: the form of its documents, and the form of which glyph records of each share a bitmap.
+priv struct GlyphForms {
+    says: str,
+    shares: str,
+}
+
+/// Reads a file as the font compile does, or None for one that is refused. The sharing stays apart by document, because a later document's record takes the place of an earlier one's of its name, so the font depends on which document shares.
+priv fn glyph_forms(bytes: [u8]) -> Option<GlyphForms> {
+    let text = std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => return .None }
+    try {
+        let composed = compose(text, false)?
+        let forms = GlyphForms { says: "", shares: "" }
+        for root in composed.roots {
+            forms.shares.push("[")
+            if root is .Some(id) {
+                let budget: u64 = 0
+                let trail: Vec<Step> = []
+                composed.check(id, mut trail, mut budget)?
+                composed.push_form(mut forms.says, id)?
+                for names in composed.shared_bitmaps(id) {
+                    forms.shares.push("[")
+                    for name in names { push_text_form(mut forms.shares, "s", name) }
+                    forms.shares.push("]")
+                }
+            } else {
+                forms.says.push("n")
+            }
+            forms.shares.push("]")
+        }
+        .Some(forms)
+    } catch { YamlError { .. } => .None }
+}
+
+/// Appends a node's form as `Tree.push_form` writes a value's, but for a float, which is its text, and refuses a key that is not a string.
+priv fn Composed.push_form(c: Composed, mut out: str, id: u32) fails { YamlError } {
+    let node = c.node(id)
+    match node.kind {
+        .Absent | .None => out.push("n"),
+        .Bool => out.push(if node.int != 0 { "t" } else { "f" }),
+        .Int => out.push("i${node.int};"),
+        .Float => push_text_form(mut out, "w", c.text(node)),
+        .Str => push_text_form(mut out, "s", c.text(node)),
+        .List => {
+            out.push("[")
+            for kid in c.kids_of(node) { c.push_form(mut out, kid)? }
+            out.push("]")
+        }
+        .Dict => {
+            out.push("{")
+            let kids = c.kids_of(node)
+            for i in 0..kids.len() {
+                let kid = c.node(kids[i])
+                if i % 2 == 0 && kid.kind != .Str { fail YamlError { message: "a mapping has a key that is not a string", line: .Some(kid.line) } }
+                c.push_form(mut out, kids[i])?
+            }
+            out.push("}")
+        }
+    }
+}
+
+/// The node a mapping gives a string key, or None for a node that is no mapping or holds no such key.
+priv fn Composed.member(c: Composed, id: u32, name: str) -> Option<u32> {
+    let node = c.node(id)
+    if node.kind != .Dict { return .None }
+    let kids = c.kids_of(node)
+    for i in 0..kids.len() / 2 {
+        let key = c.node(kids[2 * i])
+        if key.kind == .Str && c.text(key) == name { return .Some(kids[2 * i + 1]) }
+    }
+    .None
+}
+
+/// The names of a document's glyph records that reach one `bitmap` node, in the document's order, for each such node more than one reaches, in the order of their first names. A record reaches another's bitmap through an alias, of the bitmap or of anything that holds it.
+priv fn Composed.shared_bitmaps(c: Composed, root: u32) -> Vec<Vec<str>> {
+    let names: Vec<Vec<str>> = []
+    let .Some(glyphs) = c.member(root, "glyphs") else { return names }
+    if c.node(glyphs).kind != .Dict { return names }
+    let at: Map<u32, u64> = []
+    let kids = c.kids_of(c.node(glyphs))
+    for i in 0..kids.len() / 2 {
+        let key = c.node(kids[2 * i])
+        if key.kind == .Str && c.member(kids[2 * i + 1], "bitmap") is .Some(bitmap) {
+            if at.lookup(bitmap) is .Some(position) {
+                names[position].push(c.text(key).to_owned())
+            } else {
+                at.insert(bitmap, names.len())
+                names.push([c.text(key).to_owned()])
+            }
+        }
+    }
+    names.retain { found => found.len() > 1 }
+    names
+}
+
+/// A file's bytes, or None where there is no file.
+priv fn file_bytes(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { PyErr } {
+    let bytes = std.sys.Fs.read(path) catch {
+        std.sys.IoError { kind, .. } => match kind {
+            .NotFound | .NotDir | .IsDir => return .None,
+            _ => fail os_error(kind, path),
+        }
+    }
+    .Some(bytes)
+}
+
+/// A file's digest: of the form `form` gives what the file reads to, or of its bytes for one that is refused.
+priv fn digest_of<T>(bytes: [u8], read: Option<T>, form: T -> str) -> str {
+    if read is .Some(file) { return ams_kernel.sha256_hex(form(file)) }
+    ams_kernel.sha256_hex(bytes)
+}
+
+/// The digests of the data files under `root`, each file read once. A file that is not there is left out, and one that is there and does not open is refused with the operating system's error.
+pub fn data_digests(root: str) -> DataDigests needs { std.sys.Fs } fails { PyErr } {
+    let found = DataDigests { data: [], kern: [], font: [], documents: [], allow: .None }
+    for name in file_names(join_path(root, RUNE_FILES), ".yaml") {
+        let label = "$RUNE_FILES/$name"
+        let .Some(bytes) = file_bytes(join_path(root, label))? else { continue }
+        let file = parse_loaded(bytes)
+        found.data.push(FileDigest { label: label.clone(), digest: digest_of(bytes, file, { read => read.as_place(.Rune) }) })
+        found.kern.push(FileDigest { label: "$label#kern", digest: digest_of(bytes, file, { read => read.rune_kern() }) })
+        found.documents.push(FileDigest { label, digest: digest_of(bytes, file, { read => read.as_place(.RuneWithKern) }) })
+    }
+    for name in file_names(join_path(root, SCHEMA_FILES), ".json") {
+        let label = "$SCHEMA_FILES/$name"
+        let .Some(bytes) = file_bytes(join_path(root, label))? else { continue }
+        found.data.push(FileDigest { label, digest: digest_of(bytes, parse_schema(bytes), { read => read.as_place(.Schema) }) })
+    }
+    let glyph_files: Vec<str> = [GLYPH_NAME_MAP.clone()]
+    for name in file_names(join_path(root, GLYPH_FILES), ".yaml") { glyph_files.push("$GLYPH_FILES/$name") }
+    for label in glyph_files {
+        let .Some(bytes) = file_bytes(join_path(root, label))? else { continue }
+        if label == REGISTRY_FILE {
+            found.data.push(FileDigest { label: label.clone(), digest: digest_of(bytes, parse_loaded(bytes), { read => read.as_document(.Whole) }) })
+            continue
+        }
+        let forms = glyph_forms(bytes)
+        if label != KERN_GLYPH_FILE {
+            found.font.push(FileDigest { label: "$label#font", digest: digest_of(bytes, forms, { read => "${read.says}/${read.shares}" }) })
+            continue
+        }
+        let file = parse_loaded(bytes)
+        found.data.push(FileDigest { label: label.clone(), digest: digest_of(bytes, file, { read => read.as_document(.GlyphFile) }) })
+        found.kern.push(FileDigest { label: "$label#kern", digest: digest_of(bytes, file, { read => read.glyph_kern() }) })
+        found.font.push(FileDigest { label: "$label#font", digest: digest_of(bytes, forms, { read => read.shares.clone() }) })
+    }
+    if file_bytes(join_path(root, ALLOW_LIST))? is .Some(bytes) {
+        found.allow = .Some(FileDigest { label: ALLOW_LIST.clone(), digest: digest_of(bytes, parse_loaded(bytes), { read => read.as_place(.Records) }) })
+    }
+    found.data.sort_by { a, b => a.label.cmp(b.label) }
+    found.kern.sort_by { a, b => a.label.cmp(b.label) }
+    found.font.sort_by { a, b => a.label.cmp(b.label) }
+    found
+}
+
+priv fn Writer.digests(mut w: Writer, name: str, digests: [FileDigest]) {
+    w.key(name)
+    w.begin_object()
+    for file in digests {
+        w.key(file.label)
+        w.str(file.digest)
+    }
+    w.end_object()
+}
+
+/// The `ams-spec-digests/1` document: `data`, `kern`, `font`, `documents` and `allow`, each a map from label to digest in the labels' order, with a trailing newline.
+pub fn DataDigests.document(digests: DataDigests) -> str {
+    let w = Writer.new()
+    w.begin_object()
+    w.key("format")
+    w.str(DIGESTS_FORMAT)
+    w.digests("data", digests.data)
+    w.digests("kern", digests.kern)
+    w.digests("font", digests.font)
+    w.digests("documents", digests.documents)
+    let allow: Vec<FileDigest> = []
+    if digests.allow is .Some(file) { allow.push(file.clone()) }
+    w.digests("allow", allow)
+    w.end_object()
+    w.out.push("\n")
+    w.out
+}

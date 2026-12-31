@@ -1,18 +1,20 @@
-"""Tests for `engine/pipeline/build_family.py`: Mono and Junior as the font builder makes them from the checked-in spec (`engine/build-blood/family.blood`), their glyphs, variation sequences, Junior's features and kerning, and a refusal of the family request. engine/build-blood/family_tests.blood tests how the binary draws and names each glyph."""
+"""Tests of Mono and Junior as `ams fonts` makes them from the checkout (`engine/build-blood/family.blood`, through `build_fonts.build_mono_and_junior`): their glyphs, variation sequences and file names, Junior's features and kerning, what the command reads of a checkout, and its refusals. engine/build-blood/family_tests.blood tests how the program draws and names each glyph."""
 
 from __future__ import annotations
 
+import re
 import shutil
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fontTools.ttLib import TTFont
 
-from engine.pipeline import build_family, compile_exec, fixtures, kernel_io
+from engine.fixtures import compile_runs
+from engine.pipeline import compile_exec, spec_load
 from engine.pipeline.model import CellId
-from engine.pipeline.settle import cell_label
+from engine.fixtures.settlement import cell_label
+from engine.tools import build_fonts, suite_fonts
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 COSMETIC_COPY = "qsOwe.sole.ss06"
@@ -20,13 +22,13 @@ COSMETIC_COPY = "qsOwe.sole.ss06"
 
 @pytest.fixture(scope="module")
 def spec():
-    return build_family.load_family_spec()
+    return spec_load.load_default_spec()
 
 
 @pytest.fixture(scope="module")
 def built(tmp_path_factory) -> dict[str, Path]:
-    """Mono Regular and Junior Regular as the font builder makes them, by font."""
-    paths = build_family.build_mono_and_junior(tmp_path_factory.mktemp("family"))
+    """Mono Regular and Junior Regular as the program makes them, by font."""
+    paths = build_fonts.build_mono_and_junior(tmp_path_factory.mktemp("family"))
     return {"mono": paths[0], "junior": paths[2]}
 
 
@@ -86,17 +88,6 @@ class TestTheFamilyGlyphs:
         assert COSMETIC_COPY in fonts["junior"].getGlyphOrder()
         assert COSMETIC_COPY not in fonts["mono"].getGlyphOrder()
 
-    def test_a_refusal_is_the_binarys_message_and_writes_nothing(self, spec, tmp_path):
-        name = _letters(spec)[0]
-        bare = replace(spec, runes={**spec.runes, name: replace(spec.runes[name], mono=None)})
-        dump = tmp_path / "spec.json"
-        kernel_io.write_spec(bare, dump)
-        regular, bold = tmp_path / "Mono-Regular.otf", tmp_path / "Mono-Bold.otf"
-        outputs = {"mono": {"regular": str(regular), "bold": str(bold)}, "junior": None}
-        with pytest.raises(compile_exec.FontCompileError, match=f"^{name} has no `mono:` drawing for Mono$"):
-            compile_exec.run(build_family.family_request(bare, dump, outputs))
-        assert not regular.exists() and not bold.exists()
-
 
 def _feature_lookups(gsub: Any) -> dict[str, list[int]]:
     """The lookups each feature of `gsub` applies, by its tag."""
@@ -142,7 +133,7 @@ class TestJuniorsFeatures:
         letters = {**{name: name for name in _letters(spec)}, **_junior_letters(spec, fonts["junior"])}
         followers = {glyph for glyph, letter in letters.items() if letter in shorts}
         assert COSMETIC_COPY in followers and "qsNo.flipped" in followers
-        midword = fixtures.midword_glyphs()
+        midword = compile_runs.midword_glyphs()
         assert "a" in midword and "zero" in midword
         rules = [_context(rule) for rule in _one_lookup(gsub, "calt").SubTable]
         dot = [{"periodcentered"}]
@@ -197,22 +188,58 @@ class TestJuniorsKerning:
                     assert glyph != rune and advance == shaper.advance(glyph), name
 
 
-def test_mono_and_junior_build_from_a_root_that_holds_only_their_inputs(tmp_path):
-    """The build reads the glyph files, the rune files and the registry (all under glyph_data/), the schemas, the glyph-name map and the Departure Mono font it bundles into Mono (`compile_exec.DEPARTURE_MONO`) under the root it is given: a root holding copies of those inputs builds the same fonts, byte for byte."""
-    root = tmp_path / "root"
-    shutil.copytree(REPO_ROOT / "glyph_data", root / "glyph_data")
-    shutil.copytree(REPO_ROOT / "engine" / "schema", root / "engine" / "schema")
-    shutil.copy(REPO_ROOT / "postscript_glyph_names.yaml", root / "postscript_glyph_names.yaml")
-    (root / "reference").mkdir()
-    shutil.copy(
-        REPO_ROOT / "reference" / "DepartureMono-Regular.otf",
-        root / "reference" / "DepartureMono-Regular.otf",
-    )
-    copied = build_family.build_mono_and_junior(tmp_path / "copied", root=root)
-    live = build_family.build_mono_and_junior(tmp_path / "live")
-    assert [path.name for path in copied] == [
-        build_family.font_file_name(font, style)
-        for font in ("mono", "junior")
-        for style, _bold in build_family.STYLES
-    ]
-    assert [path.read_bytes() for path in copied] == [path.read_bytes() for path in live]
+class TestTheCheckout:
+    @pytest.fixture
+    def root(self, tmp_path) -> Path:
+        """A root that holds copies of Mono's and Junior's inputs and nothing else: the glyph files, the rune files and the registry (all under glyph_data/), the schemas, the ledger of ligature omissions, the glyph-name map and the Departure Mono font Mono bundles."""
+        root = tmp_path / "root"
+        for folder in ("glyph_data", "engine/schema"):
+            shutil.copytree(REPO_ROOT / folder, root / folder)
+        for name in (
+            "engine/ligature-omissions.yaml",
+            "postscript_glyph_names.yaml",
+            "reference/DepartureMono-Regular.otf",
+        ):
+            (root / name).parent.mkdir(exist_ok=True)
+            shutil.copy(REPO_ROOT / name, root / name)
+        return root
+
+    def test_mono_and_junior_build_from_a_root_that_holds_only_their_inputs(self, root, tmp_path):
+        """The build reads its inputs under the root it is given: a root holding copies of them builds the fonts the checkout builds, byte for byte, under their shipped names."""
+        copied = build_fonts.build_mono_and_junior(tmp_path / "copied", root=root)
+        live = build_fonts.build_mono_and_junior(tmp_path / "live")
+        assert [path.name for path in copied] == [
+            suite_fonts.font_file_name(font, style)
+            for font in ("mono", "junior")
+            for style in suite_fonts.STYLES
+        ]
+        assert [path.read_bytes() for path in copied] == [path.read_bytes() for path in live]
+
+    def test_a_refusal_is_the_programs_message_and_writes_nothing(self, root, tmp_path):
+        rune = root / "glyph_data" / "runes" / "qsPea.yaml"
+        text = rune.read_text()
+        drawing = re.search(r"^mono:\n(?:[ -].*\n)+", text, re.MULTILINE)
+        assert drawing is not None
+        rune.write_text(text.replace(drawing.group(), ""))
+        out = tmp_path / "fonts"
+        with pytest.raises(compile_exec.FontCompileError, match="^qsPea has no `mono:` drawing for Mono$"):
+            build_fonts.build_mono_and_junior(out, root=root)
+        assert not out.exists()
+
+    def test_a_checkout_that_does_not_load_is_refused_with_every_issue(self, root, tmp_path):
+        for name in ("qsPea", "qsTea"):
+            rune = root / "glyph_data" / "runes" / f"{name}.yaml"
+            rune.write_text(f"{rune.read_text()}unheard_of: 1\n")
+        with pytest.raises(compile_exec.FontCompileError) as refused:
+            build_fonts.build_mono_and_junior(tmp_path / "fonts", root=root)
+        issues = str(refused.value).removeprefix("the rune files do not load: ").splitlines()
+        assert [issue.split(":")[0] for issue in issues if "unknown key 'unheard_of'" in issue] == [
+            "glyph_data/runes/qsPea.yaml",
+            "glyph_data/runes/qsTea.yaml",
+        ]
+
+    def test_the_alphabet_switch_is_refused(self, tmp_path, monkeypatch):
+        monkeypatch.setenv(spec_load.RUNES_ENV, "qsPea")
+        with pytest.raises(compile_exec.FontCompileError, match=r"^the alphabet switch \(AMS_RUNES\)"):
+            build_fonts.build_mono_and_junior(tmp_path / "fonts")
+        assert not (tmp_path / "fonts").exists()

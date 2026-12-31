@@ -71,10 +71,10 @@ pub enum RunEnd {
 }
 
 /// How a step that failed ends the run: as the stop that is there by now, or as its failure.
-priv fn failed_or_stopped(mut watch: StopWatch, message: str) -> RunEnd needs { Posix, std.sys.Poll } { if watch.take() is .Some(cause) { RunEnd.Stopped { cause } } else { RunEnd.Failed { message: message.clone() } } }
+pub fn failed_or_stopped(mut watch: StopWatch, message: str) -> RunEnd needs { Posix, std.sys.Poll } { if watch.take() is .Some(cause) { RunEnd.Stopped { cause } } else { RunEnd.Failed { message: message.clone() } } }
 
 /// The exit status of a stop.
-priv fn stop_status(cause: StopCause) -> i32 { match cause { .Lifeline => LIFELINE_EXIT, .Signal { number } => 128 + number } }
+pub fn stop_status(cause: StopCause) -> i32 { match cause { .Lifeline => LIFELINE_EXIT, .Signal { number } => 128 + number } }
 
 /// The line a stop is told in. A plan has no units and writes nothing.
 priv fn stop_line(cause: StopCause, plan: bool) -> str {
@@ -169,18 +169,18 @@ priv fn finish_command(command: RunCommand, cut: Result<CutRun, SweepError>, mut
         .Err(error) => fail failed_or_stopped(mut watch, error.message),
         .Ok(run) => {
             if watch.take() is .Some(cause) { fail RunEnd.Stopped { cause } }
-            let answer = if command.plan { run.planned.clone() } else { run_units_and_publish(run.request, run.work, mut watch)? }
+            let answer = if command.plan { run.planned.clone() } else { answer_line(run.request, run.work, run_and_publish(run.request, run.work, mut watch) { line => write_err(line) }?) }
             write_answer(answer) catch { SweepError { message } => fail RunEnd.Failed { message } }
         },
     }
 }
 
-/// Runs the units, writes the summary file and answers the run's line.
-priv fn run_units_and_publish(request: RunRequest, work: SweepWork, mut watch: StopWatch) -> str needs { std.sys.Host, Posix } fails { RunEnd } {
-    let collected = run_units(request, work, mut watch)?
-    let (text, answer) = summarize_run(request, work, collected) catch { SweepError { message } => fail failed_or_stopped(mut watch, message) }
+/// Runs the units and writes the summary file. `say` takes each progress line with its newline.
+pub fn run_and_publish(request: RunRequest, work: SweepWork, mut watch: StopWatch, say: str -> ()) -> SweptRun needs { std.sys.Host, Posix } fails { RunEnd } {
+    let collected = run_units(request, work, mut watch, say)?
+    let (text, run) = summarize_run(request, work, collected) catch { SweepError { message } => fail failed_or_stopped(mut watch, message) }
     publish_summary(request.summary, text, mut watch)?
-    answer
+    run
 }
 
 /// Writes the summary file unless a stop is there first.
@@ -195,8 +195,8 @@ pub struct CollectedUnits {
     pub peaks: Vec<ConfigPeak>,
 }
 
-/// Merges the results and checks that each configuration's units shaped every text they were to shape. Answers the summary file's text and the run's answer.
-priv fn summarize_run(request: RunRequest, work: SweepWork, collected: CollectedUnits) -> (str, str) needs { Posix, std.sys.Process } fails { SweepError } {
+/// Merges the results and checks that each configuration's units shaped every text they were to shape. Answers the summary file's text and what the run gave.
+priv fn summarize_run(request: RunRequest, work: SweepWork, collected: CollectedUnits) -> (str, SweptRun) needs { Posix, std.sys.Process } fails { SweepError } {
     let expected: Vec<u64> = if request.texts is .Exhaustive { max_length, .. } { config_texts(request, work.alphabet, max_length)? } else { [] }
     let merged: Vec<ConfigResult> = []
     for config in 0..request.configs.len() {
@@ -228,7 +228,7 @@ priv fn summarize_run(request: RunRequest, work: SweepWork, collected: Collected
     let summary = summarize_results(request.font, merged, work.targeted.is_some())?
     let text = summary.file_text()?
     let peaks = RunPeaks { configs: collected.peaks.clone(), footprint: footprint_bytes(), resident: resident_peak_bytes() }
-    (text, answer_line(request, work, summary, merged, peaks))
+    (text, SweptRun { summary, results: merged, peaks })
 }
 
 /// Writes a file unless it holds these bytes already, and counts what it did.
@@ -587,20 +587,20 @@ priv fn RunReports.print(mut reports: RunReports, now: f64, running: [RunningUni
 }
 
 /// Runs every unit and gives back what they answered.
-pub fn run_units(request: RunRequest, work: SweepWork, mut watch: StopWatch) -> CollectedUnits needs { std.sys.Host, Posix } fails { RunEnd } {
+priv fn run_units(request: RunRequest, work: SweepWork, mut watch: StopWatch, say: str -> ()) -> CollectedUnits needs { std.sys.Host, Posix } fails { RunEnd } {
     let line = UnitLifeline.open() catch { SweepError { message } => fail failed_or_stopped(mut watch, message) }
     defer line.close()
     // This program runs a unit as a command of its sweeps; a program that a request names takes the unit's arguments alone.
     let own = request.unit_program.is_none()
     let program = if request.unit_program is .Some(named) { named.clone() } else { own_program() catch { SweepError { message } => fail failed_or_stopped(mut watch, message) } }
     let pool = UnitPool { program, group: if own { .Some(SWEEP_GROUP) } else { .None }, relink_lock: request.relink_lock.clone(), lifeline: line.path(), running: [], lock_at: 0, buffer: Vec.filled(65_536, 0) }
-    let ran = try run_pool(mut pool, request, work, mut watch)
+    let ran = try run_pool(mut pool, request, work, mut watch, say)
     // Whatever ended the run, no unit outlives it.
     pool.stop_all()
     ran?
 }
 
-priv fn run_pool(mut pool: UnitPool, request: RunRequest, work: SweepWork, mut watch: StopWatch) -> CollectedUnits needs { std.sys.Host, Posix } fails { RunEnd } {
+priv fn run_pool(mut pool: UnitPool, request: RunRequest, work: SweepWork, mut watch: StopWatch, say: str -> ()) -> CollectedUnits needs { std.sys.Host, Posix } fails { RunEnd } {
     let count = work.units.len()
     let width = request.width(count)
     let results: Vec<Option<ConfigResult>> = Vec.from_fn(count) { _ => .None }
@@ -642,7 +642,7 @@ priv fn run_pool(mut pool: UnitPool, request: RunRequest, work: SweepWork, mut w
                     if reports.asked { reports.progress.finish(slot, now, result.sequences, seconds_since(epoch, started[slot] ?? epoch)) }
                     results[slot] = .Some(result.clone())
                     finished += 1
-                    write_err("[progress] $finished/$count units\n")
+                    say("[progress] $finished/$count units\n")
                 },
                 .Failed { message } => { if failure.is_none() { failure = .Some("${describe_unit(request, work.units, slot)}: $message") } },
             }

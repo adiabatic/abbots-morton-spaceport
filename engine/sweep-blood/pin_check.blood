@@ -223,6 +223,13 @@ pub fn PinOutcome.status(o: PinOutcome, pin: Pin) -> str {
     if o.errors.is_empty() { "pass" } else { "fail" }
 }
 
+/// The pin's faults and then its failures, a line each.
+pub fn PinOutcome.message(o: PinOutcome) -> str {
+    let lines = o.vocabulary.clone()
+    for error in o.errors { lines.push(error.clone()) }
+    std.text.join(lines, "\n")
+}
+
 /// The fonts a pin's runs shape with, and why the runs of a font not given are skipped.
 pub struct PinFonts {
     pub held: Vec<CheckFont>,

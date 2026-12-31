@@ -40,7 +40,7 @@ STATUS_TOOL_MODULES = (
     "harfbuzz_source.py",
     "sweep_binary.py",
 )
-# The modules the server answers its other routes from, under `review_dir`: the kerning view's routes, the reading of the kern values that differ from the accepted build's, and the block writer the routes write through. They take no part in the land, but a server running an older copy of one, or of a module one runs, would answer the app with it until the cycle restarted it, so the digest covers them and the trees they run (`served_paths`).
+# The modules the server answers its other routes from, under `review_dir`: the kerning view's routes, the reading of the kern values that differ from the accepted build's, and the block writer the routes write through. They take no part in the land, but a server running an older copy of one, or of a module one runs, would answer the app with it until the cycle restarted it, so the digest covers them and the pipeline they run (`served_paths`).
 SERVED_MODULES = ("kern_routes.py", "kern_changes.py", "kern_writer.py")
 REPORT_NAME = "land-report.json"
 
@@ -78,16 +78,14 @@ def land_argv(
 
 
 def served_paths(review_dir: Path) -> list[Path]:
-    """Return the files the server's other routes run, as the code digest covers them: `SERVED_MODULES` under `review_dir`, and every module of the pipeline and validation trees beside it (`review_dir`'s parent's `pipeline/` and `validation/`). The kerning routes run the kern stage, the spec loader, the table reader, the inventory's Manual digest and the build driver's minting, and those import across both trees, so the trees are named whole, as `fingerprint.pipeline_code_paths` names them for the corpus, without the kernel and the font compile. The routes run the program a build left, spawned afresh for each drawing of the glyphs and check of kerned breaks (`minting.draw`), each kern resolution (`kernel_exec.resolve_kern`) and each live kern preview (`compile_exec.with_kern`), so a restart would not change what answers. The modules of engine/tools the trees import are width and telemetry code or reached only through functions the routes never call (`engine/test_landing.py` walks the routes' imports to check it), so an edit there cannot change an answer. Globbing the two trees costs a fraction of what walking their imports would at every boot and every pass's probe."""
+    """Return the files the server's other routes run, as the code digest covers them: `SERVED_MODULES` under `review_dir`, and every module of the pipeline beside it (`review_dir`'s parent's `pipeline/`). The kerning routes run the kern stage, the spec loader, the table reader, the inventory's Manual digest, `ams draw`'s caller and the tables' stamp, and those import across the pipeline, so it is named whole. The routes run the program a build left, spawned afresh for each drawing of the glyphs and check of kerned breaks (`minting.draw`), each kern resolution (`kernel_exec.resolve_kern`) and each live kern preview (`compile_exec.with_kern`), so a restart would not change what answers. The modules of engine/tools the pipeline imports are width and telemetry code or reached only through functions the routes never call (`engine/test_landing.py` walks the routes' imports to check it), so an edit there cannot change an answer. Globbing it costs a fraction of what walking its imports would at every boot and every pass's probe."""
     review_dir = Path(review_dir)
     paths = [review_dir / name for name in SERVED_MODULES]
-    for tree in ("pipeline", "validation"):
-        paths += sorted((review_dir.parent / tree).glob("*.py"))
-    return paths
+    return paths + sorted((review_dir.parent / "pipeline").glob("*.py"))
 
 
 def code_digest(review_dir: Path) -> str:
-    """Return the digest of the code the land protocol depends on: `PROTOCOL_MODULES` under `review_dir`, and the program's sources without their whole-line comments (`blood_build.key_lines`), since the sweep package's write the store the server reads and take the lock its saves take (`verdict_store.blood`, `pyform.blood`, `json_doc.blood`, `store_lock.blood` and `land.blood` in `engine/sweep-blood`); of the modules the server answers its other routes from and the pipeline and validation trees those run (`served_paths`); and of the ones the server's /status runs beside `status.py` (`STATUS_MODULES` under `review_dir`'s parent, and `STATUS_TOOL_MODULES` under its `tools/`). The server takes it at boot from the files on disk, and the cycle from the working tree, so a server whose code differs from the tree's is never trusted to run through a pass. A server started before a change to one of the modules its /status runs would go on with the code it loaded: computing the components the old way, which could call a stale corpus ready, or judging the binary stale by sources the tree no longer lists, so the next pass that writes under it restarts it."""
+    """Return the digest of the code the land protocol depends on: `PROTOCOL_MODULES` under `review_dir`, and the program's sources without their whole-line comments (`blood_build.key_lines`), since the sweep package's write the store the server reads and take the lock its saves take (`verdict_store.blood`, `pyform.blood`, `json_doc.blood`, `store_lock.blood` and `land.blood` in `engine/sweep-blood`); of the modules the server answers its other routes from and the pipeline those run (`served_paths`); and of the ones the server's /status runs beside `status.py` (`STATUS_MODULES` under `review_dir`'s parent, and `STATUS_TOOL_MODULES` under its `tools/`). The server takes it at boot from the files on disk, and the cycle from the working tree, so a server whose code differs from the tree's is never trusted to run through a pass. A server started before a change to one of the modules its /status runs would go on with the code it loaded: computing the components the old way, which could call a stale corpus ready, or judging the binary stale by sources the tree no longer lists, so the next pass that writes under it restarts it."""
     review_dir = Path(review_dir)
     paths = [(name, review_dir / name) for name in PROTOCOL_MODULES]
     paths += [(path.relative_to(review_dir.parent).as_posix(), path) for path in served_paths(review_dir)]
@@ -105,14 +103,8 @@ def code_digest(review_dir: Path) -> str:
     return digest.hexdigest()
 
 
-def discard_path_for(live: Path) -> Path:
-    """Return where a swapped-out tree waits to be deleted: `<live>.discard` beside the served corpus, or `<live>.discard-<n>` while a leftover holds that name, as the land names it (`move_to_discard` in `engine/sweep-blood/land.blood`). A delete cut short leaves the tree under that name, which no pass takes for a corpus it could land, and the next pass deletes it."""
-    live = Path(live)
-    return live.with_name(f"{live.name}.discard")
-
-
 def discard_paths(live: Path) -> list[Path]:
-    """Return every tree waiting to be deleted beside the served corpus `live`: `discard_path_for(live)` and its numbered siblings."""
+    """Return every swapped-out tree waiting to be deleted beside the served corpus `live`: `<live>.discard`, and `<live>.discard-<n>` for one that found a leftover under that name, as the land names them (`move_to_discard` in `engine/sweep-blood/land.blood`). A delete cut short leaves the tree under such a name, which no pass takes for a corpus it could land, and the next pass deletes it."""
     live = Path(live)
     return sorted(live.parent.glob(f"{live.name}.discard*"))
 

@@ -1,0 +1,303 @@
+// What the tests of `ams build` and `ams conform` run over ([`BuildBench`]): a small checkout of a few letters that a build takes milliseconds over, and the commands on it, each in a process of its own.
+//
+// The kernels are real. A test starts the tests' binary again for itself with a command line in its environment, and [`be_the_bench`] at the test's beginning is then the command. The program that the command stamps its build by and starts its kernels from is a script of the bench's with a record beside it, and the script becomes that binary too, as the kernel or a sweep's unit. A script `at.<verb>` beside it runs before the kernel of that verb, or before each unit for `sweep-font`, so a test can have something happen at a known point of a build, or answer in the kernel's place.
+namespace ams_build
+
+/// The variables that make the tests' binary a command: its arguments, one a line; the program it runs by; and the arguments of a kernel or a unit.
+priv const BENCH_COMMAND_VARIABLE: str = "AMS_BUILD_TEST_BENCH_COMMAND"
+priv const BENCH_PROGRAM_VARIABLE: str = "AMS_BUILD_TEST_BENCH_PROGRAM"
+priv const BENCH_KERNEL_VARIABLE: str = "AMS_BUILD_TEST_BENCH_KERNEL"
+
+/// The registry of the small checkout: every set a settlement configuration names, though no record reads one, and a letter that joins none beside a letter for each height of a join.
+priv const SMALL_REGISTRY: str = """
+    heights: {baseline: 0, x-height: 5, y6: 6, top: 8}
+    boundary_tokens:
+      space: {codepoint: 0x0020, splits_runs: true}
+      zwnj: {codepoint: 0x200C, splits_runs: true}
+      namer-dot: {codepoint: 0x00B7, splits_runs: false}
+    features:
+      ss03: {kind: capability, label: "Three", description: "read by no record"}
+      ss04: {kind: capability, label: "Four", description: "read by no record"}
+      ss05: {kind: capability, label: "Five", description: "read by no record"}
+      ss06: {kind: taste, label: "Six", description: "draws no letter", overlay: cosmetic}
+      ss07: {kind: capability, label: "Seven", description: "read by no record"}
+      ss10: {kind: taste, label: "No joins", description: "isolated forms overlay", overlay: isolated}
+    predicate_classes:
+      shorts: {height_class: short}
+    families:
+      qsPea: {codepoint: 0xE650}
+      qsTea: {codepoint: 0xE652}
+      qsTea_qsOy: {sequence: [qsTea, qsOy]}
+      qsMay: {codepoint: 0xE665}
+      qsNo: {codepoint: 0xE666}
+      qsIt: {codepoint: 0xE670}
+      qsOy: {codepoint: 0xE679}
+
+    """
+
+/// What ·Pea's rune file holds after its drawing, a Tall stroke: the heights that ·Tea, ·Oy, ·May and ·It join it at, one each, since the pins are checked only in a font that joins at every height, and a kern.
+priv const SMALL_PEA: str = """
+        surface:
+          exits:
+            baseline: {x: 1, toward: [{family: qsTea}]}
+            x-height: {x: 1, toward: [{family: qsOy}]}
+            y6: {x: 1, toward: [{family: qsMay}]}
+            top: {x: 1, toward: [{family: qsIt}]}
+    kern:
+    - {right: {family: qsPea}, by: 1}
+
+    """
+
+/// The pins of the small checkout's pages, which its font passes.
+priv const SMALL_PINS: str = "<p><span data-expect=\"·Pea ~b~ ·Tea\">\u{e650}\u{e652}</span> <span data-expect=\"·Tea | ·Pea\">\u{e652}\u{e650}</span></p>\n"
+/// ·Pea's kern before itself, and one that makes the two touch.
+priv const SMALL_KERN: str = "by: 1}"
+priv const CLASHING_KERN: str = "by: -1}"
+/// Every rune of the small checkout but ·No, which joins none, as `--runes` takes them.
+priv const SMALL_ALPHABET: str = "qsPea,qsTea,qsTea_qsOy,qsMay,qsIt,qsOy"
+
+/// A rune file of one stance whose bitmap is `rows`, with `more` after it.
+priv fn small_rune(name: str, codepoint: str, rows: [str], more: str) -> str {
+    let drawn = std.text.join(rows.to_vec(), "\", \"")
+    let point = if codepoint.is_empty() { "sequence: [qsTea, qsOy]" } else { "codepoint: $codepoint" }
+    let mono = if codepoint.is_empty() { "" } else { "mono:\n  bitmap: [\"  #  \", \"  #  \", \"  #  \", \"  #  \", \"  #  \", \"  #  \"]\n" }
+    "rune: $name\n$point\nductus:\n  sole: |\n    A stroke.\n${mono}stances:\n  sole:\n    motion: sole\n    bitmap: [\"$drawn\"]\n$more"
+}
+
+/// A drawing of `height` rows, a stroke three pixels to the right with an arm to the left edge on row `arm` from the top.
+priv fn armed_stroke(height: u64, arm: u64) -> Vec<str> {
+    let rows: Vec<str> = []
+    for at in 0..height { rows.push(if at == arm { "###" } else { "  #" }) }
+    rows
+}
+
+priv fn entered_at(height: str) -> str { "    surface:\n      entries:\n        $height: {x: 0}\n" }
+
+/// Runs the command in place of the test, in a process that a test started for it, or a kernel or a unit in place of either.
+priv fn be_the_bench() needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    if std.sys.Env.var(BENCH_KERNEL_VARIABLE) is .Some(line) {
+        ams_kernel.settle_streams()
+        let words = line.split("\n")
+        ams_sweep.Posix.exit_now((if words[0] == "kernel" { ams_kernel.run(words[1..]) } else { ams_sweep.run(words) }).to_i32())
+    }
+    let .Some(line) = std.sys.Env.var(BENCH_COMMAND_VARIABLE) else { return }
+    std.sys.Process.ignore_sigpipe()
+    let words = line.split("\n")
+    let program = std.sys.Env.var(BENCH_PROGRAM_VARIABLE)
+    let ran = try { if words[0] == "build" { build_command(words[1..], program)? } else { conform_command(words[1..], program, program)? } } catch {
+        BadUsage { line: told } => {
+            ams_sweep.write_err("ams: ${told ?? ""}\n")
+            2
+        },
+        BuildError { message } => {
+            ams_sweep.write_err("ams: $message\n")
+            1
+        },
+    }
+    ams_sweep.Posix.exit_now(ran.to_i32())
+}
+
+/// A small checkout, the program its commands run by and the directory it builds in, all in one folder.
+pub struct BuildBench {
+    pub home: str,
+    pub root: str,
+    pub out: str,
+}
+
+/// How a command ended: its status, or the negative number of the signal that ended it, and what it wrote.
+pub struct CommandEnd {
+    pub status: i32,
+    pub answer: str,
+    pub errors: str,
+}
+
+/// Writes a small checkout and its program into the folder `home`, which is there.
+pub fn BuildBench.new(home: str) -> BuildBench needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } {
+    let root = "$home/checkout"
+    let bench = BuildBench { home: home.clone(), root: root.clone(), out: "$root/engine/out/build" }
+    family_checkout(root, FAMILY_PEA)?
+    std.sys.Fs.make_dir_all("$root/site")?
+    bench.write("checkout/glyph_data/script.yaml", SMALL_REGISTRY)?
+    bench.write_rune("qsPea", small_rune("qsPea", "0xE650", ["#", "#", "#", "#", "#", "#", "#", "#", "#"], SMALL_PEA))?
+    bench.write_rune("qsTea", small_rune("qsTea", "0xE652", armed_stroke(6, 5), entered_at("baseline")))?
+    bench.write_rune("qsOy", small_rune("qsOy", "0xE679", armed_stroke(6, 0), entered_at("x-height")))?
+    bench.write_rune("qsMay", small_rune("qsMay", "0xE665", armed_stroke(9, 2), entered_at("y6")))?
+    bench.write_rune("qsIt", small_rune("qsIt", "0xE670", armed_stroke(9, 0), entered_at("top")))?
+    bench.write_rune("qsNo", small_rune("qsNo", "0xE666", armed_stroke(6, 3), ""))?
+    bench.write_rune("qsTea_qsOy", small_rune("qsTea_qsOy", "", ["###  ## ", " #  #  #", " #  #  #", " #  #  #", " #  #  #", " #   ## "], "    outgoing: {stance: sole}\n"))?
+    bench.write("checkout/postscript_glyph_names.yaml", "${bench.read("checkout/postscript_glyph_names.yaml")}qsMay: 0xE665\nqsNo: 0xE666\nqsIt: 0xE670\n")?
+    bench.write("checkout/engine/contact-allow.yaml", "[]\n")?
+    bench.write("checkout/site/the-manual.html", SMALL_PINS)?
+    bench.write("checkout/site/index.html", "<p>No pins.</p>\n")?
+    std.sys.Fs.make_dir_all("$home/program")?
+    let own = ams_sweep.own_program()?
+    bench.write("program/kernel.sh", "#!/bin/sh\nhere=$${0%/*}\nout='${bench.out}'\nroot='$root'\nif [ \"$$1\" = kernel ]; then verb=$$2; else verb=$$1; fi\necho \"$$verb\" >>\"$$here/started\"\nif [ -e \"$$here/at.$$verb\" ]; then . \"$$here/at.$$verb\"; fi\nexec env \"$BENCH_KERNEL_VARIABLE=$$(printf '%s\\n' \"$$@\")\" '$own' '${std.sys.Env.arg(0) ?? ""}'\n")?
+    ams_sweep.set_mode("$home/program/kernel.sh", 0o755)?
+    bench.write_record("code of the tests")?
+    bench
+}
+
+/// Writes the record beside the program, which says that it was built from the code `code`.
+pub fn BuildBench.write_record(bench: BuildBench, code: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let digest = ams_kernel.sha256_hex(std.bytes.of_str(code))
+    let binary = ams_kernel.sha256_hex(std.bytes.of_str(bench.read("program/kernel.sh")))
+    bench.write("program/.kernel.sh.sources", "sources $digest\nbinary $binary\ncode $digest\ndriver driver\nkernel kernel\ncompiler compiler\n")?
+}
+
+pub fn BuildBench.write(bench: BuildBench, name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { put_text("${bench.home}/$name", text)? }
+
+pub fn BuildBench.write_rune(bench: BuildBench, name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { bench.write("checkout/glyph_data/runes/$name.yaml", text)? }
+
+/// The text of a file of the bench's, empty where there is none.
+pub fn BuildBench.read(bench: BuildBench, name: str) -> str needs { std.sys.Fs } { (try std.sys.Fs.read_text("${bench.home}/$name")).ok() ?? "" }
+
+/// The text of a file of the build's, empty where there is none.
+pub fn BuildBench.built(bench: BuildBench, name: str) -> str needs { std.sys.Fs } { bench.read("checkout/engine/out/build/$name") }
+
+pub fn BuildBench.has(bench: BuildBench, name: str) -> bool needs { std.sys.Fs } { stat_there("${bench.out}/$name").is_some() }
+
+/// Changes `from`, which a file of the checkout holds, to `to`.
+pub fn BuildBench.edit(bench: BuildBench, name: str, from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let text = bench.read("checkout/$name")
+    assert text.contains(from)
+    bench.write("checkout/$name", text.replace(from, to))?
+}
+
+/// Has `script` run before the kernel of `verb`, or nothing for an empty one.
+pub fn BuildBench.hook(bench: BuildBench, verb: str, script: str) needs { std.sys.Fs } fails { std.sys.IoError } { bench.write("program/at.$verb", script)? }
+
+/// Every file of the build's by its name, with its digest, its inode and the time it was written: what tells a file that was left alone from one that was replaced with the same bytes.
+pub fn BuildBench.files(bench: BuildBench) -> Vec<NamedText> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<NamedText> = []
+    for name in names_held(bench.out) {
+        let path = "${bench.out}/$name"
+        let .Some(stat) = stat_there(path) else { continue }
+        let digest = if stat.kind == .File { ams_kernel.sha256_hex(std.sys.Fs.read(path)?) } else { "-" }
+        out.push(NamedText { name: name.clone(), value: "$digest ${stat.inode} ${stat.modified.ns}" })
+    }
+    out
+}
+
+/// The names whose files differ between two looks at a directory: one that came after a `+`, one that went after a `-`, and one that was replaced by its name alone, with `~` before it where it holds the same bytes.
+pub fn files_moved(before: [NamedText], after: [NamedText]) -> str {
+    let told: Vec<str> = []
+    for held in before {
+        let now = value_named(after, held.name)
+        let .Some(value) = now else {
+            told.push("-${held.name}")
+            continue
+        }
+        if value != held.value { told.push(if value.split(" ")[0] == held.value.split(" ")[0] { "~${held.name}" } else { held.name.clone() }) }
+    }
+    for held in after { if value_named(before, held.name).is_none() { told.push("+${held.name}") } }
+    std.text.join(told, " ")
+}
+
+/// Starts a command over the checkout with these words after it, with nothing left of what the last one and its kernels wrote.
+pub fn BuildBench.start(bench: BuildBench, command: str, more: [str]) -> i32 needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } {
+    for name in ["program/started", "said", "errors"] { bench.write(name, "")? }
+    let line = words([command.clone(), "--root=${bench.root}"], more)
+    let script = "cd \"$$1\"\nexec env -u AMS_CYCLE_RUN -u AMS_OUTPUT_COUNTS \"$BENCH_COMMAND_VARIABLE=$$4\" \"$BENCH_PROGRAM_VARIABLE=$$1/program/kernel.sh\" \"$$2\" \"$$3\" >>said 2>>errors"
+    let started = start_kernel("/bin/sh", ["-c", script, "sh", bench.home.clone(), ams_sweep.own_program()?, std.sys.Env.arg(0) ?? "", std.text.join(line, "\n")], -1, [], false, -1)?
+    close_file(started.stdout)
+    close_file(started.stderr)
+    started.pid
+}
+
+/// Waits for a command to end.
+pub fn BuildBench.ended(bench: BuildBench, pid: i32) -> CommandEnd needs { std.sys.Host, ams_sweep.Posix } {
+    let status: Option<i32> = .None
+    whole_until { =>
+        if (try ams_sweep.reap(pid)).ok() is .Some(.Some(reaped)) { status = .Some(reaped.returncode) }
+        status.is_some()
+    }
+    CommandEnd { status: status ?? 0, answer: bench.read("said"), errors: bench.read("errors") }
+}
+
+/// Runs a command over the checkout to its end.
+pub fn BuildBench.run(bench: BuildBench, command: str, more: [str]) -> CommandEnd needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } { bench.ended(bench.start(command, more)?) }
+
+/// Builds, and holds that the build passed and left its records.
+pub fn BuildBench.pass(bench: BuildBench, more: [str]) -> CommandEnd needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } {
+    let end = bench.run("build", more)?
+    assert end.red() == "-" && end.settled() && bench.has(STAGE_A_RECORD) && bench.has(REUSE_FILENAME)
+    end
+}
+
+/// Sends a process a stop signal, and waits until it has taken it.
+pub fn BuildBench.stop(bench: BuildBench, pid: i32) needs { std.sys.Host, ams_sweep.Posix } {
+    let _ = ams_sweep.Posix.kill(pid, std.os.SIGTERM)
+    if std.os.linux() { whole_until { => !bench.signal_waits(pid) } }
+    // The task that takes the signal records it right after.
+    std.sys.Clock.sleep(std.time.millis(100))
+}
+
+/// Whether a signal sent to a process still waits to be taken.
+priv fn BuildBench.signal_waits(bench: BuildBench, pid: i32) -> bool needs { std.sys.Fs } {
+    let told = (try std.sys.Fs.read_text("/proc/$pid/status")).ok() ?? ""
+    for line in told.lines() { if line.starts_with("ShdPnd:") { return !line.trim().ends_with("\t0000000000000000") } }
+    false
+}
+
+/// Puts a pipe in the place of a file of the checkout's, which holds whoever reads the file until [`BuildBench.let_go`] writes the file's text to it. Answers that text.
+pub fn BuildBench.hold_at(bench: BuildBench, name: str) -> str needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { BuildError } {
+    let text = bench.read("checkout/$name")
+    let made = shell_says("rm '${bench.root}/$name' && mkfifo '${bench.root}/$name'", -1, [], false)?
+    assert made.2 == 0
+    text
+}
+
+/// Writes `text` to the pipe in the place of a file, once a reader is there, and puts the file back.
+pub fn BuildBench.let_go(bench: BuildBench, name: str, text: str) needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, BuildError } {
+    bench.write("held.txt", text)?
+    // The file stands under its own name again before the reader goes on, which may read it once more.
+    let made = shell_says("exec 3>'${bench.root}/$name' && mv '${bench.home}/held.txt' '${bench.home}/given.txt' && cp '${bench.home}/given.txt' '${bench.home}/held.txt' && mv '${bench.home}/held.txt' '${bench.root}/$name' && cat '${bench.home}/given.txt' >&3", -1, [], false)?
+    assert made.2 == 0
+}
+
+/// Waits until a line of the command's on standard error starts with `line`.
+pub fn BuildBench.until_said(bench: BuildBench, line: str) needs { std.sys.Host } { whole_until { => bench.read("errors").contains(line) } }
+
+/// The answer, which is one line, parsed.
+pub fn CommandEnd.doc(end: CommandEnd) -> ams_kernel.Json {
+    let read = try ams_kernel.parse_json(end.answer)
+    let .Ok(doc) = move read else { assert false }
+    assert end.answer.ends_with("}\n") && std.bytes.count_byte(end.answer, '\n') == 1
+    doc
+}
+
+/// A build's red as its kind, its stage and its message, `-` for none, or how a command ended that gave no answer.
+pub fn CommandEnd.red(end: CommandEnd) -> str {
+    if end.answer.is_empty() { return "exit ${end.status}: ${end.errors}" }
+    assert end.status == 0
+    let doc = end.doc()
+    assert text_at(doc, doc.root, "format") == BUILD_ANSWER_FORMAT
+    let red = at_key(doc, doc.root, "red")
+    if doc.kind(red) == .Null { return "-" }
+    "${text_at(doc, red, "kind")} ${text_at(doc, red, "stage")}: ${text_at(doc, red, "message")}"
+}
+
+pub fn CommandEnd.replaced(end: CommandEnd) -> bool {
+    let doc = end.doc()
+    value_at(doc, doc.root, "replaced") == "true"
+}
+
+pub fn CommandEnd.settled(end: CommandEnd) -> bool {
+    let doc = end.doc()
+    value_at(doc, doc.root, "settled") == "true"
+}
+
+/// The `[t]` lines of the answer.
+pub fn CommandEnd.lines(end: CommandEnd) -> Vec<str> {
+    let doc = end.doc()
+    let lines = at_key(doc, doc.root, "lines")
+    let out: Vec<str> = []
+    for at in 0..doc.len(lines) { out.push(doc.text(doc.item(lines, at)).to_owned()) }
+    out
+}
+
+/// The stamps that a build of the checkout as it is would carry.
+pub fn BuildBench.stamps(bench: BuildBench, runes: Option<str>) -> BuildStamps needs { std.sys.Fs } fails { BuildError, ams_spec.PyErr } { BuildStamps.of(BuildInputs.load(Checkout.at(bench.root, .None), runes)?, ams_spec.data_digests(bench.root)?, ProgramRecord.read("${bench.home}/program/kernel.sh")?) }
+
+/// Whether the table under a directory carries this stamp.
+pub fn BuildBench.is_stamped(bench: BuildBench, directory: str, stamp: str) -> bool needs { std.sys.Fs } { table_stands(gate_table_paths(directory), stamp) }

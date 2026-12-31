@@ -1,4 +1,4 @@
-"""Run the `data-expect` pin checker in `ams sweep` and decode its answers strictly. `check_pins` collects the pins of the pin pages and checks each against the fonts it is given, and `parse_glyph_names` parses glyph names as the checker reads them (`engine/sweep-blood/check_pins.blood` specifies the two answers); `check_texts` shapes texts as the checker does and checks each against candidate expect strings (`engine/sweep-blood/check_texts.blood`), and `TextChecker` holds one font's arguments to it. The root conftest's pin items and the build's pin gate (`engine/pipeline/manual_pins.py`) check the pins through `check_pins`, and the font suite's regression checks and `tools/manual_letters_prefill.py` shape through `check_texts`.
+"""Run the `data-expect` pin checker in `ams sweep` and decode its answers strictly. `check_pins` collects the pins of the pin pages and checks each against the fonts it is given (`engine/sweep-blood/check_pins.blood` specifies the answer); `check_texts` shapes texts as the checker does and checks each against candidate expect strings (`engine/sweep-blood/check_texts.blood`), and `TextChecker` holds one font's arguments to it. The root conftest's pin items check the pins through `check_pins`, and the font suite's regression checks and `tools/manual_letters_prefill.py` shape through `check_texts`.
 
 Each answer is one versioned JSON document on one line. The decoders refuse anything else, and the shapes the binary never writes, with `PinAnswerError`: a document of another format, an object with a key missing or extra, a value of another type, a status the pin's failures, faults and pending mark do not give, a pin with no runs or with more runs checked and skipped than it has, a raw glyph's parse with heights or adjustments, a shaped text whose slots, clusters, positions or junctions do not line up with it or whose candidates' failures do not end where its match is, and a glyph table that does not list the texts' glyphs in the order they first appear or numbers their outlines out of that order. `check_pins` and `check_texts` refuse with `ValueError`, before they run anything, the arguments the command line or a request line cannot carry. The program is built through `engine/tools/ams_program.py` and started through `engine/tools/sweep_binary.py`, leaves like this module, which import no pipeline code; `engine/test_pins_exec.py` tests the decoders and the refusals.
 """
@@ -20,7 +20,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 # The map from each glyph name to its code point that the checker's grammar reads an escaped character by, which `check_pins` and `check_texts` name to it (`--glyph-names=`), and `glyph_characters` reads.
 GLYPH_NAMES = REPO_ROOT / "postscript_glyph_names.yaml"
 PIN_ANSWER_FORMAT = "ams-pin-answer/1"
-GLYPH_NAME_ANSWER_FORMAT = "ams-glyph-name-answer/1"
 TEXT_ANSWER_FORMAT = "ams-text-answer/1"
 # The attribute that marks a pin the engine disagrees with, as the checker's collector reads it (`engine/sweep-blood/pins.blood`); its value says why.
 PENDING_ATTRIBUTE = "data-expect-pending"
@@ -188,9 +187,8 @@ def _check_arguments(
     senior: Path | None,
     glyph_facts: Path | None,
     glyphs_only: bool,
-    skip_reasons: Mapping[str, str],
 ) -> None:
-    """Refuse, with `ValueError`, what `check-pins`' command line cannot carry or refuses as a usage error: an empty page name or one with a comma, which the `--pages=` list splits on; a sidecar or `glyphs_only` without a Senior; and a skip reason for a font other than `senior` or `junior`, or an empty one."""
+    """Refuse, with `ValueError`, what `check-pins`' command line cannot carry or refuses as a usage error: an empty page name or one with a comma, which the `--pages=` list splits on; and a sidecar or `glyphs_only` without a Senior."""
     for page in pages or ():
         if not page or "," in page:
             raise ValueError(f"check-pins takes no empty page name or one with a comma, as {page!r} is")
@@ -198,11 +196,6 @@ def _check_arguments(
         raise ValueError(
             "check-pins reads a glyph-facts sidecar and holds to glyph identity only a Senior it is given"
         )
-    for font, reason in skip_reasons.items():
-        if font not in RUN_FONTS or not reason:
-            raise ValueError(
-                f"check-pins takes a non-empty skip reason for senior or junior, not {font!r}: {reason!r}"
-            )
 
 
 def check_pins(
@@ -213,10 +206,9 @@ def check_pins(
     glyph_facts: Path | None = None,
     glyphs_only: bool = False,
     junior: Path | None = None,
-    skip_reasons: Mapping[str, str] | None = None,
 ) -> list[CheckedPin]:
-    """Collect the pins of `pages` under `root` (the checker's `PIN_PAGES` when None) and check each with `ams sweep check-pins`, a Senior run against `senior` (its joins read from its `curs` lookups unless `glyphs_only`, its traits, bitmaps and isolated glyphs from the sidecar `glyph_facts`) and a Junior run against `junior` (glyph identity only). A run whose font is not given is skipped with `skip_reasons`' reason for that font. Returns each pin with what the checker found, in page order and document order; an empty `pages` returns no pins without running the binary. Raises `ValueError` for arguments the command line cannot carry (`_check_arguments`), `ams_program.RunError` for a failed run, and `PinAnswerError` for an answer the decoder refuses."""
-    _check_arguments(pages, senior, glyph_facts, glyphs_only, skip_reasons or {})
+    """Collect the pins of `pages` under `root` (the checker's `PIN_PAGES` when None) and check each with `ams sweep check-pins`, a Senior run against `senior` (its joins read from its `curs` lookups unless `glyphs_only`, its traits, bitmaps and isolated glyphs from the sidecar `glyph_facts`) and a Junior run against `junior` (glyph identity only). A run whose font is not given is skipped. Returns each pin with what the checker found, in page order and document order; an empty `pages` returns no pins without running the binary. Raises `ValueError` for arguments the command line cannot carry (`_check_arguments`), `ams_program.RunError` for a failed run, and `PinAnswerError` for an answer the decoder refuses."""
+    _check_arguments(pages, senior, glyph_facts, glyphs_only)
     if pages is not None and not pages:
         return []
     ams_program.ensure_built()
@@ -231,8 +223,6 @@ def check_pins(
         arguments.append("--glyphs-only")
     if junior is not None:
         arguments.append(f"--junior={junior}")
-    for font, reason in (skip_reasons or {}).items():
-        arguments.append(f"--skip-reason={font}:{reason}")
     document = _object(_one_line(sweep_binary.run(arguments), "check-pins"), ("format", "pins"), "an answer")
     if document["format"] != PIN_ANSWER_FORMAT:
         raise _refuse(f"a document other than {PIN_ANSWER_FORMAT}:", document["format"])
@@ -297,23 +287,6 @@ def _glyph_name(name: str, value: object) -> GlyphName | str:
     if parsed.stance is None and (parsed.entry is not None or parsed.exit is not None or parsed.adjustments):
         raise _refuse("a raw glyph's parse with heights or adjustments:", value)
     return parsed
-
-
-def parse_glyph_names(names: Sequence[str]) -> list[GlyphName | str]:
-    """Parse each of `names` with `ams sweep parse-glyph-names` and return, for each, its parse, or the parser's message for a rune glyph's name that fits neither of its forms. Raises `ams_program.RunError` for a failed run, and `PinAnswerError` for an answer the decoder refuses, a count of parses other than the count of names among them."""
-    ams_program.ensure_built()
-    payload = "".join(json.dumps(name) + "\n" for name in names).encode()
-    document = _object(
-        _one_line(sweep_binary.run(["parse-glyph-names", "-"], payload), "parse-glyph-names"),
-        ("format", "names"),
-        "an answer",
-    )
-    if document["format"] != GLYPH_NAME_ANSWER_FORMAT:
-        raise _refuse(f"a document other than {GLYPH_NAME_ANSWER_FORMAT}:", document["format"])
-    entries = document["names"]
-    if not isinstance(entries, list) or len(entries) != len(names):
-        raise _refuse(f"other than {len(names)} parses:", entries)
-    return [_glyph_name(name, entry) for name, entry in zip(names, entries)]
 
 
 @dataclass(frozen=True)

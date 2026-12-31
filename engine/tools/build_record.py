@@ -56,13 +56,10 @@ def record_path(binary: Path) -> Path:
     return binary.with_name(f".{binary.name}.sources")
 
 
-def record_text(binary: Path, sources: str, code: str | None = None, compiler: str | None = None) -> str:
-    """The record of `binary` as built from the sources whose digest is `sources` and, when they are given, whose digest without comments is `code`, by the C compiler whose digest is `compiler`."""
+def record_text(binary: Path, sources: str, **facts: str) -> str:
+    """The record of `binary` as built from the sources whose digest is `sources`, with a line for each of `facts` (`blood_build.record_facts`): `reader`, the digest of the module that reads the sources for the rest; `code`, the digest of the sources without comments; `driver` and `kernel`, the same over the code that makes the tables and over the kernel's; and `compiler`, the digest of the C compiler that linked it. The program reads its own record for the stamps of a build (`ProgramRecord` in `engine/build-blood/build_stamps.blood`)."""
     lines = [f"sources {sources}", f"binary {file_digest(binary)}"]
-    if code is not None:
-        lines.append(f"code {code}")
-    if compiler is not None:
-        lines.append(f"compiler {compiler}")
+    lines += [f"{name} {value}" for name, value in facts.items()]
     return "".join(f"{line}\n" for line in lines)
 
 
@@ -78,7 +75,7 @@ def compiler(binary: Path, record: Path) -> str | None:
     return named[0] if len(named) == 1 else None
 
 
-def _recorded(binary: Path, record: Path, name: str, value: str) -> bool:
+def names(binary: Path, record: Path, name: str, value: str) -> bool:
     """Whether the binary is there and `record` names it, and names `value` as its `name`. A record that does not read as text is no record."""
     try:
         lines = record.read_text(encoding="utf-8").splitlines()
@@ -89,9 +86,9 @@ def _recorded(binary: Path, record: Path, name: str, value: str) -> bool:
 
 def current(binary: Path, record: Path, sources: str) -> bool:
     """Whether the binary is there and is the one a build made from the sources whose digest is `sources`, as `record` says."""
-    return _recorded(binary, record, "sources", sources)
+    return names(binary, record, "sources", sources)
 
 
 def same_code(binary: Path, record: Path, code: str) -> bool:
     """Whether the binary is there and is one a build made from sources whose digest without comments is `code`, as `record` says: what a caller that builds nothing asks of it."""
-    return _recorded(binary, record, "code", code)
+    return names(binary, record, "code", code)

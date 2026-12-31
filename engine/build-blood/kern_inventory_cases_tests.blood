@@ -1,6 +1,6 @@
 // Runs of `kern-inventory` over the fixture builds of `fixtures/kern-inventory/`, each held to what its answer, its document and its kern request are to say.
 //
-// A case's folder holds a spec's dump (`spec.json`, as `kernel_io.write_spec` writes it), the request's fields the dump leaves out (`extras.json`, as `glyph_chain_exec.request_document` writes them), the configurations a run reports (`case.json`), the head line and the join table of the table for every combination of the spec's stylistic sets (`head-every-set.txt`, `joins-every-set.tsv`), the Manual's pages under `site/`, either of which may be missing, the glyph-name map that types the marks (`glyph-names.yaml`), and, for a case that settles from canned answers, `answers.json` (`kernel_io.settle_answers_json`), which lists the texts that settle and refuses every other. The `world-*` cases, `mixed` and `two-rune-pairs` are the alphabet of `engine/test_kern.py`, with join rows, beside lists and reachable cells written by hand for what each case shows. The `marked*` cases are the alphabet of `engine/test_kern_glyphs.py` with its marks typed, of which `marked-unnamed` types only `period`. `marked-kernel`, `mini` (the mini alphabet of `engine/pipeline/fixtures.py`) and `mini-kernable` (`kernable_spec` of `engine/test_glyph_chain_exec.py`) settle through the kernel over their own tables. A record or a drawing that changes in one file of a case usually asks for the same change in its tables and its canned answers. What a case comes to is written by hand, in `inventory_outcome`. Every built document agrees with the counts of its answer, and every kern request carries the case's kern records and configurations, a cell for each glyph of its join table with that cell's record, and the Manual's words where the case has its pages, and names its join table by the table's name, `every-set`. The cells, words and marks of the requests of `world-manual` and `marked` are written by hand.
+// A case's folder holds a spec's dump (`spec.json`, as `kernel_io.write_spec` writes it), the request's fields the dump leaves out (`extras.json`, as `chain_runs.request_document` writes them), the configurations a run reports (`case.json`), the head line and the join table of the table for every combination of the spec's stylistic sets (`head-every-set.txt`, `joins-every-set.tsv`), the Manual's pages under `site/`, either of which may be missing, the glyph-name map that types the marks (`glyph-names.yaml`), and, for a case that settles from canned answers, `answers.json` (`kernel_runs.kern_inventory`), which lists the texts that settle and refuses every other. The `world-*` cases, `mixed` and `two-rune-pairs` are the alphabet of `engine/test_kern.py`, with join rows, beside lists and reachable cells written by hand for what each case shows. The `marked*` cases are the alphabet of `engine/test_kern_glyphs.py` with its marks typed, of which `marked-unnamed` types only `period`. `marked-kernel`, `mini` (the mini alphabet of `engine/pipeline/fixtures.py`) and `mini-kernable` (`kernable_spec` of `engine/test_glyph_chain_exec.py`) settle through the kernel over their own tables. A record or a drawing that changes in one file of a case usually asks for the same change in its tables and its canned answers. What a case comes to is written by hand, in `inventory_outcome`. Every built document agrees with the counts of its answer, and every kern request carries the case's kern records and configurations, a cell for each glyph of its join table with that cell's record, and the Manual's words where the case has its pages, and names its join table by the table's name, `every-set`. The cells, words and marks of the requests of `world-manual` and `marked` are written by hand.
 //
 // The run of each case says what the case is written to show, which `case_shown` holds it to by hand: `world-manual` that the Manual's words come first, `world-context` that a letter of context witnesses a break inside a word, `world-zwnj` and `world-extra-break-zwnj` that a ZWNJ does where no text inside a word is found and `world-extra-break` that it does not where one is, `world-overlay` that ss10 does for ·Utter beside itself, `world-refused` and `marked-refused` that a break no facing pair holds is refused, `world-rune-pairs` and `world-rep-member` which facing pair stands for two letters, `two-rune-pairs` that two spellings read one settlement, `mixed` that a mixed side carries its drawings, `marked` and `marked-refuses-everything` how texts are cut at marks, `marked-kernel` that the kernel settles the texts over the case's own tables, and `marked-unnamed`, `mini` and `world-issues` what is refused of a mark with no code point, an ss10 copy of a cell with a live side and two kern records that cannot be compared.
 namespace ams_build
@@ -48,13 +48,13 @@ priv fn InventoryCase.lay(name: str, root: str) -> InventoryCase needs { std.sys
 priv fn InventoryCase.target(case: InventoryCase) -> str { "${case.directory}/kern-inventory.json" }
 
 /// Runs the case's request as it stands with these arguments after its spec and its request.
-priv fn InventoryCase.run_with(case: InventoryCase, more: [str]) -> CommandRun needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError } {
+priv fn InventoryCase.run_with(case: InventoryCase, more: [str]) -> CommandRun needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } fails { std.sys.IoError } {
     put_text("${case.directory}/request.json", case.request)?
     command_run(words(["kern-inventory", "${case.directory}/spec.json", "${case.directory}/request.json"], more))
 }
 
 /// Runs it with the case's canned answers, where it has them, and these flags.
-priv fn InventoryCase.run(case: InventoryCase, flags: [str]) -> CommandRun needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError } {
+priv fn InventoryCase.run(case: InventoryCase, flags: [str]) -> CommandRun needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } fails { std.sys.IoError } {
     let answers = package_file("$INVENTORY_CASES/${case.name}/answers.json")
     let canned: Vec<str> = if (std.sys.Fs.exists(answers) ?? false) { ["--settle-answers=$answers"] } else { [] }
     case.run_with(words(canned, flags))?
@@ -310,7 +310,7 @@ priv fn inventory_outcome(name: str) -> str {
 priv fn has_no_kern_request(name: str) -> bool { name == "marked-unnamed" }
 
 test "every case answers as it is written to, and writes a document that agrees with its answer, or none" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         let dir = std.r#test.TempDir.with_prefix("ams-build-inventory")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let built: u64 = 0
@@ -331,7 +331,7 @@ test "every case answers as it is written to, and writes a document that agrees 
 }
 
 test "the kern request of every case carries its kern records, its configurations, the cells of its table and the Manual's words, and names the table" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         let dir = std.r#test.TempDir.with_prefix("ams-build-inventory")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let made: u64 = 0
@@ -407,7 +407,7 @@ test "the kern request of every case carries its kern records, its configuration
 }
 
 test "a document with the same bytes stays in place, and another is renamed over it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         let dir = std.r#test.TempDir.with_prefix("ams-build-inventory")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let case = InventoryCase.lay("world-manual", dir.path())?
@@ -446,7 +446,7 @@ priv fn timing_labels(err: str) -> str {
 }
 
 test "the timings of an inventory name each stage up to where it ends" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         let dir = std.r#test.TempDir.with_prefix("ams-build-inventory")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let settled = InventoryCase.lay("marked-kernel", dir.path())?.run(["--timings"])?
@@ -458,7 +458,7 @@ test "the timings of an inventory name each stage up to where it ends" {
 }
 
 test "a guard that cannot answer fails the inventory before it reads a table" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         let dir = std.r#test.TempDir.with_prefix("ams-build-inventory")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let case = InventoryCase.lay("world-context", dir.path())?
@@ -484,7 +484,7 @@ priv fn assert_one_line(ran: CommandRun, start: str) {
 }
 
 test "what the inventory refuses it refuses in one line, and a usage mistake with its own usage" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         let dir = std.r#test.TempDir.with_prefix("ams-build-inventory")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let case = InventoryCase.lay("world-manual", dir.path())?

@@ -1,4 +1,4 @@
-"""Tests for the pin checker's Python caller (`engine/tools/pins_exec.py`): the arguments and requests `check_pins` and `check_texts` refuse before they run anything, an empty page or request list, the decoders over answers the binary never writes, the any-of check's message, and the glyph-name map. Each answer here is handed to the decoder in place of the binary's (`StandIn`), so no test builds or runs it; the sweep package's own tests and the runs of the case folders `engine/sweep-blood/fixtures/runs/pins/` and `checks/` hold its answers (`engine/sweep-blood/check_pins_tests.blood`, `engine/test_program_runs_commands.py`), and engine/test_manual_pins.py, engine/test_glyph_facts.py and engine/test_glyph_name_parser.py run it through this module."""
+"""Tests for the pin checker's Python caller (`engine/tools/pins_exec.py`): the arguments and requests `check_pins` and `check_texts` refuse before they run anything, an empty page or request list, the decoders over answers the binary never writes, the any-of check's message, and the glyph-name map. Each answer here is handed to the decoder in place of the binary's (`StandIn`), so no test builds or runs it; the sweep package's own tests and the runs of the case folders `engine/sweep-blood/fixtures/runs/pins/` and `checks/` hold its answers (`engine/sweep-blood/check_pins_tests.blood`, `engine/test_program_runs_commands.py`), and engine/test_glyph_facts.py runs it through this module."""
 
 from __future__ import annotations
 
@@ -98,8 +98,6 @@ class TestTheArguments:
         [
             {"pages": ["a,b.html"]},
             {"pages": ["a.html", ""]},
-            {"skip_reasons": {"mono": "why"}},
-            {"skip_reasons": {"junior": ""}},
             {"senior": None, "glyph_facts": Path("facts.json")},
             {"senior": None, "glyphs_only": True},
         ],
@@ -119,7 +117,6 @@ class TestTheArguments:
             glyph_facts=Path("f.json"),
             glyphs_only=True,
             junior=Path("J.otf"),
-            skip_reasons={"junior": "not built: here"},
         )
         assert binary.calls == [
             [
@@ -131,7 +128,6 @@ class TestTheArguments:
                 "--glyph-facts=f.json",
                 "--glyphs-only",
                 "--junior=J.otf",
-                "--skip-reason=junior:not built: here",
             ]
         ]
 
@@ -172,19 +168,14 @@ class TestThePinDecoder:
             pins_exec.check_pins(Path("/repo"))
 
 
-def _names(binary: StandIn, *entries: dict) -> list:
-    binary.document({"format": pins_exec.GLYPH_NAME_ANSWER_FORMAT, "names": list(entries)})
-    return pins_exec.parse_glyph_names([f"name{index}" for index in range(len(entries))])
-
-
 class TestTheGlyphNameDecoder:
-    def test_a_parse_and_an_error_decode(self, binary):
-        parsed, refused = _names(binary, GLYPH_NAME, {"error": "a message"})
+    """The parse of each glyph's name in a `check_texts` answer."""
+
+    def test_a_parse_and_an_error_decode(self):
+        parsed = pins_exec._glyph_name("name0", GLYPH_NAME)
         assert parsed == pins_exec.GlyphName("name0", "qsTea", "full", 0, 5, ("ex-con-2",), (), False)
-        assert parsed.is_rune
-        assert refused == "a message"
-        assert binary.calls == [["parse-glyph-names", "-"]]
-        assert binary.stdins == [b'"name0"\n"name1"\n']
+        assert isinstance(parsed, pins_exec.GlyphName) and parsed.is_rune
+        assert pins_exec._glyph_name("name1", {"error": "a message"}) == "a message"
 
     @pytest.mark.parametrize(
         "entry",
@@ -198,14 +189,9 @@ class TestTheGlyphNameDecoder:
             {"error": "a message", "base": "qsTea"},
         ],
     )
-    def test_a_parse_the_binary_never_writes_is_refused(self, binary, entry):
+    def test_a_parse_the_binary_never_writes_is_refused(self, entry):
         with pytest.raises(pins_exec.PinAnswerError):
-            _names(binary, entry)
-
-    def test_a_count_of_parses_other_than_the_names_is_refused(self, binary):
-        binary.document({"format": pins_exec.GLYPH_NAME_ANSWER_FORMAT, "names": [GLYPH_NAME]})
-        with pytest.raises(pins_exec.PinAnswerError):
-            pins_exec.parse_glyph_names(["a", "b"])
+            pins_exec._glyph_name("name0", entry)
 
 
 def _texts(binary: StandIn, *texts: dict, glyphs: dict | None = None, facts: bool = True, **options):

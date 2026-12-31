@@ -15,11 +15,13 @@ import pytest
 from engine.test_blood_build import LOCK_TEXT, PIN, REPO_ROOT
 from engine.test_blood_build import checkout as checkout
 from engine.fixtures import program_runs
+from engine.pipeline import run_build, spec_load
 from engine.tools import (
     ams_program,
     blood_build,
     blood_compare,
     blood_harfbuzz,
+    build_fonts,
     build_record,
     harfbuzz_source,
 )
@@ -78,7 +80,7 @@ def comparison(monkeypatch, tmp_path):
         version = directory.name
         ran.append(version)
         answer.write_text(
-            json.dumps({"seconds": 1.0, "peaks": {"tables": {"resident": 10**9}}, "blood": version})
+            json.dumps({"seconds": 1.0, "peaks": {"resident": 10**9, "footprint": None}, "blood": version})
         )
         for name, data in left.get(version, {}).items():
             (directory / name).write_bytes(data)
@@ -94,6 +96,7 @@ def test_the_comparison_exits_0_when_the_builds_agree(comparison, capsys):
     assert blood_compare.main([OLD]) == 0
     assert ran == [OLD, PIN]
     out = capsys.readouterr().out
+    assert f"{PIN}: 1 s, the table build's largest process 1.00 GB resident\n" in out
     assert "differs only in the folder it names: report.json" in out
     named = f"(today's packages under Blood {OLD}, and today's packages under Blood {PIN})"
     assert f"the two builds agree {named}: 2 files in both" in out
@@ -148,6 +151,28 @@ def test_the_comparison_exits_2_when_the_sources_move(comparison, monkeypatch, c
     assert "the sources changed while the builds ran" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("red", [None, run_build.Red("found", "defects", "1 defect-gate error(s)")])
+def test_a_side_s_build_is_of_the_runes_on_disk_as_candidates_and_stops_the_comparison_when_red(
+    monkeypatch, tmp_path, red
+):
+    """A build of candidates is stamped the same whatever program made it (`run_build.build_candidates`), so the two sides' files can agree byte for byte."""
+    peaks = {"resident": 10**9, "footprint": None}
+    made: list[tuple] = []
+    monkeypatch.delenv("AMS_RUNES", raising=False)
+    monkeypatch.setattr(
+        run_build,
+        "build_candidates",
+        lambda *asked: made.append(asked) or run_build.Answer(red, True, False, (), {}, peaks),
+    )
+    monkeypatch.setattr(build_fonts, "build_mono_and_junior", lambda *asked: made.append(asked))
+    if red is not None:
+        with pytest.raises(SystemExit, match="1 defect-gate error"):
+            blood_compare.build(tmp_path)
+        return
+    assert blood_compare.build(tmp_path)["peaks"] == peaks
+    assert made == [(spec_load.DEFAULT_RUNES_DIR, tmp_path), (tmp_path,)]
+
+
 @pytest.fixture
 def two_versions(checkout, monkeypatch) -> Path:
     """`checkout` as a git repository whose one commit pins `OLD`, with the pin moved to `PIN` in the work tree, and with a `blood` that holds both versions. A compile leaves a line with its version in the store beside it, writes a program that names it, and fails under `OLD` on a source that holds `new syntax`. The packages of a version are at hand unless a file `lacks` names it. The child of `blood_compare` runs here, in the checkout it is started in, with a stand-in for what follows the compiles: a font that holds the kernel's source and the glyph data."""
@@ -198,7 +223,7 @@ chmod +x "$4"
         kernel = blood_compare.ROOT / "engine" / "kernel-blood" / "main.blood"
         runes = blood_compare.ROOT / "glyph_data" / "runes.yaml"
         (directory / "a.otf").write_bytes(kernel.read_bytes() + runes.read_bytes())
-        return {"seconds": 1.0, "peaks": {}}
+        return {"seconds": 1.0, "peaks": None}
 
     monkeypatch.setattr(blood_compare, "build", built)
     run = subprocess.run

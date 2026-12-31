@@ -4,9 +4,8 @@ import dataclasses
 
 import pytest
 
-from engine.pipeline import fixtures
-from engine.pipeline import table as table_module
-from engine.pipeline.kernel_exec import build_every_set
+from engine.pipeline import fixtures, table as table_module
+from engine.fixtures.table_runs import build_every_set
 from engine.pipeline.table import Combinations, DecisionTable, JoinRow, JoinTable, table_digest
 
 SPEC = fixtures.mini_spec()

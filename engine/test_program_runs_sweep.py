@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.fixtures import program_runs, sweep_cases
+from engine.fixtures import program_runs, spec_dumps, sweep_cases, table_runs
 from engine.pipeline import conform
 from engine.test_sweep_boundary import build_mini_spec, leaky_spec
 from engine.test_sweep_boundary import one_driver  # noqa: F401 (`one_driver` is a fixture)
@@ -303,10 +303,10 @@ def test_the_heads_of_the_session_build_hold_the_rules_and_certificates_of_the_t
     sweep_mini,
 ):
     """The targeted mode's build directory in the session build reads back (`table.read_windows_head`) as the rules and certificates of the table the font builder builds for the mini spec, so the targeted runs sweep the texts of that table's rules."""
-    from engine.pipeline import kernel_io, table, table_build_exec
+    from engine.pipeline import table
 
-    spec = kernel_io.read_spec(sweep_mini / "mini" / "spec.json")
-    (decision, _joins), _digest = table_build_exec.build_tables(spec)
+    spec = spec_dumps.read_spec(sweep_mini / "mini" / "spec.json")
+    (decision, _joins), _digest = table_runs.build_tables(spec)
     _stamp, read = table.read_windows_head(sweep_mini / "mini" / "heads")
     assert read.rules == decision.rules and read.certificates == decision.certificates
 

@@ -6,13 +6,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from engine.pipeline import compile_exec, conform, fixtures, kernel_io, minting, table_build_exec
+from engine.fixtures import chain_runs, compile_runs, drawn_glyphs, sweep_runs, table_runs
+from engine.pipeline import conform, kernel_io
 from engine.pipeline.labels import spec_alphabet
 from engine.test_emission import edit_head
 from engine.test_kern_inventory import write_tables
 from engine.test_sweep_boundary import _redrawn, build_mini_spec
 from engine.test_sweep_boundary import one_driver as one_driver
-from engine.tools import sweep_run_exec
+from engine.tools import skip_keys, sweep_run_exec
 
 STAMP = "combined-sweep"
 MAX_LENGTH = 3
@@ -43,14 +44,14 @@ def build(directory: Path, *, short: bool = False) -> SimpleNamespace:
     """A build of the mini alphabet, without a kern lookup: the font and the table the facts are written over, under `directory`, and the spec with ss06's redrawing (`_redrawn`). With `short`, the font ships the table without the rules only a combination of ss04 and one of ·Tea's sets reaches (`_short`)."""
     spec = build_mini_spec()
     kernel = directory / "kernel"
-    tables, _digest = table_build_exec.build_tables(spec, kernel, inputs=STAMP)
-    spec = _redrawn(spec, minting.mint_cell_glyphs(spec, tables[0]))
+    tables, _digest = table_runs.build_tables(spec, kernel, inputs=STAMP)
+    spec = _redrawn(spec, drawn_glyphs.mint_cell_glyphs(spec, tables[0]))
     if short:
         edit_head(kernel, _short)
-    emission = fixtures.emission(spec, kernel, inputs=STAMP)
+    emission = chain_runs.emission(spec, kernel, inputs=STAMP)
     out = directory / "build"
     out.mkdir()
-    compile_exec.build_font(emission.glyphs, emission.code(kern=False), out / sweep_run_exec.FONT_NAME)
+    compile_runs.build_font(emission.glyphs, emission.code(kern=False), out / sweep_run_exec.FONT_NAME)
     write_tables(out, tables, STAMP)
     return SimpleNamespace(spec=spec, out=out)
 
@@ -69,7 +70,7 @@ def every(tmp_path_factory) -> SimpleNamespace:
 
 def swept(built: SimpleNamespace) -> sweep_run_exec.Answer:
     """gate:conform's sweep over `built`, for a test that holds `one_driver`."""
-    return sweep_run_exec.conform_sweep(built.spec, built.out, MAX_LENGTH, 4, STAMP, None, say=None)
+    return sweep_runs.conform_sweep(built.spec, built.out, MAX_LENGTH, 4, STAMP, None)
 
 
 def diverging(answer: sweep_run_exec.Answer) -> dict[str, dict[str, int]]:
@@ -114,7 +115,7 @@ class TestTheConformSweep:
 
 
 def test_every_combinations_texts_are_the_ones_spelling_every_text_finds():
-    """`sweep_run_exec.expected_texts` counts for each combination, at each maximum length to `SWEEP_MAX_LENGTH`, the texts of the mini alphabet that hold a letter of each of its groups, as spelling every text does, and past `conform.COMBINED_MAX_LENGTH` no more than at it; a combination of sets that rename one letter between them needs one letter, not two."""
+    """`sweep_run_exec.expected_texts` counts for each combination, at each maximum length to `CONFORM_MAX_LENGTH_DEFAULT`, the texts of the mini alphabet that hold a letter of each of its groups, as spelling every text does, and past `conform.COMBINED_MAX_LENGTH` no more than at it; a combination of sets that rename one letter between them needs one letter, not two."""
     spec = build_mini_spec()
     alphabet = spec_alphabet(spec)
     triggers = conform.combined_triggers(spec)
@@ -122,7 +123,7 @@ def test_every_combinations_texts_are_the_ones_spelling_every_text_finds():
     assert triggers["ss03+ss04+ss05"] == triggers["ss03+ss04"] == (frozenset("\ue652"), frozenset("\ue670"))
     assert triggers["ss02+ss03"] == (frozenset("\ue652"),)
     spelled = dict.fromkeys(triggers, 0)
-    for longest in range(1, conform.SWEEP_MAX_LENGTH + 1):
+    for longest in range(1, skip_keys.CONFORM_MAX_LENGTH_DEFAULT + 1):
         for text in itertools.product(alphabet, repeat=longest):
             held = frozenset(text)
             for config, groups in triggers.items():
@@ -171,7 +172,7 @@ def test_both_drivers_plan_one_unit_a_combination_and_count_its_texts_as_this_si
         )
         planned = sweep_run_exec.plan(request)
         assert planned["config_texts"] == sweep_run_exec.expected_texts(spec, longest, triggers)
-        assert len(planned["units"]) == sweep_run_exec.expected_units(spec)
+        assert len(planned["units"]) == sweep_runs.expected_units(spec)
         for config in (*conform.combined_configs(spec), *conform.cosmetic_combined_configs(spec)):
             (unit,) = [unit for unit in planned["units"] if unit["config"] == config]
             assert unit["last"] is None and unit["texts"] == planned["config_texts"][config]

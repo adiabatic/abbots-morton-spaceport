@@ -11,6 +11,7 @@ import struct
 import zlib
 from pathlib import Path
 
+from engine.fixtures import table_readings
 from engine.pipeline import table
 
 STAMP = "fp-fixture"
@@ -136,7 +137,7 @@ def write_table(directory: Path, after: bool) -> None:
         )
         for rule in rules
     ]
-    table.settlement_path(directory).write_text("\n".join(settlement) + "\n", encoding="utf-8")
+    table_readings.settlement_path(directory).write_text("\n".join(settlement) + "\n", encoding="utf-8")
     extension = "1" if after else "0"
     joins = [
         f"# join table, config {config}, sets {','.join(SETS)}",

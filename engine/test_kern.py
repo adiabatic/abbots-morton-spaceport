@@ -1,6 +1,6 @@
 """Tests for the kern stage, `engine/pipeline/kern.py`.
 
-Every test loads a small hand-written alphabet through the real loader (`spec_load.load_spec` over YAML written under `tmp_path`) and hands the stage join tables built in the test, so the stage's inputs are exactly the cells each test names and no test reads a live artifact. The glyphs are realized from those cells as `minting.mint_cell_glyphs` realizes them, named by their cell labels.
+Every test loads a small hand-written alphabet through the real loader (`spec_load.load_spec` over YAML written under `tmp_path`) and hands the stage join tables built in the test, so the stage's inputs are exactly the cells each test names and no test reads a live artifact. The glyphs are realized from those cells as `drawn_glyphs.mint_cell_glyphs` realizes them, named by their cell labels.
 
 The alphabet: ·It is a one-pixel bar; ·No has a `loop` and a `flipped` stance whose right-hand edges differ; ·Tea has a `full` and a `half` stance, and its half has a `pad_left` record, so a half ·Tea can be drawn from the `padded-left-1` copy; ·Day redraws itself through a `joined:` binding when entered at the baseline, and has a `low` drawing a `bind` can name; ·Utter is the trailing component of the ·Day+Utter ligature, whose `full` stance maps to ·Utter's `sole` and whose `bare` stance opts out.
 """
@@ -15,15 +15,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from engine.pipeline import (
-    compile_exec,
-    fixtures,
-    kern,
-    kernel_exec,
-    kernel_io,
-    minting,
-    spec_load,
-)
+from engine.fixtures import compile_runs, drawn_glyphs, kern_tables, spec_dumps
+from engine.fixtures.inventory_check import ss10_copy_name
+from engine.pipeline import compile_exec, fixtures, kern, kernel_exec, kernel_io, spec_load
 from engine.pipeline.model import (
     CellId,
     GlyphRecord,
@@ -32,10 +26,9 @@ from engine.pipeline.model import (
     KernRecord,
     Provenance,
     ResolvedSpec,
-    ss10_copy_name,
 )
 from engine.pipeline.labels import features_for_config
-from engine.pipeline.settle import cell_label
+from engine.fixtures.settlement import cell_label
 from engine.pipeline.table import BESIDE_KEYS, TABLE, Combinations, DecisionTable, JoinRow, JoinTable
 
 REGISTRY = """\
@@ -248,7 +241,7 @@ def glyphs(spec: ResolvedSpec, rows: dict[str, list[tuple[CellId, CellId, str]]]
         for left, right, _junction in config_rows
         for side in (left, right)
     }
-    return minting.realized(spec, cells)
+    return drawn_glyphs.realized(spec, cells)
 
 
 def breaks(
@@ -922,8 +915,8 @@ class TestTheCoverageTable:
             (LIGATURE_FULL, IT), (cell("qsDay", "sole"), IT), (UTTER, IT), (NO_LOOP, TEA_FULL), (IT, NO_LOOP)
         )
         resolution = kern.resolve(spec, tables(spec, rows), glyphs(spec, rows))
-        lines = kern.kern_tsv(resolution).splitlines()
-        assert lines[0] == kern.TSV_COMMENT
+        lines = kern_tables.kern_tsv(resolution).splitlines()
+        assert lines[0] == kern_tables.TSV_COMMENT
         assert lines[1].split("\t") == list(kern.TSV_COLUMNS)
         assert [line.split("\t")[0] for line in lines[2:]] == [
             "qsDay",
@@ -956,23 +949,17 @@ class TestKerningStaysOutOfTheKernel:
         assert kerned.runes["qsNo"].kern.records and not bare.runes["qsNo"].kern.records
         assert kernel_io.spec_bytes(kerned) == kernel_io.spec_bytes(bare)
 
-    def test_the_kern_records_reach_the_binary_in_the_kern_request_and_no_table_key(self, tmp_path):
-        """The kern records reach the kernel in the kern request (`kernel_io.kern_payload`), and nothing the table build is keyed on moves with them: the spec dump the reuse key hashes, the registry part of the structure stamp, or the stamp itself (`run_build.memo_structure_stamp`)."""
-        from engine.pipeline import run_build
-
-        bare = load(tmp_path)
-        bare_payload = kernel_io.kern_payload(bare)
-        bare_stamp = run_build.memo_structure_stamp(bare)
-        kerned = load(tmp_path, {"qsUtter": [{"right": {"family": "qsIt"}, "by": -1}]})
-        payload = kernel_io.kern_payload(kerned)
-        assert payload != bare_payload and payload["runes"]["qsUtter"]["records"][0]["by"] == -1
-        assert kernel_io.spec_bytes(kerned) == kernel_io.spec_bytes(bare)
-        assert kernel_io.registry_payload(kerned.registry) == kernel_io.registry_payload(bare.registry)
-        assert run_build.memo_structure_stamp(kerned) == bare_stamp
+    def test_the_kern_records_reach_the_kernel_in_the_kern_request(self, tmp_path):
+        """The kern records are in the kern request's payload (`kernel_io.kern_payload`), which a record moves."""
+        bare = kernel_io.kern_payload(load(tmp_path))
+        kerned = kernel_io.kern_payload(
+            load(tmp_path, {"qsUtter": [{"right": {"family": "qsIt"}, "by": -1}]})
+        )
+        assert kerned != bare and kerned["runes"]["qsUtter"]["records"][0]["by"] == -1
 
     def test_a_parsed_dump_carries_no_kern_records(self, tmp_path):
         kerned = load(tmp_path, {"qsIt": [{"right": {"family": "qsTea"}, "by": -1}]})
-        parsed = kernel_io.spec_of(kernel_io.spec_json(kerned))
+        parsed = spec_dumps.spec_of(kernel_io.spec_json(kerned))
         assert parsed.runes["qsIt"].kern.records == ()
         assert kernel_io.spec_json(parsed) == kernel_io.spec_json(kerned)
 
@@ -992,7 +979,7 @@ def zwnj_tables(
 
 
 def realized(spec: ResolvedSpec, cells) -> dict:
-    return minting.realized(spec, cells)
+    return drawn_glyphs.realized(spec, cells)
 
 
 TEA_FULL_LOCKED = cell("qsTea", "full", None, None, "locked")
@@ -1053,7 +1040,7 @@ class TestTheZwnjPairs:
             spec, breaks((IT, TEA_FULL)), {"default": [NO_LOOP]}, {"default": [TEA_FULL_LOCKED]}
         )
         resolution = kern.resolve(spec, built, realized(spec, {IT, TEA_FULL, NO_LOOP, TEA_FULL_LOCKED}))
-        assert resolution.member_values() == {(NO_LOOP, TEA_FULL_LOCKED): -1}
+        assert kern_tables.member_values(resolution) == {(NO_LOOP, TEA_FULL_LOCKED): -1}
 
 
 def kerning_of(
@@ -1068,7 +1055,7 @@ def kerning_of(
     records = {name: GlyphRecord(name=name, bitmap=("#",)) for name in (*leading, *following)}
     records |= {record.name: record for record in cells.values()}
     first = min(records)
-    bare = compile_exec.build_font(
+    bare = compile_runs.build_font(
         records,
         [
             {"feature": "kern", "statements": [{"pos": ["space", "space"], "value": [0, 0, -10, 0]}]},
@@ -1115,7 +1102,7 @@ class TestTheKernLookup:
         )
         members = {
             (cells[left].name, cells[right].name): value * 50
-            for (left, right), value in resolution.member_values().items()
+            for (left, right), value in kern_tables.member_values(resolution).items()
         }
         assert set(members.values()) == {-50, 100}
         assert {left for left, right in members if right == cells[IT].name} == {

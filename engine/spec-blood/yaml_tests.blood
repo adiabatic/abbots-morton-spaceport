@@ -1,4 +1,4 @@
-// The YAML reader: what a text's values are, what the reader refuses, the lines and paths the issues cite, and the documents `read-yaml` and `read-glyph-files` write.
+// The YAML reader: what a text's values are, what the reader refuses, the lines and paths the issues cite, and the document `read-yaml` writes.
 namespace ams_spec
 
 /// Python's spelling of a text's one document.
@@ -10,6 +10,19 @@ priv fn read_repr(text: str) -> str fails { YamlError } {
         .Some(root) => t.repr(composed.construct(root, mut t)),
         .None => "None",
     }
+}
+
+/// Python's spelling of each document of a text, or the refusal of the text as its line and message.
+priv fn stream(text: str) -> str {
+    try {
+        let composed = compose(text, false)?
+        let shown: Vec<str> = []
+        for root in composed.roots {
+            let t = Tree.new()
+            shown.push(if root is .Some(id) { t.repr(composed.construct(id, mut t)) } else { "None" })
+        }
+        std.text.join(shown, " ")
+    } catch { YamlError { message, line, .. } => "${line ?? 0}: $message" }
 }
 
 /// The reader's refusal of a text as its line and message, and the empty text for one it reads.
@@ -27,15 +40,6 @@ priv fn entry_of(answer: str) -> str {
 }
 
 priv fn yaml_entry(text: str) -> str { entry_of(read_texts([text.clone()])) }
-
-priv fn glyph_entry(text: str) -> str { entry_of(read_glyph_files([text.clone()])) }
-
-/// The `shared_bitmaps` of a glyph file.
-priv fn shared(text: str) -> str {
-    let entry = glyph_entry(text)
-    let at = entry.find("\"shared_bitmaps\":") catch { std.NotFound { .. } => return entry }
-    entry[at + 17..entry.len() - 1].clone()
-}
 
 priv fn repeated(text: str, count: u64) -> str {
     let out: str = ""
@@ -82,11 +86,11 @@ test "the reader refuses what the two YAML versions read differently" {
 
 // Every document of a stream has anchors of its own.
 test "a stream composes into its documents" {
-    assert glyph_entry("a: &x 1\nb: *x\n---\n---\nc: [2]\n") == "{\"documents\":[{\"a\":1,\"b\":1},null,{\"c\":[2]}],\"shared_bitmaps\":[[],[],[]]}"
+    assert stream("a: &x 1\nb: *x\n---\n---\nc: [2]\n") == "{'a': 1, 'b': 1} None {'c': [2]}"
     assert compose("", false)?.roots.is_empty()
-    assert glyph_entry("a: &x 1\n---\nb: *x\n").contains("an alias names a collection that holds it, or an anchor of another document")
-    assert glyph_entry("a: 1\n...\n%YAML 1.2\n---\nb: 2\n") == "{\"error\":\"the directive '%YAML 1.2' is not allowed: remove it\",\"line\":3}"
-    assert glyph_entry("a: 1\n---\nb: 017\n").contains("leading zero")
+    assert stream("a: &x 1\n---\nb: *x\n").contains("an alias names a collection that holds it, or an anchor of another document")
+    assert stream("a: 1\n...\n%YAML 1.2\n---\nb: 2\n") == "3: the directive '%YAML 1.2' is not allowed: remove it"
+    assert stream("a: 1\n---\nb: 017\n").contains("leading zero")
     assert refusal("a: 1\n---\nb: 2\n").contains("second")
 }
 
@@ -184,64 +188,4 @@ test "read-yaml refuses what the loader refuses" {
     assert yaml_entry("a:\n  ? [1, 2]\n  : b\n").contains("keys must be strings")
     assert yaml_entry("{1.5: a}\n").contains("is a float")
     assert yaml_entry("{1: a, '1': b}\n").contains("as another key of its mapping is")
-}
-
-test "a glyph file reads to every document with its floats as written" {
-    assert glyph_entry("metadata: {version: 17.100, x: 0x10}\n---\n---\nglyphs: {'5': {bitmap: ['#']}}\n") == "{\"documents\":[{\"metadata\":{\"version\":[17.1,\"17.100\"],\"x\":16}},null,{\"glyphs\":{\"5\":{\"bitmap\":[\"#\"]}}}],\"shared_bitmaps\":[[],[],[]]}"
-    assert glyph_entry("") == "{\"documents\":[],\"shared_bitmaps\":[]}"
-    assert glyph_entry("glyphs: {a: {is_mark: true, kerned: false}}\n") == "{\"documents\":[{\"glyphs\":{\"a\":{\"is_mark\":true,\"kerned\":false}}}],\"shared_bitmaps\":[[]]}"
-}
-
-// The names follow the node, through an alias of the bitmap, of the whole record or of one inside another anchor, and never the rows: a copy shares nothing. An anchor's name and an alias of anything but a bitmap say nothing here.
-test "the records that reach one bitmap are named together" {
-    let marks: str = "glyphs:\n  grave: {bitmap: &GRAVE ['# ', ' #']}\n  acute: &R {bitmap: [' #']}\n  uni0300: {bitmap: *GRAVE, is_mark: true}\n  uni0301: ACUTE\n"
-    let both: str = "[[[\"grave\",\"uni0300\"],[\"acute\",\"uni0301\"]]]"
-    assert shared(marks.replace("ACUTE", "*R")) == both
-    assert shared(marks.replace("ACUTE", "*R").replace("GRAVE", "OTHER")) == both
-    assert shared(marks.replace("ACUTE", "{bitmap: [' #']}")) == "[[[\"grave\",\"uni0300\"]]]"
-    assert shared("glyphs:\n  a: {bitmap: ['#'], kerning: &K [x]}\n  b: {bitmap: ['#'], kerning: *K}\n") == "[[]]"
-    // An anchor holds within its document, so two documents share nothing with each other, and each keeps its own list, an empty document among them.
-    assert shared("glyphs: {a: {bitmap: &A ['#']}, b: {bitmap: *A}}\n---\n---\nglyphs: {c: {bitmap: &A ['#']}, d: {bitmap: *A}}\n") == "[[[\"a\",\"b\"]],[],[[\"c\",\"d\"]]]"
-    for text in ["[1]\n", "glyphs:\n", "glyphs: [a]\n", "glyphs: {a: }\n", "a: 97\n"] { assert shared(text) == "[[]]" }
-}
-
-// A float's form is no other value's: not the mapping's or the list's that spells the same parts, whose own float is written as one again.
-test "a float is written as no other value is" {
-    let float = glyph_entry("version: 17.009\n")
-    for other in ["{float: '17.009'}", "{'17.009': 17.009}", "[17.009, '17.009']", "['17.009', '17.009']", "'17.009'", "17.0090"] {
-        assert glyph_entry("version: $other\n") != float
-    }
-}
-
-/// A document whose list or mapping holds `copies` aliases of a list of a thousand items.
-priv fn copied(form: str, copies: u64) -> str {
-    let aliases: str = ""
-    for at in 0..copies { aliases.push(if form == "list" { "*K, " } else { "k$at: *K, " }) }
-    let all = if form == "list" { "[$aliases]" } else { "{$aliases}" }
-    "one: &K [${repeated("1, ", 1000)}]\nall: $all\n"
-}
-
-// The nodes are counted over the whole document, through lists and mappings alike: each item here is far below the limit, and too many of them together are refused. Another document of the text has a count of its own.
-test "a glyph file that expands past the limit is refused" {
-    for form in ["list", "mapping"] {
-        let fits = copied(form, 150)
-        assert glyph_entry(fits).starts_with("{\"documents\":")
-        assert glyph_entry("$fits---\n$fits").starts_with("{\"documents\":")
-        let refused = glyph_entry(copied(form, 250))
-        assert refused.starts_with("{\"error\":\"the document's aliases expand it past $MAX_NODES nodes\",\"line\":")
-        assert !refused.ends_with("null}")
-    }
-}
-
-test "a glyph file the compile refuses to read is refused" {
-    for (text, line) in [
-        ("glyphs:\n  A: {bitmap: ['##']}\n  A: {bitmap: ['#']}\n", "3"),
-        ("glyphs:\n  A: {top_mark_y: 011}\n", "2"),
-        ("glyphs:\n  5: {bitmap: ['#']}\n", "2"),
-        ("a: 1\n---\nb: !!str 2\n", "3"),
-        ("glyphs:\n  A: {bitmap: *NONE}\n", "2"),
-    ] {
-        let entry = glyph_entry(text)
-        std.test.assert_msg(entry.starts_with("{\"error\":\"") && entry.ends_with(",\"line\":$line}"), "$text is refused at line $line: $entry")
-    }
 }

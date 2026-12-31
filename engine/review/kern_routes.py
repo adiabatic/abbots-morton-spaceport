@@ -1,7 +1,7 @@
 """The review server's kerning routes, which the app's kerning view (`#view=kern`, `static/kern-view.js`) reads and writes through:
 
 - `GET /kern/inventory` answers with `engine/out/build/kern-inventory.json` as the build wrote it (`engine/pipeline/kern_inventory.py`), or a 404 whose body says to run the build.
-- `GET /kern` answers with the values the view applies to the inventory's pixels, as one JSON document (`values_payload`, format `VALUES_FORMAT`, checked by `check_values_payload`):
+- `GET /kern` answers with the values the view applies to the inventory's pixels, as one JSON document (`values_payload`, format `VALUES_FORMAT`, whose shape the tests hold it to: `engine/fixtures/kern_payloads.py`):
   - `live`: every facing pair a `kern:` record decides, resolved now from the rune files on disk over the table under `engine/out/build` (`kern.resolve`), each with its value and its deciding records, or the error the stage raises over them, in which case the view shows the built values.
   - `built`: every facing pair whose value in the built font is not 0, from the `kern-classes.json` beside `Senior-Regular.otf`, which read-back vouches for, so the view marks a value the built font does not have yet.
   - `runes`: each rune file's `kern:` block, the raw text from its `kern:` line to the end of the file, that text's sha256 (an edit's `base`), why the editor cannot write it back (`refusal`, `kern_writer.parse_block`) or null, and its records with their key paths, values, flow form (`kern.describe`), `why`, the line the file holds them on (null when the block is not one record per line), the two side names whose scope the record is (`kern_writer.record_sides`, null for a record with a class, a family list or an `except`), and whether a key narrows it below the two letters (`narrow`).
@@ -24,7 +24,7 @@
 - `POST /kern/answer` (`post_answer`) takes one answer of the kerning feed whole: `{"id": <a name the client makes>, "pairs": [{"lead": <leading side>, "follow": <following side>, "from": <the value the card showed>, "to": <value>}, ...], "sets": [...], "keep": [...]}`. The sets are those of `POST /kern` with no `base`, of any number of owners, and one with `"hold": true` and a value only keeps a pair where it is; `keep` holds answers as `POST /kern/feed` takes them. See **An answer** below.
 - `POST /kern/undo` takes `{"undoes": seq}`, the journal `seq` a write's reply gave for the change to undo (`post_undo`). A pending request's `seq` cancels it while it waits, journaled as `cancelled`, and reverts nothing written. Otherwise the change, or the `applied` event a pending request became, must be the newest applied change no undo has reverted (`kern_writer.JournalState.undo_target`), and its block must still be what it wrote; an older change, one never written, or one already undone is refused and changes nothing.
 
-**An edit** (`_edit`). A set whose `base` is neither the block on disk nor the block this write began from (`starts`, so a client's change queued behind its own earlier one still applies) changes nothing and is a conflict (409) carrying the block as it stands. Otherwise each set gives or replaces its scope's record, or drops it; a record never touches one that carries a class, a family list or an `except`, beside which it stands as a narrower one. A record equal to what it would inherit is dropped: the spec with the record and without it are resolved in memory (`_values_with`), and when every facing pair takes the same value both ways the record goes, its `why` with it; a set that brings a note to a record that goes is refused, since a note needs a record. The new block (`kern_writer.render_block` in `kern_writer.canonical` order) replaces the old after the file's last byte before it (`kern_writer.splice`). A file is read and written as its bytes hold it, and a block's lines end the way the file's first line does (`kern_writer.line_ending`), so a CRLF file keeps every byte outside its block. Before anything is replaced, `_validate` writes the new file into a temporary copy of the runes directory and runs the spec loader, `kern.resolve` and the check that the kern lookup moves no join (`kern.KernResolution.check_joins`) over the copy, and the defect gate's contact check at the kerned offset (`defects.check_kerned_breaks`, under `engine/contact-allow.yaml`), which `ams draw` makes as a build's gates do, over every member break whose value the edit moves. A refusal (422) carries the build's own messages, with the copy's paths read as the runes directory's, and changes nothing. The file is then replaced atomically, through a staging file beside the journal renamed over it (`_replace`), and the change is appended to the journal (`kern_writer.Journal`, `var/kern/journal.ndjson`) before the reply; an append that fails puts the file back. The reply (200) names the change and carries the values the edit resolved to, which the routes keep, so the next `GET /kern` answers from them.
+**An edit** (`_edit`). A set whose `base` is neither the block on disk nor the block this write began from (`starts`, so a client's change queued behind its own earlier one still applies) changes nothing and is a conflict (409) carrying the block as it stands. Otherwise each set gives or replaces its scope's record, or drops it; a record never touches one that carries a class, a family list or an `except`, beside which it stands as a narrower one. A record equal to what it would inherit is dropped: the spec with the record and without it are resolved in memory (`_values_with`), and when every facing pair takes the same value both ways the record goes, its `why` with it; a set that brings a note to a record that goes is refused, since a note needs a record. The new block (`kern_writer.render_block` in `kern_writer.canonical` order) replaces the old after the file's last byte before it (`kern_writer.Located.with_block`). A file is read and written as its bytes hold it, and a block's lines end the way the file's first line does (`kern_writer.line_ending`), so a CRLF file keeps every byte outside its block. Before anything is replaced, `_validate` writes the new file into a temporary copy of the runes directory and runs the spec loader, `kern.resolve` and the check that the kern lookup moves no join (`kern.KernResolution.check_joins`) over the copy, and the defect gate's contact check at the kerned offset (`defects.check_kerned_breaks`, under `engine/contact-allow.yaml`), which `ams draw` makes as a build's gates do, over every member break whose value the edit moves. A refusal (422) carries the build's own messages, with the copy's paths read as the runes directory's, and changes nothing. The file is then replaced atomically, through a staging file beside the journal renamed over it (`_replace`), and the change is appended to the journal (`kern_writer.Journal`, `var/kern/journal.ndjson`) before the reply; an append that fails puts the file back. The reply (200) names the change and carries the values the edit resolved to, which the routes keep, so the next `GET /kern` answers from them.
 
 **A group's edit.** A set of scope `group` writes the group's list alone, and the kern stage gives the record to each mark of the group under its own records and a narrower group's (`engine/kernel-blood/kern_records.blood`, **Tiers.**), so a mark that has a record of its own for the letter keeps it. The reply to one that was applied or changed nothing carries `reaches`, the `lead|follow` keys of the facing pairs the sets decide, and `exceptions` (`_group_reach`), each facing pair the sets name that another record decides over theirs, with its `lead`, `follow` and value (`by`) and that record's holder (`owner`, a mark or a kern group, and `kind`, `mark` or `group`). The marks a group holds change only by hand.
 
@@ -65,10 +65,8 @@ from typing import Any
 from engine.pipeline import (
     compile_exec,
     defects,
-    glyph_chain_exec,
     kern,
     kern_inventory,
-    kernel_exec,
     minting,
     output_sink,
     spec_load,
@@ -322,182 +320,6 @@ def failure_payload(message: str) -> dict:
         "accepted": {"present": False, "taken_at": None, "values": [], "error": None},
         "approved": {"pairs": [], "stale": [], "error": None},
     }
-
-
-def _block_errors(where: str, block: object) -> list[str]:
-    """Return every way `block`, the kern block an answer holds at `where`, breaks its shape (`check_values_payload`)."""
-    if not (
-        isinstance(block, dict)
-        and isinstance(block.get("file"), str)
-        and isinstance(block.get("text"), str)
-        and block.get("sha256") == hashlib.sha256(block["text"].encode()).hexdigest()
-        and (block.get("refusal") is None or isinstance(block.get("refusal"), str))
-        and isinstance(block.get("records"), list)
-    ):
-        return [
-            f"{where} must hold its file, its block's text and that text's sha256, its refusal or null, and its records"
-        ]
-    errors: list[str] = []
-    for number, record in enumerate(block["records"]):
-        sides = record.get("sides") if isinstance(record, dict) else None
-        if not (
-            isinstance(record, dict)
-            and isinstance(record.get("path"), str)
-            and isinstance(record.get("by"), int)
-            and isinstance(record.get("text"), str)
-            and (record.get("why") is None or isinstance(record.get("why"), str))
-            and (record.get("line") is None or isinstance(record.get("line"), str))
-            and (sides is None or (isinstance(sides, list) and len(sides) == 2))
-            and isinstance(record.get("narrow"), bool)
-        ):
-            errors.append(
-                f"{where}.records[{number}] must hold its path, value, text, why, line, sides and narrow"
-            )
-    return errors
-
-
-def check_values_payload(payload: object) -> list[str]:
-    """Return every way `payload` breaks `GET /kern`'s shape, the module docstring's; an empty list means it holds. The app's node tests read a fixture this checks (`engine/review/fixtures/kern-values.json`)."""
-    errors: list[str] = []
-    if not isinstance(payload, dict):
-        return ["the payload is not a JSON object"]
-    if payload.get("format") != VALUES_FORMAT:
-        errors.append(f"format is {payload.get('format')!r}, not {VALUES_FORMAT!r}")
-    inventory = payload.get("inventory")
-    if not isinstance(inventory, dict) or not isinstance(inventory.get("present"), bool):
-        errors.append("inventory must say whether the file is there")
-    elif inventory["present"] and not isinstance(inventory.get("stamp"), dict):
-        errors.append("a present inventory must carry its stamp")
-    tables = payload.get("tables")
-    if not isinstance(tables, dict) or tables.get("current") not in (True, False, None):
-        errors.append("tables must say whether they are current, or null when unknown")
-    pass_holder = payload.get("pass")
-    if pass_holder is not None and not isinstance(pass_holder, dict):
-        errors.append("pass must be null or name the pass's pid")
-    live = payload.get("live")
-    if not isinstance(live, dict) or not isinstance(live.get("values"), list):
-        errors.append("live must hold its values")
-    else:
-        for number, value in enumerate(live["values"]):
-            if not (
-                isinstance(value, dict)
-                and isinstance(value.get("lead"), str)
-                and isinstance(value.get("follow"), str)
-                and isinstance(value.get("by"), int)
-                and isinstance(value.get("deciders"), list)
-            ):
-                errors.append(f"live.values[{number}] must name two sides, a value and its deciders")
-        error = live.get("error")
-        if error is not None and (not isinstance(error, dict) or not isinstance(error.get("message"), str)):
-            errors.append("live.error must be null or carry a message")
-    built = payload.get("built")
-    if (
-        not isinstance(built, dict)
-        or not isinstance(built.get("present"), bool)
-        or not isinstance(built.get("values"), list)
-    ):
-        errors.append("built must say whether kern-classes.json is there and hold its values")
-    runes = payload.get("runes")
-    if not isinstance(runes, dict):
-        errors.append("runes must map each rune to its kern block")
-    else:
-        for name, block in runes.items():
-            errors += _block_errors(f"runes.{name}", block)
-    groups = payload.get("groups")
-    if not isinstance(groups, dict):
-        errors.append("groups must map each kern group to its kern block")
-    else:
-        for name, block in groups.items():
-            errors += _block_errors(f"groups.{name}", block)
-            members = block.get("members") if isinstance(block, dict) else None
-            if not isinstance(members, list) or not all(isinstance(member, str) for member in members):
-                errors.append(f"groups.{name} must list its members")
-    journal = payload.get("journal")
-    if (
-        not isinstance(journal, dict)
-        or not (journal.get("id") is None or isinstance(journal.get("id"), str))
-        or not isinstance(journal.get("seq"), int)
-        or not isinstance(journal.get("pending"), int)
-        or not isinstance(journal.get("dropped"), list)
-    ):
-        errors.append("journal must give its id, its last seq, its pending count and its dropped requests")
-    apart = payload.get("apart")
-    if (
-        not isinstance(apart, dict)
-        or not isinstance(apart.get("pairs"), list)
-        or not all(isinstance(key, str) for key in apart["pairs"])
-        or not isinstance(apart.get("stale"), list)
-        or not (apart.get("error") is None or isinstance(apart.get("error"), str))
-    ):
-        errors.append(
-            "apart must list the facing pairs marked apart, the stale ones, and why the marks cannot be read or null"
-        )
-    decided = payload.get("decided")
-    if not isinstance(decided, dict) or not all(
-        isinstance(decided.get(kind), dict)
-        and all(isinstance(key, str) and is_pixels(by) for key, by in decided[kind].items())
-        for kind in (kern_writer.FACING, kern_writer.LETTERS)
-    ):
-        errors.append("decided must map the facing pairs and the letters set by hand to their values")
-    tried = payload.get("tried")
-    if not isinstance(tried, dict) or not all(
-        isinstance(tried.get(kind), dict)
-        and all(
-            isinstance(key, str) and isinstance(tries, list) and all(is_pixels(by) for by in tries)
-            for key, tries in tried[kind].items()
-        )
-        for kind in (kern_writer.FACING, kern_writer.LETTERS)
-    ):
-        errors.append(
-            "tried must map the facing pairs and the letters to the other values set on them by hand"
-        )
-    holds = payload.get("holds")
-    if not isinstance(holds, list) or not all(isinstance(key, str) for key in holds):
-        errors.append("holds must list the facing pairs a record only keeps where they are")
-    feed = payload.get("feed")
-    if (
-        not isinstance(feed, dict)
-        or not isinstance(feed.get("kept"), list)
-        or not all(is_kept_answer(entry) for entry in feed["kept"])
-        or not isinstance(feed.get("stale"), list)
-        or not all(isinstance(key, str) for key in feed["stale"])
-        or not (feed.get("error") is None or isinstance(feed.get("error"), str))
-    ):
-        errors.append(
-            "feed must list the kept answers, each with its two sides, its value, the suggested one and its time, the stale ones, and why the answers cannot be read or null"
-        )
-    accepted = payload.get("accepted")
-    if (
-        not isinstance(accepted, dict)
-        or not isinstance(accepted.get("present"), bool)
-        or not (accepted.get("taken_at") is None or isinstance(accepted.get("taken_at"), str))
-        or not isinstance(accepted.get("values"), list)
-        or not all(
-            isinstance(row, list)
-            and len(row) == 3
-            and isinstance(row[0], str)
-            and isinstance(row[1], str)
-            and is_pixels(row[2])
-            for row in accepted["values"]
-        )
-        or not (accepted.get("error") is None or isinstance(accepted.get("error"), str))
-    ):
-        errors.append(
-            "accepted must say whether the accepted build is there, when it was taken, its values as two sides and a value each, and why they cannot be read or null"
-        )
-    approved = payload.get("approved")
-    if (
-        not isinstance(approved, dict)
-        or not isinstance(approved.get("pairs"), list)
-        or not all(kern_changes.is_approval(entry) for entry in approved["pairs"])
-        or not isinstance(approved.get("stale"), list)
-        or not all(isinstance(key, str) for key in approved["stale"])
-        or not (approved.get("error") is None or isinstance(approved.get("error"), str))
-    ):
-        errors.append(
-            "approved must list the approved changes, each with its two sides, its value, the accepted one and its time, the stale ones, and why they cannot be read or null"
-        )
-    return errors
 
 
 def names_pair(pair: object) -> bool:

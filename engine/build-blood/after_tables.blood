@@ -15,7 +15,7 @@
 //
 // **The lines** go to standard error as they happen: one `[warn]` line for the records no window uses, which names the first of them, and one for the kern records that decide no pair; and with `--timings` `[phase] <name>` as each phase starts, the chain's own `[t]` lines, and a `[t] <phase> <secs>s` line as each phase ends. After its seconds `glyph_chain` has `facing_pairs` and `kern_rules`, which is 0 for an emission that refused; `readback` the commit and the figures of the settlement lookup, and it comes before a report that does not pass ends the run; and `kern_inventory` `kept=true` and nothing more, or `facing_pairs`, `texts`, `settled` and each source's count. The `rss_gb` that ends each of these lines but a `kept=true` one is this process's resident peak so far, which is no phase's own.
 //
-// **The answer** is one line of JSON on standard output: `format`; `phases`, each that ran to its `[t]` line, `{"name", "seconds", "resident", "footprint"}`, with this process's peaks at its end in bytes, null where the system does not tell them; and then `summary`, the object `pipeline_summary.json` holds, or `refused`, `{"class", "message"}`, the exception the caller raises and its message, with `issues`, `[[code, message], …]`, after them for a `KernError`. The exit status is 0 either way. A request that breaks its form or its rule, a file of this run's own that cannot be written, a leftover or a stale order that cannot be removed and a line that cannot be written exit 1 with a message and no answer.
+// **The answer** is one line of JSON on standard output: `format`; `phases`, each that ran to its `[t]` line, `{"name", "seconds", "resident", "footprint"}`, with this process's peaks at its end in bytes, null where the system does not tell them; and then `summary`, the object `pipeline_summary.json` holds, or `refused`, `{"class", "message"}`, with `issues`, `[[code, message], …]`, after them for a `KernError`. The exit status is 0 either way. A request that breaks its form or its rule, a file of this run's own that cannot be written, a leftover or a stale order that cannot be removed and a line that cannot be written exit 1 with a message and no answer.
 //
 // The classes of a refusal: `GlyphChainError` for a spec, a table, a glyph file or a stage of the chain, or a file of the chain's that cannot be written; `KernError` and `KernInternalError` for the kern stage, the chain's or the inventory's; `KernPlanError` and `EmitError` for the emission; `FontCompileError` for the compile; `FontSourceError` for the intent's sources; `ReadbackRunError` for a font, a plan, a sidecar or an intent that read-back cannot read, and `ReadbackError` for a report that does not pass; `GlyphFactsError` for a sidecar that does not cover the font; `KernInventoryRefusal` for an input the inventory cannot read or use, or a file it cannot write; and `KernInventoryError` for an inventory that cannot be built.
 namespace ams_build
@@ -32,7 +32,7 @@ pub struct AfterPhase {
     pub peaks: RunPeaks,
 }
 
-/// Why a run ended before its last file: the exception the caller raises for it, its message, and for the kern stage's authoring errors each of them.
+/// Why a run ended before its last file: the refusal's class, its message, and for the kern stage's authoring errors each of them.
 pub struct AfterRefusal {
     pub class: str,
     pub message: str,
@@ -72,7 +72,7 @@ pub service AfterHost {
 }
 
 /// The host of a run of the command, whose shipped order goes to `shipping`.
-priv layer AfterHost.InPlace(shipping: view Option<str>): AfterHost needs { ams_sweep.Posix, std.sys.Fs, std.sys.Env } {
+pub layer AfterHost.InPlace(shipping: view Option<str>): AfterHost needs { ams_sweep.Posix, std.sys.Fs, std.sys.Env } {
     fn go_on() fails { BuildError } {}
     fn ready() fails { BuildError } {}
     fn put(path: str, text: str) fails { BuildError } { write_counted(path, text)? }

@@ -1,6 +1,6 @@
-"""Run the spec loader, `ams spec`, which every build and tool loads the rune store through (`spec_load.load_spec`): the Blood package `engine/spec-blood`. The opening comment of `engine/spec-blood/main.blood` gives the subcommands, their arguments and their exit statuses. `engine/tools/ams_program.py` builds the program and holds the lock its starts take.
+"""Run the spec loader, `ams spec`, through which the Python here loads the rune store (`spec_load.load_spec`): the Blood package `engine/spec-blood`. The opening comment of `engine/spec-blood/main.blood` gives the subcommands, their arguments and their exit statuses. `engine/tools/ams_program.py` builds the program and holds the lock its starts take.
 
-The module lives under `engine/pipeline`, in the tables' stamp (`fingerprint.pipeline_code_paths`), because every build loads its spec through it. `spec_load` turns the loader's inputs into its command line and reads its answers.
+No build key holds this module, since a build loads its spec in its own process. `spec_load` turns the loader's inputs into its command line and reads its answers.
 """
 
 from __future__ import annotations

@@ -10,6 +10,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import re
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -18,8 +19,8 @@ from typing import Any
 import pytest
 import yaml
 
-from engine.pipeline import kernel_exec, run_build
-from engine.tools import artifact_cycle, blood_build, fault_kit, skip_keys
+from engine.pipeline import kernel_exec
+from engine.tools import blood_build, fault_kit, skip_keys
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PARTS: dict[str, dict[str, list[str]]] = yaml.safe_load(fault_kit.MANIFEST.read_text(encoding="utf-8"))[
@@ -130,19 +131,24 @@ def test_the_outgoing_check_reaches_none_of_the_fonts_code(definitions, reached)
     assert later <= set(definitions) and outgoing.isdisjoint(later)
 
 
-def test_the_build_program_starts_no_process_by_another_packages_code(definitions, reached):
-    """The kernel's package asks the system's tools for the memory a process holds, and the sweep's package starts its units. `engine/test_blood_sources.py` holds the build package's own code to one start, `start_child`, and these to the files they stand in."""
+def test_the_builder_starts_a_process_of_another_package_for_the_sweep_alone(definitions, reached):
+    """The kernel's package asks the system's tools for the memory a process holds, and the sweep's package starts its units. `engine/test_blood_sources.py` holds the build package's own code to one start, `start_child`, and these to the files they stand in. `ams conform` runs the sweep's driver in the builder's own process, so its units start there by the sweep's code, under the driver's limits and stops. No build and no other command of the builder reaches either."""
     starts = {"ams_kernel.resident_kb", "ams_sweep.start_on"}
-    program = reached("ams_build.run")
-    assert starts <= set(definitions) and "ams_build.start_child" in program
-    assert program.isdisjoint(starts)
+    commands = {
+        name for name in definitions if re.fullmatch(r"ams_build\.\w+_command|ams_build\.run_compile", name)
+    }
+    sweep = "ams_build.conform_command"
+    assert starts <= set(definitions) and {sweep, "ams_build.build_command"} < commands
+    assert "ams_build.start_child" in reached("ams_build.build_command")
+    assert reached(*sorted(commands - {sweep})).isdisjoint(starts)
+    assert reached(sweep) & starts == {"ams_sweep.start_on"}
 
 
 def test_the_table_driver_line_covers_what_the_table_build_reaches_and_not_the_font(
     listed, definitions, reached
 ):
-    """The table-reuse key's `driver` line hashes what `blood_build.reached_sources` answers for the table driver (`run_build.table_build_code_digest`). That answer is this module's reading of the compiler: every file that defines a definition the entries reach, the `table-build` part's among them, the files of the homes, and files of trait impls alone. The code that makes the font, names it, builds Mono and Junior, reads it back or takes the review snapshot is outside it."""
-    entries, homes = run_build.TABLE_DRIVER_ENTRIES, run_build.TABLE_DRIVER_HOMES
+    """The table-reuse key's `driver` line hashes what `blood_build.reached_sources` answers for the table driver (`blood_build.driver_digest`). That answer is this module's reading of the compiler: every file that defines a definition the entries reach, the `table-build` part's among them, the files of the homes, and files of trait impls alone. The code that makes the font, names it, builds Mono and Junior, reads it back or takes the review snapshot is outside it, and so is the code of `ams build` before the run and after it: what it decides of a table is the spec dump, which the key names by itself."""
+    entries, homes = blood_build.TABLE_DRIVER_ENTRIES, blood_build.TABLE_DRIVER_HOMES
     answer = blood_build.reached_sources(REPO_ROOT, entries, homes)
     assert answer is not None
     files = {path.relative_to(REPO_ROOT / blood_build.WORKSPACE).as_posix() for path in answer}
@@ -152,6 +158,9 @@ def test_the_table_driver_line_covers_what_the_table_build_reaches_and_not_the_f
     assert {name.removeprefix("engine/") for name in PARTS["table-build"]["files"]} <= files
     font = {
         "build-blood/after_tables.blood",
+        "build-blood/build_command.blood",
+        "build-blood/build_inputs.blood",
+        "build-blood/build_stamps.blood",
         "build-blood/cff_write.blood",
         "build-blood/compile.blood",
         "build-blood/departure.blood",
@@ -166,13 +175,16 @@ def test_the_table_driver_line_covers_what_the_table_build_reaches_and_not_the_f
     assert font <= set(definitions.values()) and files.isdisjoint(font)
 
 
-# What the homes of the table driver (`run_build.TABLE_DRIVER_HOMES`) name directly outside the files its line hashes: the commands that `main` and `dispatch` hand a command line to besides `run`, and the write of the run's summary (`replace_output`, `FileOutcome`), which comes once the tables are made. None of them writes a table file.
+# What the homes of the table driver (`blood_build.TABLE_DRIVER_HOMES`) name directly outside the files its line hashes: the commands that `main` and `dispatch` hand a command line to besides `run`, and the write of the run's summary (`replace_output`, `FileOutcome`), which comes once the tables are made. None of them writes a table file but `build`, which does so by a home, `run_stages`, whose request holds nothing that changes a table but the spec dump.
 HOME_NAMES_OUTSIDE = {
     "ams_build.FileOutcome",
     "ams_build.after_tables_command",
+    "ams_build.build_command",
     "ams_build.check_sets_command",
+    "ams_build.conform_command",
     "ams_build.draw_command",
     "ams_build.explain_command",
+    "ams_build.fonts_command",
     "ams_build.probe_command",
     "ams_build.readback_command",
     "ams_build.replace_output",
@@ -185,10 +197,10 @@ HOME_NAMES_OUTSIDE = {
 
 
 def test_the_table_drivers_homes_name_nothing_outside_its_line_but_code_that_writes_no_table(definitions):
-    """The `driver` line hashes a home's own file and not what the home reaches (`run_build.table_build_code_digest`), so a definition a home names in a file outside the line could change what the table build writes with no line moving. What the homes name directly there, by `blood show --callers`, is `HOME_NAMES_OUTSIDE` and nothing else, so a home that names another such definition fails here until it is judged. Two things are not held: what those definitions reach in turn, and what the definitions of the hashed files that neither are homes nor are reached by the entries name."""
-    homes = set(run_build.TABLE_DRIVER_HOMES)
+    """The `driver` line hashes a home's own file and not what the home reaches (`blood_build.driver_digest`), so a definition a home names in a file outside the line could change what the table build writes with no line moving. What the homes name directly there, by `blood show --callers`, is `HOME_NAMES_OUTSIDE` and nothing else, so a home that names another such definition fails here until it is judged. Two things are not held: what those definitions reach in turn, and what the definitions of the hashed files that neither are homes nor are reached by the entries name."""
+    homes = set(blood_build.TABLE_DRIVER_HOMES)
     answer = blood_build.reached_sources(
-        REPO_ROOT, run_build.TABLE_DRIVER_ENTRIES, run_build.TABLE_DRIVER_HOMES
+        REPO_ROOT, blood_build.TABLE_DRIVER_ENTRIES, blood_build.TABLE_DRIVER_HOMES
     )
     assert answer is not None
     workspace = REPO_ROOT / blood_build.WORKSPACE
@@ -199,6 +211,28 @@ def test_the_table_drivers_homes_name_nothing_outside_its_line_but_code_that_wri
     assert {item["target"] for item in items} == set(outside)
     named = {item["target"] for item in items if homes & {caller["name"] for caller in item["callers"]}}
     assert named == HOME_NAMES_OUTSIDE
+
+
+# The fields of a table build's request (`TableRequest` in engine/build-blood/table_request.blood) that change no table: the program and its lock, the spec dump's name, whose content the key's `spec` line hashes, where the files go and what claims a cycle's fold, the stamp, the width, the limits, the journal's record and the key itself.
+REQUEST_FIELDS = {
+    "kernel",
+    "relink_lock",
+    "spec",
+    "directory",
+    "claims",
+    "inputs",
+    "threads",
+    "limits",
+    "record",
+    "reuse",
+}
+
+
+def test_a_table_build_s_request_asks_for_nothing_its_key_leaves_out():
+    """`ams build` makes the request in code the `driver` line leaves out (`blood_build.TABLE_DRIVER_HOMES`), so a field that changes a table needs a line of the key of its own. A new field fails here until it is judged."""
+    source = (REPO_ROOT / "engine/build-blood/table_request.blood").read_text(encoding="utf-8")
+    held = re.search(r"^pub struct TableRequest \{\n(.*?)^\}", source, re.M | re.S)
+    assert held is not None and set(re.findall(r"^    pub (\w+):", held[1], re.M)) == REQUEST_FIELDS
 
 
 def _sweep_files() -> set[str]:
@@ -213,7 +247,7 @@ def _sweep_files() -> set[str]:
 def test_the_sweeps_keys_cover_the_parts_that_make_and_sweep_the_font_and_not_the_review(
     listed, definitions, reached
 ):
-    """The sweeps' keys hash what the compiler says `skip_keys.SWEEP_BLOOD_ENTRIES` reach, read as this module reads it, and the files of `SWEEP_BLOOD_HOMES`. That covers every file of the parts that make the tables and the font, read it back and sweep it, so an edit to one makes both sweeps due. The review's code, the kern recompile, `explain`, `probe` and `check-sets` are outside it."""
+    """The sweeps' keys hash what the compiler says `skip_keys.SWEEP_BLOOD_ENTRIES` reach, read as this module reads it, and the files of `SWEEP_BLOOD_HOMES`. That covers every file of the parts that make the tables and the font, read it back and sweep it, so an edit to one makes both sweeps due. The review's code, the kern recompile, `explain`, `probe` and `check-sets` are outside it, and so are the stamps, the digests and the build's gates and kern-only pass."""
     entries, homes = skip_keys.SWEEP_BLOOD_ENTRIES, skip_keys.SWEEP_BLOOD_HOMES
     files = _sweep_files()
     defined = {definitions[name] for name in reached(*entries)} | {definitions[name] for name in homes}
@@ -222,10 +256,14 @@ def test_the_sweeps_keys_cover_the_parts_that_make_and_sweep_the_font_and_not_th
     for part in ("table-build", "glyph-chain", "read-back", "sweep"):
         assert {name.removeprefix("engine/") for name in PARTS[part]["files"]} <= files, part
     outside = {
+        "build-blood/build_command.blood",
+        "build-blood/build_stamps.blood",
         "build-blood/check_sets.blood",
         "build-blood/explain.blood",
         "build-blood/kern_compile.blood",
+        "build-blood/pin_gate.blood",
         "build-blood/probe.blood",
+        "spec-blood/digests.blood",
         "sweep-blood/land.blood",
         "sweep-blood/review_corpus.blood",
         "sweep-blood/snapshot.blood",
@@ -234,12 +272,17 @@ def test_the_sweeps_keys_cover_the_parts_that_make_and_sweep_the_font_and_not_th
     assert outside <= set(definitions.values()) and files.isdisjoint(outside)
 
 
-# What the homes of the sweeps' keys (`skip_keys.SWEEP_BLOOD_HOMES`) name directly in files the keys do not hash: what runs commands of the builder and of `ams sweep` that the sweeps do not run, the accept's sweep among them.
+# What the homes of the sweeps' keys (`skip_keys.SWEEP_BLOOD_HOMES`) name directly in files the keys do not hash: what runs commands of the builder and of `ams sweep` that the sweeps do not run, the accept's sweep among them, `ams build`, whose stages the entries hold and whose gates and stamps make nothing a sweep reads, and the path of the relink lock.
 SWEEP_HOME_NAMES_OUTSIDE = {
+    "ams_build.build_command",
     "ams_build.check_sets_command",
     "ams_build.draw_command",
     "ams_build.explain_command",
+    "ams_build.file_mark",
+    "ams_build.fonts_command",
     "ams_build.probe_command",
+    "ams_build.relink_lock_of",
+    "ams_build.running_program",
     "ams_sweep.accept_apply",
     "ams_sweep.accept_sweep",
     "ams_sweep.land_command",
@@ -251,20 +294,27 @@ SWEEP_HOME_NAMES_OUTSIDE = {
     "ams_sweep.snapshot_load",
     "ams_sweep.snapshot_take",
 }
-# What the homes of the sweeps' keys name directly in files the keys hash that `skip_keys.SWEEP_BLOOD_ENTRIES` do not reach: what runs commands of the builder and of `ams sweep` that the sweeps do not run, and the usage texts.
+# What the homes of the sweeps' keys name directly in files the keys hash that `skip_keys.SWEEP_BLOOD_ENTRIES` do not reach: what runs commands of the builder, of `ams sweep` and of `ams spec` that the sweeps do not run, the usage texts, and what `ams conform` reads its command line by, stamps the checkout by and answers by.
 SWEEP_HOME_NAMES_HASHED = {
     "ams.Allocator",
     "ams.open_streams",
     "ams.take_one_pool",
     "ams_build.USAGE",
+    "ams_build.after_tables_command",
     "ams_build.build_tables_command",
+    "ams_build.conform_answer",
     "ams_build.glyph_chain_command",
     "ams_build.kern_inventory_command",
     "ams_build.outgoing_command",
+    "ams_build.plan_conform",
     "ams_build.readback_command",
+    "ams_build.run_command",
     "ams_build.run_compile",
+    "ams_build.stamped_checkout",
     "ams_build.table_gates_command",
     "ams_kernel.run",
+    "ams_spec.run_digests",
+    "ams_spec.run_read_yaml",
     "ams_sweep.USAGE",
     "ams_sweep.harfbuzz_version",
     "ams_sweep.plan_shape",

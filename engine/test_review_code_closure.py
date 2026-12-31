@@ -2,6 +2,8 @@
 
 `fingerprint.review_code_paths` hashes engine/review/ minus `REVIEW_NON_BUILD_MODULES`, and that exclusion list must name exactly the modules the corpus build never imports. An excluded module that the build starts importing would leave the corpus stale after an edit to it. A hashed module that the build never imports forces a corpus rebuild for an edit that cannot change the corpus. These tests walk the import graph from `engine.review.build` and check the list in both directions, at module granularity. The build's units are made by `ams sweep review-corpus`, whose sources `review_code_lines` holds through `blood_build.key_lines`; the Python the walk reaches is the command line, the binary's caller (`engine/review/review_corpus.py`) and what the caller puts in the request.
 
+The build takes the alphabet and the spec through a few modules of engine/pipeline, which `review_code_paths` hashes too (`fingerprint.REVIEW_PIPELINE_MODULES`). No other component holds them, since no build of the tables or the font runs them. A test holds each module of engine/pipeline that the walk reaches to that list or to `PIPELINE_BYSTANDERS`.
+
 The walk expands engine/review and engine/pipeline, and records, without expanding, the modules the build reaches under engine/tools. Each must be in `WIDTH_AND_TELEMETRY_MODULES`, the set of engine/tools modules that cannot change a unit's output, or in `fingerprint.REVIEW_TOOL_MODULES`, the modules that build and start the program the build runs in, which `review_code_paths` hashes. A test checks that, so a new import of a module that could change output fails, and another that the build reaches every module `REVIEW_TOOL_MODULES` names.
 """
 
@@ -31,6 +33,20 @@ WIDTH_AND_TELEMETRY_MODULES = frozenset(
         "engine.tools.lock_digest",
         "engine.tools.peak_rss",
         "engine.tools.skip_keys",
+    }
+)
+
+
+# The modules of engine/pipeline the corpus build reaches that decide nothing of the corpus: `fingerprint` and the list of glyph files it watches, `font_sources`, give the components of the corpus's stamp, which the readiness check works out again; `table`, with `row_delta`, reads the stamp of the tables a snapshot holds; `build_lock` and `output_sink` hold the build directory and put whole files in place; and `spec_exec` starts the loader.
+PIPELINE_BYSTANDERS = frozenset(
+    {
+        "engine/pipeline/build_lock.py",
+        "engine/pipeline/fingerprint.py",
+        "engine/pipeline/font_sources.py",
+        "engine/pipeline/output_sink.py",
+        "engine/pipeline/row_delta.py",
+        "engine/pipeline/spec_exec.py",
+        "engine/pipeline/table.py",
     }
 )
 
@@ -123,6 +139,16 @@ def test_no_stamped_review_module_is_outside_the_builds_reach():
     )
 
 
+def test_every_pipeline_module_the_build_reaches_is_stamped_or_decides_nothing_of_the_corpus():
+    """An edit to one that is on neither list could change the corpus with no component moving, and one that is on a list and out of the build's reach would rebuild the corpus, or be vouched for, for nothing."""
+    reached = set(_relative(_reached_files_under(PIPELINE_DIR)))
+    assert not fingerprint.REVIEW_PIPELINE_MODULES & PIPELINE_BYSTANDERS
+    assert reached == fingerprint.REVIEW_PIPELINE_MODULES | PIPELINE_BYSTANDERS
+    assert {REPO_ROOT / name for name in fingerprint.REVIEW_PIPELINE_MODULES} <= set(
+        fingerprint.review_code_paths(REPO_ROOT)
+    )
+
+
 def _stamped_tools() -> frozenset[str]:
     """`fingerprint.REVIEW_TOOL_MODULES` as module names."""
     return frozenset(
@@ -153,6 +179,25 @@ def test_the_build_reaches_every_stamped_tool_and_each_is_on_disk():
     assert stamped, "REVIEW_TOOL_MODULES names no module, so this check exercises nothing"
     assert sorted(stamped - reached) == []
     assert sorted(name for name in stamped if _module_path(name) is None) == []
+
+
+def test_the_build_s_python_imports_no_tools_or_test_module_by_its_bare_name():
+    """The walk follows package imports alone. A module of tools/ or test/ on `sys.path` imported by its bare name would run in the build with no component holding it."""
+    code = [path for path in _reached().values() if path.parent in EXPANDED_DIRS]
+    siblings = {path.stem for name in ("tools", "test") for path in (REPO_ROOT / name).glob("*.py")}
+    assert code and siblings
+    named = {
+        f"{path.relative_to(REPO_ROOT)} -> {name}"
+        for path in code
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        for name in (
+            [alias.name for alias in node.names]
+            if isinstance(node, ast.Import)
+            else [node.module] if isinstance(node, ast.ImportFrom) and node.module and not node.level else []
+        )
+        if name.split(".")[0] in siblings
+    }
+    assert named == set()
 
 
 def test_every_module_in_width_and_telemetry_is_on_disk():

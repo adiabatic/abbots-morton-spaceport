@@ -1,4 +1,4 @@
-"""Shared frozen dataclasses for the pipeline: `ResolvedSpec` and the runes, stances, surfaces, policy records and kern records under it, `CellId` and `Settled`, and `GlyphRecord`, a glyph as the font builder draws it (`minting.draw`).
+"""Shared frozen dataclasses for the pipeline: `ResolvedSpec` and the runes, stances, surfaces, policy records and kern records under it, `CellId`, and `GlyphRecord`, a glyph as the font builder draws it (`minting.draw`).
 
 `kernel_io` serializes a `ResolvedSpec` from these field definitions, and the kernel lists the same fields by hand (`engine/kernel-blood/model.blood` and `engine/kernel-blood/parse.blood`). A change here must also be made there; the spec-echo test in `engine/test_kernel_io.py` fails until it is. The exception is a field whose metadata sets `KERNEL_FIELD` to False, which the dump leaves out, so no table build reads it: `Rune.kern`, the rune's `kern:` block, and `ResolvedSpec.narrowed`, `kern_glyphs` and `kern_groups`, which only the kern stage reads; `Rune.cosmetic`, which applies after settlement; and `ScriptRegistry.variation_sequences`, which only the font compile reads. The kern stage hands the kernel's kern break collection its fields in a document of their own, the kern request (`kernel_io.kern_request_json`), so the kern records (`KernBlock`, `KernRecord`, `KernFollower`), the kern glyphs and groups (`KernGlyph`, `KernGroup`) and `GlyphRecord` are listed by hand in the kernel too (`engine/kernel-blood/kern_input.blood`), and the kern-echo test in `engine/test_kernel_io.py` fails until a change to one of them is made there.
 
@@ -33,13 +33,6 @@ class CellId:
     entry: Height | None
     exit: Height | None
     adjustments: tuple[str, ...] = ()  # ordered, generated: ("en-ext-1",), ("locked",), () — never authored
-
-
-@dataclass(frozen=True, slots=True)
-class Settled:
-    cell: CellId
-    junction: Height | None  # the committed junction toward the next position
-    extension: int  # summed connector pixels carried on this junction by this side
 
 
 @dataclass(frozen=True)
@@ -372,7 +365,7 @@ class ResolvedSpec:  # spec_load's output; the input to everything else
 
 @dataclass(frozen=True)
 class GlyphRecord:
-    """One compiled glyph, as the font builder draws it (`realize` in `engine/build-blood/geometry.blood`). Anchors are (x, y) in glyph-space pixels. `name` is the compiled glyph name: a settled cell's is its cell label (`settle.cell_label`), which the build refuses over 63 bytes."""
+    """One compiled glyph, as the font builder draws it (`realize` in `engine/build-blood/geometry.blood`). Anchors are (x, y) in glyph-space pixels. `name` is the compiled glyph name: a settled cell's is its cell label (`cell_label` in `engine/kernel-blood/say.blood`), which the build refuses over 63 bytes."""
 
     name: str
     bitmap: tuple[str, ...]
@@ -473,11 +466,6 @@ def cosmetic_features(spec: ResolvedSpec) -> frozenset[str]:
     return frozenset(tag for tag, info in spec.registry.features.items() if info.overlay == COSMETIC_OVERLAY)
 
 
-def feature_labels(spec: ResolvedSpec) -> dict[str, str]:
-    """Return the name apps show for each stylistic set the registry gives a `label`, in tag order."""
-    return {tag: info.label for tag, info in sorted(spec.registry.features.items()) if info.label is not None}
-
-
 def settlement_features(spec: ResolvedSpec, features: Collection[str]) -> frozenset[str]:
     """Return `features` less its cosmetic sets: the features a configuration settles under."""
     return frozenset(features) - cosmetic_features(spec)
@@ -512,11 +500,3 @@ def cosmetic_copies(
         if record is not None:
             copies[cosmetic_copy_name(name, record.feature)] = (cell, record)
     return copies
-
-
-SS10_COPY_SUFFIX = ".ss10"
-
-
-def ss10_copy_name(raw_name: str) -> str:
-    """Returns the name of the ss10 copy of a letter's raw cmap glyph. The copy is drawn like the bare glyph but has no cursive anchors and no cmap entry, and no formation, marker, ZWNJ lock, or settlement lookup takes it as input. Substituting it before formation therefore keeps the letter out of every join: no ligature forms, nothing settles, and each letter stays its own cluster."""
-    return f"{raw_name}{SS10_COPY_SUFFIX}"

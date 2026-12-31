@@ -1,0 +1,520 @@
+// `ams build`: the build of a checkout. It reads the checkout itself ([`BuildInputs.load`]), makes the whole run's request from it and runs it in this process ([`run_stages`]), checks what the run left (the defect gate, the Manual's pins and the kern inventory's positions), and records what the files were made from once they pass.
+//
+//     ams build --root=<checkout> [--directory=<build directory>] [--rune-files=<directory>] [--runes=<names>] [--commit=<commit>] [--fresh-tables] [--kern-only]
+//               [--kernel-threads=<n>] [--replay-threads=<n>] [--outgoing-threads=<n>]
+//     ams build --root=<checkout> [--runes=<names>] --stamps
+//
+// `--rune-files` builds candidate rune files in place of the checkout's own, into a `--directory` of the caller's, with every stage and gate of a build and no record left, since the stamps are the checkout's. `--runes` narrows the alphabet to the runes it names, and the stamps say so. `--commit` is the commit the read-back's line names. `--fresh-tables` runs the kernel whatever the table-reuse record says. A width not given is the one its variable states (`AMS_KERNEL_THREADS`, `AMS_REPLAY_THREADS`, `AMS_LIGATURE_OUTGOING_THREADS`), or else the cores the process may run on, and none is more than those.
+//
+// `--stamps` reads the checkout and builds nothing. Its answer is what a build of it stamps its files with and looks for tables to reuse by, `{"format": "ams-build-stamps/1", "tables", "stage_a", "reuse", "runes", "replay"}` ([`BuildStamps`]), or for a checkout that does not load the red answer below.
+//
+// `engine/pipeline/run_build.py` is its caller: it builds the program, holds the build directory's lock, which this process and its kernels inherit, and keeps the green record the artifact cycle skips on, by what the answer says.
+//
+// **What vouches for the files.** The Stage A record ([`STAGE_A_RECORD`]) stands in the build directory only beside the files of a build that passed, and names the data and the code they were made from. A run deletes it before it changes anything and writes it last, once every gate has passed and only while every input is still what the run read. Data that cannot be read again counts as moved. This program's own code cannot move under the run, but its kernels start from the program's file, so a build during which that file was replaced writes no Stage A record, and leaves no replay record for the next replay to narrow by; only the kernel that makes the tables is held to this program's bytes. The table-reuse record is written just before the Stage A record, and after a gate that goes red over unmoved data: every stage of the run has passed by then, so the tables are the sources' whatever a gate says of the font.
+//
+// **`--kern-only`** makes the font again over the tables on disk, for an edit that moved nothing but `kern` blocks and the font data that is not Quikscript's. It refuses unless the Stage A record names the data and the code as they are, which neither kind of edit moves. Everything after the tables runs into a directory beside the build's (`<directory>-kern-only`), and the kern inventory's positions are checked there, so a red of either leaves the build as it was, and so does an input that moved since it was loaded. Then what changed replaces the build's files, with the Stage A record deleted meanwhile and put back after. A defect the gate finds holds nothing back: whoever is kerning can look at the font. The Manual's pins are not replayed, since kerning moves none.
+//
+// **Stops.** A stop signal ends a build as `run_build.blood` says while its stages run, and between the gates once the one that runs has ended: no record is written, and the files are the run's. It comes too late once the table-reuse record is about to be written, or the Stage A record where there is none. A `--kern-only` build ends at once and leaves the build as it was, until it begins to replace files, from where a stop comes too late.
+//
+// **The lines.** On standard error, `[phase]` and `[t]` lines as `run_build.blood` says, with the load's and the gates' around them, and `[warn]` lines.
+//
+// **The answer.** One line of compact JSON on standard output, `{"format": "ams-build/1", …}`:
+// - `red`: null for a build that passed, else `{"kind", "stage", "message"}`. The kind is `found` for a check that found something or sources that were refused, which are a red of the stage `load`, `failed` for a stage that did not run to its end or a run that could not begin, `refused` for a build that would not start, and `overtaken` for one that published nothing because an input moved while it ran. The stage is one of the run's (`RunPart.name`), `run` for one that ended outside its stages, `defects`, `pins`, `inventory`, `kern_only` or `load`.
+// - `replaced`: whether anything in the build directory may have changed.
+// - `settled`: whether the Stage A record stands for these files.
+// - `lines`: the `[t]` lines for the build's entry in the timings journal.
+// - `summary`: the object `pipeline_summary.json` holds, or null.
+// - `peaks`: the table build's kernel's `{"resident", "footprint"}` in bytes, or null where no kernel ran.
+//
+// A red exits 0 with its answer. A usage mistake exits 2, an error of the program's own 1, and a stop signal as `run_watch.blood` says, all with nothing on standard output.
+namespace ams_build
+
+priv const BUILD_ANSWER_FORMAT: str = "ams-build/1"
+/// What a refusal of the run's calls what asked for it.
+priv const BUILD_NAMED: str = "ams build"
+priv const PIN_SUMMARY: str = "manual_pins_summary.json"
+priv const KERN_INVENTORY: str = "kern-inventory.json"
+priv const BUILD_SUMMARY: str = "pipeline_summary.json"
+priv const READBACK_REPORT: str = "readback_summary.json"
+priv const FULL_BUILD: str = "`uv run python -m engine.pipeline.run_build`"
+/// The refusals of the font's stages whose message a build tells with the refusal's own name before it.
+priv const NAMED_REFUSALS: [str; 5] = ["GlyphChainError", "FontCompileError", "ReadbackRunError", "KernInventoryRefusal", "KernInventoryError"]
+
+/// What the command line asks for.
+priv struct BuildPlan {
+    root: str,
+    directory: Option<str> = .None,
+    rune_files: Option<str> = .None,
+    runes: Option<str> = .None,
+    commit: Option<str> = .None,
+    fresh_tables: bool = false,
+    kern_only: bool = false,
+    stamps: bool = false,
+    kernel_threads: Option<u64> = .None,
+    replay_threads: Option<u64> = .None,
+    outgoing_threads: Option<u64> = .None,
+}
+
+/// A count of at least one that a flag gives.
+pub fn flag_count(flag: str, value: str) -> u64 fails { BadUsage } {
+    let count = (try std.num.parse_u64(value)).ok()
+    if count is .Some(number) && number > 0 { return number }
+    fail BadUsage { line: .Some("$flag takes a count of at least one, not $value") }
+}
+
+/// The lock beside a program that a build of it holds alone.
+pub fn relink_lock_of(program: str) -> str { ams_sweep.path_in(ams_sweep.parent_path(program) ?? ".", ".${ams_sweep.file_name(program)}-relink.lock") }
+
+/// The path of the program that a command runs by: the one it is given, or this one.
+pub fn running_program(given: Option<str>) -> str needs { ams_sweep.Posix } fails { BuildError } {
+    if given is .Some(program) { return program.clone() }
+    ams_sweep.own_program() catch { ams_sweep.SweepError { message } => fail build_failure(message) }
+}
+
+/// Reads the arguments after the command's name.
+priv fn plan_build(rest: [str]) -> BuildPlan fails { BadUsage } {
+    let plan = BuildPlan { root: "" }
+    for argument in rest {
+        if argument == "--fresh-tables" {
+            plan.fresh_tables = true
+            continue
+        }
+        if argument == "--kern-only" {
+            plan.kern_only = true
+            continue
+        }
+        if argument == "--stamps" {
+            plan.stamps = true
+            continue
+        }
+        let at = argument.find("=") catch { NotFound => fail unknown_flag(argument) }
+        let value = argument[at + 1..].clone()
+        match argument[0..at] {
+            "--root" => plan.root = value,
+            "--directory" => plan.directory = .Some(value),
+            "--rune-files" => plan.rune_files = .Some(value),
+            "--runes" => plan.runes = .Some(value),
+            "--commit" => plan.commit = .Some(value),
+            "--kernel-threads" => plan.kernel_threads = .Some(flag_count("--kernel-threads", value)?),
+            "--replay-threads" => plan.replay_threads = .Some(flag_count("--replay-threads", value)?),
+            "--outgoing-threads" => plan.outgoing_threads = .Some(flag_count("--outgoing-threads", value)?),
+            _ => fail unknown_flag(argument),
+        }
+    }
+    if plan.root.is_empty() { fail BadUsage { line: .Some("build takes --root=<checkout>") } }
+    if plan.rune_files.is_some() && (plan.directory.is_none() || plan.kern_only) { fail BadUsage { line: .Some("--rune-files takes a --directory of its own, and builds the whole font") } }
+    if plan.kern_only && plan.fresh_tables { fail BadUsage { line: .Some("--kern-only builds no tables, so it takes no --fresh-tables") } }
+    plan
+}
+
+/// Why a build is red, as **The answer** says.
+@derive(Copy, Eq)
+pub enum RedKind { Found, Failed, Refused, Overtaken }
+
+priv fn RedKind.name(kind: RedKind) -> str {
+    match kind {
+        .Found => "found",
+        .Failed => "failed",
+        .Refused => "refused",
+        .Overtaken => "overtaken",
+    }
+}
+
+pub struct BuildRed {
+    pub kind: RedKind,
+    pub stage: str,
+    pub message: str,
+}
+
+priv fn build_red(kind: RedKind, stage: str, message: str) -> BuildRed { BuildRed { kind, stage: stage.clone(), message: message.clone() } }
+
+/// What a build came to.
+pub struct BuildEnded {
+    pub red: Option<BuildRed> = .None,
+    pub replaced: bool = false,
+    pub settled: bool = false,
+    pub lines: Vec<str> = [],
+    pub summary: Option<ChainSummary> = .None,
+    pub peaks: Option<RunPeaks> = .None,
+}
+
+priv fn BuildEnded.text(ended: BuildEnded) -> str {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_map()
+    pen.key("format")
+    pen.text(BUILD_ANSWER_FORMAT)
+    pen.key("red")
+    if ended.red is .Some(red) {
+        pen.begin_map()
+        pen.key("kind")
+        pen.text(red.kind.name())
+        pen.key("stage")
+        pen.text(red.stage)
+        pen.key("message")
+        pen.text(red.message)
+        pen.end_map()
+    } else {
+        pen.null()
+    }
+    pen.key("replaced")
+    pen.bool(ended.replaced)
+    pen.key("settled")
+    pen.bool(ended.settled)
+    pen.key("lines")
+    pen.texts(ended.lines)
+    pen.key("summary")
+    if ended.summary is .Some(summary) { summary.pen(mut pen) } else { pen.null() }
+    pen.key("peaks")
+    if ended.peaks is .Some(peaks) { peaks.push(mut pen) } else { pen.null() }
+    pen.end_map()
+    pen.take()
+}
+
+/// The defect gate's failure over a run's summary, or None when it passed.
+pub fn defect_failure(summary: ChainSummary) -> Option<str> {
+    let errors = summary.gates.errors
+    if errors.is_empty() { .None } else { .Some("${errors.len()} defect-gate error(s): ${errors[0]}; see $BUILD_SUMMARY") }
+}
+
+/// A refusal's text as the build tells it.
+priv fn refusal_text(class: str, message: str) -> str { if NAMED_REFUSALS.any({ name => name == class }) { "$class: $message" } else { message.clone() } }
+
+/// What a build works with once its inputs are read.
+priv struct BuildWork {
+    inputs: BuildInputs,
+    stamps: BuildStamps,
+    /// Every file's digest from before any was loaded ([`digests_told`]).
+    digests: Vec<str>,
+    program: str,
+    /// Which file the program was when the build began ([`file_mark`]).
+    mark: str,
+    lines: RunLines,
+}
+
+/// What tells one file at a path from the next one put there, whatever either holds.
+pub fn file_mark(path: str) -> str needs { std.sys.Fs } { if stat_there(path) is .Some(stat) { "${stat.dev} ${stat.inode} ${stat.modified.ns}" } else { "" } }
+
+/// Says that a stretch of work begins, and answers when it did, for [`phase_ends`].
+priv fn phase_begins(watch: RunWatch, lines: RunLines, label: str) -> u64 needs { ams_sweep.Posix, std.sys.Clock } fails { RunFailure } {
+    lines.write(watch, "[phase] $label")?
+    std.sys.Clock.now()
+}
+
+/// Says how long a stretch of work took.
+priv fn phase_ends(watch: RunWatch, lines: RunLines, label: str, since: u64, tail: str) needs { ams_sweep.Posix, std.sys.Clock } fails { RunFailure } { let _ = lines.timing(watch, label, std.sys.Clock.now() - since, tail)? }
+
+/// Every digest of a checkout's data, the reviewed allow-list's among them, as lines.
+priv fn digests_told(digests: ams_spec.DataDigests) -> Vec<str> {
+    let lines: Vec<str> = []
+    for one in digests.data { lines.push("${one.label}\t${one.digest}") }
+    for one in digests.kern { lines.push("${one.label}\t${one.digest}") }
+    for one in digests.font { lines.push("${one.label}\t${one.digest}") }
+    if digests.allow is .Some(one) { lines.push("${one.label}\t${one.digest}") }
+    lines
+}
+
+/// Reads a checkout and stamps it. The digests are taken before the files are read, so an edit saved while they are read leaves stamps that name what no build has read, and the next build does not take this one's files for its own. A checkout that does not load is a red.
+priv fn load_work(plan: BuildPlan, runs_by: Option<str>, watch: RunWatch) -> Result<BuildWork, BuildRed> needs { std.sys.Host, ams_sweep.Posix } fails { RunFailure } {
+    let lines = RunLines { timings: true, limit: BUILD_GRACE }
+    let program = running_program(runs_by) catch { BuildError { message } => fail run_failure(message) }
+    let mark = file_mark(program)
+    let record = ProgramRecord.read(program) catch { BuildError { message } => fail run_failure(message) }
+    let read = try ams_spec.data_digests(plan.root)
+    let digests = match move read {
+        .Ok(found) => found,
+        .Err(error) => { return .Err(build_red(.Found, "load", "the data of the checkout: ${error.message}")) },
+    }
+    let since = phase_begins(watch, lines, "spec_load")?
+    let loaded = try BuildInputs.load(Checkout { rune_files: plan.rune_files.clone(), ..Checkout.at(plan.root, plan.directory) }, plan.runes)
+    phase_ends(watch, lines, "spec_load", since, "")?
+    match move loaded {
+        .Ok(inputs) => {
+            for warning in inputs.warnings { lines.warn(watch, warning)? }
+            let stamps = BuildStamps.of(inputs, digests, record)
+            .Ok(BuildWork { inputs, stamps, digests: digests_told(digests), program, mark, lines })
+        },
+        .Err(error) => .Err(build_red(.Found, "load", error.message)),
+    }
+}
+
+/// Whether the data of the checkout is still what the build read, by what the Stage A record names of it.
+priv fn BuildWork.data_stands(work: BuildWork) -> bool needs { std.sys.Fs } {
+    let read = try ams_spec.data_digests(work.inputs.checkout.root)
+    read is .Ok(digests) && value_named(work.stamps.stage_a, "data") == .Some(data_value(digests))
+}
+
+/// Whether every file of the checkout's data is still what the build read, its kern records, the font's data and the allow-list among them.
+priv fn BuildWork.inputs_stand(work: BuildWork) -> bool needs { std.sys.Fs } {
+    let read = try ams_spec.data_digests(work.inputs.checkout.root)
+    read is .Ok(digests) && digests_told(digests) == work.digests
+}
+
+/// A width: the one asked for, or the one `variable` states, or `cores`, and never more than `cores`.
+priv fn width_of(asked: Option<u64>, variable: str, cores: u64) -> u64 needs { std.sys.Env } fails { BuildError } {
+    if asked is .Some(count) { return std.num.min(count, cores) }
+    let .Some(stated) = std.sys.Env.var(variable) else { return cores }
+    let count = (try std.num.parse_u64(stated.trim())).ok()
+    let .Some(width) = count else { fail build_failure("$variable=${ams_kernel.debug_str(stated)} is not a width: it takes a count of threads, and leaving it unset is what asks for the default") }
+    std.num.clamp(width, 1, cores)
+}
+
+/// What a build asks beside its inputs, from the command line and the environment.
+priv fn BuildPlan.ask(plan: BuildPlan, program: str) -> BuildAsk needs { std.tasks.Tasks, std.sys.Env } fails { BuildError } {
+    let cores = std.num.max(std.tasks.Tasks.width(), 1)
+    BuildAsk {
+        program: program.clone(),
+        relink_lock: relink_lock_of(program),
+        claims: ams_sweep.path_in(plan.root, "var/cycle"),
+        commit: plan.commit.clone(),
+        kernel_threads: width_of(plan.kernel_threads, "AMS_KERNEL_THREADS", cores)?,
+        replay_threads: width_of(plan.replay_threads, "AMS_REPLAY_THREADS", cores)?,
+        outgoing_threads: width_of(plan.outgoing_threads, "AMS_LIGATURE_OUTGOING_THREADS", cores)?,
+        fresh_tables: plan.fresh_tables,
+    }
+}
+
+/// The gates over what a run left in the build directory: the first red, or None.
+priv fn BuildWork.gates(work: BuildWork, summary: ChainSummary, watch: RunWatch) -> Option<BuildRed> needs { std.sys.Host, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } fails { RunFailure } {
+    if defect_failure(summary) is .Some(message) { return .Some(build_red(.Found, "defects", message)) }
+    watch.check()?
+    let since = phase_begins(watch, work.lines, "run_manual_pin_gate")?
+    let pins = try run_pin_gate(work.inputs)
+    phase_ends(watch, work.lines, "run_manual_pin_gate", since, "")?
+    match move pins {
+        .Ok(gate) => { if gate.failure() is .Some(message) { return .Some(build_red(.Found, "pins", "$message; see $PIN_SUMMARY")) } },
+        .Err(error) => { return .Some(build_red(.Failed, "pins", error.message)) },
+    }
+    watch.check()?
+    since = phase_begins(watch, work.lines, "kern_inventory_check")?
+    let held = inventory_failure(work.inputs, work.inputs.checkout.directory, work.stamps.tables)
+    phase_ends(watch, work.lines, "kern_inventory_check", since, "")?
+    if held is .Some(message) { return .Some(build_red(.Found, "inventory", message)) }
+    .None
+}
+
+/// Writes the table-reuse record of a run whose stages all passed.
+priv fn BuildWork.settle_reuse(work: BuildWork, answer: RunAnswer, watch: RunWatch) needs { std.sys.Host, ams_sweep.Posix } fails { RunFailure } {
+    let .Some(built) = answer.built else { return }
+    let .Some(pending) = built.pending else { return }
+    let asked = SettleTables { directory: work.inputs.checkout.directory.clone(), lines: work.stamps.reuse_lines(), pending: pending.clone() }
+    if settle_tables(asked, watch)? is .Some(reason) { work.lines.warn(watch, "run_build: $reason")? }
+}
+
+/// A whole build.
+priv fn full_build(plan: BuildPlan, work: BuildWork, watch: RunWatch) -> BuildEnded needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } fails { RunFailure } {
+    let ask = plan.ask(work.program) catch { BuildError { message } => { return BuildEnded { red: .Some(build_red(.Refused, "load", message)) } } }
+    // What it reads now is of the checkout too, the allow-list among it.
+    let request = work.inputs.run_request(work.stamps, ask) catch { BuildError { message } => { return BuildEnded { red: .Some(build_red(.Found, "load", message)) } } }
+    let record = work.inputs.checkout.built(STAGE_A_RECORD)
+    let named = RunNamed { path: BUILD_NAMED, read: .None, vouches: .Some(record.clone()), followed: true }
+    watch.set_grace(request.tables.limits.grace)
+    let since = phase_begins(watch, work.lines, "run_total")?
+    let vouched = stat_there(record).is_some()
+    let ran = try run_stages(named, move request, std.bytes.of_str(work.inputs.dump), watch)
+    let answer = match move ran {
+        .Ok(whole) => whole,
+        // The record goes before anything else does, so while it stands nothing has changed.
+        .Err(.Failed { message }) => { return BuildEnded { red: .Some(build_red(.Failed, "run", message)), replaced: !vouched || stat_there(record).is_none() } },
+        .Err(failure) => fail failure,
+    }
+    phase_ends(watch, work.lines, "run_total", since, RunPeaks { resident: RunPeaks.own().resident, footprint: .None }.tokens())?
+    let ended = BuildEnded { replaced: answer.replaced, lines: answer.lines.clone(), peaks: answer.tables_peaks }
+    if answer.red is .Some(red) {
+        ended.red = .Some(build_red(if red.class.is_some() { .Found } else { .Failed }, red.part.name(), refusal_text(red.class ?? "", red.message)))
+        return ended
+    }
+    let .Some(made) = answer.made else { fail run_failure("the run ended with nothing red and no summary") }
+    ended.summary = .Some(made.summary.clone())
+    watch.check()?
+    ended.red = work.gates(made.summary, watch)?
+    if plan.rune_files.is_some() { return ended }
+    if !work.data_stands() {
+        work.lines.warn(watch, "run_build: the data changed while the build ran, so nothing records what it was made from and the next build runs whole")?
+        return ended
+    }
+    watch.check()?
+    work.settle_reuse(answer, watch)?
+    if file_mark(work.program) != work.mark {
+        let _ = try ams_sweep.unlink_file(work.inputs.checkout.built(REPLAY_SUMMARY))
+        work.lines.warn(watch, "run_build: the program was built again while the build ran, so some of its kernels may have run other code: nothing vouches for the files, and the next build checks them again")?
+        return ended
+    }
+    if !work.inputs_stand() {
+        work.lines.warn(watch, "run_build: an input changed while the build ran, so nothing vouches for the font, and the next build makes it again over these tables")?
+        return ended
+    }
+    if ended.red.is_none() {
+        watch.proceed(true)?
+        let _ = replace_output(record, std.bytes.of_str(work.stamps.stage_a_text()), .Fresh) catch { BuildError { message } => fail run_failure(message) }
+        ended.settled = true
+    }
+    ended
+}
+
+/// The directory a `--kern-only` build works in, beside the build's.
+priv fn BuildWork.staging(work: BuildWork) -> str {
+    let directory = work.inputs.checkout.directory
+    let end = directory.len()
+    while end > 1 && directory.byte(end - 1) == '/' { end -= 1 }
+    "${directory[..end]}-kern-only"
+}
+
+/// Makes the directory a `--kern-only` build works in, empty. What a red build made stays there until the next one, and the build directory's lock, which the caller holds, keeps any other out.
+priv fn make_staging(home: str) needs { std.sys.Host, ams_sweep.Posix } fails { BuildError } {
+    let removed = try std.sys.Fs.remove_tree(home)
+    if removed is .Err(error) && error.kind != .NotFound { fail build_failure("$home: ${ams_kernel.io_text(error.kind)}") }
+    ams_sweep.make_directories(home) catch { std.os.Errno { code } => fail build_failure("$home: ${ams_sweep.errno_text(std.os.Errno { code })}") }
+}
+
+/// The host of a `--kern-only` build's font. It writes in place, since nothing reads the staging directory before the font is made, and keeps the `[t] readback` line for the answer in `told`.
+priv layer AfterHost.Staged(watch: view RunWatch, lines: view RunLines, told: view Mutex<Option<str>>): AfterHost needs { ams_sweep.Posix, std.sys.Clock, std.sys.Env, std.sys.Fs } {
+    fn go_on() fails { BuildError } {}
+    fn ready() fails { BuildError } {}
+    fn put(path: str, text: str) fails { BuildError } { write_counted(path, text)? }
+    fn put_uncounted(path: str, text: str) fails { BuildError } { write_chain_output(path, text)? }
+    fn fonts_placed() {}
+    fn ship(move _order: ShippedOrder) fails { BuildError } {}
+    fn say(text: str) fails { BuildError } {
+        let wrote = try lines.write_text(watch, text)
+        if wrote is .Err(failure) { fail build_failure(failure_text(failure)) }
+        if text.starts_with("[t] readback ") { told.with { mut line => line = .Some(text.trim().clone()) } }
+    }
+}
+
+/// The bytes at a path, or None where they do not read.
+priv fn held_bytes(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } { (try read_regular(path)).ok() }
+
+/// Puts what a `--kern-only` build made in `staging` in the build's place, and answers whether anything there changed. The summary goes first and comes back last, as a whole build's does.
+priv fn BuildWork.publish(work: BuildWork, staging: str, summary: str) -> bool needs { std.sys.Host, ams_sweep.Posix } fails { BuildError } {
+    let checkout = work.inputs.checkout
+    let changed: Vec<(str, Vec<u8>)> = []
+    let listed = std.sys.Fs.list(staging) catch { std.sys.IoError { kind, .. } => fail build_failure("$staging: ${ams_kernel.io_text(kind)}") }
+    let names: Vec<str> = []
+    for entry in listed { if entry.name != BUILD_SUMMARY { names.push(entry.name.clone()) } }
+    names.sort()
+    for name in names {
+        let path = ams_sweep.path_in(staging, name)
+        let bytes = at_path(path, try read_regular(path))?
+        let held = held_bytes(checkout.built(name))
+        let same = held is .Some(was) && was.view_of() == bytes
+        if !same { changed.push((name.clone(), bytes)) }
+    }
+    let target = checkout.built(BUILD_SUMMARY)
+    if changed.is_empty() { return replace_output(target, std.bytes.of_str(summary), .Fresh)? != .Kept }
+    let record = checkout.built(STAGE_A_RECORD)
+    for path in [record.clone(), target.clone()] {
+        let removed = try ams_sweep.unlink_file(path)
+        if removed is .Err(error) && error.code != std.os.ENOENT { fail build_failure("$path: ${ams_sweep.errno_text(error)}") }
+    }
+    for file in changed { let _ = replace_output(checkout.built(file.0), file.1, .Fresh)? }
+    let _ = replace_output(target, std.bytes.of_str(summary), .Fresh)?
+    let _ = replace_output(record, std.bytes.of_str(work.stamps.stage_a_text()), .Fresh)?
+    true
+}
+
+/// A text with the path of a staged font in it as the build's own.
+priv fn at_home(text: str, staged: str, home: str) -> str {
+    let from = ""
+    ams_sweep.push_json_text(mut from, staged, true)
+    let into = ""
+    ams_sweep.push_json_text(mut into, home, true)
+    text.replace(from, into)
+}
+
+/// The font again over the tables on disk.
+priv fn kern_only_build(plan: BuildPlan, work: BuildWork, watch: RunWatch) -> BuildEnded needs { std.sys.Host, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } fails { RunFailure } {
+    let checkout = work.inputs.checkout
+    let directory = checkout.directory
+    let record = checkout.built(STAGE_A_RECORD)
+    if held_bytes(record) != .Some(std.bytes.of_str(work.stamps.stage_a_text())) {
+        return BuildEnded { red: .Some(build_red(.Refused, "kern_only", "--kern-only makes the font again over a build that passed, and $record is missing or names other sources than the ones on disk; run a full build ($FULL_BUILD)")) }
+    }
+    let pins = try ams_sweep.read_named_json(checkout.built(PIN_SUMMARY))
+    let reads = pins is .Ok(doc) && doc.kind(doc.root) == .Object
+    if !reads {
+        return BuildEnded { red: .Some(build_red(.Refused, "kern_only", "--kern-only keeps the build's Manual-pin summary, and ${checkout.built(PIN_SUMMARY)} does not read; run a full build ($FULL_BUILD)")) }
+    }
+    let staging = work.staging()
+    let request = work.inputs.after_request(directory, staging, work.stamps.tables, plan.commit, false) catch { BuildError { message } => { return BuildEnded { red: .Some(build_red(.Found, "load", message)) } } }
+    let since = phase_begins(watch, work.lines, "run_total")?
+    make_staging(staging) catch { BuildError { message } => fail run_failure(message) }
+    if held_bytes(checkout.built(KERN_INVENTORY)) is .Some(bytes) {
+        std.sys.Fs.write(ams_sweep.path_in(staging, KERN_INVENTORY), bytes) catch { std.sys.IoError { kind, .. } => fail run_failure("$staging: ${ams_kernel.io_text(kind)}") }
+    }
+    let ended = BuildEnded {}
+    let told: Mutex<Option<str>> = Mutex.new(.None)
+    let phases: Vec<AfterPhase> = []
+    let runes = checkout.runes()
+    let lines = work.lines
+    // A refusal is the inner Ok, and an error of the program's own the inner Err.
+    let ran: Result<AfterMade, Result<str, str>> = try { .Ok(provide { AfterHost.Staged(watch, lines, told) } { after_phases(runes, .Some(work.inputs.dump.clone()), BUILD_NAMED, move request, true, mut phases)? }) } catch {
+        AfterRefusal { class, message, .. } => .Err(.Ok(refusal_text(class, message))),
+        BuildError { message } => .Err(.Err(message)),
+    }
+    let readback = Mutex.into_inner(move told)
+    if readback is .Some(line) { ended.lines.push(line.clone()) }
+    let made = match move ran {
+        .Ok(whole) => whole,
+        .Err(.Ok(message)) => {
+            ended.red = .Some(build_red(.Found, "glyph_chain", work.unchanged(message, staging)))
+            return ended
+        },
+        .Err(.Err(message)) => fail run_failure(message),
+    }
+    let checked = phase_begins(watch, work.lines, "kern_inventory_check")?
+    let held = inventory_failure(work.inputs, staging, work.stamps.tables)
+    phase_ends(watch, work.lines, "kern_inventory_check", checked, "")?
+    if held is .Some(message) {
+        ended.red = .Some(build_red(.Found, "inventory", work.unchanged(message, staging)))
+        return ended
+    }
+    if !work.inputs_stand() {
+        ended.red = .Some(build_red(.Overtaken, "kern_only", work.unchanged("an input changed while --kern-only ran, so the font may not be the sources'; run it again", staging)))
+        return ended
+    }
+    let regular = ams_sweep.path_in(staging, "Senior-Regular.otf")
+    let report = ams_sweep.path_in(staging, READBACK_REPORT)
+    let summary = made.summary.clone()
+    if summary.built is .Some(built) { summary.built = .Some(SummaryBuilt { font: checkout.built("Senior-Regular.otf"), bold_font: checkout.built("Senior-Bold.otf"), ..built.clone() }) }
+    watch.proceed(true)?
+    ended.replaced = try {
+        let text = at_path(report, try read_regular_text(report))?
+        let _ = replace_output(report, std.bytes.of_str(at_home(text, regular, checkout.built("Senior-Regular.otf"))), .Fresh)?
+        work.publish(staging, summary.text())?
+    } catch { BuildError { message } => fail run_failure(message) }
+    let _ = try std.sys.Fs.remove_tree(staging)
+    phase_ends(watch, work.lines, "run_total", since, RunPeaks { resident: RunPeaks.own().resident, footprint: .None }.tokens())?
+    if defect_failure(summary) is .Some(message) { ended.red = .Some(build_red(.Found, "defects", message)) }
+    ended.settled = true
+    ended.summary = .Some(summary)
+    ended
+}
+
+priv fn BuildWork.unchanged(work: BuildWork, message: str, staging: str) -> str { "$message (nothing under ${work.inputs.checkout.directory} changed; what the pass made is under $staging)" }
+
+priv fn whole_build(plan: BuildPlan, runs_by: Option<str>, watch: RunWatch) needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } fails { RunFailure } {
+    let loaded = load_work(plan, runs_by, watch)?
+    if plan.stamps && loaded is .Ok(work) {
+        answer_run(work.stamps.text(), BUILD_GRACE)?
+        return
+    }
+    let ended = match move loaded {
+        .Ok(work) => if plan.kern_only { kern_only_build(plan, work, watch)? } else { full_build(plan, work, watch)? },
+        .Err(red) => BuildEnded { red: .Some(red) },
+    }
+    answer_run(ended.text(), BUILD_GRACE)?
+}
+
+/// Runs `build` over the arguments after its name, and answers its exit status. `runs_by` is the program whose record stamps the build and that runs its kernels, or None for this one.
+pub fn build_command(rest: [str], runs_by: Option<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } fails { BadUsage } {
+    let plan = plan_build(rest)?
+    let guard = RunGuard.open()
+    defer guard.close()
+    if guard.refusal is .Some(message) { return guard.ended(.Err(run_failure(message))) }
+    scope {
+        let listener = fork { guard.keep_listening() }
+        defer std.tasks.Task.cancel(move listener)
+        guard.wait_for_listener()
+        guard.ended(try whole_build(plan, runs_by, guard.watch))
+    }
+}

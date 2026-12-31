@@ -1,12 +1,57 @@
-"""The corpus build's batch size, and the rules the hand-written contract fixture is stamped by (`engine/review/fixtures/restamp.py`): the machine checks (`machine_approved`), which units take no verdict (`needs_no_verdict`), and the order a corpus pages its human units in (`triage_key`). `ams sweep review-corpus` states the same rules over every corpus it writes (`engine/sweep-blood/review_check.blood`), and its tests hold the fixture to them."""
+"""The rules the hand-written contract fixture is stamped by (`engine/review/fixtures/restamp.py`): the machine checks (`machine_approved`), which units take no verdict (`needs_no_verdict`), the order a corpus pages its human units in (`triage_key`), and each Quikscript code point's family (`LETTERS`), by which that order ranks a unit's group (`family_ranks`). `ams sweep review-corpus` states the same rules over every corpus it writes (`engine/sweep-blood/review_check.blood`, and `engine/sweep-blood/review_letters.blood` for the letters), and its tests hold the fixture to them."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 
-BATCH_SIZE = 300
-
 MACHINE_CHECKS = ("ink_identical", "picture_identical")
+
+LETTERS: dict[int, str] = {
+    0xE650: "qsPea",
+    0xE651: "qsBay",
+    0xE652: "qsTea",
+    0xE653: "qsDay",
+    0xE654: "qsKey",
+    0xE655: "qsGay",
+    0xE656: "qsThaw",
+    0xE657: "qsThey",
+    0xE658: "qsFee",
+    0xE659: "qsVie",
+    0xE65A: "qsSee",
+    0xE65B: "qsZoo",
+    0xE65C: "qsShe",
+    0xE65D: "qsJai",
+    0xE65E: "qsCheer",
+    0xE65F: "qsJay",
+    0xE660: "qsYe",
+    0xE661: "qsWay",
+    0xE662: "qsHe",
+    0xE663: "qsWhy",
+    0xE664: "qsIng",
+    0xE665: "qsMay",
+    0xE666: "qsNo",
+    0xE667: "qsLow",
+    0xE668: "qsRoe",
+    0xE669: "qsLoch",
+    0xE66A: "qsLlan",
+    0xE66B: "qsExcite",
+    0xE66C: "qsExam",
+    0xE670: "qsIt",
+    0xE671: "qsEat",
+    0xE672: "qsEt",
+    0xE673: "qsEight",
+    0xE674: "qsAt",
+    0xE675: "qsI",
+    0xE676: "qsAh",
+    0xE677: "qsAwe",
+    0xE678: "qsOx",
+    0xE679: "qsOy",
+    0xE67A: "qsUtter",
+    0xE67B: "qsOut",
+    0xE67C: "qsOwe",
+    0xE67D: "qsFoot",
+    0xE67E: "qsOoze",
+}
 
 
 def machine_approved(fragment) -> bool:

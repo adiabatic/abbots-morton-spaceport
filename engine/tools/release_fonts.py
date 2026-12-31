@@ -33,7 +33,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from engine.pipeline import build_family, compile_exec, fingerprint, spec_load
+from engine.pipeline import compile_exec, fingerprint
 from engine.tools import ams_program, blood_build, build_fonts
 from engine.tools.bump_version import (
     UNRELEASED,
@@ -42,6 +42,7 @@ from engine.tools.bump_version import (
     metadata_field,
     metadata_version,
 )
+from engine.tools.suite_fonts import STYLES, font_file_name
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FONTLOG = Path("FONTLOG.md")
@@ -158,11 +159,7 @@ class Release:
 
 def release_font_names() -> list[str]:
     """The six shipped file names, Mono, Junior and Senior in Regular and Bold, as `make all` publishes them into site/."""
-    return [
-        build_family.font_file_name(font, style)
-        for font in build_fonts.FONTS
-        for style, _bold in build_family.STYLES
-    ]
+    return [font_file_name(font, style) for font in build_fonts.FONTS for style in STYLES]
 
 
 def changelog_section(text: str, version: str) -> str | None:
@@ -195,7 +192,7 @@ def font_version(path: Path) -> str:
 
 
 def fonts_staleness(root: Path = REPO_ROOT) -> str | None:
-    """Why the six fonts in `root`'s site/ are not what `make all` publishes for the tree on disk, or None when they are: the build's Senior is current and site/'s Senior is its copy, and site/'s Mono and Junior hold the bytes a build of them writes now, which builds into a scratch directory so that a dry run writes nothing. A program that does not build, or a spec load or a font compile that fails, which the checks need, is the reason too, named as a failure."""
+    """Why the six fonts in `root`'s site/ are not what `make all` publishes for the tree on disk, or None when they are: the build's Senior is current and site/'s Senior is its copy, and site/'s Mono and Junior hold the bytes a build of them writes now, which builds into a scratch directory so that a dry run writes nothing. A program that does not build or run, which the checks need, is the reason too, named as the program's failure."""
     try:
         reason = build_fonts.senior_staleness(root)
     except (ams_program.BuildError, ams_program.RunError) as error:
@@ -203,16 +200,14 @@ def fonts_staleness(root: Path = REPO_ROOT) -> str | None:
     if reason is not None:
         return f"the build's Senior is not current: {reason}"
     expected = {
-        build_family.font_file_name("senior", style): fingerprint.file_sha256(
-            root / build_fonts.BUILD_OUT / source
-        )
+        font_file_name("senior", style): fingerprint.file_sha256(root / build_fonts.BUILD_OUT / source)
         for style, source in build_fonts.SENIOR_SOURCES.items()
     }
     try:
         with tempfile.TemporaryDirectory(prefix="release-fonts-") as scratch:
-            for path in build_family.build_mono_and_junior(Path(scratch), ["mono", "junior"], root):
+            for path in build_fonts.build_mono_and_junior(Path(scratch), root=root):
                 expected[path.name] = fingerprint.file_sha256(path)
-    except (build_family.FamilyBuildError, spec_load.SpecError, compile_exec.FontCompileError) as error:
+    except compile_exec.FontCompileError as error:
         return f"Mono and Junior do not build: {error}"
     except (ams_program.BuildError, ams_program.RunError) as error:
         return f"ams failed: {error}"

@@ -32,23 +32,6 @@ class Outcome:
     swept: bool = False
 
 
-def summary(record: Mapping | None) -> str:
-    """What a record found, in a clause: the changes the corpus build's candidates do not show, and the cell changes no text shows."""
-    found = sweep_record.changes(record)
-    missing = sweep_record.unwitnessed(record)
-    if not found:
-        clause = "nothing the corpus build's candidates do not show"
-    else:
-        configs = sorted({entry["config"] for entry in (record or {}).get("changes") or ()})
-        clause = (
-            f"{len(found)} change{'' if len(found) == 1 else 's'} the corpus build's candidates do not show, "
-            f"under {', '.join(configs)}"
-        )
-    if missing:
-        clause += f", and {len(missing)} cell change{'' if len(missing) == 1 else 's'} no witness shows"
-    return clause
-
-
 def ensure(
     *,
     store: Path,

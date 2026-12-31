@@ -1,6 +1,7 @@
-"""Tests for the rules the hand-written contract fixture is stamped by (engine/review/audit.py): the machine checks and which units take no verdict, the codepoint-string parse, and the triage key."""
+"""Tests for the rules the hand-written contract fixture is stamped by (engine/fixtures/contract_stamps.py): the machine checks and which units take no verdict, the codepoint-string parse, and the triage key."""
 
-from engine.review.audit import (
+from engine.fixtures.contract_stamps import (
+    LETTERS,
     MACHINE_CHECKS,
     family_ranks,
     machine_approved,
@@ -8,7 +9,6 @@ from engine.review.audit import (
     parse_codepoints,
     triage_key,
 )
-from engine.review.enrich import LETTERS
 
 
 def test_parse_codepoints():

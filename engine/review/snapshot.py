@@ -3,16 +3,16 @@
 A snapshot directory holds the build's one table, `every-set` (`table.TABLE`), which settles a text under every combination of the stylistic sets:
 
 - `settlement-every-set.tsv.gz` and `joins-every-set.tsv.gz`, the table's two files as the build wrote them, gzipped, the join table with its `under` column;
-- `certificates-every-set.ndjson.gz`, one line per settlement rule in rule order, `{"rule": i, "text": [code points]}`: the text of the certificate the kernel wrote beside the rule in the table's windows head, spelled out over the spec the build was loaded from, as the witness stage spells it (`witness._token_text`), or null for a certificate with no tokens;
+- `certificates-every-set.ndjson.gz`, one line per settlement rule in rule order, `{"rule": i, "text": [code points]}`: the text of the certificate the kernel wrote beside the rule in the table's windows head, spelled out over the spec the build was loaded from, as the witness stage spells it, or null for a certificate with no tokens;
 - under `windows/` (`WINDOWS_DIR`), the table's windows output as the build left it: its head, its head file and every part the head lists, under their own names, so `table.materialized_windows` reads the directory as it reads a build's. The accept's window diff streams them against a new build's. Each file is a hard link to the build's when the two directories share a file system, which costs no space until a later build folds its segments into a new base, and a copy otherwise; a build replaces a part by renaming a new file into place and never writes one in place, so a link keeps the bytes it was taken with.
 
 and once: `Senior-Regular.otf`, the Regular font the tables shipped in, `kern.tsv.gz`, the build's kern table, and `snapshot.json`. That record holds the format, the digest, when the snapshot was taken (`taken_at`), the version of the Python whose checkout took it (`python`, `platform.python_version()`), the tables' stamp (the `inputs` stamp the windows head records), the directory it was taken from, the sha256 and length of each file's content, a gzipped file's unpacked bytes and any other file's own, and the table's windows (`windows`, keyed by the table's name): the `table_digest` stamp its head records, the kernel's digest of the table's rules, window rows and join rows with their masks and of its head's combinations, the settlement sets and every mask beside them (`table.table_digest`). No packed byte is recorded, since two packers pack the same bytes differently: the binary packs with Blood's standard library (`engine/sweep-blood/gzip.blood`), and the snapshots under the home that Python's zlib packed read as the binary's own. The windows rows are gigabytes unpacked, so `load` checks them by their head instead of hashing them.
 
-The digest is the sha256 of the format, the tables' stamp, each file's content sha256 and the windows `table_digest`, written as canonical JSON. It leaves out when the snapshot was taken, where from and under which Python, so the same build taken again, in this checkout, in a tree exported from a commit, or on a machine whose Python links another zlib, gives the same digest, and its first `DIGEST_NAME_LENGTH` hex digits name the directory. The build itself is not the same under every Python: the tables' stamp hashes the pipeline's code as the running Python's AST dump (`fingerprint._projected_python`), whose text differs between minor versions, so a build under another minor version gives another stamp, and so another digest, from the same files. `.python-version` pins the minor version every checkout and exported tree runs, and the recorded `python` lets a remake that misses say which Python took the snapshot. `take` keeps the snapshot it writes and, when `current` named a snapshot that is there, that one, and deletes every other snapshot directory under the home; `install` does the same for a snapshot taken elsewhere, which the remake (`engine/review/accept.py`) takes in an exported tree and a pass takes of engine/out/build in a scratch home (`accept.install_built`), and `make_current` for one the home already holds, all three in the binary, the one place a snapshot directory is deleted.
+The digest is the sha256 of the format, the tables' stamp, each file's content sha256 and the windows `table_digest`, written as canonical JSON. It leaves out when the snapshot was taken, where from and under which Python, so the same build taken again, in this checkout, in a tree exported from a commit, or on a machine whose Python links another zlib, gives the same digest, and its first `DIGEST_NAME_LENGTH` hex digits name the directory. No Python is in the tables' stamp (`fingerprint.tables_value`), so a build gives one digest whatever Python starts it. A remake builds with the code of the commit it exports, though, and a commit whose tables' stamp hashes its Python code gives another stamp, and so another digest, under another minor version, so the recorded `python` lets a remake that misses say which Python took the snapshot. `take` keeps the snapshot it writes and, when `current` named a snapshot that is there, that one, and deletes every other snapshot directory under the home; `install` does the same for a snapshot taken elsewhere, which the remake (`engine/review/accept.py`) takes in an exported tree and a pass takes of engine/out/build in a scratch home (`accept.install_built`), and `make_current` for one the home already holds, all three in the binary, the one place a snapshot directory is deleted.
 
 The `current` file names the current snapshot by its directory's name. Python reads it here (`read_current`) as the binary reads it before a take or an install (`current_snapshot` in `snapshot.blood`), and the two are held to one table of cases (`engine/sweep-blood/fixtures/current-cases.json`): a missing file means no snapshot is current; a snapshot directory's name, twelve lowercase hex digits with spaces, tabs and line ends around it allowed, names the current snapshot when that directory holds a record and is dangling when it does not, the snapshot it named being gone; and anything else, a file that does not read, is not UTF-8 or holds no such name, is refused with one message naming the file and what mends it, pointing it at a snapshot directory or deleting it, and nothing is deleted on its word. A take or an install deletes older snapshot directories only over a `current` that names a snapshot that is there (`Current.prunes`); with `current` missing or dangling it deletes none, since nothing says what a lost name kept, so deleting a `current` as its refusal says loses no snapshot, and the next take or install over a `current` that names a snapshot prunes as usual, so the home does not grow without bound.
 
-The tracked pointer, `engine/review-snapshot.json` (`POINTER_PATH`), names the accepted snapshot: `{format, snapshot_format, digest, taken_at, python}` (`pointer_record`), the last of which a pointer written before the snapshot recorded it lacks. It records no commit. The accept (`engine/review/accept.py`) writes it before the author commits, and the pointer's change goes into the commit with the edit it accepts, so the commit a snapshot stands for is the last commit that changed the pointer (`pointer_commit`), and a build of that commit remakes the snapshot.
+The tracked pointer, `engine/review-snapshot.json` (`POINTER_PATH`), names the accepted snapshot: `{format, snapshot_format, digest, taken_at, python}`, the last of which a pointer written before the snapshot recorded it lacks. It records no commit. The accept (`engine/review/accept.py`, through `engine/sweep-blood/accept_apply.blood`) writes it before the author commits, and the pointer's change goes into the commit with the edit it accepts, so the commit a snapshot stands for is the last commit that changed the pointer (`pointer_commit`), and a build of that commit remakes the snapshot.
 
 A take, an install and a sweep run the binary with a lifeline (`snapshot_exec.run`), so a caller that dies, by any signal, leaves the home as it was or with the snapshot wholly installed. The binary's refusal raises `SnapshotError` with its message; a binary that does not build, or fails other than by refusing, raises `ams_program.BuildError` or `ams_program.RunError`, which a command line prints as one line.
 
@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import platform
 import re
 import subprocess
@@ -233,27 +232,6 @@ def find(home: Path, digest: str) -> Snapshot | None:
 def make_current(found: Snapshot, home: Path = DEFAULT_HOME) -> None:
     """Point `current` under `home` at `found`, a snapshot directory there, keeping the one `current` named before and deleting older ones when it names one that is there (`Current.prunes`), as `take` does, in the binary (`install` of the directory in place). Raises `SnapshotError` as `install` does."""
     install(found.directory, home)
-
-
-def pointer_record(snapshot: Snapshot) -> dict:
-    """The tracked pointer's record for `snapshot`: the pointer's format, the snapshot's format, its digest, when it was taken and under which Python."""
-    return {
-        "format": POINTER_FORMAT,
-        "snapshot_format": snapshot.record.get("format"),
-        "digest": snapshot.digest,
-        "taken_at": snapshot.taken_at,
-        "python": snapshot.python,
-    }
-
-
-def write_pointer(snapshot: Snapshot, path: Path = POINTER_PATH) -> dict:
-    """Write the pointer naming `snapshot` to `path` through a staging file renamed into place, and return its record."""
-    record = pointer_record(snapshot)
-    path = Path(path)
-    staging = path.with_name(f".{path.name}.partial")
-    staging.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-    os.replace(staging, path)
-    return record
 
 
 def parse_pointer(text: str, name: str) -> dict:

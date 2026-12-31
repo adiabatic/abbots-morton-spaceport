@@ -34,7 +34,6 @@ from engine.review.serve import (
     EXPORT_FORMAT,
     missing_autosave_reply,
     parse_autosave_payload,
-    receive_autosave,
     receive_autosave_locked,
     missing_character_font,
     namer_dot_stand_in_font,
@@ -83,7 +82,7 @@ def test_valid_delta_writes_the_export_file_atomically(tmp_path):
     stamp = "2026-07-03T23:31:04Z"
     records = [verdict("u-0001"), verdict("u-0002")]
     raw = delta(stamp, records)
-    status, body = receive_autosave(raw, path)
+    status, body = VerdictStore(path).receive(raw)
     assert status == 200
     assert body["ok"] is True and body["saved"] == 2 and body["corpus_stamp"] == stamp
     written = on_disk(path)
@@ -106,7 +105,7 @@ def test_invalid_payloads_are_rejected_without_touching_the_file(tmp_path):
         json.dumps({"format": EXPORT_FORMAT, "manifest_generated_at": None, "verdicts": []}).encode(),
         json.dumps({"format": EXPORT_FORMAT, "manifest_generated_at": "x", "verdicts": "nope"}).encode(),
     ):
-        status, body = receive_autosave(raw, path)
+        status, body = VerdictStore(path).receive(raw)
         assert status == 400
         assert body["ok"] is False
     assert path.read_bytes() == stored
@@ -118,7 +117,7 @@ def test_a_delta_replaces_an_unreadable_store(tmp_path):
     path.write_bytes(b"garbage from a crashed write")
     stamp = "2026-07-03T23:31:04Z"
     records = [verdict("u-0001")]
-    status, body = receive_autosave(delta(stamp, records), path)
+    status, body = VerdictStore(path).receive(delta(stamp, records))
     assert status == 200 and body["ok"] is True
     written = on_disk(path)
     assert written["manifest_generated_at"] == stamp

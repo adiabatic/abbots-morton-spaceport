@@ -55,9 +55,9 @@ GLOBAL_LABELS = frozenset((*CONFTEST_PATHS, "pyproject.toml", "uv.lock", ".pytho
 
 
 def program_inputs(files: dict[str, str]) -> dict[str, frozenset[str]]:
-    """Return the inputs of each group of commands among a record's labels, by the group's name, which a test that spawned one of its commands depends on beyond its own reads: the code the commands run (`blood_build.labels`: the compiler version, the workspace's own files, and every file but the Blood tests of the packages `blood_build.GROUPS` gives the group) and what they read from the tree (`Program.inputs`). An input added since the record counts as an added input, so it runs the whole lane before these sets are used."""
+    """Return the inputs of each entry of `PROGRAMS` among a record's labels, by its name, which a test that spawned one of its commands depends on beyond its own reads: the code the commands run (`blood_build.labels`: the compiler version, the workspace's own files, and every file but the Blood tests of the packages `blood_build.GROUPS` gives their group) and what they read from the tree (`Program.inputs`). An input added since the record counts as an added input, so it runs the whole lane before these sets are used."""
     return {
-        program.group: blood_build.labels(files, program.group)
+        program.group: blood_build.labels(files, program.code or program.group)
         | frozenset(label for label in files if program.inputs(label))
         for program in PROGRAMS
     }

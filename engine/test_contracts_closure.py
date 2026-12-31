@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 import subprocess
 import sys
 from concurrent.futures import Future
@@ -35,7 +36,7 @@ READ_CALLS = frozenset({"open", "read_text", "read_bytes", "glob", "rglob", "ite
 
 
 def test_no_cached_function_reads_a_file():
-    """No function under engine/ that keeps its answers for the process opens a file, itself or through another function of its module. The recorder credits a read to the test that makes it. Such a function opens it under the first test that calls it alone, so every other test in that worker records no such input and is skipped after an edit to it. Read on every call and cache the parse by content instead, as `fingerprint._parsed` does."""
+    """No function under engine/ that keeps its answers for the process opens a file, itself or through another function of its module. The recorder credits a read to the test that makes it. Such a function opens it under the first test that calls it alone, so every other test in that worker records no such input and is skipped after an edit to it. Read on every call and cache the parse by content instead, as `fingerprint.code_file_digest` does."""
     found = set()
     engine = REPO_ROOT / "engine"
     code = [path for path in engine.iterdir() if path.is_dir() and path.name != "out"]
@@ -110,7 +111,11 @@ class TestHermeticChildren:
             ),
             ([*sweep_binary.COMMAND, "snapshot-load", "/scratch/snapshot"], "sweep"),
             ([*build_exec.COMMAND, "explain", "/scratch/spec.json", "E650"], "build"),
+            ([*build_exec.COMMAND, "build-tables", "/scratch/request.json"], "build"),
             ([str(ams_program.BINARY)], "build"),
+            ([*build_exec.COMMAND, "build", "--root=/repo", "--stamps"], "checkout"),
+            ([*build_exec.COMMAND, "conform", "--root=/repo"], "checkout"),
+            ([*build_exec.COMMAND, "fonts", "--root=/repo", "--out=/scratch"], "checkout"),
             (
                 [
                     *spec_exec.COMMAND,
@@ -139,18 +144,36 @@ class TestHermeticChildren:
         assert cc.program_child(argv) is None
 
     def test_every_group_is_listed(self):
-        assert {program.group for program in cc.PROGRAMS} == set(blood_build.GROUPS)
+        assert {program.code or program.group for program in cc.PROGRAMS} == set(blood_build.GROUPS)
         assert closure_record.PROGRAM_NAME == blood_build.PROGRAM
 
+    def test_the_commands_that_read_a_checkout_are_the_builder_s_that_take_its_root(self):
+        """A command of the builder that takes `--root=` reads the checkout's files by paths of its own, which its parent names no other way, so a test that starts one depends on all of them (`closure_record.CHECKOUT_COMMANDS`)."""
+        package = blood_build.REPO_ROOT / "engine" / "build-blood"
+        sources = {
+            path: path.read_text(encoding="utf-8")
+            for path in package.glob("*.blood")
+            if not path.name.endswith(blood_build.TEST_SUFFIX)
+        }
+        dispatched = re.findall(
+            r'^        "([\w-]+)" => (\w+)\(rest[^)]*\)\?', sources[package / "main.blood"], re.M
+        )
+        assert dispatched
+        homes = {
+            command: next(text for text in sources.values() if f"pub fn {function}(" in text)
+            for command, function in dispatched
+        }
+        rooted = {command for command, text in homes.items() if '"--root' in text}
+        assert rooted == closure_record.CHECKOUT_COMMANDS
+
     def test_a_programs_inputs_are_its_own_packages_and_what_it_reads(self):
-        """Every group's inputs hold the compiler version, the workspace's own files and every file of the packages `blood_build.GROUPS` gives it, a fixture among them, and no `*_tests.blood` file and no file of another package: beside `ams-blood`, which all of them hold, the kernel's hold its own package, the sweeps' and the spec loader's theirs and the kernel's, and the font builder's every package. The sweeps' hold `uv.lock` too, which pins the source of the HarfBuzz library they shape with, the glyph-name map its pin checks read, and the review app's files, which its corpus build copies from the directory its request names; the font builder's those two and the glyph files its font compile reads (glyph_data/latin_letters.yaml and glyph_data/punctuation.yaml among them, and no rune file or registry); the spec loader's the checkout's rune store, registry, kern glyph file, schemas and ledger, which `spec_load.load_arguments` names."""
+        """Every group's inputs hold the compiler version, the workspace's own files and every file of the packages `blood_build.GROUPS` gives it, a fixture among them, and no `*_tests.blood` file and no file of another package: beside `ams-blood`, which all of them hold, the kernel's hold its own package, the sweeps' and the spec loader's theirs and the kernel's, and the font builder's every package. The sweeps' hold `uv.lock` too, which pins the source of the HarfBuzz library they shape with, the glyph-name map its pin checks read, and the review app's files, which its corpus build copies from the directory its request names; the font builder's those two and the glyph files its font compile reads (glyph_data/latin_letters.yaml and glyph_data/punctuation.yaml among them, and no rune file or registry), but for its commands that read a checkout by its root, whose inputs hold everything a build reads there; the spec loader's the checkout's rune store, registry, kern glyph file, schemas and ledger, which `spec_load.load_arguments` names, and every other file its digests are of."""
         workspace = {blood_build.VERSION_LABEL, "engine/workspace.blood", "engine/package.lock"}
         kernel = {"engine/kernel-blood/engine.blood", "engine/kernel-blood/fixtures/walk.json"}
         sweep = {"engine/sweep-blood/review_scan.blood", "engine/sweep-blood/fixtures/current-cases.json"}
         build = {"engine/build-blood/explain.blood", "engine/build-blood/fixtures/mini-spec.json"}
         spec = {"engine/spec-blood/load.blood", "engine/spec-blood/fixtures/cases/one/expected.json"}
-        read = {
-            "engine/review/static/app.js",
+        stored = {
             "glyph_data/runes/qsPea.yaml",
             "glyph_data/script.yaml",
             "glyph_data/punctuation.yaml",
@@ -158,9 +181,8 @@ class TestHermeticChildren:
             "engine/schema/rune.schema.json",
             "engine/ligature-omissions.yaml",
             "postscript_glyph_names.yaml",
-            "uv.lock",
-            "a.yaml",
         }
+        read = {"engine/review/static/app.js", "uv.lock", "a.yaml", *stored}
         tests = {
             "engine/kernel-blood/engine_tests.blood",
             "engine/sweep-blood/review_scan_tests.blood",
@@ -189,16 +211,8 @@ class TestHermeticChildren:
                 "glyph_data/punctuation.yaml",
                 "glyph_data/latin_letters.yaml",
             },
-            "spec": {
-                *workspace,
-                *kernel,
-                *spec,
-                "glyph_data/runes/qsPea.yaml",
-                "glyph_data/script.yaml",
-                "glyph_data/punctuation.yaml",
-                "engine/schema/rune.schema.json",
-                "engine/ligature-omissions.yaml",
-            },
+            "checkout": {*workspace, *kernel, *sweep, *build, *spec, *stored, "uv.lock"},
+            "spec": {*workspace, *kernel, *spec, *stored},
         }
 
 
@@ -1165,7 +1179,7 @@ def test_dynamic_import():
 def test_reused_spec_reading():
     from engine.pipeline import spec_load
 
-    spec_load._TEXTS_READ["read-yaml", "a: 1\\n"] = [{{"a": 1}}]
+    spec_load._TEXTS_READ["a: 1\\n"] = [{{"a": 1}}]
     assert spec_load.read_yaml(["a: 1\\n"]) == [[{{"a": 1}}]]
 '''
 

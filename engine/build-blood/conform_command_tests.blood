@@ -1,0 +1,143 @@
+// `ams conform` over the small checkout ([`BuildBench`]) and a build of it: its flags, and what it answers for a build that passes, for one with divergences and for one it does not sweep.
+namespace ams_build
+
+/// Why a command line of the sweep's is refused, or `taken`.
+priv fn refused_sweep(arguments: [str]) -> str {
+    let read = try plan_conform(arguments)
+    match move read {
+        .Ok(_) => "taken",
+        .Err(mistake) => mistake.line ?? "",
+    }
+}
+
+test "a sweep's command line names the checkout, and each option once it is spelled whole" {
+    let plan = try plan_conform(["--root=/checkout", "--directory=/out", "--runes=qsPea", "--max-length=5", "--jobs=3"])
+    let .Ok(read) = move plan else { assert false }
+    assert read.root == "/checkout" && read.directory == .Some("/out") && read.runes == .Some("qsPea") && read.max_length == 5 && read.jobs == .Some(3)
+    let bare = try plan_conform(["--root=/checkout"])
+    assert bare is .Ok(own) && own.max_length == REPLAY_MAX_LENGTH && own.jobs == .None && own.directory == .None
+    assert refused_sweep([]) == "conform takes --root=<checkout>"
+    assert refused_sweep(["--root=/c", "--max-length=0"]) == "--max-length takes a count of at least one, not 0"
+    assert refused_sweep(["--root=/c", "--jobs=many"]) == "--jobs takes a count of at least one, not many"
+    assert refused_sweep(["--root=/c", "--jobs"]) == "unknown flag --jobs"
+    assert refused_sweep(["--root=/c", "--kern-only"]) == "unknown flag --kern-only"
+}
+
+/// Why a sweep's answer says the build is none to sweep, or `-`.
+priv fn CommandEnd.refused(end: CommandEnd) -> str {
+    if end.answer.is_empty() { return "exit ${end.status}: ${end.errors}" }
+    assert end.status == 0
+    let doc = end.doc()
+    assert text_at(doc, doc.root, "format") == CONFORM_ANSWER_FORMAT
+    let refused = at_key(doc, doc.root, "refused")
+    let summary = at_key(doc, doc.root, "summary")
+    // One of the two is there, and only one.
+    assert (doc.kind(refused) == .Null) != (doc.kind(summary) == .Null)
+    if doc.kind(refused) == .Null { "-" } else { doc.text(refused).to_owned() }
+}
+
+/// A value of the summary's in a sweep's answer, as compact JSON.
+priv fn CommandEnd.swept(end: CommandEnd, key: str) -> str {
+    let doc = end.doc()
+    value_at(doc, at_key(doc, doc.root, "summary"), key)
+}
+
+test "a sweep of a build that passes answers its summary, as far as its flags ask" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-conform-pass")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let _ = bench.pass([])?
+        let before = bench.files()?
+        let short = bench.run("conform", ["--max-length=2", "--jobs=2"])?
+        assert short.refused() == "-"
+        assert short.swept("pass") == "true" && short.swept("divergences") == "0" && files_moved(before, bench.files()?) == "+$CONFORM_SUMMARY"
+        let held = ams_kernel.parse_json(bench.built(CONFORM_SUMMARY))?
+        for key in ["sequences", "shaping_runs", "divergences", "pass"] { assert value_at(held, held.root, key) == short.swept(key) }
+        assert short.errors.contains("[t] load_tables 0.") && short.errors.contains("[progress] 1/")
+        // Six letters and three boundary tokens, in texts of up to two symbols and then of up to four.
+        assert short.swept("sequences") == "90"
+        let whole = bench.run("conform", [])?
+        assert whole.refused() == "-" && whole.swept("sequences") == "7380"
+    }
+}
+
+test "a sweep refuses a build of other sources and fails over a checkout that does not load" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-conform-refused")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let refusal = "the stamped window enumerations under ${bench.out} are missing, unreadable, or were built from other sources than the ones on disk — run `uv run python -m engine.pipeline.run_build` (or a cycle pass) first; the sweep reads the tables a build left and builds none itself"
+        let short = ["--max-length=1"]
+        assert bench.run("conform", short)?.refused() == refusal
+        let _ = bench.pass(["--runes=$SMALL_ALPHABET"])?
+        assert bench.run("conform", short)?.refused() == refusal && bench.run("conform", ["--max-length=1", "--runes=$SMALL_ALPHABET"])?.refused() == "-"
+        let _ = bench.pass([])?
+        bench.edit("glyph_data/script.yaml", "draws no letter", "draws none")?
+        assert bench.run("conform", short)?.refused() == refusal
+        bench.edit("glyph_data/script.yaml", "draws none", "draws no letter")?
+        bench.write_record("other code")?
+        assert bench.run("conform", short)?.refused() == refusal
+        bench.write_record("code of the tests")?
+        assert bench.run("conform", short)?.refused() == "-"
+        std.sys.Fs.remove("${bench.out}/kern-classes.json")?
+        assert bench.run("conform", short)?.refused().starts_with("${bench.out}/kern-classes.json is missing or does not read ([Errno 2] No such file or directory: ")
+        bench.edit("glyph_data/runes/qsPea.yaml", "motion: sole", "motion: none")?
+        assert bench.run("conform", short)?.refused().starts_with("exit 1: ams: the rune files do not load: glyph_data/runes/qsPea.yaml")
+    }
+}
+
+test "a sweep stops with its caller, and one whose program is built again fails" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-conform-lifeline")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let _ = bench.pass([])?
+        bench.hook("sweep-font", "sleep 60\n")?
+        let line = "${bench.home}/lifeline"
+        let caller = start_kernel("/bin/sh", ["-c", "mkfifo \"$$1\" && exec sleep 600 >\"$$1\"", "sh", line.clone()], -1, [], false, -1)?
+        close_file(caller.stdout)
+        close_file(caller.stderr)
+        whole_until { => stat_there(line).is_some() }
+        let pid = bench.start("conform", ["--max-length=2", "--lifeline=$line"])?
+        whole_until { => bench.read("program/started").contains("sweep-font") }
+        ams_sweep.kill_unit(caller.pid)
+        let end = bench.ended(pid)
+        assert end.status == ams_sweep.LIFELINE_EXIT && end.answer == "" && !bench.has(CONFORM_SUMMARY)
+        let _ = bench.ended(caller.pid)
+        bench.hook("sweep-font", "cp -p \"$$here/kernel.sh\" \"$$here/again.$$$$\"\nmv \"$$here/again.$$$$\" \"$$here/kernel.sh\"\n")?
+        let again = bench.run("conform", ["--max-length=1"])?
+        assert again.status == 1 && again.answer == "" && again.errors.contains("ams: the program was built again while the sweep ran")
+    }
+}
+
+test "divergences are an answer, and a unit that fails or a stop is none" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-conform-diverges")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let _ = bench.pass([])?
+        // The font of one kern beside the assignment of another.
+        let classes = bench.built("kern-classes.json")
+        bench.edit("glyph_data/runes/qsPea.yaml", SMALL_KERN, "by: 2}")?
+        assert bench.run("build", ["--kern-only"])?.red() == "-"
+        std.sys.write_text("${bench.out}/kern-classes.json", classes)?
+        let end = bench.run("conform", ["--max-length=2"])?
+        assert end.refused() == "-"
+        assert end.swept("pass") == "false" && end.swept("divergences") != "0" && end.swept("divergence_exemplars").len() > 2 && bench.built(CONFORM_SUMMARY).contains("\"pass\": false")
+        std.sys.Fs.remove("${bench.out}/$CONFORM_SUMMARY")?
+        bench.hook("sweep-font", "echo boom >&2\nexit 4\n")?
+        let failed = bench.run("conform", ["--max-length=2"])?
+        assert failed.status == 1 && failed.answer == "" && failed.errors.contains("\nams: the conformance sweep failed: unit ") && failed.errors.contains(": boom\n")
+        bench.hook("sweep-font", "sleep 60\n")?
+        let pid = bench.start("conform", ["--max-length=2"])?
+        whole_until { => bench.read("program/started").contains("sweep-font") }
+        bench.stop(pid)
+        let stopped = bench.ended(pid)
+        assert stopped.status == 143 && stopped.answer == "" && stopped.errors.contains("ams: the sweep was stopped, with every unit killed and nothing written\n") && !bench.has(CONFORM_SUMMARY)
+    }
+}

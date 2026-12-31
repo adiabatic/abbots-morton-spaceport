@@ -11,16 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import (
-    conform,
-    fixtures,
-    kernel_exec,
-    output_sink,
-    row_delta,
-    run_build,
-    spec_load,
-    table_build_exec,
-)
+from engine.fixtures import table_readings, table_runs
+from engine.pipeline import conform, fingerprint, fixtures, output_sink, row_delta, run_build, spec_load
 from engine.pipeline import table as table_module
 from engine.tools import contracts_closure
 
@@ -33,14 +25,14 @@ TABLE = table_module.TABLE
 @pytest.fixture(scope="module")
 def build_a(tmp_path_factory):
     out_dir = tmp_path_factory.mktemp("windows-a")
-    tables, digest = table_build_exec.build_tables(SPEC, out_dir, inputs="fp-sources")
+    tables, digest = table_runs.build_tables(SPEC, out_dir, inputs="fp-sources")
     return out_dir, tables, digest
 
 
 @pytest.fixture(scope="module")
 def build_b(tmp_path_factory):
     out_dir = tmp_path_factory.mktemp("windows-b")
-    table_build_exec.build_tables(SPEC, out_dir, inputs="fp-sources")
+    table_runs.build_tables(SPEC, out_dir, inputs="fp-sources")
     return out_dir
 
 
@@ -48,14 +40,14 @@ def build_b(tmp_path_factory):
 def narrow_scratch(tmp_path_factory):
     """`NARROW` built from scratch into an empty directory, the reference a build over earlier rows must materialize to."""
     out_dir = tmp_path_factory.mktemp("windows-narrow")
-    table_build_exec.build_tables(NARROW, out_dir, inputs="fp-narrow")
+    table_runs.build_tables(NARROW, out_dir, inputs="fp-narrow")
     return out_dir
 
 
 @pytest.fixture(scope="module")
 def built():
     """The table built in memory with its rows, which the build's parent never holds, so the artifact is compared with a separate kernel run instead of with itself."""
-    return kernel_exec.build_every_set(SPEC)[0]
+    return table_runs.build_every_set(SPEC)[0]
 
 
 @pytest.fixture
@@ -95,7 +87,7 @@ def restamp(source, dest, inputs, *, commit=True):
             table_module.HEAD_FILE_STAMP: {
                 "name": head_file.name,
                 "size": head_file.stat().st_size,
-                "sha256": row_delta.file_sha256(head_file),
+                "sha256": fingerprint.file_sha256(head_file),
             },
         }
         fixtures.put_head(
@@ -164,13 +156,13 @@ class TestRoundTrip:
         from dataclasses import replace
 
         stripped = replace(built, certificates=())
-        assert table_module.windows_digest(stripped) == table_module.windows_digest(built)
+        assert table_readings.windows_digest(stripped) == table_readings.windows_digest(built)
 
     def test_two_builds_of_one_spec_write_the_same_bytes(self, build_a, build_b):
-        """Two whole builds of one spec write byte-identical settlement TSVs, join TSVs, head files, windows heads and bases. The check runs over whole builds because the kernel writes the TSVs and the windows payload, and the Python side adds only the gzip wrapper with a zeroed timestamp and the head."""
+        """Two whole builds of one spec write byte-identical settlement TSVs, join TSVs, head files, windows heads and bases. The check runs over whole builds because the kernel writes the TSVs and the windows payload, and the font builder adds only the gzip wrapper with a zeroed timestamp and the head."""
         first, _tables, _digest = build_a
         assert _windows_files(first) == _windows_files(build_b)
-        for path in (table_module.settlement_path(first), table_module.joins_path(first)):
+        for path in (table_readings.settlement_path(first), table_module.joins_path(first)):
             assert path.read_bytes() == (build_b / path.name).read_bytes(), path.name
         for name in _windows_files(first):
             assert (first / name).read_bytes() == (build_b / name).read_bytes(), name
@@ -191,7 +183,7 @@ class TestRoundTrip:
         for path in repacked.values():
             assert table_module.read_windows(path, windows=False)[0] == "fp-sources"
         digests = {
-            table_module.windows_digest(table_module.read_windows(path)[1])
+            table_readings.windows_digest(table_module.read_windows(path)[1])
             for path in (base, *repacked.values())
         }
         assert len(digests) == 1
@@ -209,13 +201,13 @@ class TestWindowsDigest:
 
     def test_the_loaded_table_digests_like_the_built_one(self, built, written):
         _inputs, loaded = table_module.read_materialized_windows(written)
-        assert table_module.windows_digest(loaded) == table_module.windows_digest(built)
+        assert table_readings.windows_digest(loaded) == table_readings.windows_digest(built)
 
     def test_the_inputs_stamp_is_outside_the_digest(self, written, tmp_path):
         moved = restamp(written, tmp_path / "moved", "fp-moved")
         assert table_module.read_windows_head(moved)[0] == "fp-moved"
         digests = {
-            table_module.windows_digest(table_module.read_materialized_windows(out_dir)[1])
+            table_readings.windows_digest(table_module.read_materialized_windows(out_dir)[1])
             for out_dir in (written, moved)
         }
         assert len(digests) == 1
@@ -225,7 +217,7 @@ class TestWindowsDigest:
 
         fewer_windows = replace(built, transitions=built.transitions[:-1])
         fewer_rules = replace(built, rules=built.rules[:-1])
-        digests = {table_module.windows_digest(table) for table in (built, fewer_windows, fewer_rules)}
+        digests = {table_readings.windows_digest(table) for table in (built, fewer_windows, fewer_rules)}
         assert len(digests) == 3
 
     def test_a_moved_class_map_moves_the_digest(self, built):
@@ -234,7 +226,7 @@ class TestWindowsDigest:
         assert built.deep_classes
         token, members = next(iter(built.deep_classes.items()))
         moved = replace(built, deep_classes={**built.deep_classes, token: members[:-1]})
-        assert table_module.windows_digest(moved) != table_module.windows_digest(built)
+        assert table_readings.windows_digest(moved) != table_readings.windows_digest(built)
 
 
 class TestFingerprintGuard:
@@ -288,7 +280,7 @@ class TestFingerprintGuard:
 
 
 class TestBuildStageHandoff:
-    """`table_build_exec.build_tables` returns the table's enumeration head and join rows, and the build it runs writes the full enumeration to disk under the stamp of its sources. The window rows never enter this process, which holds only what `read_windows(windows=False)` returns."""
+    """`table_runs.build_tables` returns the table's enumeration head and join rows, and the build it runs writes the full enumeration to disk under the stamp of its sources. The window rows never enter this process, which holds only what `read_windows(windows=False)` returns."""
 
     def test_a_stamped_build_serializes_the_table_and_keeps_no_row(self, build_a):
         out_dir, (decision, joins), digest = build_a
@@ -321,7 +313,7 @@ class TestBuildStageHandoff:
         ]
         for path in stale:
             path.write_bytes(b"a table an earlier build left behind\n")
-        table_build_exec.build_tables(SPEC, tmp_path, inputs="fp-sources")
+        table_runs.build_tables(SPEC, tmp_path, inputs="fp-sources")
         assert not any(path.exists() for path in stale)
         assert _windows_files(tmp_path) == _windows_files(out_dir)
 
@@ -330,9 +322,9 @@ class TestBuildStageHandoff:
         out_dir, _tables, digest = build_a
         _inputs, decision = table_module.read_materialized_windows(out_dir)
         joins = table_module.read_join_tsv(table_module.joins_path(out_dir))
-        decision.write_tsv(table_module.settlement_path(tmp_path))
+        decision.write_tsv(table_readings.settlement_path(tmp_path))
         joins.write_tsv(table_module.joins_path(tmp_path))
-        for path in (table_module.settlement_path(tmp_path), table_module.joins_path(tmp_path)):
+        for path in (table_readings.settlement_path(tmp_path), table_module.joins_path(tmp_path)):
             assert path.read_bytes() == (out_dir / path.name).read_bytes(), path.name
         assert digest == table_module.table_digest(decision, joins)
 
@@ -344,10 +336,10 @@ class TestTheSegments:
         """A build of the whole fixture, a build narrowed to three runes over it, which moves most rows, and a build of the whole fixture again each materialize to what the same spec builds from scratch: the head file's line, the column line and the merged rows, which are the from-scratch base's bytes, decompressed."""
         whole, _tables, _digest = build_a
         out_dir = tmp_path / "tables"
-        table_build_exec.build_tables(SPEC, out_dir, inputs="fp-sources")
+        table_runs.build_tables(SPEC, out_dir, inputs="fp-sources")
         for spec, reference, segments in ((NARROW, narrow_scratch, 1), (SPEC, whole, 2)):
             inputs = _head(reference).stamps[table_module.INPUTS_STAMP]
-            table_build_exec.build_tables(spec, out_dir, inputs=inputs)
+            table_runs.build_tables(spec, out_dir, inputs=inputs)
             head = _head(out_dir)
             assert (head.generation, len(head.segments)) == (0, segments)
             materialized = _materialized(out_dir)
@@ -364,15 +356,15 @@ class TestTheSegments:
     ):
         """An alphabet change re-derives every row, and the windows rows still take a segment (#618's decision 74): a build of the whole fixture over the narrowed one's rows writes a segment whose row bytes pass its base's, with no size test (decision 75). Those row bytes make the fold due, so the next build, of the same spec, folds, and the base is then the materialized form, the from-scratch base's bytes decompressed."""
         out_dir = tmp_path / "tables"
-        table_build_exec.build_tables(NARROW, out_dir, inputs="fp-narrow")
+        table_runs.build_tables(NARROW, out_dir, inputs="fp-narrow")
         capsys.readouterr()
-        table_build_exec.build_tables(SPEC, out_dir, inputs="fp-sources")
+        table_runs.build_tables(SPEC, out_dir, inputs="fp-sources")
         assert "wrote=segment" in capsys.readouterr().out
         head = _head(out_dir)
         (segment,) = head.segments
         assert segment.rows_bytes > head.base.rows_bytes
         before = _materialized(out_dir)
-        table_build_exec.build_tables(SPEC, out_dir, inputs="fp-sources")
+        table_runs.build_tables(SPEC, out_dir, inputs="fp-sources")
         output = capsys.readouterr().out
         assert f"pack_windows[{TABLE}]" in output and "wrote=base reason=fold" in output
         folded = _head(out_dir)
@@ -395,7 +387,7 @@ class TestTheSegments:
         single.write_bytes(gzip.compress(_materialized(whole), 1))
         kept = (single.read_bytes(), single.stat().st_ino, single.stat().st_mtime_ns)
         capsys.readouterr()
-        table_build_exec.build_tables(SPEC, out_dir, inputs="fp-sources")
+        table_runs.build_tables(SPEC, out_dir, inputs="fp-sources")
         output = capsys.readouterr().out
         assert "segment_routes=0 base_routes=1" in output
         assert output.count("wrote=base reason=first") == 1
@@ -407,11 +399,11 @@ class TestTheSegments:
         assert run_build.serialized_tables(out_dir, "fp-sources") is not None
 
 
-# The functions outside engine/pipeline/table.py, the one Python reader of the table's head (`table.read_windows_head`), allowed to name `read_windows`, `windows_head_file` or `_head_file_bytes`, each with what it reads or names them for. None of them reads the table's head from the disk in Python: that is `read_windows_head`'s, which checks the head file against the windows head. The sweep package reads a build's head file in a reader of its own (`engine/sweep-blood/table_diff.blood`), which makes the same checks and names its own paths, so no Python names the head file to it; its package's own tests hold it to those checks, and `engine/test_review_snapshot.py` holds the snapshot take's refusals to `read_windows_head`'s. `glyph_chain_exec.table_paths` names it to the glyph chain, whose reader (`engine/build-blood/tables.blood`) makes those checks too and is held to them by that package's tests.
+# The functions outside engine/pipeline/table.py, the one Python reader of the table's head (`table.read_windows_head`), allowed to name `read_windows`, `windows_head_file` or `_head_file_bytes`, each with what it reads or names them for. None of them reads the table's head from the disk in Python: that is `read_windows_head`'s, which checks the head file against the windows head. The sweep package reads a build's head file in a reader of its own (`engine/sweep-blood/table_diff.blood`), which makes the same checks and names its own paths, so no Python names the head file to it; its package's own tests hold it to those checks, and `engine/test_review_snapshot.py` holds the snapshot take's refusals to `read_windows_head`'s. `sweep_facts_exec.table_field` names it to the program's sweep facts, whose reader (`engine/build-blood/tables.blood`) makes those checks too and is held to them by that package's tests.
 HEAD_NAME_READERS = {
     (
-        "engine/pipeline/kernel_exec.py",
-        "_built_in_memory",
+        "engine/fixtures/table_runs.py",
+        "_read_whole",
     ): "the plain payloads of a build into its own scratch directory",
     ("engine/tools/artifact_cycle.py", "table_head_names"): "the head file whose existence it checks",
     (
@@ -419,13 +411,9 @@ HEAD_NAME_READERS = {
         "KernRoutes._table_paths",
     ): "the head file whose signature says whether to read the tables again",
     (
-        "engine/pipeline/glyph_chain_exec.py",
-        "table_paths",
-    ): "the head file it names to the build binary's glyph chain, which checks it against its head's stamps as `_head_file_bytes` does",
-    (
         "engine/tools/sweep_facts_exec.py",
         "table_field",
-    ): "the head file it names to the build binary's sweep facts, which reads it as the glyph chain does, checked against its head's stamps as `_head_file_bytes` checks it",
+    ): "the head file it names to the program's sweep facts and glyph chain, which check it against its head's stamps as `_head_file_bytes` does",
     (
         "engine/fixtures/sweep_commands.py",
         "write_without_rules",

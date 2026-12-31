@@ -38,12 +38,12 @@ pub fn load_spec(inputs: Inputs) -> Loaded needs { std.sys.Fs } {
     }
 }
 
-/// The names of the rune files of a directory, in order, and none for one that cannot be listed.
-priv fn rune_file_names(directory: str) -> Vec<str> needs { std.sys.Fs } {
+/// The names of a directory's files that end in `suffix`, in order, and none for a directory that cannot be listed.
+priv fn file_names(directory: str, suffix: str) -> Vec<str> needs { std.sys.Fs } {
     let names: Vec<str> = []
     let listed = std.sys.Fs.list(directory) catch { std.sys.IoError { .. } => [] }
     for entry in listed {
-        if entry.name.ends_with(".yaml") { names.push(entry.name.clone()) }
+        if entry.name.ends_with(suffix) { names.push(entry.name.clone()) }
     }
     names.sort()
     names
@@ -69,7 +69,7 @@ priv fn load_stages(inputs: Inputs, mut report: Report) -> ResolvedSpec needs { 
     check_file(t, script, script_schema, mut report)
     let registry_clean = report.issues.is_empty()
 
-    let files = rune_file_names(inputs.runes_dir)
+    let files = file_names(inputs.runes_dir, ".yaml")
     if files.is_empty() { fail SpecError.single(inputs.runes_dir, "no rune files found under ${inputs.runes_dir}") }
     let contexts: Vec<FileContext> = []
     let schema_clean: Vec<bool> = []

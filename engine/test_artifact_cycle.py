@@ -1,4 +1,3 @@
-import ast
 import contextlib
 import fcntl
 import hashlib
@@ -20,14 +19,14 @@ from typing import Any
 import pytest
 
 from engine.conftest import is_live_artifact_path
-from engine.pipeline import build_lock
+from engine.pipeline import build_lock, run_build
 from engine.review import landing
 from engine.test_blood_scratch import _Mac
 from engine.test_run_build_green import _pass_summaries
 from engine.test_skip_keys import _fake_run_build_root
 from engine.tools import artifact_cycle as ac
 from engine.tools import ams_program
-from engine.tools import blood_build, blood_scratch, console
+from engine.tools import blood_scratch, console
 from engine.tools import build_fonts, build_record, contracts_closure, cycle_paths, cycle_stop, green_record
 from engine.tools import make_test_key, skip_keys
 from engine.tools import cycle_timings as ct
@@ -1959,8 +1958,6 @@ def test_cycle_summary_payload_marks_auto_skips_proved():
 
 def test_a_summary_the_cycle_writes_over_a_corpus_the_build_writes_reads_ready(tmp_path, monkeypatch):
     """The strict readers of `ams sweep review-status` (the corpus row's manifest shape, the gates row's `summary_shape` and the freshness row's components) take what the writers write: a corpus `build.build_table_diff` builds from the review corpus's golden inputs, whose fingerprint names `fingerprint.TABLE_DIFF_COMPONENTS` in order (its `tables` given the stamp a build with windows heads records), and the summary `cycle_summary_payload` writes of a green pass over it, read ready through `status.compute_status` with its snapshot current and named by the pointer. A writer that drifts from the binary's reader fails here rather than failing every pass's readiness closed."""
-    import dataclasses
-
     from engine.pipeline import fingerprint
     from engine.review import build, snapshot, status, verdict_store
     from engine.test_review_corpus import golden_inputs
@@ -2920,7 +2917,7 @@ def test_a_landed_corpus_still_answers_for_itself(tmp_path, _sweep_binary):
     landed = _run_binary(argv, text=True)
     assert landed.returncode == 0, landed.stderr
 
-    assert (landing.discard_path_for(live) / "stale.txt").exists()
+    assert (live.with_name(f"{live.name}.discard") / "stale.txt").exists()
     assert not (live / "stale.txt").exists()
     assert ac.corpus_complete(live)
 
@@ -3468,14 +3465,14 @@ def test_main_rebuilds_the_font_and_the_corpus_when_the_stage_a_record_does_not_
     green_record.record_green(cycle_paths.BUILD_GREEN, "key")
     monkeypatch.setattr(skip_keys, "run_build_skip_files", lambda root=None: {})
     monkeypatch.setattr(ac, "corpus_build_skippable", lambda root=None: True)
-    monkeypatch.setattr(fingerprint, "stage_a", lambda root: {"data": "d", "pipeline_code": "p"})
+    monkeypatch.setattr(fingerprint, "stage_a", lambda root: {"data": "d", "code": "c"})
     build_out = tmp_path / "engine" / "out" / "build"
     build_out.mkdir(parents=True, exist_ok=True)
     for name in [path.name for path in cycle_paths.BUILD_SUMMARY_FILES.values()] + ["Senior-Regular.otf"]:
         (build_out / name).write_text("{}")
     if record == "outgrown":
         (build_out / fingerprint.STAGE_A_FILENAME).write_text(
-            json.dumps({"format": fingerprint.FORMAT, "data": "edited", "pipeline_code": "p"})
+            json.dumps({"format": fingerprint.STAGE_A_FORMAT, "data": "edited", "code": "c"})
         )
     assert ac.main(["--dry-run"]) == 0
     out = capsys.readouterr().out
@@ -3638,6 +3635,8 @@ def test_do_run_build_skip_reads_recorded_summaries(monkeypatch, tmp_path):
 
 def test_do_run_build_records_green_only_when_fingerprint_stable(monkeypatch, tmp_path):
     """A green is recorded only when the inputs did not change during the build. `run_build_skip_files` is stubbed along with the fingerprint because the real one reads the live contact allow-list, which the contracts closure exempts on the grounds that no test reads it."""
+    stands = [True]
+    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root: stands[0])
     files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
     monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
     green = tmp_path / "build-green.json"
@@ -3680,6 +3679,20 @@ def test_do_run_build_records_green_only_when_fingerprint_stable(monkeypatch, tm
     assert gate is not None and gate.ok
     assert green_record.read_green_record(green) is None
 
+    # The child built an edit that was compiled or read after the pass took its key and is undone by the end.
+    stands[0] = False
+    gate = ac._do_run_build(
+        report,
+        spawn=write_summaries,
+        emit=console.CycleConsole(),
+        registry=ac._ChildRegistry(),
+        argv=["uv", "run", "python", "-m", "engine.pipeline.run_build"],
+        record=True,
+        fingerprint="fp-live",
+    )
+    assert gate is not None and gate.ok
+    assert green_record.read_green_record(green) is None
+
 
 def _kern_only_world(monkeypatch, tmp_path):
     """An engine/out/build under `tmp_path` holding a passing build's two summaries, a green over the prior kern line, and the live key and files with that kern line moved; the tables' stamp and the Stage A record match. Returns the summary paths and the green record's path."""
@@ -3716,7 +3729,7 @@ def _run_kern_only_child(spawn):
 def test_do_run_build_kern_only_deletes_no_summary_and_records_the_green_its_child_earns(
     monkeypatch, tmp_path
 ):
-    """A kern-only child publishes its pipeline_summary.json only once read-back has passed (`run_build._publish_kern_only`), so the pass deletes no summary before the spawn, and the Manual-pin summary stands. It spawns as `BUILD_KERN_ONLY_STEP`, and its green is recorded when only kern lines moved since the prior green."""
+    """A kern-only child publishes its pipeline_summary.json only once read-back has passed (`BuildWork.publish` in `engine/build-blood/build_command.blood`), so the pass deletes no summary before the spawn, and the Manual-pin summary stands. It spawns as `BUILD_KERN_ONLY_STEP`, and its green is recorded when only kern lines moved since the prior green."""
     files, green = _kern_only_world(monkeypatch, tmp_path)
     survivors: list[str] = []
     spawned: list[str] = []
@@ -3758,8 +3771,6 @@ def test_a_kern_only_child_overtaken_before_it_publishes_leaves_the_green_it_was
     monkeypatch, tmp_path, capsys, on_disk
 ):
     """The green is marked, since a rejected edit's font replaced its own, and the child that would put it back stops because the build under it changed, with every input as the cycle read it. The cycle files that stop, not what the summary on disk says of the rejected edit, and keeps the record the next pass stands on."""
-    from engine.pipeline import run_build_gates
-
     files, green = _kern_only_world(monkeypatch, tmp_path)
     green_record.record_green(green, "fp-live", files=skip_keys.run_build_skip_files(tmp_path))
     green_record.mark_artifacts_replaced(green)
@@ -3772,9 +3783,8 @@ def test_a_kern_only_child_overtaken_before_it_publishes_leaves_the_green_it_was
     def overtaken(name, argv, **kwargs):
         monkeypatch.setenv(ct.CYCLE_RUN_ENV, "cafef00d1234")
         capsys.readouterr()
-        run_build_gates._record_cli_check(
-            run_build_gates._failed_check("build", "it published nothing", ct.OVERTAKEN_STATUS), 0.0
-        )
+        red = run_build.failed_check("build", "it published nothing", ct.OVERTAKEN_STATUS)
+        run_build._record_check(red, 0.0)
         return _step("build", 1, stdout=capsys.readouterr().out)
 
     gate = _run_kern_only_child(overtaken)
@@ -4166,6 +4176,7 @@ def test_a_cycles_build_whose_inputs_moved_withdraws_a_green_another_build_recor
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
     monkeypatch.setattr(skip_keys, "run_build_skip_files", lambda root=None: {})
     monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-put-back")
+    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root: True)
 
     def child(name, argv, **kwargs):
         green_record.record_green(green, "fp-put-back", files={})
@@ -5812,8 +5823,8 @@ def test_do_run_build_records_a_red_when_no_summaries_were_written(monkeypatch, 
     ("stopped_at", "failure"),
     [
         ("replay", "the string replay found the tables incomplete: default: qsPea qsTea"),
-        ("failed", "RunBuildError: the kernel exited 1 on build-tables: ss03: a rule never fires"),
-        ("no answer", "RunBuildError: the build binary was killed by signal 9 on run: "),
+        ("failed", "the kernel exited 1 on build-tables: ss03: a rule never fires"),
+        ("no answer", "the program exited -9 on build"),
         ("defects", "1 defect-gate error(s): E-CONTACT qsAh~qsBay: ink collision"),
         ("pins", "Manual-pin gate failed (1 disagreements)"),
         ("inventory", "1 kern inventory text(s) disagree with HarfBuzz"),
@@ -5824,17 +5835,13 @@ def test_do_run_build_records_a_red_when_no_summaries_were_written(monkeypatch, 
 )
 def test_do_run_build_files_what_a_full_build_reported(monkeypatch, tmp_path, capsys, stopped_at, failure):
     """A full build reports the red it stopped on, its run's first red or one of the gates after the run, on its `[check]` line, and the cycle files that text, whichever summaries the build left: none when its run did not pass, the pipeline's alone at the defect gate, and both past it. The replay's record outlives the build, so an earlier build's failure in it is never filed. A child killed before it reported leaves a summary missing and keeps the reason for that, and one that exited nonzero over passing summaries and said nothing is filed under its exit."""
-    from engine.pipeline import run_build, run_build_gates
-
     files = {name: tmp_path / f"{name}.json" for name in cycle_paths.BUILD_SUMMARY_FILES}
     monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
     green = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
     green_record.record_green(green, "fp-live")
     monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
-    (tmp_path / run_build.REPLAY_SUMMARY).write_text(
-        json.dumps({"pass": False, "error": "an earlier build's"})
-    )
+    (tmp_path / "replay_summary.json").write_text(json.dumps({"pass": False, "error": "an earlier build's"}))
     timings = CycleTimings(tmp_path / "timings.ndjson")
     passed_run = stopped_at in ("defects", "pins", "inventory", "silent")
 
@@ -5854,7 +5861,7 @@ def test_do_run_build_files_what_a_full_build_reported(monkeypatch, tmp_path, ca
         if stopped_at == "silent":
             return _step(name, 1)
         monkeypatch.setenv(ct.CYCLE_RUN_ENV, "cafef00d1234")
-        run_build_gates._record_cli_check(run_build_gates._failed_check("build", failure), 0.0)
+        run_build._record_check(run_build.failed_check("build", failure), 0.0)
         return _step(name, 1, stdout=capsys.readouterr().out)
 
     gate = ac._do_run_build(
@@ -5882,8 +5889,6 @@ def test_a_kern_only_child_that_stops_is_filed_from_what_it_reported(
     monkeypatch, tmp_path, capsys, stopped_at
 ):
     """A kern-only child that stops before it publishes leaves the prior build's passing summaries, so the cycle files its stop from the red the child printed on its `[check]` line (`_reported_red`), and one killed before it reported under its exit code."""
-    from engine.pipeline import run_build_gates
-
     _kern_only_world(monkeypatch, tmp_path)
     refusal = "--kern-only refuses this build"
 
@@ -5892,9 +5897,7 @@ def test_a_kern_only_child_that_stops_is_filed_from_what_it_reported(
             return _step(name, -9)
         monkeypatch.setenv(ct.CYCLE_RUN_ENV, "cafef00d1234")
         capsys.readouterr()
-        run_build_gates._record_cli_check(
-            run_build_gates._failed_check("build", refusal, ct.REFUSED_STATUS), 0.0
-        )
+        run_build._record_check(run_build.failed_check("build", refusal, ct.REFUSED_STATUS), 0.0)
         return _step(name, 1, stdout=capsys.readouterr().out)
 
     gate = _run_kern_only_child(child)
@@ -6103,6 +6106,20 @@ def test_main_copies_what_it_said_before_the_console_into_the_terminal_log(tmp_p
     terminal = (log_dir / console.TERMINAL_LOG).read_text()
     assert out.count("a corpus an earlier pass did not land") == 1
     assert terminal.count("a corpus an earlier pass did not land") == 1
+
+
+def test_a_program_that_does_not_compile_ends_the_plan_on_its_own_message(monkeypatch, capsys):
+    """The run_build key, which the plan takes first, reads the runes through the program."""
+
+    def broken(_root):
+        raise ams_program.BuildError("the program did not build (blood exited 1):\nerror: a source is broken")
+
+    monkeypatch.setattr(ac.skip_keys, "run_build_skip_fingerprint", broken)
+    monkeypatch.setattr(ac, "install_accepted_snapshot", lambda **_named: None)
+    assert ac.main(["--dry-run"]) == 2
+    assert capsys.readouterr().out.endswith(
+        "ERROR: nothing ran: the program did not build (blood exited 1):\nerror: a source is broken\n"
+    )
 
 
 def test_a_dry_run_mints_no_run_directory():

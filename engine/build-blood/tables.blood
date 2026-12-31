@@ -314,6 +314,15 @@ priv fn read_head_file_line(paths: TablePaths, inputs: str) -> str needs { std.s
     head_line_text(line, paths.head_file)?
 }
 
+/// Whether a whole table stamped `inputs` stands at these paths: its head reads, the head file is the one the head records, and the head line in it reads. The join table is not opened.
+pub fn table_stands(paths: TablePaths, inputs: str) -> bool needs { std.sys.Fs } {
+    let read = try {
+        let line = read_head_file_line(paths, inputs)?
+        head_line_rules(line, paths.head_file, inputs)?
+    }
+    read.is_ok()
+}
+
 /// Reads the table as the glyph chain keeps it. `inputs` is the stamp the build's heads must carry.
 pub fn read_table(paths: TablePaths, inputs: str) -> ReadTable needs { std.sys.Fs } fails { BuildError } {
     let labels = Labels.new()

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
-import hashlib
 import subprocess
 import threading
 import time
@@ -175,7 +174,7 @@ def build_binary(*, capture: bool = True) -> None:
                 first_run=_finish_first_exec_scan,
                 capture=capture,
                 timeout=TIMEOUT,
-                code=code_digest,
+                facts=lambda: blood_build.record_facts(REPO_ROOT),
             )
     except (
         blood_build.BloodError,
@@ -217,26 +216,6 @@ def adopt_parent_build() -> None:
     """Make `ensure_built` do nothing in this process: for a process whose parent ran `ensure_built` before starting it, an xdist worker of the font suite (the root conftest's `pytest_configure`), so the workers do not each look at the sources under the relink lock, and for a caller that has found the binary current (`require_current`) and must build nothing, the accept's dry run (`accept.run`). A rebuild by another process after that still waits on a spawn's shared lock, as it does after a process's own `ensure_built`."""
     global _BUILT
     _BUILT = True
-
-
-def binary_sha256() -> str:
-    """The sha256 of the binary's bytes, read with the relink lock held shared, so a build elsewhere cannot replace the file while it is read. A table build compares it with the program it starts its kernels from. Raises `MissingError` for a missing binary."""
-    try:
-        with RelinkLock(fcntl.LOCK_SH), BINARY.open("rb") as handle:
-            return hashlib.file_digest(handle, "sha256").hexdigest()
-    except FileNotFoundError:
-        raise missing() from None
-
-
-def compiler_sha256() -> str:
-    """The digest of the C compiler that Blood linked the binary with, from its record (`build_record.compiler`), read with the relink lock held shared, since a build deletes the record before it compiles and writes it once the new binary has run. No lock pins that compiler, so what it makes can change while no source moves; a key over what the program writes names it beside the sources. Raises `StaleError` where no record names one."""
-    with RelinkLock(fcntl.LOCK_SH):
-        found = build_record.compiler(BINARY, record_path())
-    if found is None:
-        raise StaleError(
-            f"no build recorded the C compiler of the program at {BINARY}; delete it and run `make ams`"
-        )
-    return found
 
 
 @contextlib.contextmanager

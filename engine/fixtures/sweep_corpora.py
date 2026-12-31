@@ -2,7 +2,7 @@
 
 `build_into(directory)` writes one folder for each pair of `PAIRS`, each holding `snapshot/`, the snapshot `ams sweep snapshot-take` takes of the build before (`snapshot.take`); `new/`, the build after, as a build leaves it: its font, its settlement, join and windows tables, its kern table and its kern inventory; and `spec.json`, the spec of the build after (`kernel_io.write_spec`). It writes `static/` as well, the app's files: two, one in a subdirectory, and a dot file the copy leaves out.
 
-A build is made from the spec of `engine/test_sweep_boundary.py`'s `build_mini_spec` with only the runes a pair names (`LETTERS`, `LIGATURE`): the kernel builds its table (`table_build_exec.write_tables`), the font builder emits its features (`fixtures.emission`) and the compile makes its font (`compile_exec.build_font`), to which `_four_heights` adds a fourth `curs` lookup that places no text otherwise, so the review reads the junctions of its runs. The build after differs from the one before in one thing, which `PAIRS` names and its function makes; what its corpus shows follows, and the runs of the case folders state it:
+A build is made from the spec of `engine/test_sweep_boundary.py`'s `build_mini_spec` with only the runes a pair names (`LETTERS`, `LIGATURE`): the kernel builds its table (`table_runs.build_tables`), the font builder emits its features (`chain_runs.emission`) and the compile makes its font (`compile_runs.build_font`), to which `_four_heights` adds a fourth `curs` lookup that places no text otherwise, so the review reads the junctions of its runs. The build after differs from the one before in one thing, which `PAIRS` names and its function makes; what its corpus shows follows, and the runs of the case folders state it:
 
 - `anchor`: ·Tea's half stance exits at the x-height a pixel further right (`_anchor`): its cell that exits at y5 and that cell's copy after a ZWNJ move their exit anchor and nothing else, two glyph units, and no table row changes, so the scan shapes no text.
 - `outline`: ·It's bar has a gap in its third row from the top, and keeps its width and its anchors (`_outline`): every one of the 14 glyphs of ·It changes its outline alone, the two that only a three-letter text shows sharing a unit; a glyph that no text reaches has its own name as its notation, and the ss10 copy is shown under ss10 alone.
@@ -158,12 +158,12 @@ def _kern_table(rows) -> str:
 
 def _build(spec, directory: Path) -> None:
     """Build `spec` into `directory`: its table, its font with a fourth `curs` lookup (`_four_heights`) and a kern table of no row."""
-    from engine.pipeline import compile_exec, fixtures, table_build_exec
+    from engine.fixtures import chain_runs, compile_runs, table_runs
 
-    table_build_exec.write_tables(spec, directory, STAMP, say=lambda line: None)
-    emission = fixtures.emission(spec, directory, inputs=STAMP)
+    table_runs.build_tables(spec, directory, STAMP)
+    emission = chain_runs.emission(spec, directory, inputs=STAMP)
     font = directory / "Senior-Regular.otf"
-    compile_exec.build_font(emission.glyphs, emission.code(), font)
+    compile_runs.build_font(emission.glyphs, emission.code(), font)
     font.write_bytes(_four_heights(font.read_bytes()))
     (directory / "kern.tsv").write_text(HEADER, encoding="utf-8")
 

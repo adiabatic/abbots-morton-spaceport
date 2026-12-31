@@ -17,11 +17,11 @@ import pytest
 from engine.pipeline import kernel_exec
 from engine.test_blood_build import checkout_answers, classes, dependencies
 from engine.test_blood_build import keys as every_key
-from engine.tools import artifact_cycle, blood_build, blood_harfbuzz, skip_keys
+from engine.tools import blood_build, blood_harfbuzz, skip_keys
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-# The keys over the kernel's code alone: the structure stamp a build reuses tables by, whose key has the code of the table driver in its driver line, and the deep replay's.
-KERNEL_ALONE = {"memo", "deep replay"}
+# The keys over the kernel's code alone: the kernel's digest of the program's record, in the structure stamp a build reuses tables by, and the deep replay's.
+KERNEL_ALONE = {"kernel", "deep replay"}
 # The workspace's own files: its manifest, and its lock, which pins the compiler and the packages from elsewhere.
 WORKSPACE_FILES = ("engine/workspace.blood", "engine/package.lock")
 # The engine suite's key, which covers every file a test can read.
@@ -91,8 +91,8 @@ def test_an_edit_to_any_source_moves_its_line_of_the_keys(name, tmp_path):
     assert {label for label in before if before[label] != after[label]} == labels
 
 
-# The key over the code that makes the tables (`run_build.table_build_code_digest`), which covers what the table driver reaches and the kernel's packages.
-TABLE_DRIVER = "table build"
+# The key over the code that makes the tables (`blood_build.driver_digest`), which covers what the table driver reaches and the kernel's packages.
+TABLE_DRIVER = "table driver"
 # The packages whose `main.blood` that key covers: the build package's, which defines one of the driver's homes, and the kernel's.
 DRIVEN_MAINS = {"build-blood", *blood_build.GROUPS["kernel"]}
 
@@ -128,7 +128,7 @@ def _keys(root: Path) -> dict[str, Any]:
     """Every key over the program's code under `root`, each of which has a value there. The stamp the table build is handed is left out, since it reads the checkout it runs in; `tables_value` is that stamp's own digest."""
     found = every_key(root)
     del found["tables' stamp"]
-    assert found["deep sweep"] is not None and found[ENGINE_SUITE][0] is not None
+    assert None not in (found["deep sweep"], found["conform"], found[ENGINE_SUITE][0])
     return found
 
 
@@ -385,7 +385,7 @@ STD_STARTS = (
 
 
 def test_the_build_package_starts_a_process_in_one_place_alone(code):
-    """The package's code starts a process through `start_child` in `engine/build-blood/kernel_run.blood` alone, which starts a kernel, so none runs without the relink lock, the limits and the stops that function holds a child to. Each function on the way to the C call is named where it is defined and where the next one calls it, and nowhere else. The other packages hold other starts, the sweep's units and the kernel's questions to the system's tools, and `engine/test_blood_code_closure.py` holds that the font builder reaches none of them."""
+    """The package's code starts a process through `start_child` in `engine/build-blood/kernel_run.blood` alone, which starts a kernel, so none runs without the relink lock, the limits and the stops that function holds a child to. Each function on the way to the C call is named where it is defined and where the next one calls it, and nowhere else. The other packages hold other starts, the sweep's units and the kernel's questions to the system's tools, and `engine/test_blood_code_closure.py` holds the font builder to the ones it may reach."""
     assert _naming(code, C_STARTS) == {"build-blood/kernel_proc.blood": 1, "sweep-blood/posix.blood": 1}
     assert _naming(code, r"\bKernelPosix\.spawn\b") == {"build-blood/kernel_proc.blood": 1}
     assert _naming(code, r"\bstart_program\b") == {"build-blood/kernel_proc.blood": 2}

@@ -65,21 +65,18 @@ def test_the_owed_gates_follow_the_changed_paths():
         "engine/tools/pytest_guards.py",
         "engine/tools/pyright_gate.py",
         "engine/pipeline/build_exec.py",
-        "engine/pipeline/readback_exec.py",
         "engine/tools/sweep_binary.py",
         "engine/pipeline/conform.py",
         "engine/pipeline/kernel_io.py",
         "engine/pipeline/labels.py",
         "engine/pipeline/table.py",
-        "engine/pipeline/readback.py",
         "engine/tools/write_meter.py",
         "engine/tools/cycle_paths.py",
         "engine/tools/skip_keys.py",
-        "engine/pipeline/witness.py",
     ]
-    assert owed_gates.owed(
-        [*started, "engine/pipeline/run_build_gates.py", "engine/test_compile_cli.py"]
-    ) == [("make blood-check", started)]
+    assert owed_gates.owed([*started, "engine/pipeline/explain.py", "engine/test_compile_cli.py"]) == [
+        ("make blood-check", started)
+    ]
     for source in ("accept_apply", "accept_sweep", "changed_windows", "window_diff"):
         path = f"engine/sweep-blood/{source}.blood"
         assert owed_gates.owed([path, "engine/sweep-blood/land.blood"]) == [

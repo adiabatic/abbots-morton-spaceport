@@ -35,7 +35,7 @@ test "a request whose sections agree is read" {
         let without = whole_run_request().replace("\"outgoing\":{\"format\"", "\"outgoing\":null,\"was\":{\"format\"")
         assert whole_refusal(without).contains("was")
         let named: Vec<str> = []
-        for read in request.reads("/k/request.json") { named.push(read.field.clone()) }
+        for read in request.reads(.Some("/k/request.json")) { named.push(read.field.clone()) }
         assert named[0] == "the request" && named.contains("claims") && named.contains("outgoing.runes") && named.contains("a glyph file") && named.contains("an inventory page") && named.contains("inventory.glyph_names")
     }
 }

@@ -1,11 +1,11 @@
-"""The kern stage: it resolves the runes' `kern:` records over the pairs of settled cells that do not join, for the review server's kern routes and the tests. The font builder turns the resolution into the font's `kern` lookup (`engine/build-blood/emit_gpos.blood`), and the defect gates place each kerned break where the font draws it (`member_values`).
+"""The kern stage: it resolves the runes' `kern:` records over the pairs of settled cells that do not join, for the review server's kern routes and the tests. The font builder turns the resolution into the font's `kern` lookup (`engine/build-blood/emit_gpos.blood`), and the defect gates place each kerned break where the font draws it.
 
 A build runs the font builder's own stage (`engine/build-blood/kern_stage.blood`, in its glyph chain), which resolves in process through the kernel modules named below, plans the kern lookup from its resolution in the same process (`engine/build-blood/emit_gpos.blood`), and writes the coverage table `kern.tsv` and `kern-classes.json`; engine/test_glyph_chain_exec.py decodes that stage's resolution into a `KernResolution` and holds it, and both files' text, to this module's. The resolution is the kernel's either way: `resolve` hands the inputs below to one `resolve-kern` process (`kernel_exec.resolve_kern`) and decodes its answer into a `KernResolution`. That process collects the breaks (`engine/kernel-blood/kern_breaks.blood`), splits each rune's cells into sides (`engine/kernel-blood/kern_sides.blood`), matches the records against the breaks and decides each break's value, raising the errors of a record that matches nothing or conflicts with another (`engine/kernel-blood/kern_records.blood`: **Matching.**, **Tiers.**, which covers ligature inheritance and kern groups, and **Precedence.**), and groups the breaks into facing pairs, raising the error of a pair whose breaks take different values (`engine/kernel-blood/kern_pairs.blood`). The comments that open those files are the specification of each step. The stage's inputs:
 
 - The spec's kern records (`model.KernBlock`), which the spec loader parses and checks (`engine/spec-blood/kern.blood`), `spec_load` rebuilds from its kern payload, and the kernel's spec dump leaves out. A rune's `kern:` block sits beside its `policy:`, not in it, because policy shapes settlement and kerning reads settlement's result.
 - The join table, as the build parsed it from `joins-every-set.tsv`, of which the kernel makes each reported configuration's view (`reported_configs`) from the combinations each row is reached under, and takes it whole as well. The collection asserts over every row the invariant the design rests on (`Collection.add_join_rows` in `engine/kernel-blood/kern_breaks.blood`): a row is a `break` exactly when its left cell has no live exit and its right cell has no live entry. A violation raises `KernInternalError` naming the row.
 - The pairs a ZWNJ separates, which no join row records. The windows head lists the cells settled immediately before a ZWNJ and the cells settled immediately after one (`table.DecisionTable.zwnj_before` and `zwnj_after`, which the kernel's fold gathers: `Grain.beside` in `engine/kernel-blood/fold.blood`), each with the combinations it is beside under, and every cell of the first set meets every cell of the second across a ZWNJ in some text, so the collection takes their product under each configuration as that configuration's breaks (`Collection.add_across`). A cell after a ZWNJ is the `.locked` copy of a word-initial cell (or, for a rune with no entry on any stance, the word-initial cell itself), drawn and spaced as that cell is, so it lands on the following side its twin is on whenever both meet a break. A head that does not list the ZWNJ cells, or lists none on one side although the spec can settle a letter beside a ZWNJ (`Collection.across`), or a cell before a ZWNJ with a live exit or after one with a live entry, raises `KernInternalError`.
-- The letters' ss10 copies (`minting.mint_raw_glyphs`), and their source cells' glyph records (`overlay_sources`). Under the isolated overlay nothing forms or joins, so every ordered pair of letters is a break between their copies (`Collection.add_under`). A copy is drawn from its letter's isolated cell with its anchors stripped (`engine/build-blood/mint.blood`), so the stage treats the copy as that cell: it is a member of the cell's sides, records match it as they match the cell, and its pairs carry each overlay configuration (`overlay_configs`). A copy whose isolated cell has a live exit would break that rule, and raises `KernInternalError`; no rune draws one.
+- The letters' ss10 copies (`minting.draw`), and their source cells' glyph records (`overlay_sources`). Under the isolated overlay nothing forms or joins, so every ordered pair of letters is a break between their copies (`Collection.add_under`). A copy is drawn from its letter's isolated cell with its anchors stripped (`engine/build-blood/mint.blood`), so the stage treats the copy as that cell: it is a member of the cell's sides, records match it as they match the cell, and its pairs carry each overlay configuration (`overlay_configs`). A copy whose isolated cell has a live exit would break that rule, and raises `KernInternalError`; no rune draws one.
 - The realized glyph records, which give each cell its ink and its advance as the font compile advances them (`engine/build-blood/assembly.blood`; `advance` in `engine/kernel-blood/kern_sides.blood`): the drawing's width and a blank pixel on its right.
 
 - The kern glyphs (`ResolvedSpec.kern_glyphs`): the punctuation marks the registry lists, each one cell of its own (`model.kern_glyph_cell`) with the drawing and the advance the loader gave it. The collection gives each its breaks with the letters (`Collection.add_beside_glyphs`): the cells the windows head lists beside the run edge under each configuration, since the font settles a letter beside a mark as it settles one there, or beside the namer dot for the dot's two glyphs, the cells beside a ZWNJ, and the overlay's source cells; and its breaks with the other marks, every one of which it meets in every configuration (`Collection.add_marks`). A mark's own records live in its `KernGlyph.kern`, a record names one with `right.glyph`, and a mark is one side on each face, named by its glyph.
@@ -15,11 +15,11 @@ A build runs the font builder's own stage (`engine/build-blood/kern_stage.blood`
 
 **Facing pairs.** A facing pair is a leading side and a following side with at least one reachable break between their cells, in any settlement configuration, across a ZWNJ, or under the overlay. `resolve` keeps each one's configurations and its member cell pairs.
 
-**`kern.tsv`** (`kern_tsv`) has a comment line, a column line, then one row per facing pair: the leading rune, the leading side's name, the following rune, the following side's name, `by` (0 when no record matches), the deciding record's provenance (empty when none, with ` (inherited)` after a record a ligature inherits, and comma-separated when one value comes from several records), the configurations that reach the pair (the reported ones, `reported_configs`, in `conform.SETTLEMENT_CONFIGS` order, then the overlay), and which of the two sides is `mixed` (`leading`, `following`, both joined by a comma, or empty). Rows are sorted by the leading rune in code-point order with each ligature after its lead (`rune_order_key`), then the leading side's name, the following rune and the following side's name.
+**`kern.tsv`** has a comment line, a column line, then one row per facing pair: the leading rune, the leading side's name, the following rune, the following side's name, `by` (0 when no record matches), the deciding record's provenance (empty when none, with ` (inherited)` after a record a ligature inherits, and comma-separated when one value comes from several records), the configurations that reach the pair (the reported ones, `reported_configs`, in `conform.SETTLEMENT_CONFIGS` order, then the overlay), and which of the two sides is `mixed` (`leading`, `following`, both joined by a comma, or empty). Rows are sorted by the leading rune in code-point order with each ligature after its lead (`rune_order_key`), then the leading side's name, the following rune and the following side's name.
 
 **`kern-classes.json`**, which a build writes once read-back has passed, is the assignment the font was compiled from, in the form the conformance sweep reads: each glyph's leading side and following side by name, and every facing pair with its value, 0 included, as `[leading side, following side, by]`. `classes_document` gives it without what no kern record decides, which the binary adds: the sides and the pairs of the word space, and a leading side for each glyph that only a variation selector picks (`set_word_space` and `stage_sides` in `engine/build-blood/kern_stage.blood`). The sweep checks every shaped break against it, as the facts carry it (`read_facts_kern` in `engine/build-blood/sweep_facts.blood`): a break between two glyphs whose sides form no facing pair there is a break the stage never reached, even when each glyph has its sides from other breaks.
 
-`KernResolution` holds what a GPOS class assignment and the review server's kern routes need: each settled cell's leading and following side, each `.ss10` copy's source cell, every facing pair with its value, deciders, configurations and members, and the records `resolve` realized for overlay source cells no settlement reaches. `glyph_sides` maps glyph names to sides, copies included, and `member_values` gives each member break of a kerned facing pair its value, which the review server's check of a kerned break places the pair at (`defects.check_kerned_breaks`). `lookup_document` hands the font builder what it plans the GPOS lookup from, for the review server's preview and for Junior, and `check_joins` refuses a resolution whose lookup could move a join.
+`KernResolution` holds what a GPOS class assignment and the review server's kern routes need: each settled cell's leading and following side, each `.ss10` copy's source cell, every facing pair with its value, deciders, configurations and members, and the records `resolve` realized for overlay source cells no settlement reaches. `glyph_sides` maps glyph names to sides, copies included. `lookup_document` hands the font builder what it plans the GPOS lookup from, for the review server's preview, and `check_joins` refuses a resolution whose lookup could move a join.
 """
 
 from __future__ import annotations
@@ -39,13 +39,11 @@ from engine.pipeline.model import (
     is_kern_glyph_cell,
     kern_glyph_cell,
 )
-from engine.pipeline.settle import cell_label
 from engine.pipeline.table import TABLE, DecisionTable, JoinTable
 
 KERN_TSV = "kern.tsv"
 KERN_CLASSES_JSON = "kern-classes.json"
 KERN_CLASSES_FORMAT = "ams-kern-classes/2"
-TSV_COMMENT = "# kern table: one row per facing pair (engine/pipeline/kern.py gives the columns)"
 TSV_COLUMNS = ("leading", "leading_side", "following", "following_side", "by", "record", "configs", "mixed")
 
 LEADING = "leading"
@@ -171,10 +169,6 @@ class KernResolution:
                     raise KernPlanError(
                         f"{name} carries a cursive entry anchor at {anchor} but follows a kerned break, so the kern lookup would read it after a glyph it adjusts; a `selectable: false` entry row gives every cell of its stance that anchor (`resolve_cell` in `engine/build-blood/surface.blood`). Remove the kern records that reach its following side ({following[name].name}), or give the stance's entry row `selectable: true`"
                     )
-
-    def member_values(self) -> dict[CellPair, int]:
-        """Return each member break of every facing pair whose value is not 0, with that value."""
-        return {member: pair.by for pair in self.pairs if pair.by for member in pair.members}
 
 
 def reported_configs(joins: JoinTable) -> tuple[str, ...]:
@@ -368,27 +362,6 @@ def _all_records(spec: ResolvedSpec) -> list[KernRecord]:
         *(record for glyph in spec.kern_glyphs.values() for record in glyph.kern.records),
         *(record for group in spec.kern_groups.values() for record in group.kern.records),
     ]
-
-
-def kern_tsv(resolution: KernResolution) -> str:
-    """Return `kern.tsv`'s text, laid out as the module docstring says."""
-    lines = [TSV_COMMENT, "\t".join(TSV_COLUMNS)]
-    for pair in resolution.pairs:
-        lines.append(
-            "\t".join(
-                (
-                    pair.leading.rune,
-                    pair.leading.name,
-                    pair.following.rune,
-                    pair.following.name,
-                    str(pair.by),
-                    ", ".join(str(decider) for decider in pair.deciders),
-                    ",".join(pair.configs),
-                    pair.mixed,
-                )
-            )
-        )
-    return "\n".join(lines) + "\n"
 
 
 def classes_document(resolution: KernResolution, glyphs: Mapping[CellId, GlyphRecord]) -> dict:

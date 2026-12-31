@@ -9,7 +9,8 @@ from typing import cast
 
 import pytest
 
-from engine.pipeline import conform, fixtures, model, row_delta, spec_load, table
+from engine.fixtures import table_readings
+from engine.pipeline import conform, fingerprint, fixtures, model, row_delta, spec_load, table
 from engine.pipeline.model import ResolvedSpec
 from engine.test_sweep_boundary import build_mini_spec, driver_answer
 from engine.tools import (
@@ -34,13 +35,13 @@ CHECKS: list = []
 
 @pytest.fixture
 def bench(tmp_path, monkeypatch):
-    """A stub repo root with a behavior-class sidecar and the compile code files, a table stamp that counts as current, a table head and a font that read the same before and after a sweep, the deep replay's structure stamp stubbed, since the stub root holds no spec to read it from, `AMS_DEEP_SWEEP_JOBS`, `AMS_DEEP_SWEEP_REPORT_SECONDS` and `AMS_DEEP_SWEEP_MEMO_WINDOWS` unset whatever the developer's shell sets, and every green record and journal line redirected so nothing touches engine/out. The journal lines land in `CHECKS`."""
+    """A stub repo root with a behavior-class sidecar and the sweep's own Python, a table stamp that counts as current, a table head and a font that read the same before and after a sweep, the deep replay's structure stamp stubbed, since the stub root holds no spec to read it from, `AMS_DEEP_SWEEP_JOBS`, `AMS_DEEP_SWEEP_REPORT_SECONDS` and `AMS_DEEP_SWEEP_MEMO_WINDOWS` unset whatever the developer's shell sets, and every green record and journal line redirected so nothing touches engine/out. The journal lines land in `CHECKS`."""
     build_out = tmp_path / "engine" / "out" / "build"
     build_out.mkdir(parents=True)
     (build_out / "behavior_classes.json").write_text(
         json.dumps({"format": skip_keys.BEHAVIOR_CLASSES_FORMAT, "classes": ["namer-dot", "settle:bk0-la2"]})
     )
-    for rel in skip_keys.COMPILE_CODE_FILES:
+    for rel in skip_keys.SWEEP_CODE_FILES:
         path = tmp_path / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"# {rel}\n")
@@ -612,7 +613,7 @@ def _write_head(root, decision: table.DecisionTable) -> None:
     head = {
         "inputs": "stamp",
         "config": decision.config,
-        "rules": [table._rule_row(rule) for rule in decision.rules],
+        "rules": [table_readings.rule_row(rule) for rule in decision.rules],
         "identity_guard_rules": 0,
         "cited_provenance": [],
         "deep_classes": [],
@@ -634,7 +635,7 @@ def _write_head(root, decision: table.DecisionTable) -> None:
         table.HEAD_FILE_STAMP: {
             "name": head_file.name,
             "size": head_file.stat().st_size,
-            "sha256": row_delta.file_sha256(head_file),
+            "sha256": fingerprint.file_sha256(head_file),
         },
     }
     base = row_delta.Part(row_delta.base_name(output, 0), 0, "", 0, 0)
@@ -1016,6 +1017,7 @@ def test_a_binary_that_does_not_build_stops_the_sweep_with_its_message_and_recor
     monkeypatch.setattr(spec_load, "load_default_spec", lambda: spec)
     monkeypatch.setattr(deep_sweep, "build_kern_classes", lambda: bench / "kern-classes.json")
     monkeypatch.setattr(deep_sweep.run_build, "tables_inputs", lambda: "stamp")
+    monkeypatch.setattr("engine.pipeline.fingerprint.rune_digests", lambda root: {})
     monkeypatch.setattr(ams_program, "ensure_built", _unbuilt(ams_program.BuildError("no blood on PATH")))
     with pytest.raises(SystemExit, match="deep sweep: the sweep's facts were refused: no blood on PATH"):
         deep_sweep.main(argv)

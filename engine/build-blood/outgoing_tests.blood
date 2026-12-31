@@ -233,7 +233,7 @@ pub fn WholeBench.outgoing(bench: WholeBench, request: str) -> WholeEnd needs { 
 }
 
 test "the outgoing check asks the kernel for every mapping under the configurations it visits, and answers its counts or its refusal" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-outgoing-asks")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -257,7 +257,7 @@ test "the outgoing check asks the kernel for every mapping under the configurati
 }
 
 test "an outgoing check that is not asked or answered whole answers nothing" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-outgoing-fails")?
         defer std.r#test.TempDir.close_quiet(move dir)

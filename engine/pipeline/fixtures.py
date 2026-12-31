@@ -6,12 +6,6 @@ Each rune transcribes spec_load's resolved output for this rune set, not the raw
 
 There are two sets of ligatures. qsTea_qsOy forms unconditionally, so it tests the plain type-4 formation lookup. qsDay, qsUtter, qsLow, qsSee, and qsDay_qsUtter carry the late-formation guard's worked example, so the guard's FEA rows and the raw labels it changes can be tested without the loaded spec. That second set leaves out every policy record whose `when:` has a `then:` chain. A chained record opens a depth-3 or depth-4 window, and the mini spec stays at depth 2 so its table builds stay cheap; engine/test_conform.py's deep-slot tests use the real spec. The records that are kept carry their real YAML indices in `Provenance.path`, so gaps in the indices show which were left out. Apart from those chained records, a record is left out of `mini_spec` only where it is vacuous over its alphabet: without qsTea's full-baseline-entry refusal, ·Tea·Tea, ·Pea·Tea and an entered ·It·Tea would join, contradicting the rune files.
 
-`kern_resolution` decodes the kern stage's resolution in a glyph chain's answer into a `kern.KernResolution`, for the tests that hold the kernel's resolution to `kern.resolve` (engine/test_glyph_chain_exec.py).
-
-`midword_glyphs` gives the namer dot's mid-word glyphs the glyph files hold, as the font builder takes them for a build, for the tests that compile the whole font.
-
-`emission` runs the glyph chain and the emission over tables on disk, and `built_emission` over tables it has the kernel build first, for the tests that compile a font of their own: the substitutions, the joins, the kerning and the glyphs they give (`Emission`) are the ones a build ships for those tables.
-
 `build_binary_held` keeps the program built and in place for the length of a block, for the tests that ask it for the review app's kern preview.
 
 `put_head` puts a windows head in place, for the tests that write an output's parts themselves.
@@ -24,23 +18,17 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import json
-import tempfile
-from collections.abc import Collection, Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
 
 from engine.pipeline import row_delta
-from engine.pipeline.table import DecisionTable, JoinTable
 from engine.pipeline.model import (
     Bitmap,
     BoundaryToken,
     CellBinding,
-    CellId,
     Condition,
     FamilyInfo,
     FeatureInfo,
-    GlyphRecord,
     Pairing,
     Pairings,
     Policy,
@@ -55,10 +43,7 @@ from engine.pipeline.model import (
     SurfaceRow,
     Unlock,
     When,
-    cosmetic_copies,
-    feature_labels,
 )
-from engine.pipeline.settle import cell_label
 from engine.tools import ams_program
 
 PIXEL = 50
@@ -1395,254 +1380,6 @@ def prospect_spec() -> ResolvedSpec:
         },
     )
     return ResolvedSpec(runes={"A": a, "B": b, "C": c, "D": d}, registry=registry)
-
-
-def _is_index(value: object, bound: int) -> bool:
-    return type(value) is int and 0 <= value < bound
-
-
-def _resolved_kern(spec: ResolvedSpec, answer: Mapping[str, Any], cells: Sequence[CellId]):
-    """Decode a whole resolution as `resolve-kern` answers it, over the cells its indexes count through, into the plain data `kernel_exec.resolve_kern` returns for one, held to the same shape: the breaks (`kernel_exec._kern_breaks_of`), each side `[rune, facing, stance, state, bitmap, mixed]`, each cell's leading and following side once, and each facing pair `[leading side, following side, by, deciders, configs, members]` over the sides, the spec's kern records, the configuration lists and the breaks. Anything else raises `GlyphChainAnswerError`."""
-    from engine.pipeline import glyph_chain_exec, kern, kernel_exec
-
-    try:
-        decoded = kernel_exec._kern_breaks_of(answer, cells, "glyph-chain")
-    except kernel_exec.KernelRunError as error:
-        raise glyph_chain_exec.GlyphChainAnswerError(str(error)) from None
-    sides: list[kernel_exec.KernSideRow] = []
-    for row in answer["sides"] if isinstance(answer["sides"], list) else [None]:
-        if not (
-            isinstance(row, list)
-            and len(row) == 6
-            and isinstance(row[0], str)
-            and row[1] in kernel_exec.FACINGS
-            and all(part is None or isinstance(part, str) for part in row[2:5])
-            and isinstance(row[5], bool)
-        ):
-            raise glyph_chain_exec._refuse("a side", row)
-        sides.append((row[0], row[1], row[2], row[3], row[4], row[5]))
-    placed: dict[str, tuple[tuple[CellId, int], ...]] = {}
-    for facing in kernel_exec.FACINGS:
-        entries = answer[facing]
-        if not isinstance(entries, list) or not all(
-            isinstance(entry, list)
-            and len(entry) == 2
-            and _is_index(entry[0], len(cells))
-            and _is_index(entry[1], len(sides))
-            and sides[entry[1]][1] == facing
-            for entry in entries
-        ):
-            raise glyph_chain_exec._refuse(f"{facing} sides", entries)
-        if len({cell for cell, _side in entries}) != len(entries):
-            raise glyph_chain_exec._refuse(f"a cell's {facing} side twice", entries)
-        placed[facing] = tuple((cells[cell], side) for cell, side in entries)
-    records = len(kern._all_records(spec))
-    pairs: list[kernel_exec.ResolvedKernPair] = []
-    for row in answer["pairs"] if isinstance(answer["pairs"], list) else [None]:
-        if not (
-            isinstance(row, list)
-            and len(row) == 6
-            and _is_index(row[0], len(sides))
-            and sides[row[0]][1] == "leading"
-            and _is_index(row[1], len(sides))
-            and sides[row[1]][1] == "following"
-            and type(row[2]) is int
-            and isinstance(row[3], list)
-            and all(
-                isinstance(decider, list)
-                and len(decider) == 2
-                and _is_index(decider[0], records)
-                and isinstance(decider[1], bool)
-                for decider in row[3]
-            )
-            and _is_index(row[4], len(decoded.sets))
-            and isinstance(row[5], list)
-            and row[5]
-            and all(_is_index(member, len(decoded.pairs)) for member in row[5])
-        ):
-            raise glyph_chain_exec._refuse("a facing pair", row)
-        pairs.append(
-            kernel_exec.ResolvedKernPair(
-                leading=row[0],
-                following=row[1],
-                by=row[2],
-                deciders=tuple((record, inherited) for record, inherited in row[3]),
-                configs=decoded.sets[row[4]],
-                members=tuple(decoded.pairs[member] for member in row[5]),
-            )
-        )
-    return kernel_exec.ResolvedKern(
-        breaks=decoded.breaks,
-        sides=tuple(sides),
-        leading=placed["leading"],
-        following=placed["following"],
-        pairs=tuple(pairs),
-    )
-
-
-def kern_resolution(spec: ResolvedSpec, chain, table: tuple[DecisionTable, JoinTable]):
-    """The kern stage's resolution in a glyph chain's answer (`glyph_chain_exec.GlyphChain`) over `table`, the decision and join table the chain read, as a `kern.KernResolution`, which the review server's kern routes resolve in Python (`kern.resolve`), for the tests that hold the two equal: the answer's resolution over the cells its indexes count through (the settled cells, the realized overlay sources, then the spec's kern glyphs, `kernel_exec._kern_cells`), decoded as `kern.resolve` decodes `resolve-kern`'s (`kern._resolution_of`, which holds the configurations to the table's and the overlay's), with the answer's ss10 and cosmetic copies' sources."""
-    import dataclasses
-
-    from engine.pipeline import kern, kernel_exec
-
-    cells, realized = chain.glyphs["cells"], chain.glyphs["realized"]
-    resolved = _resolved_kern(
-        spec, chain.resolution, kernel_exec._kern_cells(spec, list(cells.items()), list(realized.items()))
-    )
-    resolution = kern._resolution_of(spec, table, cells, resolved, chain.ss10_sources, realized)
-    return dataclasses.replace(resolution, cosmetic_sources=dict(chain.cosmetic_sources))
-
-
-def _orthodox_letter_or_digit(codepoint: int | None) -> bool:
-    """An ASCII or Latin letter or digit, as `is_orthodox_letter_or_digit` in `engine/build-blood/junior.blood` takes one."""
-    if codepoint is None:
-        return False
-    in_latin_range = (
-        0x30 <= codepoint <= 0x39
-        or 0x41 <= codepoint <= 0x5A
-        or 0x61 <= codepoint <= 0x7A
-        or 0xC0 <= codepoint <= 0x24F
-        or 0x1E00 <= codepoint <= 0x1EFF
-    )
-    return in_latin_range and chr(codepoint).isalnum()
-
-
-def _code_point(name: str, glyph_names: dict[str, int]) -> int | None:
-    """The code point the glyph name `name` stands for: a one-character name's character, `uniXXXX`'s and `uXXXXX`'s, or the glyph-name map's."""
-    if len(name) == 1:
-        return ord(name)
-    for prefix, length in (("uni", 7), ("u", 6)):
-        if name.startswith(prefix) and len(name) == length:
-            try:
-                return int(name[len(prefix) :], 16)
-            except ValueError:
-                break
-    return glyph_names.get(name)
-
-
-def midword_glyphs(root: Path | None = None) -> tuple[str, ...]:
-    """The namer dot's mid-word glyphs the glyph files of the checkout `root`, or of this checkout where it is None, give (`compile_exec.font_data`), as the font builder takes them for a build (`midword_glyphs` in `engine/build-blood/junior.blood`), for the tests that compile the whole font: every glyph name the proportional fonts hold whose code point is an ASCII or Latin letter or digit, sorted. A key that ends in `.prop`, or holds `.prop.`, names its glyph less that `.prop`, and a plain key whose name such a key takes is left out. engine/test_build_family.py holds them to the font builder's."""
-    import yaml
-
-    from engine.pipeline import compile_exec
-
-    glyph_files, names_path = compile_exec.font_data() if root is None else compile_exec.font_data(root)
-    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-    keys = {
-        key
-        for path in glyph_files
-        for document in yaml.load_all(path.read_text(), Loader=loader)
-        for key in (document or {}).get("glyphs") or {}
-    }
-    names = {f"{key}.".replace(".prop.", ".", 1)[:-1] for key in keys}
-    glyph_names = yaml.load(names_path.read_text(), Loader=loader)
-    return tuple(sorted(name for name in names if _orthodox_letter_or_digit(_code_point(name, glyph_names))))
-
-
-@dataclass(frozen=True)
-class SettleRule:
-    """One row of the settlement lookup as an emission's plan lists it: the input glyph, the backtrack class if there is one, the lookahead slots that are not empty, nearest first, the outcome, and the table rules folded into the row, each a configuration and a rule's index in its table."""
-
-    input_glyph: str
-    backtrack: frozenset[str] | None
-    lookahead: tuple[frozenset[str], ...]
-    outcome: str
-    sources: tuple[tuple[str, int], ...]
-
-
-@dataclass(frozen=True)
-class Emission:
-    """What the font builder gives for one build's tables (`emission`): the glyph chain, the emission's texts by name (`after_tables_exec.EMITTED`), each table's label context for the shipped-order walk, and the row and rule counts it answers; or, for an emission it refuses, the refusal's class and message, with no text."""
-
-    chain: Any
-    texts: Mapping[str, str]
-    context: str | None
-    gsub_rule_count: int
-    kern_rules: int
-    refused: tuple[str, str] | None = None
-
-    @property
-    def glyphs(self) -> dict[CellId, GlyphRecord]:
-        """Every glyph the font of these texts holds beside the ones a compile adds, in the order the build compiles them."""
-        groups = ("cells", "bare", "copies", "cosmetic", "variation", "dots")
-        return {cell: record for group in groups for cell, record in self.chain.glyphs[group].items()}
-
-    def code(self, *, kern: bool = True) -> list[Any]:
-        """The rune feature code, the statements of the emission's three parts in the order the build compiles them (`engine/build-blood/emit.blood`), or those without the kern lookup."""
-        parts = ("substitution", "cursive", "kern") if kern else ("substitution", "cursive")
-        return [statement for part in parts for statement in json.loads(self.texts[part])]
-
-    @property
-    def plan(self) -> dict[str, Any]:
-        """The plan read-back checks a font of these texts against, as `engine/build-blood/emit.blood` specifies it."""
-        return json.loads(self.texts["plan"])
-
-    def settle_rules(self) -> list[SettleRule]:
-        """The plan's settlement rows, in the order the lookup ships them."""
-        plan = self.plan
-        classes = [frozenset(members) for members in plan["classes"]]
-        return [
-            SettleRule(
-                glyph,
-                None if backtrack is None else classes[backtrack],
-                tuple(classes[slot] for slot in lookahead),
-                outcome,
-                tuple((config, index) for config, index in sources),
-            )
-            for glyph, backtrack, lookahead, outcome, sources in plan["gsub"]["settle_rules"]
-        ]
-
-
-def emission(
-    spec: ResolvedSpec,
-    directory: Path,
-    *,
-    inputs: str,
-    midword: Collection[str] = (),
-    extras: Mapping[str, Any] | None = None,
-    answered: Sequence[str] = (),
-) -> Emission:
-    """Run the glyph chain and the emission (`ams glyph-chain`, `engine/build-blood/glyph_chain.blood` and `engine/build-blood/emit.blood`) over the table under `directory`, which a table build left there with the stamp `inputs`, and return what it gives, for the tests that compile a font of their own and for the fixtures' writers. `midword` names the glyphs after which the namer dot keeps its height, and `extras` request fields in place of the ones `spec` gives. The chain refuses what a build's does, a letter whose isolated cell has a live side among it, which ·May's has in `mini_spec`. Raises as `glyph_chain_exec.decode_answer` does for a refusal of the chain."""
-    from engine.pipeline import after_tables_exec, build_exec, glyph_chain_exec, kernel_exec
-
-    request = glyph_chain_exec.request_document(
-        spec,
-        directory,
-        inputs,
-        namer_dots=glyph_chain_exec.namer_dot_glyphs(),
-        allow=(),
-        answered=answered,
-        emit={
-            "midword": sorted(midword),
-            "labels": feature_labels(spec),
-            "outputs": dict.fromkeys(after_tables_exec.EMITTED),
-            "answered": list(after_tables_exec.EMITTED),
-            "context": True,
-        },
-    )
-    request |= extras or {}
-    ams_program.ensure_built()
-    with tempfile.TemporaryDirectory() as scratch:
-        path = Path(scratch) / "request.json"
-        path.write_text(json.dumps(request))
-        answer = json.loads(build_exec.run(["glyph-chain", str(kernel_exec._spec_dump(spec)), str(path)]))
-    emitted = answer.pop("emission", None)
-    chain = glyph_chain_exec.decode_answer(answer, answered)
-    if "refused" in emitted:
-        error, message = emitted["refused"]
-        return Emission(chain, {}, None, 0, 0, (error, message))
-    return Emission(
-        chain, emitted["texts"], emitted["context"], emitted["gsub_rule_count"], emitted["kern_rules"]
-    )
-
-
-def built_emission(spec: ResolvedSpec, directory: Path, **options: Any) -> Emission:
-    """`emission` over the table the kernel builds into `directory` first."""
-    from engine.pipeline import table_build_exec
-
-    table_build_exec.build_tables(spec, directory)
-    return emission(spec, directory, inputs=table_build_exec.UNNAMED_INPUTS, **options)
 
 
 @contextlib.contextmanager

@@ -1,0 +1,48 @@
+namespace ams_build
+
+priv fn refused_plan(arguments: [str]) -> str {
+    let read = try plan_build(arguments)
+    match move read {
+        .Ok(_) => "taken",
+        .Err(mistake) => mistake.line ?? "",
+    }
+}
+
+test "a build's command line names the checkout, and each option once it is spelled whole" {
+    let plan = try plan_build(["--root=/checkout", "--directory=/out", "--runes=qsPea,qsTea", "--commit=abc", "--kernel-threads=3", "--fresh-tables"])
+    let .Ok(read) = move plan else { assert false }
+    assert read.root == "/checkout" && read.directory == .Some("/out") && read.runes == .Some("qsPea,qsTea") && read.commit == .Some("abc")
+    assert read.kernel_threads == .Some(3) && read.replay_threads == .None && read.fresh_tables && !read.kern_only
+    assert refused_plan([]) == "build takes --root=<checkout>"
+    assert refused_plan(["--root=/c", "--kernel-threads=0"]) == "--kernel-threads takes a count of at least one, not 0"
+    assert refused_plan(["--root=/c", "--replay-threads=many"]) == "--replay-threads takes a count of at least one, not many"
+    assert refused_plan(["--root=/c", "--verbose"]) == "unknown flag --verbose"
+    assert refused_plan(["--root=/c", "--jobs=3"]) == "unknown flag --jobs=3"
+    assert refused_plan(["--root=/c", "--kern-only", "--fresh-tables"]).contains("takes no --fresh-tables")
+    assert refused_plan(["--root=/c", "--rune-files=/runes"]).starts_with("--rune-files takes a --directory")
+    assert refused_plan(["--root=/c", "--rune-files=/runes", "--directory=/out"]) == "taken"
+}
+
+test "a width is the one asked for, or its variable's, or the cores, and never more than those" {
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("STATED", "3"), ("WIDE", "99"), ("NONE", "0"), ("WORDS", "all")])?) } {
+        assert width_of(.Some(2), "STATED", 8)? == 2
+        assert width_of(.Some(20), "STATED", 8)? == 8
+        assert width_of(.None, "STATED", 8)? == 3
+        assert width_of(.None, "WIDE", 8)? == 8
+        assert width_of(.None, "NONE", 8)? == 1
+        assert width_of(.None, "UNSET", 8)? == 8
+        let refused = try width_of(.None, "WORDS", 8)
+        assert refused is .Err(error) && error.message.starts_with("WORDS=\"all\" is not a width")
+    }
+}
+
+test "a refusal of the font's stages is told with its name, and a finding with its message alone" {
+    assert refusal_text("GlyphChainError", "no ink") == "GlyphChainError: no ink"
+    assert refusal_text("KernError", "kern-unknown: x") == "kern-unknown: x"
+    assert refusal_text("", "a kernel died") == "a kernel died"
+}
+
+test "a staged font's path is told as the build's own" {
+    let report = "{\n  \"font\": \"/b-kern-only/Senior-Regular.otf\",\n  \"pass\": true\n}\n"
+    assert at_home(report, "/b-kern-only/Senior-Regular.otf", "/b/Senior-Regular.otf") == "{\n  \"font\": \"/b/Senior-Regular.otf\",\n  \"pass\": true\n}\n"
+}

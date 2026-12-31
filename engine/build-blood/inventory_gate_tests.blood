@@ -1,0 +1,67 @@
+// The tests of the kern inventory's position check as a run makes it: an inventory that agrees with the font beside it, texts that do not, and an inventory or a font that cannot be checked.
+namespace ams_build
+
+/// An inventory of ·Pea alone, once under each configuration of `configs`, at `x` pixels.
+priv fn one_letter_inventory(configs: [str], x: u64) -> str {
+    let texts: Vec<str> = []
+    for at in 0..configs.len() { texts.push("{\"cp\":[58960],\"config\":$at,\"glyphs\":[0],\"x\":[$x],\"zwnj\":[],\"notation\":\"text $at\"}") }
+    "{\"format\":\"${ams_kernel.INVENTORY_FORMAT}\",\"stamp\":{\"tables\":\"stamp\",\"manual\":\"m\"},\"configs\":${ams_kernel.name_list(configs)},\"runes\":[{\"name\":\"qsPea\"}],\"glyphs\":[{\"name\":\"qsPea.full\",\"rune\":0}],\"texts\":[${std.text.join(texts, ",")}]}"
+}
+
+test "an inventory that agrees with the font passes, and texts that do not are counted with the first three named" {
+    provide { std.sys.Host, ams_sweep.Posix, ams_sweep.Harfbuzz } {
+        let dir = std.r#test.TempDir.with_prefix("ams-inventory-gate")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        let font = "$at/Senior-Regular.otf"
+        let inputs = gate_inputs(at, "$at/unread", [("qsPea", 0xE650), ("qsTea", 0xE652)])
+        put_mini_font(font)?
+        put_text("$at/kern-inventory.json", one_letter_inventory(["default"], 0))?
+        assert inventory_failure(inputs, at, "stamp") is .None
+        put_text("$at/kern-inventory.json", one_letter_inventory(["default"], 1))?
+        assert inventory_failure(inputs, at, "stamp") == .Some("1 kern inventory text(s) disagree with HarfBuzz on $font with kern off: texts[0] text 0 under default: HarfBuzz gives [('qsPea.full', 0)], the inventory [(['qsPea.full'], 1)]")
+        // Under the overlay the inventory expects the letter's copy, which this font has not.
+        put_text("$at/kern-inventory.json", one_letter_inventory(["default", "ss10", "ss10", "default"], 2))?
+        let four = inventory_failure(inputs, at, "stamp") ?? ""
+        assert four.starts_with("4 kern inventory text(s) disagree with HarfBuzz on $font with kern off: texts[0] text 0 under default: ")
+        assert four.contains("; texts[1] text 1 under ss10: ") && four.contains("the inventory [(['qsPea.ss10'], 2)]; texts[2] text 2 ") && !four.contains("texts[3]")
+    }
+}
+
+test "an inventory that is missing, is none or is of other tables fails, and so does a font that is missing or none" {
+    provide { std.sys.Host, ams_sweep.Posix, ams_sweep.Harfbuzz } {
+        let dir = std.r#test.TempDir.with_prefix("ams-inventory-gate")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        let path = "$at/kern-inventory.json"
+        let font = "$at/Senior-Regular.otf"
+        let inputs = gate_inputs(at, "$at/unread", [("qsPea", 0xE650)])
+        let none = "no kern inventory at $path to check against the font, which the build writes over these tables; run `uv run python -m engine.pipeline.run_build`"
+        assert inventory_failure(inputs, at, "stamp") == .Some(none.clone())
+        let whole = one_letter_inventory(["default"], 0)
+        for text in ["", "[]", "{", whole.replace(ams_kernel.INVENTORY_FORMAT, "ams-kern-inventory/0"), whole.replace("\"stamp\":{\"tables\":\"stamp\",\"manual\":\"m\"}", "\"stamp\":\"stamp\""), whole.replace("\"texts\":[", "\"texts\":{},\"others\":[")] {
+            put_text(path, text)?
+            assert inventory_failure(inputs, at, "stamp") == .Some(none.clone())
+        }
+        put_text(path, whole)?
+        assert inventory_failure(inputs, at, "stamp") == .Some("no compiled font at $font to check the kern inventory against; run `uv run python -m engine.pipeline.run_build`")
+        for (text, stamp) in [(whole.clone(), "other"), (whole.replace("\"tables\":\"stamp\",", ""), "stamp")] {
+            put_text(path, text)?
+            assert inventory_failure(inputs, at, stamp) == .Some("the kern inventory at $path is stamped for other tables than the ones on disk, so it was not checked against the font; run `uv run python -m engine.pipeline.run_build`")
+        }
+        put_text(path, whole)?
+        put_text(font, "no font")?
+        assert (inventory_failure(inputs, at, "stamp") ?? "").starts_with("the kern inventory's position check failed: $font: ")
+        put_mini_font(font)?
+        put_text(path, whole.replace("\"x\":[0]", "\"x\":null"))?
+        assert inventory_failure(inputs, at, "stamp") == .Some("the kern inventory's position check failed: $path: texts[0].x is not a list")
+    }
+}
+
+test "the letters with a code point have copies, and the ligatures none" {
+    let inputs = gate_inputs("/", "/", [("qsPea", 0xE650)])
+    inputs.spec.runes.insert("qsDay_qsUtter", ams_spec.Rune { name: "qsDay_qsUtter", sequence: .Some(["qsDay", "qsUtter"]) })
+    let copies = letter_copies(inputs.spec)
+    assert copies.len() == 1 && copies.lookup("qsPea") == .Some("qsPea.ss10")
+    assert overlay_configs(inputs.spec) == ["ss10"]
+}

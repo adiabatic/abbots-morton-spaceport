@@ -26,7 +26,7 @@ CHANGES_URL = "http://localhost:7294/#view=kern&changes=all"
 
 
 class TableUnreadable(ValueError):
-    """A kern table that is not one `kern.kern_tsv` wrote."""
+    """A kern table that is not one a build wrote (`engine/build-blood/kern_stage.blood`)."""
 
 
 def pair_values(text: str, name: str) -> dict[str, int]:

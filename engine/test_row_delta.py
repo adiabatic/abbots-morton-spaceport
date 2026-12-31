@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import fixtures, row_delta
+from engine.pipeline import fingerprint, fixtures, row_delta
 
 OUTPUT = "rows.ndjson.gz"
 
@@ -17,7 +17,7 @@ def _part(directory: Path, name: str, header: bytes, rows: list[bytes]) -> row_d
     path = directory / name
     path.write_bytes(gzip.compress(header + b"".join(rows)))
     return row_delta.Part(
-        name, path.stat().st_size, row_delta.file_sha256(path), len(rows), sum(map(len, rows))
+        name, path.stat().st_size, fingerprint.file_sha256(path), len(rows), sum(map(len, rows))
     )
 
 

@@ -1,13 +1,11 @@
-"""Labels shared by the modules that read a settled stream: the spec's alphabet, a configuration's feature set, and the boundary glyph names.
+"""What the modules that read a spec share of its alphabet and its configurations: the spec's alphabet, and a configuration's feature set.
 
-This module imports only `model` from the repository. That lets the review corpus build use these labels without importing the conformance sweep. `engine/test_review_code_closure.py` checks the import list.
+This module imports only `model` from the repository. That lets the review corpus build use them without importing the conformance sweep's vocabulary. `engine/test_review_code_closure.py` checks the import list.
 """
 
 from __future__ import annotations
 
 from engine.pipeline.model import ResolvedSpec
-
-BOUNDARY_GLYPH_NAMES = {"space", "uni200C", "periodcentered", "periodcentered.lowered"}
 
 
 def spec_alphabet(spec: ResolvedSpec) -> tuple[str, ...]:

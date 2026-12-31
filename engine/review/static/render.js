@@ -159,7 +159,7 @@ export function references(unit) {
 const MACHINE_CHECKS = ['ink_identical', 'picture_identical'];
 
 export function needsNoVerdict(unit) {
-  // Matches audit.needs_no_verdict in the build: a unit approved by any machine check, or in a class that takes no verdict, takes no verdict. It reads the flags, which every record carries, and a unit without them reads as human.
+  // Matches the build's rule (engine/sweep-blood/review_check.blood): a unit approved by any machine check, or in a class that takes no verdict, takes no verdict. It reads the flags, which every record carries, and a unit without them reads as human.
   return Boolean(unit) && (unit.no_verdict === true || MACHINE_CHECKS.some((check) => unit[check] === true));
 }
 
@@ -469,7 +469,7 @@ export function isLetterToken(token) {
 }
 
 export function tokenSeparators(tokens) {
-  // Follows the build's notation() spacing (engine/review/enrich.py): letters concatenate and boundary tokens (◊ZWNJ, ␣, the bare namer dot ·) are separated by spaces, so joining separators[i] + tokens[i] reproduces unit.notation.
+  // Follows the spacing the build writes a notation with (engine/sweep-blood/review_letters.blood): letters concatenate and boundary tokens (◊ZWNJ, ␣, the bare namer dot ·) are separated by spaces, so joining separators[i] + tokens[i] reproduces unit.notation.
   const separators = [];
   let previousWasLetter = false;
   for (const token of tokens) {

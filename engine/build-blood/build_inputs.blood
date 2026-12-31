@@ -1,0 +1,360 @@
+// What a build reads of a checkout, loaded in this process ([`BuildInputs.load`]), and the whole run's request made from it ([`BuildInputs.run_request`]). `ams fonts` makes Mono and Junior from the same inputs (`family.blood`). The rune files, the registry and the kern glyphs load through `ams_spec`, and the namer dots and the names of the glyph files are read beside them. The reviewed allow-list is read for the request alone, since Mono and Junior have no contact check.
+//
+// The spec leaves the loader as three things, and each reader takes its own. The dump (`ams-spec/1`) is the text the kernel's processes read, and the glyph chain parses it once more here, so what a build's own process settles is what its kernels settled. The kern records, which the dump leaves out, go to the kern stage. The cosmetic records, the variation sequences and the stylistic sets' labels go to the minting and the emission.
+//
+// Every path of a checkout stands in [`Checkout`]. A build of Senior reads nothing else under the root but `site/`'s Manual pages, for the kern inventory, and it writes only under its own directory and the cycle's.
+namespace ams_build
+
+/// The configurations whose settlement the kern table, the kern inventory and the conformance sweep name, in their order.
+pub const SETTLEMENT_CONFIGS: [str; 6] = ["default", "ss03", "ss04", "ss05", "ss03+ss05", "ss07"]
+/// The configuration that draws every letter apart, over no table.
+pub const OVERLAY_CONFIG: str = "ss10"
+/// The configurations of the sets that change a letter's drawing alone.
+pub const COSMETIC_CONFIGS: [str; 2] = ["ss06", "ss06+ss07"]
+/// The longest text the string replay walks, and the longest the conformance sweep shapes of a settlement configuration on every build.
+pub const REPLAY_MAX_LENGTH: u64 = 4
+/// The pages whose words the kern inventory shows, by their names under the root.
+priv const MANUAL_PAGES: [str; 2] = ["site/the-manual.html", "site/index.html"]
+
+/// The places a build reads and writes, under the root of a checkout.
+pub struct Checkout {
+    pub root: str,
+    /// Where the build's files are, `engine/out/build` under the root unless the caller names another.
+    pub directory: str,
+    /// Where the rune files are, for a build of candidates in place of the checkout's own.
+    pub rune_files: Option<str> = .None,
+}
+
+pub fn Checkout.at(root: str, directory: Option<str>) -> Checkout {
+    let own = if directory is .Some(named) { named.clone() } else { ams_sweep.path_in(root, "engine/out/build") }
+    Checkout { root: root.clone(), directory: own }
+}
+
+pub fn Checkout.path(checkout: Checkout, name: str) -> str { ams_sweep.path_in(checkout.root, name) }
+pub fn Checkout.runes(checkout: Checkout) -> str { if checkout.rune_files is .Some(named) { named.clone() } else { checkout.path("glyph_data/runes") } }
+pub fn Checkout.registry(checkout: Checkout) -> str { checkout.path("glyph_data/script.yaml") }
+pub fn Checkout.kern_glyphs(checkout: Checkout) -> str { checkout.path("glyph_data/punctuation.yaml") }
+pub fn Checkout.glyph_names(checkout: Checkout) -> str { checkout.path("postscript_glyph_names.yaml") }
+/// Departure Mono, whose glyphs and layout tables Mono takes.
+pub fn Checkout.departure(checkout: Checkout) -> str { checkout.path("reference/DepartureMono-Regular.otf") }
+pub fn Checkout.allow_list(checkout: Checkout) -> str { checkout.path("engine/contact-allow.yaml") }
+/// A file of the build's own.
+pub fn Checkout.built(checkout: Checkout, name: str) -> str { ams_sweep.path_in(checkout.directory, name) }
+
+/// The files the font compile reads beside the runes, in the order it merges them: every glyph file but the registry, which holds no glyph.
+pub fn Checkout.glyph_files(checkout: Checkout) -> Vec<str> needs { std.sys.Fs } fails { BuildError } {
+    let home = checkout.path("glyph_data")
+    let listed = std.sys.Fs.list(home) catch { std.sys.IoError { kind, .. } => fail build_failure("$home: ${ams_kernel.io_text(kind)}") }
+    let names: Vec<str> = []
+    for entry in listed { if entry.name.ends_with(".yaml") && entry.name != "script.yaml" { names.push(entry.name.clone()) } }
+    names.sort()
+    let paths: Vec<str> = []
+    for name in names { paths.push(ams_sweep.path_in(home, name)) }
+    paths
+}
+
+/// How the spec loader is asked for a checkout's runes.
+priv fn Checkout.loader_inputs(checkout: Checkout) -> ams_spec.Inputs {
+    ams_spec.Inputs {
+        runes_dir: checkout.runes(),
+        registry: checkout.registry(),
+        schema_dir: checkout.path("engine/schema"),
+        glyphs: checkout.kern_glyphs(),
+        // The ledger is of the checkout's own runes, and candidates may omit what it does not list.
+        omissions: if checkout.rune_files.is_some() { .None } else { .Some(checkout.path("engine/ligature-omissions.yaml")) },
+        whole: checkout.rune_files.is_none(),
+        root: checkout.root.clone(),
+    }
+}
+
+/// A loaded checkout.
+pub struct BuildInputs {
+    pub checkout: Checkout,
+    pub spec: ams_spec.ResolvedSpec,
+    /// The names the alphabet is narrowed to, joined by commas, for a small alphabet.
+    pub alphabet: Option<str>,
+    /// The spec's `ams-spec/1` dump.
+    pub dump: str,
+    /// The sets the table combines, each one some rune has marker copies for, sorted.
+    pub table_sets: Vec<str>,
+    /// The features a settlement reads, sorted.
+    pub capabilities: Vec<str>,
+    /// The kern records as a request holds them, `{"kern": …}`.
+    priv kern: str,
+    priv extras: RequestExtras,
+    /// Each stylistic set's name in apps' font menus.
+    pub labels: Vec<(str, str)>,
+    /// What the loader warns of.
+    pub warnings: Vec<str>,
+}
+
+/// Loads a checkout, over the runes `alphabet` names where it is given, a list with commas between.
+pub fn BuildInputs.load(move checkout: Checkout, alphabet: Option<str>) -> BuildInputs needs { std.sys.Fs } fails { BuildError } {
+    let ams_spec.Loaded { result, warnings } = ams_spec.load_spec(checkout.loader_inputs())
+    let loaded = match move result {
+        .Ok(spec) => spec,
+        .Err(error) => fail build_failure("the rune files do not load: ${error.message()}"),
+    }
+    let token: Option<str> = .None
+    if alphabet is .Some(named) {
+        let wanted = ams_spec.switch_runes(named)
+        token = .Some(std.text.join(wanted.all().to_vec(), ","))
+        loaded = ams_spec.narrowed(move loaded, wanted) catch { ams_spec.SpecError { issues } => fail build_failure("the rune files do not load: ${(ams_spec.LoadError.Spec(issues)).message()}") }
+    }
+    let spec = loaded
+    let dump = ams_spec.spec_bytes(spec) catch { ams_spec.PyErr { message, .. } => fail build_failure("the rune files do not load: $message") }
+    let kern = ams_spec.kern_payload_json(spec) catch { ams_spec.PyErr { message, .. } => fail build_failure("the rune files do not load: $message") }
+    let (table_sets, capabilities) = sets_and_capabilities(dump)?
+    let extras = RequestExtras { cosmetic: cosmetic_records(spec), variation_sequences: selectors(spec), namer_dots: namer_dots(checkout.kern_glyphs())? }
+    BuildInputs { checkout, table_sets, capabilities, kern: "{\"kern\":${kern.trim()}}", extras, labels: set_labels(spec), alphabet: token, dump, warnings, spec }
+}
+
+/// The spec as a settling process reads it from its dump.
+pub fn BuildInputs.index(inputs: BuildInputs) -> ams_kernel.Index fails { BuildError } { dump_index(inputs.dump)? }
+
+pub fn dump_index(dump: str) -> ams_kernel.Index fails { BuildError } {
+    let parsed = ams_kernel.parse_spec(dump) catch { ams_kernel.IngestError { message } => fail build_failure("the spec dump: $message") }
+    ams_kernel.Index.within(move parsed) catch { ams_kernel.IngestError { message } => fail build_failure("the spec dump: $message") }
+}
+
+/// The sets the table combines and the features a settlement reads, each sorted.
+priv fn sets_and_capabilities(dump: str) -> (Vec<str>, Vec<str>) fails { BuildError } {
+    let index = dump_index(dump)?
+    let names: Vec<str> = []
+    for set in ams_kernel.sets_of(index) { names.push(index.resolve(set).to_owned()) }
+    names.sort()
+    let read: Vec<str> = []
+    for feature in ams_kernel.capability_features(index) { read.push(index.resolve(feature).to_owned()) }
+    (names, read)
+}
+
+priv fn cosmetic_records(spec: ams_spec.ResolvedSpec) -> Vec<(str, Vec<RequestCosmetic>)> {
+    let out: Vec<(str, Vec<RequestCosmetic>)> = []
+    for rune in spec.runes.values_view() {
+        if rune.cosmetic.is_empty() { continue }
+        let records: Vec<RequestCosmetic> = []
+        for record in rune.cosmetic { records.push(RequestCosmetic { feature: record.feature.clone(), stance: record.stance.clone(), bitmap: record.bitmap.rows.clone(), y_offset: record.bitmap.y_offset }) }
+        out.push((rune.name.clone(), move records))
+    }
+    out
+}
+
+priv fn selectors(spec: ams_spec.ResolvedSpec) -> Vec<RequestSelector> {
+    let out: Vec<RequestSelector> = []
+    for entry in spec.registry.variation_sequences {
+        let runes: Vec<(str, str)> = []
+        entry.runes.for_each { rune, stance => runes.push((rune.clone(), stance.clone())) }
+        out.push(RequestSelector { selector: entry.selector, fonts: entry.fonts.clone(), runes })
+    }
+    out
+}
+
+/// Each set the registry labels, in tag order.
+priv fn set_labels(spec: ams_spec.ResolvedSpec) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    spec.registry.features.for_each { set, info => if info.label is .Some(label) { out.push((set.clone(), label.clone())) } }
+    out.sort_by { a, b => a.0.cmp(b.0) }
+    out
+}
+
+/// The one document of a YAML file.
+priv fn yaml_file(path: str, mut t: ams_spec.Tree) -> ams_spec.Ref needs { std.sys.Fs } fails { BuildError } {
+    let text = ams_spec.read_text(path) catch { ams_spec.PyErr { message, .. } => fail build_failure(message) }
+    let read = ams_spec.read_document(text, mut t) catch { ams_spec.YamlError { message, line, .. } => {
+        let place = if line is .Some(number) { "$path:$number" } else { path.clone() }
+        fail build_failure("$place: $message")
+    } }
+    read.data
+}
+
+/// The namer dot's drawings, from the glyph file that holds them.
+priv fn namer_dots(path: str) -> Vec<RequestDrawing> needs { std.sys.Fs } fails { BuildError } {
+    let t = ams_spec.Tree.new()
+    let glyphs = t.get(yaml_file(path, mut t)?, "glyphs")
+    let out: Vec<RequestDrawing> = []
+    for name in NAMER_DOTS {
+        let drawn = t.get(glyphs, "${name}.prop")
+        let bitmap = t.get(drawn, "bitmap")
+        if !t.is_list(bitmap) { fail build_failure("$path draws no ${name}.prop, one of the namer dot's two drawings") }
+        out.push(RequestDrawing { name: name.clone(), bitmap: t.as_tuple(bitmap), y_offset: t.int_or_zero(t.get(drawn, "y_offset")) })
+    }
+    out
+}
+
+/// The signatures the reviewed allow-list accepts, sorted and each once.
+priv fn allowed_signatures(path: str) -> Vec<str> needs { std.sys.Fs } fails { BuildError } {
+    let t = ams_spec.Tree.new()
+    let entries = yaml_file(path, mut t)?
+    let found = ams_spec.NameSet.new()
+    if t.is_absent(entries) || !t.is_some(entries) { return [] }
+    if !t.is_list(entries) { fail build_failure("$path is not a list of reviewed defects") }
+    for at in 0..t.len(entries) {
+        let signature = t.get(t.items(entries)[at], "signature")
+        if !t.is_str(signature) { fail build_failure("$path: entry ${at + 1} has no signature") }
+        found.insert(t.text(signature).to_owned())
+    }
+    found.all().to_vec()
+}
+
+/// The configurations the kern table and the kern inventory name: each settlement configuration whose sets the table combines.
+pub fn BuildInputs.reported_configs(inputs: BuildInputs) -> Vec<str> {
+    let out: Vec<str> = []
+    for config in SETTLEMENT_CONFIGS { if config_sets(config).all({ set => inputs.table_sets.contains(set) }) { out.push(config.clone()) } }
+    out
+}
+
+/// The sets a configuration's name lists, none for the default.
+pub fn config_sets(config: str) -> Vec<str> { if config == "default" { [] } else { config.split("+") } }
+
+/// How many symbols a text is made of: the letters with a code point and the boundary tokens.
+pub fn BuildInputs.symbols(inputs: BuildInputs) -> u64 {
+    let count = inputs.spec.registry.boundary_tokens.len()
+    for rune in inputs.spec.runes.values_view() { if rune.codepoint.is_some() { count += 1 } }
+    count
+}
+
+/// How many combinations the sets that change settlement make: the sets the registry gives no overlay.
+priv fn BuildInputs.combinations(inputs: BuildInputs) -> u64 {
+    let sets: u64 = 0
+    for info in inputs.spec.registry.features.values_view() { if info.overlay.is_none() { sets += 1 } }
+    1u64 << sets
+}
+
+/// The kern records as the kern stage takes them.
+pub fn BuildInputs.kern_request(inputs: BuildInputs) -> ams_kernel.KernRequest fails { BuildError } {
+    let doc = ams_kernel.parse_json(inputs.kern) catch { ams_kernel.JsonError { message, .. } => fail build_failure("the kern records: $message") }
+    ams_kernel.parse_kern_payload(doc, doc.root) catch { ams_kernel.IngestError { message } => fail build_failure("the kern records: $message") }
+}
+
+/// How long a kernel that answers in seconds or minutes at any size of the alphabet is waited for before it is killed. A limit stops a kernel that hangs and does not bound a slow one, so the two whose time grows with the alphabet work theirs out ([`tables_seconds`], [`replay_seconds`]) and neither waits less than this.
+priv const KERNEL_SECONDS: f64 = 1800.0
+/// How many times the time a kernel is worked out to take it may take: for a slower machine, for cores shared with other work, and for what a text costs as the table grows.
+priv const KERNEL_MARGIN: f64 = 3.0
+/// The table build of the whole alphabet on one thread, its slowest form, as measured on Linux, and how many symbols that alphabet has.
+priv const TABLES_SECONDS: f64 = 459.0
+priv const TABLES_SYMBOLS: f64 = 47.0
+/// The slots of a window, which the table build's time grows by the symbols' power of.
+priv const WINDOW_SLOTS: f64 = 6.0
+/// What one text of the replay takes, as the slowest of five walks over 71,270,177 texts of up to five symbols came to in 542.3 seconds.
+priv const REPLAY_TEXT_SECONDS: f64 = 542.3 / 71270177.0
+/// How long the glyph chain and what follows it may take.
+priv const CHAIN_SECONDS: f64 = 900.0
+/// How long everything that is no kernel's work is waited for: an input to end, a killed kernel to exit, a line to be taken.
+priv const GRACE_SECONDS: f64 = 20.0
+/// The same in nanoseconds.
+pub const BUILD_GRACE: u64 = 20_000_000_000
+
+priv fn span(seconds: f64) -> u64 { (seconds * 1000000000.0).to_u64() }
+
+priv fn tables_seconds(symbols: u64) -> f64 { std.num.max(KERNEL_SECONDS, KERNEL_MARGIN * TABLES_SECONDS * std.f64.pow(symbols.to_f64() / TABLES_SYMBOLS, WINDOW_SLOTS)) }
+
+/// `walks` walks of every text of up to `longest` symbols, `width` at a time.
+priv fn replay_seconds(symbols: u64, longest: u64, walks: u64, width: u64) -> f64 {
+    let texts: f64 = 0.0
+    let of_length: f64 = 1.0
+    for _ in 0..longest {
+        of_length = of_length * symbols.to_f64()
+        texts += of_length
+    }
+    let rounds = (walks + width - 1) / width
+    std.num.max(KERNEL_SECONDS, KERNEL_MARGIN * REPLAY_TEXT_SECONDS * texts * rounds.to_f64())
+}
+
+/// What a build asks beside its inputs.
+pub struct BuildAsk {
+    /// The program that runs the kernels, this one, and the lock a build of it holds alone.
+    pub program: str,
+    pub relink_lock: str,
+    /// Where a cycle's one fold a pass is claimed.
+    pub claims: str,
+    /// The commit the checkout is at, for the read-back's line.
+    pub commit: Option<str>,
+    /// The widths of the table build, of the replay and of the ligature outgoing check.
+    pub kernel_threads: u64,
+    pub replay_threads: u64,
+    pub outgoing_threads: u64,
+    /// Whether to run the kernel whatever the table-reuse record says.
+    pub fresh_tables: bool,
+}
+
+/// The waits every kernel of the build shares, with one's own limit.
+priv fn waits_for(kernel: f64) -> RunLimits { RunLimits { kernel: span(kernel), relink: span(KERNEL_SECONDS), grace: span(GRACE_SECONDS) } }
+
+/// The request of a whole build into the checkout's build directory, stamped as `stamps` says.
+pub fn BuildInputs.run_request(inputs: BuildInputs, stamps: BuildStamps, ask: BuildAsk) -> RunRequest needs { std.sys.Fs } fails { BuildError } {
+    let directory = inputs.checkout.directory.clone()
+    let runes = inputs.checkout.runes()
+    let symbols = inputs.symbols()
+    let combinations = inputs.combinations()
+    let walks = std.num.min(ask.replay_threads, combinations)
+    let tables = TableRequest {
+        kernel: ask.program.clone(),
+        relink_lock: ask.relink_lock.clone(),
+        spec: runes.clone(),
+        directory: directory.clone(),
+        claims: ask.claims.clone(),
+        inputs: .Some(stamps.tables.clone()),
+        threads: ask.kernel_threads,
+        limits: waits_for(tables_seconds(symbols)),
+        record: .Some(BuildRecord { structure: stamps.structure.clone(), code: stamps.driver.clone(), width: ask.kernel_threads, runes: inputs.spec.runes.len() }),
+        reuse: if inputs.checkout.rune_files.is_some() { .None } else { .Some(ReuseKey { force: ask.fresh_tables, lines: stamps.reuse_lines(), binary: stamps.binary.clone() }) },
+    }
+    let gates = GatesRequest {
+        kernel: ask.program.clone(),
+        relink_lock: ask.relink_lock.clone(),
+        spec: runes.clone(),
+        directory: directory.clone(),
+        inputs: stamps.tables.clone(),
+        structure: stamps.replay.clone(),
+        runes: stamps.runes.clone(),
+        max_length: REPLAY_MAX_LENGTH,
+        shipped: .None,
+        threads: GateThreads { replay: walks, set_table: ask.replay_threads },
+        seconds: GateSeconds {
+            replay: span(replay_seconds(symbols, REPLAY_MAX_LENGTH, combinations, walks)), witnesses: span(KERNEL_SECONDS), walk: span(KERNEL_SECONDS), set_table: span(KERNEL_SECONDS),
+            relink: span(KERNEL_SECONDS), grace: span(GRACE_SECONDS),
+        },
+    }
+    let configs = SETTLEMENT_CONFIGS.to_vec()
+    configs.push(OVERLAY_CONFIG.clone())
+    for config in COSMETIC_CONFIGS { configs.push(config.clone()) }
+    let outgoing = OutgoingRequest { kernel: ask.program.clone(), relink_lock: ask.relink_lock.clone(), spec: runes.clone(), runes: runes.clone(), configs, threads: ask.outgoing_threads, limits: waits_for(KERNEL_SECONDS) }
+    let request = RunRequest { outgoing: .Some(outgoing), tables, gates, after: inputs.after_request(directory, directory, stamps.tables, ask.commit, true)?, chain: span(CHAIN_SECONDS) }
+    request.check_agreement()?
+    request.check_outputs()?
+    request
+}
+
+/// The request of everything after the tables in `tables`, stamped `stamp`, whose files go to `directory`. A whole build's hands the shipped order over (`ships`).
+pub fn BuildInputs.after_request(inputs: BuildInputs, tables: str, directory: str, stamp: str, commit: Option<str>, ships: bool) -> AfterRequest needs { std.sys.Fs } fails { BuildError } {
+    let checkout = inputs.checkout
+    let own = Checkout { root: checkout.root.clone(), directory: directory.clone() }
+    let glyph_files = checkout.glyph_files()?
+    let glyph_names = checkout.glyph_names()
+    let outputs: Vec<Option<str>> = []
+    for text in EMITTED_TEXTS { outputs.push(if text == "behavior_classes" { .Some(own.built("behavior_classes.json")) } else { .None }) }
+    let chain = ChainRequest {
+        inputs: stamp.clone(), table: gate_table_paths(tables), configs: inputs.reported_configs(), kern: inputs.kern_request()?, extras: inputs.extras.clone(), allow: allowed_signatures(checkout.allow_list())?,
+        outputs: ChainOutputs { kern_tsv: .None, kern_classes: .None, glyph_facts: .None, summary: .None }, answered: [],
+    }
+    let emit = EmitRequest { midword: .None, labels: inputs.labels.clone(), outputs, answered: if ships { ["emitted_order", "plan"] } else { ["plan"] }, context: ships }
+    let regular = own.built("Senior-Regular.otf")
+    let bold = own.built("Senior-Bold.otf")
+    let compile = ChainCompile { glyph_files: .Some(glyph_files.clone()), glyph_names: glyph_names.clone(), regular: regular.clone(), bold: .Some(bold.clone()) }
+    let pages: Vec<(str, str)> = []
+    for page in MANUAL_PAGES { pages.push((page.clone(), checkout.path(page))) }
+    AfterRequest {
+        chain: ChainAsk { chain, emit: .Some(emit), compile: .Some(compile) },
+        fonts: AfterFonts { regular, bold, glyph_files: .Some(glyph_files), glyph_names: glyph_names.clone() },
+        outputs: AfterOutputs {
+            kern_tsv: own.built("kern.tsv"), readback_summary: own.built("readback_summary.json"), kern_classes: own.built("kern-classes.json"),
+            glyph_facts: own.built("Senior.glyph-facts.json"), pipeline_summary: own.built("pipeline_summary.json"),
+        },
+        leftover: .Some(own.built("Senior-Regular.layout-base.json")),
+        ship: .None,
+        commit: commit.clone(),
+        root: checkout.root.clone(),
+        inventory: .Some(AfterInventory { paths: InventoryPaths { pages, glyph_names, target: own.built("kern-inventory.json") }, kern: inputs.kern_request()? }),
+        hands: ships,
+    }
+}

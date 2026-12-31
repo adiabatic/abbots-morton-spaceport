@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import gc
 import json
 import os
 import subprocess
@@ -13,10 +12,10 @@ import pytest
 
 from engine.pipeline import (
     alphabet,
+    build_exec,
+    build_lock,
     fingerprint,
-    fixtures,
     run_build,
-    run_build_gates,
     spec_load,
 )
 from engine.review import build, landing
@@ -71,11 +70,12 @@ def test_the_alphabet_is_the_narrowed_spec_s_alphabet_when_imported_under_the_sw
     """A fresh process under the switch imports `ALPHABET` as the narrowed spec's alphabet, the boundary tokens beside the named letters' code points, and the name the review build's request takes its alphabet from (`review_corpus.ALPHABET`) is that set."""
     probe = (
         "import json\n"
-        "from engine.pipeline import alphabet, manual_pins, spec_load\n"
+        "from engine.fixtures import pin_scope\n"
+        "from engine.pipeline import alphabet, spec_load\n"
         "from engine.review import review_corpus\n"
         "print(json.dumps({\n"
         "    'alphabet': sorted(alphabet.ALPHABET),\n"
-        "    'spec_codepoints': sorted(manual_pins.spec_codepoints(spec_load.load_default_spec())),\n"
+        "    'spec_codepoints': sorted(pin_scope.spec_codepoints(spec_load.load_default_spec())),\n"
         "    'imported': review_corpus.ALPHABET is alphabet.ALPHABET,\n"
         "}))\n"
     )
@@ -95,49 +95,56 @@ def test_the_alphabet_is_the_narrowed_spec_s_alphabet_when_imported_under_the_sw
     assert alphabet.ALPHABET > frozenset(seen["alphabet"])
 
 
-def _stamps(root: Path, record_dir: str) -> dict:
-    """Every stamp the switch reaches, over `root` and fixed stand-ins for what the live checkout would feed them."""
-    records = root / record_dir
-    records.mkdir()
-    fingerprint.write_stage_a(records, fingerprint.stage_a(root))
-    return {
-        "tables": run_build.tables_inputs(),
-        "skip": skip_keys.run_build_skip_lines(root),
-        "skip_value": skip_keys.run_build_skip_fingerprint(root),
-        "stage_a": (records / fingerprint.STAGE_A_FILENAME).read_text(),
-        "records": records,
-    }
+def _stamps(root: Path) -> tuple[str, list[str], dict[str, str]]:
+    """Every stamp of a build the switch reaches, over `root`: the tables', the lines of the run_build skip key and the Stage A record's values."""
+    return run_build.tables_inputs(), skip_keys.run_build_skip_lines(root), fingerprint.stage_a(root)
 
 
 def test_the_alphabet_token_joins_every_stamp_only_while_the_switch_is_set(monkeypatch, tmp_path):
-    """With the switch unset, the tables' stamp, the run_build skip key and the Stage A record are byte for byte what the code before the switch computed over the same inputs, the values pinned here, with the lines of the program's sources left out. With it set, each carries the alphabet token and nothing else changes, and a Stage A record from either side never reads current to a process on the other."""
+    """So neither side of the switch takes the other's build for its own, and a stamp over the whole alphabet says nothing of the switch. Nothing else of a stamp changes with it. The program stamps a build the same way (`BuildStamps.of` in `engine/build-blood/build_stamps.blood`)."""
     monkeypatch.setattr(blood_build, "key_lines", lambda root, *names: [])
+    monkeypatch.setattr(blood_build, "code_digest", lambda root: "C")
     monkeypatch.setattr(fingerprint, "tables_value", lambda root: "T")
-    monkeypatch.setattr(fingerprint, "FORMAT", "stage-a-format")
-    monkeypatch.setattr(spec_load, "spec_structure_digest", lambda spec: "S")
-    monkeypatch.setattr(spec_load, "capability_features", lambda spec: ["ss03"])
     monkeypatch.delenv(spec_load.RUNES_ENV, raising=False)
-    whole = _stamps(tmp_path, "whole")
-    assert whole["tables"] == "T"
-    assert whole["skip_value"] == "4ee1818f96d356343ac7ba1fc0128cd1c9bf7521e971fbf68848a082f8b2fd20"
-    assert whole["stage_a"] == (
-        '{\n  "format": "stage-a-format",\n'
-        '  "data": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",\n'
-        '  "pipeline_code": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"\n}\n'
+    tables, skip, stage_a = _stamps(tmp_path)
+    assert (tables, stage_a) == ("T", {"data": fingerprint.data_value(tmp_path), "code": "C"})
+    assert not [line for line in skip if line.startswith("alphabet")]
+    monkeypatch.setenv(spec_load.RUNES_ENV, SMALL)
+    assert _stamps(tmp_path) == (
+        f"T+alphabet={SMALL_TOKEN}",
+        [*skip, f"alphabet\t{SMALL_TOKEN}"],
+        {**stage_a, "alphabet": SMALL_TOKEN},
     )
 
-    monkeypatch.setenv(spec_load.RUNES_ENV, SMALL)
-    small = _stamps(tmp_path, "small")
-    line = f"alphabet\t{SMALL_TOKEN}"
-    assert small["tables"] == f"{whole['tables']}+alphabet={SMALL_TOKEN}"
-    assert small["skip"] == [*whole["skip"], line]
-    assert json.loads(small["stage_a"]) == {**json.loads(whole["stage_a"]), "alphabet": SMALL_TOKEN}
-    assert fingerprint.read_stage_a(small["records"]) == fingerprint.stage_a(tmp_path)
-    assert fingerprint.read_stage_a(whole["records"]) != fingerprint.stage_a(tmp_path)
 
-    monkeypatch.delenv(spec_load.RUNES_ENV)
-    assert fingerprint.read_stage_a(whole["records"]) == fingerprint.stage_a(tmp_path)
-    assert fingerprint.read_stage_a(small["records"]) != fingerprint.stage_a(tmp_path)
+@pytest.mark.parametrize("switch", [None, SMALL])
+def test_every_run_of_the_program_over_a_checkout_is_told_the_alphabet(monkeypatch, tmp_path, switch):
+    """The program reads no switch of its own, so a run that left the names out would build or sweep the whole alphabet under a small one's stamp."""
+    if switch is None:
+        monkeypatch.delenv(spec_load.RUNES_ENV, raising=False)
+    else:
+        monkeypatch.setenv(spec_load.RUNES_ENV, switch)
+        monkeypatch.setenv(spec_load.CYCLE_RUN_ENV, spec_load.FAULT_KIT_RUN)
+    asked: list[list[str]] = []
+
+    def follow(arguments, **_named):
+        asked.append(list(arguments))
+        raise ams_program.RunError("the stand-in answers nothing")
+
+    monkeypatch.setattr(run_build, "OUT_DIR", tmp_path / "build")
+    monkeypatch.setattr(ams_program, "ensure_current", lambda: None)
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root: "key")
+    monkeypatch.setattr(skip_keys, "run_build_skip_files", lambda root: {})
+    monkeypatch.setattr(skip_keys, "conform_skip_fingerprint", lambda root, length: "key")
+    monkeypatch.setattr(build_exec, "follow", follow)
+    for flags in ([], ["--kern-only"], ["--conform-only"]):
+        with pytest.raises(SystemExit, match="answers nothing"):
+            run_build.main(flags)
+    with pytest.raises(ams_program.RunError):
+        run_build.build_candidates(tmp_path / "runes", tmp_path / "candidate")
+    named = [] if switch is None else [f"--runes={SMALL_TOKEN}"]
+    assert [arguments[0] for arguments in asked] == ["build", "build", "conform", "build"]
+    assert [[flag for flag in arguments if flag.startswith("--runes=")] for arguments in asked] == [named] * 4
 
 
 @pytest.mark.parametrize(
@@ -191,13 +198,12 @@ def test_each_entry_point_that_writes_the_live_tree_refuses_the_switch(monkeypat
     monkeypatch.setenv(spec_load.CYCLE_RUN_ENV, CYCLE_RUN_ID)
     monkeypatch.setattr(artifact_cycle, "pass_lock", _refuse_to_run)
     monkeypatch.setattr(artifact_cycle, "_run_pass", _refuse_to_run)
-    monkeypatch.setattr(run_build_gates, "_run_cli", _refuse_to_run)
-    monkeypatch.setattr(gc, "freeze", _refuse_to_run)
-    monkeypatch.setattr(gc, "disable", _refuse_to_run)
+    monkeypatch.setattr(run_build, "parse_arguments", _refuse_to_run)
+    monkeypatch.setattr(build_lock, "writing", _refuse_to_run)
     monkeypatch.setattr(build, "build_table_diff", _refuse_to_run)
     run = {
         "the artifact cycle": lambda: artifact_cycle.main([]),
-        "run_build": run_build.cli,
+        "run_build": lambda: run_build.main([]),
         "the review build": lambda: build.main(["--out", str(tmp_path / "corpus")]),
     }[entry]
     with pytest.raises(SystemExit) as refused:

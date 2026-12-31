@@ -12,7 +12,7 @@ import subprocess
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
-# Each gate the cycle does not run, and the paths that call for it. The Blood packages have one gate for all of them, whose tests read, beside the packages, the schemas under engine/schema/, the glyph-name map, which the pin grammar's tests and the sweep package's pin cases read, the letter table of doc/glyph-names.md, which the corpus build's notation is held to, Departure Mono, which the compile bundles into Mono, and the review app's fixtures: the mini bundle's Senior, the ink comparison's other font, the kern inventory, which a test holds to the inventory's shape, and the verdict record samples the verdict store's reader is held to. The program links a library compiled from the HarfBuzz source that uv.lock's uharfbuzz pins (engine/tools/harfbuzz_source.py fetches it), so a change to either runs the gate too, and so does one to the modules that compile the program and run the packages' tests. The gate ends with the pytest modules that run the release build of the program over readable cases (`blood_check.PYTEST_MODULES`), so it is owed for those modules, the fixtures and writers under engine/fixtures/ that they read, both conftest files, and every other module whose functions the step calls: the ones the gate builds the program through and the tests start it through, those the sweep runs take their expectations from (conform.py, whose configurations the runs sweep, labels.py, whose alphabet conform.py gives them, kernel_io.py, which writes and reads the spec a sweep build holds, table.py, whose windows head the targeted runs read back, and `engine/tools/deep_sweep.py`, whose targeted rules they count), the test modules and pipeline modules whose builders make the sweeps' session builds and the read-back cases' fonts (`engine/test_sweep_boundary.py`, `engine/test_kern_inventory.py`, `engine/test_mini_fonts.py` and the specs, kern records and tables they build on, and `glyph_facts.py`, whose format the read-back cases' sidecars carry), the variable of `engine/tools/cycle_timings.py` that names where the corpus runs count their writes, the paths of `engine/tools/cycle_paths.py`, which engine/conftest.py reads when it is imported, every module of the tree that a Python file the gate is owed for imports at module level, and so on in turn, since an edit to one can break the import of a pytest module of the step (`engine/test_owed_gates.py` works that closure out and holds the list to it; through `deep_sweep.py` it holds `engine/tools/skip_keys.py` and `engine/tools/cycle_stop.py`, and through `engine/test_review_snapshot.py` `engine/pipeline/witness.py`), the shaper and the snapshot digests that check them (`engine/test_shaper.py`, `engine/test_review_snapshot.py`), and the helpers that the starters and the conftest's session builds call (the build lock, the closure recorder, the console, the core count and the peak memory reader), and the guards and the pyright starter the root conftest.py runs in every pytest session (`engine/tools/pytest_guards.py`, and `engine/tools/pyright_gate.py`, whose `begin` every session over xdist calls, the gate's included). They are named one by one rather than as all of engine/pipeline/ and engine/tools/, so that an edit those tests do not reach does not call for it. No glyph file is among them: the one the tests' closures record, glyph_data/punctuation.yaml, is read when engine/test_glyph_chain_exec.py is imported, for namer dots that only that module's own tests use. The lock alone calls for `make blood-compare`: a move to another Blood version is meant to change no byte of a build, and the comparison is what shows it. Bare `make review-accept` and `make draft-release` are dry runs: the accept writes only its sweep's record and builds nothing, and the release check writes nothing. The accept's dry run is owed for the Python that runs it, and for the modules of the sweep package that only the accept runs and no cycle pass runs over the live checkout, whose own gate holds them to small fixtures: its sweep's (accept_sweep.blood, window_diff.blood and changed_windows.blood) and its plan's (accept_apply.blood). The plan reads the store through verdict_store.blood and pyform.blood, which every land runs too, and writes the baseline line of review_status.blood, the readiness check every green pass and the review server's /status run; the section's writes, its lock and its lifeline run in no dry run. No gate runs the nested-lookup kit's script, which needs PowerShell on a Windows machine.
+# Each gate the cycle does not run, and the paths that call for it. The Blood packages have one gate for all of them, whose tests read, beside the packages, the schemas under engine/schema/, the glyph-name map, which the pin grammar's tests and the sweep package's pin cases read, the letter table of doc/glyph-names.md, which the corpus build's notation is held to, Departure Mono, which the compile bundles into Mono, and the review app's fixtures: the mini bundle's Senior, the ink comparison's other font, the kern inventory, which a test holds to the inventory's shape, and the verdict record samples the verdict store's reader is held to. The program links a library compiled from the HarfBuzz source that uv.lock's uharfbuzz pins (engine/tools/harfbuzz_source.py fetches it), so a change to either runs the gate too, and so does one to the modules that compile the program and run the packages' tests. The gate ends with the pytest modules that run the release build of the program over readable cases (`blood_check.PYTEST_MODULES`), so it is owed for those modules, the fixtures and writers under engine/fixtures/ that they read, both conftest files, and every other module whose functions the step calls: the ones the gate builds the program through and the tests start it through, those the sweep runs take their expectations from (conform.py, whose configurations the runs sweep, labels.py, whose alphabet conform.py gives them, kernel_io.py, which writes the spec a sweep build holds, table.py, whose windows head the targeted runs read back, and `engine/tools/deep_sweep.py`, whose targeted rules they count), the test modules and pipeline modules whose builders make the sweeps' session builds and the read-back cases' fonts (`engine/test_sweep_boundary.py`, `engine/test_kern_inventory.py`, `engine/test_mini_fonts.py` and the specs, kern records and tables they build on, and `glyph_facts.py`, whose format the read-back cases' sidecars carry), the variable of `engine/tools/cycle_timings.py` that names where the corpus runs count their writes, the paths of `engine/tools/cycle_paths.py`, which engine/conftest.py reads when it is imported, every module of the tree that a Python file the gate is owed for imports at module level, and so on in turn, since an edit to one can break the import of a pytest module of the step (`engine/test_owed_gates.py` works that closure out and holds the list to it; through `deep_sweep.py` it holds `engine/tools/skip_keys.py` and `engine/tools/cycle_stop.py`), the shaper and the snapshot digests that check them (`engine/test_shaper.py`, `engine/test_review_snapshot.py`), and the helpers that the starters and the conftest's session builds call (the build lock, the closure recorder, the console, the core count and the peak memory reader), and the guards and the pyright starter the root conftest.py runs in every pytest session (`engine/tools/pytest_guards.py`, and `engine/tools/pyright_gate.py`, whose `begin` every session over xdist calls, the gate's included). They are named one by one rather than as all of engine/pipeline/ and engine/tools/, so that an edit those tests do not reach does not call for it. No glyph file is among them: the one the tests' closures record, glyph_data/punctuation.yaml, is read when engine/test_glyph_chain_exec.py is imported, for namer dots that only that module's own tests use. The lock alone calls for `make blood-compare`: a move to another Blood version is meant to change no byte of a build, and the comparison is what shows it. Bare `make review-accept` and `make draft-release` are dry runs: the accept writes only its sweep's record and builds nothing, and the release check writes nothing. The accept's dry run is owed for the Python that runs it, and for the modules of the sweep package that only the accept runs and no cycle pass runs over the live checkout, whose own gate holds them to small fixtures: its sweep's (accept_sweep.blood, window_diff.blood and changed_windows.blood) and its plan's (accept_apply.blood). The plan reads the store through verdict_store.blood and pyform.blood, which every land runs too, and writes the baseline line of review_status.blood, the readiness check every green pass and the review server's /status run; the section's writes, its lock and its lifeline run in no dry run. No gate runs the nested-lookup kit's script, which needs PowerShell on a Windows machine.
 OWED_GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "make blood-check",
@@ -47,25 +47,19 @@ OWED_GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
             "engine/pipeline/build_exec.py",
             "engine/pipeline/compile_exec.py",
             "engine/pipeline/kernel_exec.py",
-            "engine/pipeline/readback_exec.py",
             "engine/pipeline/spec_exec.py",
-            "engine/pipeline/table_build_exec.py",
             "engine/pipeline/conform.py",
             "engine/pipeline/kernel_io.py",
             "engine/pipeline/labels.py",
             "engine/pipeline/table.py",
             "engine/pipeline/fixtures.py",
             "engine/pipeline/font_sources.py",
-            "engine/pipeline/glyph_chain_exec.py",
             "engine/pipeline/kern.py",
             "engine/pipeline/minting.py",
             "engine/pipeline/model.py",
             "engine/pipeline/row_delta.py",
-            "engine/pipeline/settle.py",
             "engine/pipeline/spec_load.py",
-            "engine/pipeline/surface.py",
             "engine/pipeline/glyph_facts.py",
-            "engine/pipeline/readback.py",
             "engine/pipeline/defects.py",
             "engine/tools/sweep_binary.py",
             "engine/tools/sweep_facts_exec.py",
@@ -89,7 +83,6 @@ OWED_GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
             "engine/test_glyph_chain_exec.py",
             "engine/test_kern.py",
             "engine/test_kern_glyphs.py",
-            "engine/tools/gsub_rules.py",
             "engine/tools/closure_record.py",
             "engine/tools/console.py",
             "engine/tools/cores.py",
@@ -97,17 +90,13 @@ OWED_GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
             "engine/tools/pytest_guards.py",
             "engine/tools/pyright_gate.py",
             "engine/pipeline/__init__.py",
-            "engine/pipeline/after_tables_exec.py",
             "engine/pipeline/build_lock.py",
             "engine/pipeline/fingerprint.py",
             "engine/pipeline/kern_inventory.py",
             "engine/pipeline/output_sink.py",
             "engine/pipeline/run_build.py",
-            "engine/pipeline/run_build_exec.py",
-            "engine/pipeline/witness.py",
             "engine/review/__init__.py",
             "engine/review/enrich.py",
-            "engine/tools/check_inventory_exec.py",
             "engine/tools/cycle_stop.py",
             "engine/tools/goldens.py",
             "engine/tools/green_record.py",
@@ -133,7 +122,7 @@ OWED_GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         "make all",
-        ("engine/pipeline/build_family.py", "engine/pipeline/compile_exec.py", "engine/tools/build_fonts.py"),
+        ("engine/build-blood/family.blood", "engine/pipeline/compile_exec.py", "engine/tools/build_fonts.py"),
     ),
     (
         "make draft-release, and with ARGS=--rehearse",

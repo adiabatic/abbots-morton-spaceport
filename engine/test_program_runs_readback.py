@@ -13,8 +13,7 @@ from typing import Any
 import pytest
 from fontTools.ttLib import TTFont
 
-from engine.fixtures import make_readback_fixtures
-from engine.pipeline import readback_exec
+from engine.fixtures import make_readback_fixtures, readback_runs
 from engine.test_shaper import font_half_refusals, one_facts  # noqa: F401 (`one_facts` is a fixture)
 from engine.tools import ams_program
 
@@ -122,8 +121,8 @@ def test_a_built_case_reads_back_as_its_case_says(case, request, tmp_path):
     entry = _entries()[case.name]
     asked = make_readback_fixtures.request(case, built, tmp_path)
     try:
-        answer = readback_exec.run(asked)
-    except readback_exec.ReadbackRunError as error:
+        answer = readback_runs.run(asked)
+    except readback_runs.ReadbackRunError as error:
         assert (
             entry["refused"] is not None
         ), f"it is refused, and `refused` in {CASES.name} says it is not: {error}"
@@ -191,7 +190,7 @@ def test_a_base_reads_back_counting_what_its_font_and_its_plan_hold(base, reques
     """Each base reads back counting every feature and lookup of its font as fontTools reads it, every substitution there in the check of the boundary glyphs, and every item of its plan that a stage's check holds the font to: each letter the ss10 input substitution replaces and each copy it makes, which no GPOS lookup anchors, each marker substitution, each plain and guarded formation, each glyph of the ZWNJ lock and each settlement rule. So a count of the report is held to a reading that shares no code with read-back."""
     built = request.getfixturevalue(f"read_back_{base}")
     case = next(case for case in make_readback_fixtures.BUILT_CASES if case.name == base)
-    report = readback_exec.run(make_readback_fixtures.request(case, built, tmp_path)).report
+    report = readback_runs.run(make_readback_fixtures.request(case, built, tmp_path)).report
     font = TTFont(str(built / f"{case.font}.otf"))
     plan = json.loads((built / f"{case.plan}.json").read_text())["gsub"]
     copies = len(set(plan["ss10_input"].values()))
@@ -227,7 +226,7 @@ FOREIGN_CASES = [
 def test_a_foreign_case_reads_back_counting_what_its_font_holds(name, read_back_full, tmp_path):
     """Each case of foreign Latin features reads back counting every feature and lookup of its font as fontTools reads it and every substitution there in the check of the boundary glyphs, a multiple substitution's among them, as a base does (`_font_counts`)."""
     case = next(case for case in make_readback_fixtures.BUILT_CASES if case.name == name)
-    report = readback_exec.run(make_readback_fixtures.request(case, read_back_full, tmp_path)).report
+    report = readback_runs.run(make_readback_fixtures.request(case, read_back_full, tmp_path)).report
     want = _font_counts(TTFont(str(read_back_full / f"{case.font}.otf")))
     assert {name: _member(report["checked"], name) for name in want} == want
 
@@ -260,7 +259,7 @@ def _refusal(at: Path, font: bytes | None, plan: bytes) -> str:
         (at / "font.otf").write_bytes(font)
     (at / "plan.json").write_bytes(plan)
     asked = {
-        "format": readback_exec.FORMAT,
+        "format": readback_runs.FORMAT,
         "font": str(at / "font.otf"),
         "bold": None,
         "plan": str(at / "plan.json"),
@@ -269,8 +268,8 @@ def _refusal(at: Path, font: bytes | None, plan: bytes) -> str:
         "intent": None,
     }
     try:
-        readback_exec.run(asked)
-    except readback_exec.ReadbackRunError as error:
+        readback_runs.run(asked)
+    except readback_runs.ReadbackRunError as error:
         return str(error)
     return "reported"
 

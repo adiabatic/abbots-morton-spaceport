@@ -208,7 +208,7 @@ def test_a_sweep_finds_a_change_only_a_witness_shows_and_writes_its_golden_recor
     assert found.swept and found.path == tmp_path / sweep_record.RECORD_RELATIVE
     record = found.record
     assert record is not None and record == json.loads(found.path.read_text())
-    assert sweep_record.changes(record) == [CHANGE] and sweep_record.unwitnessed(record) == []
+    assert sweep_record.changes(record) == [CHANGE] and record["unwitnessed"] == []
     assert {config: values for config, values in record["configs"].items() if values} == {
         config: ["E653:E67A:E652"] for config in CHANGED
     }
@@ -232,7 +232,7 @@ def test_a_certificate_that_shows_the_change_makes_it_no_find(builds, tmp_path):
     found = _quiet(store=tmp_path / "s.json", tables=edited, home=home, spec=EDITED_SPEC, ordinary_context=0)
     assert found.swept and found.record is not None and not sweep_record.has_finds(found.record)
     assert found.record["cost"]["letters"] == len(SCANNED) and found.record["cost"]["witnesses"] > 0
-    assert sweep_record.unwitnessed(found.record) == []
+    assert found.record["unwitnessed"] == []
 
 
 def test_a_sweep_of_another_checkouts_store_asks_for_the_spec_only_when_a_rule_changed(
@@ -433,7 +433,7 @@ def test_a_record_applies_only_to_the_inputs_it_was_swept_for(tmp_path):
     assert sweep_record.applicable(path, _key()) == record
     assert record["configs"] == {"default": ["E653:E67A:E652"], "ss03": []}
     assert sweep_record.texts(record) == {"default": [JUNCTION_TEXT], "ss03": []}
-    assert sweep_record.changes(record) == [CHANGE] and sweep_record.unwitnessed(record) == []
+    assert sweep_record.changes(record) == [CHANGE] and record["unwitnessed"] == []
     for moved in (
         {"snapshot": "e" * 64},
         {"tables": "other"},
@@ -495,10 +495,9 @@ def test_the_record_lists_unwitnessed_changes_outside_its_component(tmp_path):
     record = write_record(
         path, _key(), ran_at=STAMP, cost={}, configs=("default",), finds={}, unwitnessed=missing
     )
-    assert sweep_record.unwitnessed(record) == missing and sweep_record.component(
-        record
-    ) == sweep_record.component(plain)
-    assert "and 1 cell change no witness shows" in accept_sweep.summary(record)
+    assert record["unwitnessed"] == missing and sweep_record.component(record) == sweep_record.component(
+        plain
+    )
 
 
 # --- the build ------------------------------------------------------------------------
@@ -714,7 +713,7 @@ def test_the_accept_sweeps_when_no_record_answers_and_refuses_on_finds_the_corpu
     }
     assert record["cost"]["letters"] == len(SCANNED) and record["cost"]["threads_asked"] == 1
     assert record["cost"]["configs"] == len(SCANNED) and record["cost"]["windows"] > 0
-    assert sweep_record.unwitnessed(record) == []
+    assert record["unwitnessed"] == []
     written = path.read_bytes()
     assert _accept(repo, edited) == 1
     assert "holds the sweep of these inputs" in capsys.readouterr().out and path.read_bytes() == written

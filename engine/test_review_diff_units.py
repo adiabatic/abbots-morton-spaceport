@@ -1,6 +1,6 @@
 """Tests for the units of the table-diff corpus, which the program builds (`ams sweep review-corpus`, `engine/sweep-blood/review_units.blood`), through `build.build_table_diff`: the units an edit's visible changes make, folded across configurations and left neighbors and merged where they show one text, with their clusters, groups, pair bands and ids, the quiet and provenance units, a join row no text holds, the glyph and kern units, the zero-unit corpus of an empty diff and of a machine with no snapshot. A build whose corpus breaks the contract fails (`engine/sweep-blood/review_check.blood`), so each corpus built here holds it. The sweep package's own tests hold the parts these units are made of: the merge, the fold, the identity, the substitutions and the ink comparison.
 
-Every corpus here is built from real builds of the pipeline's mini fixture spec (`kernable_spec`): its table and windows head from `table_build_exec.build_tables`, and its font compiled from what the font builder emits for them (`fixtures.emission`), without the kern lookup. The edit removes ·Tea's x-height entry extension, so ·Day+Utter ~x~ ·Tea loses a pixel under every configuration whose ·Tea is half there, which is every settled configuration but those with ss03 on. The rows a synthetic test edits are copies of the unedited build's, which keep their windows heads.
+Every corpus here is built from real builds of the pipeline's mini fixture spec (`kernable_spec`): its table and windows head from `table_runs.build_tables`, and its font compiled from what the font builder emits for them (`chain_runs.emission`), without the kern lookup. The edit removes ·Tea's x-height entry extension, so ·Day+Utter ~x~ ·Tea loses a pixel under every configuration whose ·Tea is half there, which is every settled configuration but those with ss03 on. The rows a synthetic test edits are copies of the unedited build's, which keep their windows heads.
 """
 
 import dataclasses
@@ -13,10 +13,11 @@ from typing import Any
 
 import pytest
 
-from engine.pipeline import compile_exec, conform, fixtures, table_build_exec
+from engine.fixtures import chain_runs, compile_runs, table_runs, unit_ids
+from engine.fixtures.contract_stamps import LETTERS
+from engine.pipeline import conform
 from engine.pipeline import table as table_module
-from engine.review import build, snapshot, sweep_record, unit_ids
-from engine.review.enrich import LETTERS
+from engine.review import build, snapshot, sweep_record
 from engine.test_glyph_chain_exec import kernable_spec
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -45,11 +46,11 @@ def _mini_build(
 ) -> Path:
     """Build `spec`'s table and windows head into `out` and compile its font there, with the glyph records of `beside` after the letters' own, the `midword` glyphs keeping the namer dot's height after them, and the feature statements `fea` gives for the font's glyph names after the runes' own, and an empty kern table beside it."""
     out.mkdir(parents=True, exist_ok=True)
-    table_build_exec.build_tables(spec, out, inputs=inputs)
-    emission = fixtures.emission(spec, out, inputs=inputs, midword=midword)
+    table_runs.build_tables(spec, out, inputs=inputs)
+    emission = chain_runs.emission(spec, out, inputs=inputs, midword=midword)
     glyphs = {**emission.glyphs, **{record.name: record for record in beside}}
     names = sorted({record.name for record in glyphs.values()})
-    compile_exec.build_font(glyphs, emission.code(kern=False) + fea(names), out / "Senior-Regular.otf")
+    compile_runs.build_font(glyphs, emission.code(kern=False) + fea(names), out / "Senior-Regular.otf")
     (out / "kern.tsv").write_text("# kern table\n", encoding="utf-8")
     return out
 

@@ -1,6 +1,6 @@
-"""Which files under glyph_data/ the full font compile reads beside the runes, and which one there it does not. The compile's requests take their glyph files from here (`compile_exec.font_data`), and the run_build key its font-data lines (`fingerprint.font_data_lines`).
+"""Which files under glyph_data/ the full font compile reads beside the runes, and which one there it does not, for a request that asks for a compile (`compile_runs.font_data`) and for the watch on the files whose digests a process keeps (`fingerprint._file_states`).
 
-The module holds nothing else, because the conformance sweeps' keys hash it with the rest of the compile's code (`skip_keys.COMPILE_CODE_FILES`): an edit that drops a file from the list drops its glyphs from the font, so it makes both sweeps due, while an edit to engine/pipeline/fingerprint.py, which reads the list, does not.
+A build of the checkout lists the same files itself (`Checkout.glyph_files` in `engine/build-blood/build_inputs.blood`), and its keys take their digests from the program (`data_digests` in `engine/spec-blood/digests.blood`), so an edit here changes no font.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ def registry_path(repo_root: Path) -> Path:
 
 
 def font_data_paths(repo_root: Path) -> list[Path]:
-    """Return the files the full font compile reads beside the runes, in the order it merges them: every glyph_data/*.yaml but the registry (the Latin, numeral, punctuation, composite, symbol and Shavian glyphs, the metadata, and the Latin `kern` rules), then postscript_glyph_names.yaml, which maps the glyph names to code points. The compile reads exactly these (`compile_exec.font_data` names them in its requests), so the list is the one authority on what the compile reads, for Senior and for Mono and Junior (`build_family`). The registry (`registry_path`) is left out by name, because the compile refuses a document whose top-level keys are not a glyph file's (`engine/build-blood/font_data.blood`)."""
+    """Return the files the full font compile reads beside the runes, in the order it merges them: every glyph_data/*.yaml but the registry (the Latin, numeral, punctuation, composite, symbol and Shavian glyphs, the metadata, and the Latin `kern` rules), then postscript_glyph_names.yaml, which maps the glyph names to code points. The program reads the same ones of a checkout (`Checkout.glyph_files` in `engine/build-blood/build_inputs.blood`). The registry (`registry_path`) is left out by name, because the compile refuses a document whose top-level keys are not a glyph file's (`engine/build-blood/font_data.blood`)."""
     root = Path(repo_root)
     registry = registry_path(root).name
     glyph_files = sorted(path for path in (root / "glyph_data").glob("*.yaml") if path.name != registry)

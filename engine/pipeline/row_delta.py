@@ -1,6 +1,6 @@
-"""The segment format: an output held as a base and segments under a head, so a pass writes the rows it changes instead of the whole file. Each settlement configuration's windows rows (`windows-<config>.tsv.gz`, written by the font builder, `engine/build-blood/windows_parts.blood`, and read here through `table.read_windows_head` and `table.materialized_windows`) take it.
+"""The segment format: an output held as a base and segments under a head, so a pass writes the rows it changes instead of the whole file. The table's windows rows (`table.WINDOWS_OUTPUT`, written by the font builder, `engine/build-blood/windows_parts.blood`, and read here through `table.read_windows_head` and `table.materialized_windows`) take it.
 
-For an output named `<name>`, its file name (`windows-default.tsv.gz`), the directory holds three kinds of file, each staged beside its name and renamed into place:
+For an output named `<name>`, its file name (`windows-every-set.tsv.gz`), the directory holds three kinds of file, each staged beside its name and renamed into place:
 
 - The head, `<name>.head`, one JSON document: the output's generation, its content generation, its stamps, and every part with its size and sha256 on disk, its rows and its row bytes (the rows' uncompressed bytes). It is renamed into place last, so it is the single commit point. Parts are referenced only from the head: a part no head lists, left by a failed pass, is ignored by every reader and deleted by the next writer, and a generation the head no longer names is deleted once the head that replaced it is in place. A staging file a writer killed mid-write leaves under a part's name, which no later part takes, is deleted by the windows rows' next writer before it writes.
 - The base, `<name>.<gen>.base`: the output's own file byte for byte, its inline header and stamps included. The head's stamps override the inline ones, so a pass that moves a stamp and changes no row writes the head alone.
@@ -8,7 +8,7 @@ For an output named `<name>`, its file name (`windows-default.tsv.gz`), the dire
 
 An output's head names how its parts merge (`Head.merge`) and every segment header repeats it, so a reader refuses a segment written for another merge (`HeadError`). A segment's rows index its generation's base, so its header also names its generation and number, and a reader refuses a segment whose generation is not the head's or whose number is not its place in the head's list (`HeadError`): a reader that pairs an old head with a refolded base fails loudly instead of merging rows against the wrong base.
 
-By key (`MERGE_KEY`), the windows rows', whose base is in key order with one row a key, as the kernel writes them. A segment's rows are in key order too: `+\t<row>` upserts a row at its key and `-\t<key>` removes the row at a key, where a key is a row's leading fields, as the output defines them. The kernel's `build-tables` merges a configuration's rows against its previous parts and writes only the rows that differ, and its `replay-emitted` walks the merged rows (`engine/kernel-blood/row_merge.blood`); here `merge_keyed` merges them for a materialized form. At each key the row of the latest part that has one there is live, unless it is a tombstone, and a part whose keys do not strictly ascend is refused: by the kernel's merge at every row, and by `merge_keyed` at every row of a segment and at a base's rows up to its last change. A reader opens every part the head lists when it reads the head (`open_parts`), so a later writer's deletes cannot reach it, since an open descriptor survives the unlink. `open_parts` checks each part's size against the head, as a reader that seeks needs, and with `sha256=True` its digest too, as the writer that merges a part and `table.materialized_table_digest` do, since they read every byte anyway.
+By key (`MERGE_KEY`), the windows rows', whose base is in key order with one row a key, as the kernel writes them. A segment's rows are in key order too: `+\t<row>` upserts a row at its key and `-\t<key>` removes the row at a key, where a key is a row's leading fields, as the output defines them. The kernel's `build-tables` merges the table's rows against its previous parts and writes only the rows that differ, and its `replay-emitted` walks the merged rows (`engine/kernel-blood/row_merge.blood`); here `merge_keyed` merges them for a materialized form. At each key the row of the latest part that has one there is live, unless it is a tombstone, and a part whose keys do not strictly ascend is refused: by the kernel's merge at every row, and by `merge_keyed` at every row of a segment and at a base's rows up to its last change. A reader opens every part the head lists when it reads the head (`open_parts`), so a later writer's deletes cannot reach it, since an open descriptor survives the unlink. `open_parts` checks each part's size against the head, as a reader that seeks needs, and with `sha256=True` its digest too, as the writer that merges a part and `table.materialized_table_digest` do, since they read every byte anyway.
 
 The materialized form of an output is its head, base and segments merged and re-serialized into the base's layout under the head's stamps: what a writer of the whole file would have written at this content. A fold writes it as the next generation's base, and `table.materialized_table_digest` hashes it.
 
@@ -171,11 +171,6 @@ def parse_head(raw: bytes, output: str) -> Head:
         if part.name != segment_name(output, generation, number):
             raise HeadError(f"{name} lists {part.name} as segment {number} of generation {generation}")
     return head
-
-
-def file_sha256(path: Path) -> str:
-    with open(path, "rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 @dataclass

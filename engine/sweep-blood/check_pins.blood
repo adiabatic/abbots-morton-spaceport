@@ -103,8 +103,14 @@ priv fn push_pin(mut out: str, pin: Pin, found: PinOutcome) {
     out.push("}")
 }
 
-/// Checks every pin and answers the document.
-pub fn check_pins(plan: PinPlan) -> str needs { std.sys.Fs, Harfbuzz } fails { SweepError } {
+/// A pin and what the checker finds of it.
+pub struct CheckedPin {
+    pub pin: Pin,
+    pub found: PinOutcome,
+}
+
+/// Checks every pin, page by page in document order.
+pub fn checked_pins(plan: PinPlan) -> Vec<CheckedPin> needs { std.sys.Fs, Harfbuzz } fails { SweepError } {
     let grammar = Grammar.read(plan.glyph_names)?
     let fonts = PinFonts { held: [], senior: .None, junior: .None, senior_reason: "no senior font", junior_reason: "no junior font" }
     if plan.senior_reason is .Some(reason) { fonts.senior_reason = reason.clone() }
@@ -117,15 +123,25 @@ pub fn check_pins(plan: PinPlan) -> str needs { std.sys.Fs, Harfbuzz } fails { S
         fonts.junior = .Some(fonts.held.len())
         fonts.held.push(CheckFont.open(path, .None, false)?)
     }
-    let pins = read_pins(plan.root, plan.pages)?
+    let out: Vec<CheckedPin> = []
+    for pin in move read_pins(plan.root, plan.pages)? {
+        let found = check_pin(grammar, mut fonts, pin)
+        out.push(CheckedPin { pin, found })
+    }
+    for font in move fonts.held { font.close() }
+    out
+}
+
+/// Checks every pin and answers the document.
+pub fn check_pins(plan: PinPlan) -> str needs { std.sys.Fs, Harfbuzz } fails { SweepError } {
+    let checked = checked_pins(plan)?
     let out: str = "{\"format\":\"$PIN_ANSWER_FORMAT\",\"pins\":["
-    for at in 0..pins.len() {
+    for at in 0..checked.len() {
         if at > 0 { out.push(",") }
-        push_pin(mut out, pins[at], check_pin(grammar, mut fonts, pins[at]))
+        push_pin(mut out, checked[at].pin, checked[at].found)
     }
     out.push("]")
     out.push("}\n")
-    for font in move fonts.held { font.close() }
     out
 }
 

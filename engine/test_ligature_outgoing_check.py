@@ -2,13 +2,15 @@
 
 import json
 import tempfile
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
 import yaml
 
-from engine.pipeline import build_exec, fixtures, kernel_exec, kernel_io, run_build_exec, spec_load
+from engine.fixtures import kernel_runs, whole_runs
+from engine.pipeline import build_exec, fixtures, spec_load
 from engine.pipeline.model import (
     Condition,
     FamilyInfo,
@@ -23,11 +25,14 @@ from engine.pipeline.model import (
     SurfaceRow,
     When,
 )
-from engine.pipeline.settle import EDGE, RightToken
+from engine.fixtures.settlement import EDGE, RightToken
 from engine.tools import ams_program
 
 WIDTHS = (1, 4, 16)
 """The widths `_checked` runs a scenario at: one unit at a time, a few, and more than most scenarios have units."""
+
+OutgoingAnswers = Sequence[Sequence[tuple[Sequence[str] | None, Sequence[str] | None]]]
+"""The canned answers of a check (`parse_outgoing_answers` in `engine/kernel-blood/outgoing_request.blood`): for each mapping and each configuration, the case results of the windows in the check's order under the actual projection and under the expected one, each list None where it answers nothing. A case result is a settled record as seven tab-separated fields (rune, stance, entry, exit, comma-joined adjustments, junction, extension, with an empty field for a missing height) or a refusal object `{"raise": bucket, "message": text}`."""
 
 
 class LigatureOutgoingError(ValueError):
@@ -57,7 +62,7 @@ def check(
     runes: dict | Path,
     *,
     threads: int | None = None,
-    answers: kernel_io.OutgoingAnswers | None = None,
+    answers: OutgoingAnswers | None = None,
 ) -> Checked:
     """Run the check over `spec` and the rune files `runes`, a directory of them or each one's document by its rune's name, at `threads` units at once, and return what it counted or raise what it found. With `answers` the kernel reads each window's result from those instead of settling it."""
     ams_program.ensure_built()
@@ -66,15 +71,15 @@ def check(
         if isinstance(runes, dict):
             for name, document in runes.items():
                 (directory / f"{name}.yaml").write_text(yaml.safe_dump(document, sort_keys=False))
-        request = run_build_exec.outgoing_request(
-            kernel_exec._spec_dump(spec), directory if isinstance(runes, dict) else runes, threads=threads
+        request = whole_runs.outgoing_request(
+            spec, directory if isinstance(runes, dict) else runes, threads=threads
         )
         path = directory / "request.json"
         path.write_text(json.dumps(request))
         arguments = ["ligature-outgoing", str(path)]
         if answers is not None:
             canned = directory / "answers.json"
-            canned.write_text(kernel_io.outgoing_answers_json(answers))
+            canned.write_text(json.dumps({"format": "ams-outgoing-answers/1", "answers": answers}))
             arguments.append(f"--settle-answers={canned}")
         lines: list[str] = []
         ran = build_exec.follow(arguments, say=lines.append, timeout=900, grace=60)
@@ -230,7 +235,7 @@ def test_mapped_outgoing_contract_covers_boundaries_and_the_isolated_overlay():
 def test_unformed_component_internal_left_refusal_cannot_hide_a_lost_join():
     internal = _refusal(left=Condition(family=("A",)))
     spec, raw = _scenario(source_refuse=(internal,), local_refuse=(_refusal(),))
-    assert kernel_exec.guard_sweep(spec)[("AB", RightToken("letter", "C"), EDGE)] is False
+    assert kernel_runs.guard_sweep(spec)[("AB", RightToken("letter", "C"), EDGE)] is False
     with pytest.raises(
         LigatureOutgoingError, match=r"AB.stances.joined.outgoing: lost baseline.*B.hook.*right=\[C"
     ):
@@ -239,7 +244,7 @@ def test_unformed_component_internal_left_refusal_cannot_hide_a_lost_join():
 
 def test_guard_yielding_does_not_excuse_a_missing_mapped_exit():
     spec, raw = _scenario(missing=True)
-    assert kernel_exec.guard_sweep(spec)[("AB", RightToken("letter", "C"), EDGE)] is True
+    assert kernel_runs.guard_sweep(spec)[("AB", RightToken("letter", "C"), EDGE)] is True
     with pytest.raises(LigatureOutgoingError, match="lost baseline"):
         check(spec, raw)
 
@@ -497,7 +502,7 @@ def _before(family: str, **extra) -> When:
 
 
 class TestTheRealAlphabet:
-    """The check over the real alphabet and over copies of it edited in memory, so each failure is one the real rune files could produce. The real alphabet passes once, at the width a build runs it at (`run_build_exec.outgoing_threads`); each edited copy fails at every width of `WIDTHS`."""
+    """The check over the real alphabet and over copies of it edited in memory, so each failure is one the real rune files could produce. The real alphabet passes once, at the width a build runs it at, the cores; each edited copy fails at every width of `WIDTHS`."""
 
     def test_the_real_alphabet_passes(self, alphabet):
         spec, raws = alphabet

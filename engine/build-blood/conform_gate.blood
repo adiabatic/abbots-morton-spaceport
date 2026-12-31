@@ -1,0 +1,338 @@
+// The conformance sweep of a build, gate:conform's ([`run_conformance`]): every text up to a length, shaped with HarfBuzz and compared with the kernel's settlement of the same text. It writes the facts the units read ([`write_sweep_facts`]), asks the sweep's driver for the run (`engine/sweep-blood/sweep_run.blood`), which cuts it into units, starts each as an `ams sweep sweep-font` process of this program and merges what they answer, and holds the driver to what it was asked for. The sweep admits no divergence (`run_build.evaluate_conform_gate`).
+//
+// The sweep reads the build it is given and makes none. The tables name the settled cells, and `kern-classes.json` beside the font gives the kern of every shaped break. A build whose tables were made from other sources is refused, since an inventory of cells built here would cost a whole table build and could describe runes that have since changed.
+//
+// **The configurations** ([`swept_configs`]), in the order the answers come:
+//
+// - Each settlement configuration, to the length asked for.
+// - The isolated overlay, under which nothing settles, to [`OVERLAY_MAX_LENGTH`]: single letters show that each maps to its copy, and pairs that none forms or joins and that each moves by exactly its kern.
+// - The cosmetic configurations, and each cosmetic set beside every settlement set, to [`COSMETIC_MAX_LENGTH`]. A cosmetic set redraws unjoined letters after settlement, so every state of a redrawn letter comes by that length.
+// - Each combination of the settlement sets that no settlement configuration names, to the length asked for or [`COMBINED_MAX_LENGTH`], over the texts that hold a letter of each of its trigger groups.
+//
+// **Trigger groups** ([`combined_groups`]). A text without a letter that a set renames settles and shapes as it does with the set off, and a smaller combination compares it. So each set of a combination gives a group, the letters it renames, and two sets that rename the same letters share one. A set gives none where one of its records is not confined to those letters ([`is_confined`]).
+//
+// **Stops.** The caller opens the watch over the stop signals and its own lifeline before its process starts any thread, and hands it over. A stop ends the sweep with every unit killed and reaped, no summary written and the scratch directory gone. The units also hang on a lifeline that this process alone holds, so however it ends, they end. While the sweep runs, nothing else in this process may start a process or make a pipe (`engine/sweep-blood/sweep_proc.blood`).
+namespace ams_build
+
+pub const CONFORM_SUMMARY: str = "conform_summary.json"
+
+/// The most symbols in a text of the overlay's, of a cosmetic configuration's and of a combination's.
+pub const OVERLAY_MAX_LENGTH: u64 = 2
+pub const COSMETIC_MAX_LENGTH: u64 = 3
+pub const COMBINED_MAX_LENGTH: u64 = 5
+
+/// What the sweep is asked for beside the build.
+pub struct ConformAsk {
+    /// The most symbols in a text of a settlement configuration, [`REPLAY_MAX_LENGTH`] on every build.
+    pub max_length: u64,
+    /// How many units run at once.
+    pub jobs: u64,
+    /// The lock a build of this program holds alone.
+    pub relink_lock: str,
+    /// A program that takes a unit's arguments and runs in place of this one.
+    pub unit_program: Option<str>,
+}
+
+/// How a sweep ends without a summary.
+pub enum ConformEnd {
+    /// The build is none to sweep, or its facts are refused, so nothing was compared.
+    Refused { message: str },
+    /// A unit failed, or a count did not add up.
+    Failed { message: str },
+    /// A stop signal arrived or the caller's lifeline closed.
+    Stopped { cause: ams_sweep.StopCause },
+}
+
+/// Sweeps the build in the checkout's build directory, whose tables carry the stamp `stamp`, and leaves [`CONFORM_SUMMARY`] beside its font. A `[t]` line for the tables and a `[progress]` line as each unit ends go to standard error.
+pub fn run_conformance(inputs: BuildInputs, stamp: str, ask: ConformAsk, mut watch: ams_sweep.StopWatch) -> ams_sweep.SweepSummary needs { std.sys.Host, ams_sweep.Posix } fails { ConformEnd } {
+    let since = std.sys.Clock.now()
+    let directory = inputs.checkout.directory.clone()
+    if !table_stands(gate_table_paths(directory), stamp) {
+        fail ConformEnd.Refused { message: "the stamped window enumerations under $directory are missing, unreadable, or were built from other sources than the ones on disk — run `uv run python -m engine.pipeline.run_build` (or a cycle pass) first; the sweep reads the tables a build left and builds none itself" }
+    }
+    tell_sweep("[t] load_tables ${std.text.fmt_f64_fixed_ties_even((std.sys.Clock.now() - since).to_f64() / 1000000000.0, 1)}s\n")
+    let kern_classes = inputs.checkout.built("kern-classes.json")
+    check_kern_classes(kern_classes)?
+    if ask.max_length == 0 { fail ConformEnd.Failed { message: "the conformance sweep failed: texts.max_length is not a count of at least one" } }
+    ams_sweep.default_child_signal()
+    let scratch = make_scratch("ams-conform") catch { BuildError { message } => fail refused_facts(mut watch, message) }
+    let swept = try sweep_in(scratch, inputs, stamp, ask, mut watch)
+    std.sys.Fs.remove_tree(scratch) catch { std.sys.IoError { path, kind } => ams_sweep.write_err("[warn] the sweep's scratch directory $scratch stays: $path: ${ams_kernel.io_text(kind)}\n") }
+    swept?
+}
+
+/// Refuses a build that left no kern assignment that opens. The glyph chain writes it beside the font once read-back passes, so a build without one did not finish.
+priv fn check_kern_classes(path: str) needs { ams_sweep.Posix } fails { ConformEnd } {
+    let opened = try ams_sweep.open_file(path, std.os.O_RDONLY, 0)
+    match opened {
+        .Ok(fd) => { let _ = ams_sweep.Posix.close(fd) },
+        .Err(error) => fail ConformEnd.Refused { message: "$path is missing or does not read ([Errno ${error.code}] ${error.message()}: ${ams_sweep.repr(path)}) — the sweep checks every shaped break against the kern assignment the font was compiled from, which a finished build writes beside it; run `uv run python -m engine.pipeline.run_build` (or a cycle pass) first" },
+    }
+}
+
+/// Writes a line of the sweep's to standard error. One that nothing takes is lost, and the sweep goes on to its summary.
+priv fn tell_sweep(line: str) needs { ams_sweep.Posix } { ams_sweep.write_err(line) }
+
+/// A directory of this run's own under the system's temporary one, named after `prefix`.
+priv fn make_scratch(prefix: str) -> str needs { std.sys.Fs, std.sys.Env } fails { BuildError } {
+    let base = std.sys.temp_dir()
+    let (pid, seed) = std.sys.Fs.temp_seed(prefix)
+    for number in 0..SCRATCH_NAMES {
+        let path = ams_sweep.path_in(base, "$prefix-$pid-${seed.wrapping_add(number)}")
+        let made = try std.sys.Fs.create_dir_mode(path, 0o700)
+        match made {
+            .Ok(_) => { return path },
+            .Err(error) => { if error.kind != .Exists { fail build_failure("$path: ${ams_kernel.io_text(error.kind)}") } },
+        }
+    }
+    fail build_failure("$base: no name is left for a scratch directory")
+}
+
+/// How many names a scratch directory is tried under.
+priv const SCRATCH_NAMES: u64 = 64
+
+/// How facts that are refused end the sweep: as the stop that is there by now, or as their refusal.
+priv fn refused_facts(mut watch: ams_sweep.StopWatch, message: str) -> ConformEnd needs { ams_sweep.Posix, std.sys.Poll } {
+    if watch.take() is .Some(cause) { return .Stopped { cause } }
+    .Refused { message: "the sweep's facts were refused: $message" }
+}
+
+/// The driver's own end, as the sweep's.
+priv fn ended_run(end: ams_sweep.RunEnd) -> ConformEnd {
+    match end {
+        .Failed { message } => .Failed { message: "the conformance sweep failed: $message" },
+        .Stopped { cause } => .Stopped { cause },
+    }
+}
+
+/// Writes the spec's dump and the facts into the scratch directory, and runs the units over them.
+priv fn sweep_in(scratch: str, inputs: BuildInputs, stamp: str, ask: ConformAsk, mut watch: ams_sweep.StopWatch) -> ams_sweep.SweepSummary needs { std.sys.Host, ams_sweep.Posix } fails { ConformEnd } {
+    let spec = ams_sweep.path_in(scratch, "spec.json")
+    let facts = ams_sweep.path_in(scratch, "facts.json")
+    let made = try {
+        let index = dump_index(inputs.dump)?
+        write_facts_file(spec, inputs.dump)?
+        let request = SweepFactsRequest {
+            inputs: stamp.clone(),
+            table: .Some(gate_table_paths(inputs.checkout.directory)),
+            cosmetic: inputs.extras.cosmetic.clone(),
+            font: inputs.checkout.built("Senior-Regular.otf"),
+            kern_classes: .Some(inputs.checkout.built("kern-classes.json")),
+            output: facts.clone(),
+        }
+        let clock = ams_kernel.Timings.new(false)
+        let _ = write_sweep_facts(index, move request, mut clock)?
+        index
+    }
+    match move made {
+        .Err(error) => fail refused_facts(mut watch, error.message),
+        .Ok(index) => {
+            let request = conform_request(index, inputs.checkout, ask, spec, facts)
+            let work = ams_sweep.cut_request(request) catch { ams_sweep.SweepError { message } => fail ended_run(ams_sweep.failed_or_stopped(mut watch, message)) }
+            let ran = try ams_sweep.run_and_publish(request, work, mut watch) { line => tell_sweep(line) }
+            match move ran {
+                .Err(end) => fail ended_run(end),
+                .Ok(run) => {
+                    hold_to_asked(index, request, ask.max_length, run.results, work.units.len())?
+                    run.summary
+                },
+            }
+        },
+    }
+}
+
+/// The driver's request for the sweep of the checkout's build, over the spec's dump and the facts at these paths.
+priv fn conform_request(index: ams_kernel.Index, checkout: Checkout, ask: ConformAsk, spec: str, facts: str) -> ams_sweep.RunRequest {
+    let configs = swept_configs(index)
+    let triggers = combined_triggers(index, configs)
+    ams_sweep.RunRequest {
+        driver: .Conform,
+        spec: spec.clone(),
+        facts: facts.clone(),
+        font: checkout.built("Senior-Regular.otf"),
+        summary: checkout.built(CONFORM_SUMMARY),
+        jobs: ask.jobs,
+        memo_windows: .None,
+        report_seconds: .None,
+        relink_lock: ask.relink_lock.clone(),
+        unit_program: ask.unit_program.clone(),
+        configs,
+        overlay_max_length: OVERLAY_MAX_LENGTH,
+        cosmetic_max_length: COSMETIC_MAX_LENGTH,
+        combined_max_length: COMBINED_MAX_LENGTH,
+        texts: .Exhaustive { max_length: ask.max_length, triggers },
+    }
+}
+
+/// The registry's features that `overlay` draws, in order.
+priv fn overlay_sets(index: ams_kernel.Index, overlay: str) -> Vec<str> {
+    let out = pool_texts(index.spec.symbols, overlay_features(index, overlay))
+    out.sort()
+    out
+}
+
+/// Every configuration the sweep covers, as the driver takes them.
+pub fn swept_configs(index: ams_kernel.Index) -> Vec<ams_sweep.SweepConfig> {
+    let out: Vec<ams_sweep.SweepConfig> = []
+    for config in SETTLEMENT_CONFIGS { out.push(swept_config(index, config, .Settlement)) }
+    out.push(swept_config(index, OVERLAY_CONFIG, .Overlay))
+    for config in COSMETIC_CONFIGS { out.push(swept_config(index, config, .Cosmetic)) }
+    let every = ams_kernel.texts_of(index, ams_kernel.sets_of(index))
+    for set in overlay_sets(index, "cosmetic") {
+        let sets = every.clone()
+        sets.push(set.clone())
+        sets.sort()
+        sets.dedup()
+        let config = std.text.join(sets, "+")
+        if !names_one(COSMETIC_CONFIGS, config) { out.push(swept_config(index, config, .Cosmetic)) }
+    }
+    for combination in ams_kernel.combinations(index) { if !names_one(SETTLEMENT_CONFIGS, combination.token) { out.push(swept_config(index, combination.token, .Combined)) } }
+    out
+}
+
+/// A configuration by its name. The walk settles under its features less the cosmetic ones and any that the registry lacks.
+priv fn swept_config(index: ams_kernel.Index, name: str, roster: ams_sweep.Roster) -> ams_sweep.SweepConfig {
+    let features = config_sets(name)
+    features.sort()
+    let cosmetic = overlay_sets(index, "cosmetic")
+    let isolated = overlay_sets(index, "isolated")
+    let known = pool_texts(index.spec.symbols, registered_features(index))
+    let settle: Vec<str> = []
+    let overlaid = false
+    for feature in features {
+        if known.contains(feature) && !cosmetic.contains(feature) { settle.push(feature.clone()) }
+        overlaid = overlaid || isolated.contains(feature)
+    }
+    let redraws = settle != features
+    ams_sweep.SweepConfig { name: name.clone(), roster, features, settle_features: settle, cosmetic: redraws, overlay: overlaid }
+}
+
+/// The trigger groups of each combination that has any, by its place among `configs`. A combination with none sweeps every text.
+priv fn combined_triggers(index: ams_kernel.Index, configs: [ams_sweep.SweepConfig]) -> Vec<ams_sweep.TriggerGroups> {
+    let out: Vec<ams_sweep.TriggerGroups> = []
+    for config in 0..configs.len() {
+        if configs[config].roster != .Combined { continue }
+        let groups: Vec<Vec<u32>> = []
+        for runes in combined_groups(index, configs[config].features) { groups.push(trigger_letters(index, runes)) }
+        if !groups.is_empty() { out.push(ams_sweep.TriggerGroups { config, groups }) }
+    }
+    out
+}
+
+/// The runes a text must name one of, for each of some sets that gives a group, a group that two of them give coming once.
+pub fn combined_groups(index: ams_kernel.Index, features: [str]) -> Vec<Vec<ams_kernel.Sym>> {
+    let markers = ams_kernel.marker_features(index)
+    let out: Vec<Vec<ams_kernel.Sym>> = []
+    for feature in features {
+        let .Some(set) = index.sym_of(feature) else { continue }
+        let renamed: Vec<ams_kernel.Sym> = []
+        for marker in markers { if marker.sets.contains(set) { renamed.push(marker.rune) } }
+        if !renamed.is_empty() && is_confined(index, set, renamed) && !out.contains(renamed) { out.push(renamed) }
+    }
+    out
+}
+
+/// Whether every policy record gated on a set needs one of the runes the set renames in the text. A record is such a rune's own, or its `right:` names families that are all such runes, since the right slot holds the letter that follows.
+///
+/// A prefer's `right:` does not count. Where settlement looks ahead it settles a deeper letter whose right slot is not known yet, and a prefer fires on a condition that is undecided. A `left:` confines no record: one gated on a set its letter is not renamed by has to name the renamed letter on its right. A class or a `then:` does not count either, since a class takes its members from the registry or from a rune's group, and a hop past a boundary is met by anything.
+priv fn is_confined(index: ams_kernel.Index, set: ams_kernel.Sym, renamed: Vec<ams_kernel.Sym>) -> bool {
+    for entry in index.spec.root.runes {
+        if renamed.contains(entry.0) { continue }
+        for kind in ams_kernel.RECORD_KINDS {
+            for record in entry.1.policy.list(kind) {
+                if record.when.feature != .Some(set) { continue }
+                let held = false
+                if kind != .Prefer && record.when.right is .Some(right) {
+                    held = !right.family.is_empty()
+                    for family in right.family { held = held && renamed.contains(family) }
+                }
+                if !held { return false }
+            }
+        }
+    }
+    true
+}
+
+/// The code points a text holds one of to name one of some runes, sorted: a rune's own, and those of a ligature's letters, since a text forms the ligature only where it spells them.
+priv fn trigger_letters(index: ams_kernel.Index, runes: [ams_kernel.Sym]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for name in runes {
+        let .Some(rune) = index.rune(name) else { continue }
+        let members = rune.sequence ?? []
+        if members.is_empty() { members = [name] }
+        for member in members { if index.rune(member) is .Some(letter) && letter.codepoint is .Some(codepoint) { out.push(codepoint.to_u32()) } }
+    }
+    out.sort()
+    out.dedup()
+    out
+}
+
+/// The symbols a text is made of, by the spec: the runes with a code point and the boundary tokens.
+priv fn spec_alphabet(index: ams_kernel.Index) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for entry in index.spec.root.runes { if entry.1.codepoint is .Some(codepoint) { out.push(codepoint.to_u32()) } }
+    for entry in index.spec.root.registry.boundary_tokens { out.push(entry.1.codepoint.to_u32()) }
+    out.sort()
+    out.dedup()
+    out
+}
+
+/// How many texts of `length` symbols hold a letter of each group: every text, less those that hold no letter of one, plus those that hold none of two, and so on over every subset of the groups. A sum on the way may pass 64 bits and wrap, and the count is right wherever it fits them.
+priv fn texts_holding_each(alphabet: [u32], groups: [Vec<u32>], length: u64) -> u64 {
+    let count: u64 = 0
+    for subset in 0..1u64 << groups.len() {
+        let symbols: u64 = 0
+        let odd = false
+        for at in 0..groups.len() { if subset >> at & 1 == 1 { odd = !odd } }
+        for symbol in alphabet {
+            let left_out = false
+            for at in 0..groups.len() { left_out = left_out || subset >> at & 1 == 1 && groups[at].contains(symbol) }
+            if !left_out { symbols += 1 }
+        }
+        let texts: u64 = 1
+        for _ in 0..length { texts = texts.wrapping_mul(symbols) }
+        count = if odd { count.wrapping_sub(texts) } else { count.wrapping_add(texts) }
+    }
+    count
+}
+
+/// Holds what the driver ran to what it was asked for: every configuration in its order, every text each has, and every unit. All are counted here from the spec, apart from the driver, which counts from the facts, so a run of anything else gives no green whatever its summary says.
+priv fn hold_to_asked(index: ams_kernel.Index, request: ams_sweep.RunRequest, max_length: u64, results: [ams_sweep.ConfigResult], units: u64) fails { ConformEnd } {
+    let alphabet = spec_alphabet(index)
+    let asked: Vec<(str, u64)> = []
+    let units_asked: u64 = 0
+    for at in 0..request.configs.len() {
+        let config = request.configs[at]
+        let texts: u64 = 0
+        let longest = match config.roster { .Settlement => max_length, .Overlay => OVERLAY_MAX_LENGTH, .Cosmetic => COSMETIC_MAX_LENGTH, .Combined => std.num.min(max_length, COMBINED_MAX_LENGTH) }
+        for length in 1..=longest { texts = texts.wrapping_add(texts_holding_each(alphabet, request.groups_of(at), length)) }
+        asked.push((config.name.clone(), texts))
+        units_asked += if config.roster == .Settlement { alphabet.len() } else { 1 }
+    }
+    let given: Vec<(str, u64)> = []
+    for result in results { given.push((result.config.clone(), result.sequences)) }
+    let wrong: Vec<str> = []
+    if names_repr(given) != names_repr(asked) { wrong.push("it answered results for ${names_repr(given)}, not the ${names_repr(asked)} asked for") }
+    if given != asked { wrong.push("it counted the texts shaped as ${counts_repr(given)}, not the ${counts_repr(asked)} asked for") }
+    if units != units_asked { wrong.push("it counted the units as $units, not the $units_asked asked for") }
+    if !wrong.is_empty() { fail ConformEnd.Failed { message: "the conformance sweep failed: sweep-run answered a run other than the one asked for: ${std.text.join(wrong, "; ")}" } }
+}
+
+priv fn names_repr(counts: [(str, u64)]) -> str {
+    let names: Vec<str> = []
+    for held in counts { names.push(held.0.clone()) }
+    ams_sweep.repr_list(names)
+}
+
+priv fn counts_repr(counts: [(str, u64)]) -> str {
+    let items: Vec<str> = []
+    for held in counts { items.push("(${ams_sweep.repr(held.0)}, ${held.1})") }
+    "[${std.text.join(items, ", ")}]"
+}
+
+/// The summary as a run prints it, with the kept divergences, which the file leaves out, and no newline at its end.
+pub fn conform_text(summary: ams_sweep.SweepSummary) -> str {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.dumps_form(true, .Some(2)))
+    summary.write(mut pen)
+    pen.take()
+}

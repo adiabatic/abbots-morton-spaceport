@@ -1,4 +1,4 @@
-// Mono and Junior: their Quikscript glyphs, drawn by the functions that draw Senior's, Junior's kerning, and the compile request that makes the two fonts from the spec. Neither font reads a settlement table.
+// Mono and Junior: their Quikscript glyphs, drawn by the functions that draw Senior's, Junior's kerning, and the command `fonts`, which makes the two fonts from a checkout. Neither font reads a settlement table.
 //
 // **The glyphs** ([`family_glyphs`]), each keyed as a glyph file keys its glyph: a bare name for a Mono drawing, `<name>.prop` for a Junior one. For each rune in the spec's order that has a code point and is no ligature, so that no ligature and no glyph that no text reaches has one:
 // - Mono's glyph is the rune's `mono:` drawing, which every such rune has.
@@ -9,24 +9,16 @@
 //
 // **Junior's kerning** ([`junior_kern`]) resolves the spec's kern records, as narrowed since most are for the joined forms and ligatures Junior lacks, over a table with no join row that lists every Junior letter beside every boundary, so every two of them meet at a break. No letter joins in Junior, so each stands as Senior sets its unjoined copy under ss10. A cosmetic copy is kerned as its letter, and a glyph that only a variation selector picks leads on a side of its own, so it is kerned before the word space alone, as in Senior. Where two records match the same pairs of Junior's and neither is written as the narrower, the first listed decides, which could be another than Senior's choice; test/test_latin_letter_spacing.py holds Junior's spacing to Senior's.
 //
-// **The request** that `compile` takes ([`FAMILY_REQUEST_FORMAT`]) is one JSON object, no object in it holding a key twice, with exactly these fields:
-// - `format`: [`FAMILY_REQUEST_FORMAT`].
-// - `spec`: the path of the spec dump (`ams-spec/1`).
-// - `kern`, `cosmetic` and `variation_sequences`: the kern records, the cosmetic records and the variation selectors, as a glyph chain's request holds them (`chain_request.blood`).
-// - `labels`: `{set: label}`, the name apps show for each stylistic set that has one.
-// - `glyph_files` and `glyph_names`: the glyph files in the order they merge and the glyph-name map (`font_data.blood`).
-// - `departure`: the path of Departure Mono, whose glyphs Mono bundles and whose layout tables it takes (`departure.blood`).
-// - `outputs`: `{"mono": <font>, "junior": <font>}`, each null for a font not made or `{"regular", "bold"}`, two paths, no two of the four one file.
+// **The command.** `ams fonts --root=<checkout> --out=<directory> [--only=mono,junior]` loads the checkout (`build_inputs.blood`) and makes Mono, Junior or, with no `--only=`, both, each in Regular and Bold, under their shipped file names ([`Variant.file_name`]) in the directory, which it makes where there is none. It reads the glyph files, the schemas, the ledger of ligature omissions and the glyph-name map, and for Mono Departure Mono, whose glyphs Mono bundles and whose layout tables it takes (`departure.blood`). Junior compiles its Latin features and then its Quikscript code (`junior.blood`) from the glyphs and the kerning above. While the alphabet switch, `AMS_RUNES`, is set, the command refuses, since the shipped fonts hold every rune.
 //
-// Mono takes Departure Mono's layout tables. Junior compiles its Latin features and then its Quikscript code (`junior.blood`) from the glyphs and the kerning above. Every font is made before a file is written, and the fonts are replaced all together or not at all (`write_files`). The answer is a compile's (`compile.blood`), Mono's fonts first. Everything this file refuses ends the run with exit status 1.
+// Every font is made before a file is written, and the fonts are replaced all together or not at all (`write_files`). The answer is a compile's (`compile.blood`), Mono's fonts first. Each warning the loader gives is a `[warn]` line on standard error. Everything this file or the loader refuses ends the run with exit status 1, a checkout that does not load with each of its issues on a line of its own.
 namespace ams_build
 
-/// The value of a family request's `format`.
-pub const FAMILY_REQUEST_FORMAT: str = "ams-compile-family-request/1"
 /// How many columns wide Mono draws every glyph.
 pub const MONO_COLUMNS: u64 = 5
 
-priv const FAMILY_FIELDS: [str; 10] = ["format", "spec", "kern", "cosmetic", "variation_sequences", "labels", "glyph_files", "glyph_names", "departure", "outputs"]
+/// The fonts the command makes, in the order it makes them, by the names `--only=` takes ([`Variant.label`]).
+priv const FAMILY_FONTS: [Variant; 2] = [.Mono, .Junior]
 
 /// Mono's and Junior's Quikscript glyphs: the records in the order the fonts take them; the letter each Junior glyph draws, a bare letter naming itself; each cosmetic set's substitutions from letter to copy; each font's variation sequences, Mono's and then Junior's; Junior's letters' drawn cells; and the drawn cell each letter and each cosmetic copy is kerned as, by its index there.
 pub struct FamilyGlyphs {
@@ -204,56 +196,83 @@ pub fn junior_kern(index: ams_kernel.Index, mut pool: ams_kernel.Interner, move 
     resolved_kern_code(named_kern_sides(faces[0], faces[1], values), ends)?
 }
 
-/// Reads a family request and makes the fonts it asks for, in memory.
-pub fn run_family_request(doc: ams_kernel.Json, mut timings: CompileTimings, start: u64) -> Compiled needs { std.sys.Fs, std.sys.Clock } fails { BuildError } {
-    let top = doc.root
-    check_fields(doc, top, "the request", FAMILY_FIELDS)?
-    let index = read_spec_index(request_name(doc, request_field(doc, top, "spec"), "spec")?)?
-    let payload = ams_kernel.parse_kern_payload(doc, top) catch { ams_kernel.IngestError { message } => fail build_failure("kern: $message") }
-    let extras = RequestExtras { cosmetic: read_cosmetic(doc, request_field(doc, top, "cosmetic"))?, variation_sequences: read_selectors(doc, request_field(doc, top, "variation_sequences"))?, namer_dots: [] }
-    let labels = read_set_labels(doc, request_field(doc, top, "labels"), "labels")?
-    let glyph_files = request_texts(doc, request_field(doc, top, "glyph_files"), "glyph_files")?
-    let glyph_names = request_name(doc, request_field(doc, top, "glyph_names"), "glyph_names")?
-    let departure = request_name(doc, request_field(doc, top, "departure"), "departure")?
-    let outputs = request_field(doc, top, "outputs")
-    check_fields(doc, outputs, "outputs", ["mono", "junior"])?
-    let fonts: Vec<(Variant, str, str)> = []
-    for (variant, font) in [(Variant.Mono, "mono"), (Variant.Junior, "junior")] {
-        let node = request_field(doc, outputs, font)
-        if doc.kind(node) == .Null { continue }
-        check_fields(doc, node, "outputs.$font", ["regular", "bold"])?
-        let regular = request_name(doc, request_field(doc, node, "regular"), "outputs.$font.regular")?
-        fonts.push((variant, regular, request_name(doc, request_field(doc, node, "bold"), "outputs.$font.bold")?))
-    }
+/// Makes the fonts named of a checkout, Regular and Bold, in memory, each for its shipped file name in a directory.
+pub fn family_fonts(inputs: BuildInputs, wanted: [Variant], directory: str) -> Compiled needs { std.sys.Fs, std.sys.Clock } fails { BuildError } {
+    let start = std.sys.Clock.now()
+    let timings = CompileTimings.new()
+    let index = inputs.index()?
     let pool = glyph_pool(index)
-    let pooled = extras.pooled(mut pool)
-    let family = family_glyphs(index, mut pool, pooled)?
+    let extras = inputs.extras.pooled(mut pool)
+    let family = family_glyphs(index, mut pool, extras)?
+    let glyph_files = inputs.checkout.glyph_files()?
+    let glyph_names = inputs.checkout.glyph_names()
     let names = read_glyph_names(glyph_names)?
     let sources = read_sources(glyph_files, names)?
-    let junior: Option<JuniorCode> = .None
-    for font in fonts {
-        if font.0 != .Junior { continue }
-        let shorts: Vec<str> = []
-        for class in index.spec.root.registry.predicate_classes { if index.resolve(class.0) == SHORTS_CLASS { for member in class.1 { shorts.push(index.resolve(member).to_owned()) } } }
-        shorts.sort()
-        let cosmetic_sets = pool_texts(pool, overlay_features(index, "cosmetic"))
-        let isolated_sets = pool_texts(pool, overlay_features(index, "isolated"))
-        let kern = junior_kern(index, mut pool, move payload, family)?
-        junior = .Some(JuniorCode { letters: family.letters.clone(), cosmetic: family.cosmetic.clone(), cosmetic_sets, isolated_sets, kern, labels: labels.clone(), shorts })
-        break
-    }
     let made = Compiled { files: [], fonts: [] }
-    for (variant, regular, bold) in fonts {
+    for variant in wanted {
         let mono = variant == .Mono
-        let quikscript: Quikscript = .None
-        if !mono && junior is .Some(code) { quikscript = .Junior(code.clone()) }
+        let quikscript: Quikscript = if mono { .None } else { .Junior(junior_code(inputs, index, mut pool, family)?) }
         let request = CompileRequest {
             variant, glyphs: family.records.clone(), sequences: family.sequences[if mono { 0 } else { 1 }].clone(), glyph_files: .Some(glyph_files.clone()), glyph_names: glyph_names.clone(),
-            layout: if mono { .Departure(departure.clone()) } else { .Compile(.None) }, regular: regular.clone(), bold: .Some(bold.clone()),
+            layout: if mono { .Departure(inputs.checkout.departure()) } else { .Compile(.None) },
+            regular: ams_sweep.path_in(directory, variant.file_name("Regular")), bold: .Some(ams_sweep.path_in(directory, variant.file_name("Bold"))),
         }
-        let compiled = compile_from(request, names, .Some(sources.clone()), move quikscript, mut timings, start)?
-        for file in compiled.files { made.files.push(file.clone()) }
-        for font in compiled.fonts { made.fonts.push(font.clone()) }
+        let Compiled { files, fonts } = compile_from(request, names, .Some(sources.clone()), move quikscript, mut timings, start)?
+        for file in move files { made.files.push(file) }
+        for font in move fonts { made.fonts.push(font) }
     }
     made
+}
+
+/// The parts Junior's Quikscript feature code is written from.
+priv fn junior_code(inputs: BuildInputs, index: ams_kernel.Index, mut pool: ams_kernel.Interner, family: FamilyGlyphs) -> JuniorCode fails { BuildError } {
+    let shorts: Vec<str> = []
+    for class in index.spec.root.registry.predicate_classes { if index.resolve(class.0) == SHORTS_CLASS { for member in class.1 { shorts.push(index.resolve(member).to_owned()) } } }
+    shorts.sort()
+    let cosmetic_sets = pool_texts(pool, overlay_features(index, "cosmetic"))
+    let isolated_sets = pool_texts(pool, overlay_features(index, "isolated"))
+    let kern = junior_kern(index, mut pool, inputs.kern_request()?, family)?
+    JuniorCode { letters: family.letters.clone(), cosmetic: family.cosmetic.clone(), cosmetic_sets, isolated_sets, kern, labels: inputs.labels.clone(), shorts }
+}
+
+/// What a command line asks for: the checkout, the directory and the fonts.
+priv struct FontsLine { root: str, out: str, fonts: Vec<Variant> }
+
+priv fn fonts_line(rest: [str]) -> FontsLine fails { BadUsage } {
+    let line = FontsLine { root: "", out: "", fonts: FAMILY_FONTS.to_vec() }
+    for argument in rest {
+        if argument.starts_with("--root=") {
+            line.root = argument["--root=".len()..].clone()
+        } else if argument.starts_with("--out=") {
+            line.out = argument["--out=".len()..].clone()
+        } else if argument.starts_with("--only=") {
+            line.fonts = named_fonts(argument["--only=".len()..].clone())?
+        } else if argument.starts_with("-") {
+            fail unknown_flag(argument)
+        } else {
+            fail bad_usage()
+        }
+    }
+    if line.root.is_empty() || line.out.is_empty() { fail BadUsage { line: .Some("fonts takes a checkout after --root= and a directory after --out=") } }
+    line
+}
+
+/// The fonts a list names, in the order the command makes them.
+priv fn named_fonts(list: str) -> Vec<Variant> fails { BadUsage } {
+    let names = list.split(",")
+    for name in names { if !FAMILY_FONTS.any({ font => font.label() == name }) { fail BadUsage { line: .Some("--only= takes mono, junior or both with a comma between them, not ${ams_kernel.debug_str(name)}") } } }
+    FAMILY_FONTS.to_vec().filter { font => names.contains(font.label()) }
+}
+
+/// The command: loads a checkout, makes the fonts, writes them and answers.
+pub fn fonts_command(rest: [str]) -> u8 needs { std.sys.Host, ams_sweep.Posix } fails { BuildError, BadUsage } {
+    let line = fonts_line(rest)?
+    if std.sys.Env.var(ams_spec.RUNES_ENV).is_some() { fail build_failure("the alphabet switch (${ams_spec.RUNES_ENV}) narrows the spec, and the shipped fonts hold every rune") }
+    let inputs = BuildInputs.load(Checkout.at(line.root, .None), .None)?
+    for warning in inputs.warnings { ams_sweep.write_err("[warn] $warning\n") }
+    let made = family_fonts(inputs, line.fonts, line.out)?
+    std.sys.Fs.make_dir_all(line.out) catch { std.sys.IoError { kind, .. } => fail build_failure("${line.out}: ${ams_kernel.io_text(kind)}") }
+    write_files(made.files)?
+    write_answer(compile_answer(made.fonts))?
+    0
 }

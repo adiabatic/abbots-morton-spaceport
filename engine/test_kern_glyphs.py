@@ -13,10 +13,11 @@ from pathlib import Path
 import pytest
 import yaml
 
+from engine.fixtures import kern_payloads, kern_tables
 from engine.pipeline import defects, fingerprint, kern, minting, spec_load
 from engine.pipeline import table as table_module
 from engine.pipeline.model import CellId, ResolvedSpec, kern_glyph_cell
-from engine.pipeline.settle import cell_label
+from engine.fixtures.settlement import cell_label
 from engine.review import kern_routes, kern_writer, store_lock
 from engine.test_kern import (
     IT,
@@ -357,7 +358,7 @@ class TestTheBreaks:
         assert (DOT, TEA_FULL_LOCKED) in found
 
     def test_under_the_overlay_every_letter_s_copy_meets_every_mark(self, tmp_path):
-        from engine.pipeline.model import ss10_copy_name
+        from engine.fixtures.inventory_check import ss10_copy_name
 
         spec = load(tmp_path)
         copies = {
@@ -491,7 +492,7 @@ class TestTheRecords:
         spec = load(
             tmp_path, {"qsNo": [{"right": {"glyph": "period"}, "by": -1}]}, marks=("period", "quotedblleft")
         )
-        leading = [line.split("\t")[0] for line in kern.kern_tsv(resolve(spec)).splitlines()[2:]]
+        leading = [line.split("\t")[0] for line in kern_tables.kern_tsv(resolve(spec)).splitlines()[2:]]
         assert leading.index("period") > max(
             index for index, rune in enumerate(leading) if rune.startswith("qs")
         )
@@ -980,7 +981,7 @@ class TestTheRoutes:
             tmp_path, punctuation=with_kern("quotedblleft", "- {right: {family: qsTea}, by: -1}\n")
         )
         payload = tree.routes.values_payload()
-        assert kern_routes.check_values_payload(payload) == []
+        assert kern_payloads.check_values_payload(payload) == []
         block = payload["runes"]["quotedblleft"]
         assert block["file"] == "glyph_data/punctuation.yaml"
         assert block["text"] == "kern:\n- {right: {family: qsTea}, by: -1}\n" and block["refusal"] is None
@@ -1134,7 +1135,7 @@ class TestTheGroupEdits:
 
     def test_the_answer_lists_each_group_s_list_with_its_marks(self, tmp_path):
         payload = self._tree(tmp_path).routes.values_payload()
-        assert kern_routes.check_values_payload(payload) == []
+        assert kern_payloads.check_values_payload(payload) == []
         assert list(payload["groups"]) == ["every", "one"]
         every, one = payload["groups"].values()
         assert (every["file"], every["members"]) == (
@@ -1153,7 +1154,7 @@ class TestTheGroupEdits:
     )
     def test_an_answer_with_broken_groups_is_named(self, tmp_path, broken):
         payload = {**self._tree(tmp_path).routes.values_payload(), "groups": broken}
-        assert kern_routes.check_values_payload(payload)
+        assert kern_payloads.check_values_payload(payload)
 
     def test_one_edit_kerns_every_mark_of_the_group_and_its_undo_gives_the_file_back(self, tmp_path):
         tree = self._tree(tmp_path)

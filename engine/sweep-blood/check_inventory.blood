@@ -273,15 +273,27 @@ priv fn read_copies(path: str) -> Map<str, str> needs { std.sys.Fs } fails { Swe
     out
 }
 
+/// What a check of an inventory finds: how many texts it shaped, and a line of words for each that HarfBuzz sets otherwise.
+pub struct InventoryChecked {
+    pub texts: u64,
+    pub problems: Vec<str>,
+}
+
+/// Checks the inventory `doc`, read from the file `name`, over the font at a path. `copies` and `overlay` are [`Inventory.read`]'s.
+pub fn check_positions(move doc: ams_kernel.Json, name: str, copies: Map<str, str>, overlay: [str], font: str) -> InventoryChecked needs { std.sys.Fs, Harfbuzz } fails { SweepError } {
+    let inventory = Inventory.read(move doc, copies, overlay) catch { SweepError { message } => fail sweep_failure("$name: $message") }
+    let problems = inventory.check(font)?
+    InventoryChecked { texts: inventory.texts.len(), problems }
+}
+
 /// Checks an inventory over a font, and answers the document.
 pub fn check_inventory(plan: InventoryPlan) -> str needs { std.sys.Fs, Harfbuzz } fails { SweepError } {
     let doc = read_named_json(plan.inventory)?
     let copies: Map<str, str> = Map.new()
     if plan.copies is .Some(path) { copies = read_copies(path)? }
-    let inventory = Inventory.read(move doc, copies, plan.overlay) catch { SweepError { message } => fail sweep_failure("${plan.inventory}: $message") }
-    let problems = inventory.check(plan.font)?
-    let out: str = "{\"format\":\"$INVENTORY_ANSWER_FORMAT\",\"texts\":${inventory.texts.len()},\"problems\":"
-    ams_kernel.push_json_strs(mut out, problems)
+    let checked = check_positions(move doc, plan.inventory, copies, plan.overlay, plan.font)?
+    let out: str = "{\"format\":\"$INVENTORY_ANSWER_FORMAT\",\"texts\":${checked.texts},\"problems\":"
+    ams_kernel.push_json_strs(mut out, checked.problems)
     out.push("}\n")
     out
 }

@@ -13,9 +13,9 @@ from typing import Any
 
 import pytest
 
-from engine.fixtures import program_runs
+from engine.fixtures import program_runs, readback_runs
 from engine.fixtures import readback_sources as sources
-from engine.pipeline import build_exec, readback_exec
+from engine.pipeline import build_exec
 from engine.tools import ams_program
 
 # How the lines begin that a report over the empty plan gives of the font's own features.
@@ -46,7 +46,7 @@ def report(name: str, right: Path, root: Path) -> dict[str, Any]:
     for file, data in sources.laid_files(texts).items():
         (root / file).parent.mkdir(parents=True, exist_ok=True)
         (root / file).write_bytes(data)
-    return readback_exec.run(sources.request_at(texts, str(root))).report
+    return readback_runs.run(sources.request_at(texts, str(root))).report
 
 
 def intent_lines(held: dict[str, Any]) -> list[str]:

@@ -1,0 +1,248 @@
+// The pin gate: every `data-expect` pin of the pin pages, checked against the Senior a build has made ([`run_pin_gate`]). The pages are the repository's transcription of what The Manual requires letters to look like (`site/the-manual.html`, and `site/index.html`, which quotes it), and the checker is the one the font suite uses (`checked_pins` in `engine/sweep-blood/check_pins.blood`), so the two agree on every pin they both check.
+//
+// A build fails on any disagreement, when no pin is in scope and when a pin in scope is not checked ([`PinGate.failure`]). There is no waiver list: a disagreement means that the rune data breaks a requirement or that the pin mistranscribes it. What becomes of a pin goes by its status:
+//
+// - `fail`, `invalid` and `error` are disagreements, the last two whether or not the pin is pending: the vocabulary or the grammar rejects the pin, or the checker refuses its shaping.
+// - `pending` and `pending-passes` are counted and listed, and fail nothing. The suite fails on a pending pin that passes, so the mark cannot go stale.
+//
+// What the gate leaves out is counted with its reason in the summary's `skipped`:
+//
+// - A Junior run: the gate has the build's Senior alone, and the suite checks Junior runs against the built Junior. A pin that has only Junior runs is out of scope, and so is one whose expect string does not fit its text, which the suite fails.
+// - A pin with a Quikscript letter that the spec lacks, as a narrowed alphabet does. The summary's `top_blocking_letters` names the letters that keep the most pins out.
+//
+// The summary, `manual_pins_summary.json`, is as of the build that wrote it: an edit to a pin plans no build, and the suite checks the edited pin.
+namespace ams_build
+
+pub const PINS_SUMMARY: str = "manual_pins_summary.json"
+
+priv const JUNIOR_SKIP_REASON: str = "the build compiles Senior only; make test checks Junior runs against the built Junior"
+priv const BLOCKED_SKIP_REASON: str = "pins with a letter the alphabet switch leaves out"
+/// The first code point of the Quikscript letters, and the first past them.
+priv const QUIKSCRIPT_START: u32 = 0xE650
+priv const QUIKSCRIPT_END: u32 = 0xE680
+/// The most letters the summary names as blocking.
+priv const BLOCKERS_NAMED: u64 = 10
+
+/// What became of the pins of one page.
+@derive(Eq)
+pub struct PageCounts {
+    pub pins: u64 = 0,
+    pub checked: u64 = 0,
+    pub passed: u64 = 0,
+    pub failed: u64 = 0,
+    pub pending: u64 = 0,
+    pub pending_passing: u64 = 0,
+    pub invalid: u64 = 0,
+    pub blocked: u64 = 0,
+    pub junior_runs_skipped: u64 = 0,
+}
+
+/// A letter the spec lacks, how many pins it keeps out, and how many of them it alone does.
+@derive(Copy, Eq)
+priv struct BlockingLetter {
+    codepoint: u32,
+    blocks: u64,
+    alone: u64,
+}
+
+/// What the gate finds.
+pub struct PinGate {
+    pub pins_in_scope: u64,
+    /// The pins in scope that were checked against the font.
+    pub replayed: u64,
+    /// Each page that has a pin, in the order of the pages.
+    pub pages: Vec<(str, PageCounts)>,
+    /// A line for each pin that fails the gate, for each pending pin that fails, and for each that passes.
+    pub disagreements: Vec<str>,
+    pub pending: Vec<str>,
+    pub pending_passing: Vec<str>,
+    /// In the order the pins first name them.
+    priv blocking: Vec<BlockingLetter>,
+}
+
+priv fn empty_pin_gate() -> PinGate { PinGate { pins_in_scope: 0, replayed: 0, pages: [], disagreements: [], pending: [], pending_passing: [], blocking: [] } }
+
+/// Checks every pin of the pin pages against the build's Senior, and writes the summary beside it.
+pub fn run_pin_gate(inputs: BuildInputs) -> PinGate needs { ams_sweep.Posix, ams_sweep.Harfbuzz, std.sys.Fs, std.sys.Env } fails { BuildError } {
+    let checkout = inputs.checkout
+    let plan = ams_sweep.PinPlan {
+        root: checkout.root.clone(),
+        glyph_names: checkout.glyph_names(),
+        pages: ams_sweep.PIN_PAGES.to_vec(),
+        senior: .Some(checkout.built("Senior-Regular.otf")),
+        glyph_facts: .Some(checkout.built("Senior.glyph-facts.json")),
+        glyphs_only: false,
+        junior: .None,
+        senior_reason: .None,
+        junior_reason: .Some(JUNIOR_SKIP_REASON),
+    }
+    let checked = ams_sweep.checked_pins(plan) catch { ams_sweep.SweepError { message } => fail build_failure(message) }
+    let gate = count_pins(checked, spec_codepoints(inputs.spec))
+    let names = read_glyph_names(checkout.glyph_names())?
+    let _ = replace_output(checkout.built(PINS_SUMMARY), std.bytes.of_str(gate.summary_text(names)), .Fresh)?
+    gate
+}
+
+/// The code points a text of the spec is made of: its letters' and its boundary tokens'.
+priv fn spec_codepoints(spec: ams_spec.ResolvedSpec) -> Set<u32> {
+    let out: Set<u32> = Set.new()
+    for rune in spec.runes.values_view() { if rune.codepoint is .Some(codepoint) { out.insert(codepoint.to_u32()) } }
+    for token in spec.registry.boundary_tokens.values_view() { out.insert(token.codepoint.to_u32()) }
+    out
+}
+
+/// The Quikscript letters of a pin's text that the spec lacks, each once, in order. The font has every other character whatever the alphabet.
+priv fn missing_letters(text: str, alphabet: Set<u32>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for point in ams_sweep.points_of(text) { if point >= QUIKSCRIPT_START && point < QUIKSCRIPT_END && !alphabet.contains(point) { out.push(point) } }
+    out.sort()
+    out.dedup()
+    out
+}
+
+/// A pin as the summary's lists name it.
+priv fn pin_line(pin: ams_sweep.Pin, text: str) -> str { "${pin.source()} ${ams_sweep.repr(pin.expect)}: $text" }
+
+/// Counts what the checker finds of each pin.
+priv fn count_pins(checked: [ams_sweep.CheckedPin], alphabet: Set<u32>) -> PinGate {
+    let gate = empty_pin_gate()
+    for one in checked {
+        // The pins come page by page.
+        if gate.pages.is_empty() || gate.pages[gate.pages.len() - 1].0 != one.pin.page { gate.pages.push((one.pin.page.clone(), PageCounts {})) }
+        let page = gate.pages.len() - 1
+        gate.pages[page].1.pins += 1
+        let missing = missing_letters(one.pin.text, alphabet)
+        if missing.is_empty() {
+            gate.pages[page].1.junior_runs_skipped += one.found.skipped_runs.len()
+            if one.found.checked_runs > 0 || one.found.refused { gate.count_in_scope(one.pin, one.found, page) }
+        } else {
+            gate.pages[page].1.blocked += 1
+            for letter in missing { count_blocked(mut gate.blocking, letter, missing.len() == 1) }
+        }
+    }
+    gate
+}
+
+/// Counts a pin in scope by its status, on its page, by the page's place, and lists it where the gate lists such a pin.
+priv fn PinGate.count_in_scope(mut gate: PinGate, pin: ams_sweep.Pin, found: ams_sweep.PinOutcome, page: u64) {
+    gate.pages[page].1.checked += 1
+    gate.pins_in_scope += 1
+    gate.replayed += 1
+    let reason = pin.pending ?? ""
+    match found.status(pin) {
+        "pass" => { gate.pages[page].1.passed += 1 },
+        "pending" => {
+            gate.pages[page].1.pending += 1
+            gate.pending.push(pin_line(pin, "pending ($reason)"))
+        },
+        "pending-passes" => {
+            gate.pages[page].1.pending_passing += 1
+            gate.pending_passing.push(pin_line(pin, "passes, but carries ${ams_sweep.PENDING_ATTRIBUTE}=${ams_sweep.repr(reason)}"))
+        },
+        status => {
+            if status == "invalid" { gate.pages[page].1.invalid += 1 } else { gate.pages[page].1.failed += 1 }
+            gate.disagreements.push(pin_line(pin, found.message()))
+        },
+    }
+}
+
+/// Counts a pin that a letter keeps out, `alone` where the pin lacks no other.
+priv fn count_blocked(mut blocking: Vec<BlockingLetter>, letter: u32, alone: bool) {
+    let by: u64 = if alone { 1 } else { 0 }
+    for held in mut blocking {
+        if held.codepoint != letter { continue }
+        held.blocks += 1
+        held.alone += by
+        return
+    }
+    blocking.push(BlockingLetter { codepoint: letter, blocks: 1, alone: by })
+}
+
+/// Why the gate does not count as passed, or None. That nothing disagrees is not enough, since a gate that checked nothing finds no disagreement either: some pin must be in scope, and every pin in scope must have been checked.
+pub fn PinGate.failure(gate: PinGate) -> Option<str> {
+    if !gate.disagreements.is_empty() { return .Some("Manual-pin gate failed (${gate.disagreements.len()} disagreements)") }
+    if gate.pins_in_scope == 0 { return .Some("Manual-pin gate passed with no pins in scope, which proves nothing about the font") }
+    if gate.replayed != gate.pins_in_scope { return .Some("Manual-pin gate replayed ${gate.replayed} of ${gate.pins_in_scope} pins in scope") }
+    .None
+}
+
+/// The summary file's text. `names` is the glyph-name map, which names the letters.
+pub fn PinGate.summary_text(gate: PinGate, names: Map<str, u32>) -> str {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.dumps_form(true, .Some(2)))
+    let blocked: u64 = 0
+    let junior_runs: u64 = 0
+    pen.begin_map()
+    pen.key("pins_in_scope")
+    pen.count(gate.pins_in_scope)
+    pen.key("replayed")
+    pen.count(gate.replayed)
+    pen.key("pages")
+    pen.begin_map()
+    for page in gate.pages {
+        blocked += page.1.blocked
+        junior_runs += page.1.junior_runs_skipped
+        pen.key(page.0)
+        page.1.write(mut pen)
+    }
+    pen.end_map()
+    pen.key("skipped")
+    pen.begin_map()
+    if junior_runs > 0 {
+        pen.key("Junior runs: $JUNIOR_SKIP_REASON")
+        pen.count(junior_runs)
+    }
+    if blocked > 0 {
+        pen.key(BLOCKED_SKIP_REASON)
+        pen.count(blocked)
+    }
+    pen.end_map()
+    pen.key("disagreements")
+    pen.texts(gate.disagreements)
+    pen.key("pending")
+    pen.texts(gate.pending)
+    pen.key("pending_passing")
+    pen.texts(gate.pending_passing)
+    pen.key("top_blocking_letters")
+    gate.write_blockers(mut pen, names)
+    pen.key("pass")
+    pen.bool(gate.disagreements.is_empty())
+    pen.end_map()
+    "${pen.take()}\n"
+}
+
+priv fn PageCounts.write(counts: PageCounts, mut pen: ams_sweep.JsonPen) {
+    let fields: [(str, u64); 9] = [
+        ("pins", counts.pins), ("checked", counts.checked), ("passed", counts.passed), ("failed", counts.failed), ("pending", counts.pending), ("pending_passing", counts.pending_passing),
+        ("invalid", counts.invalid), ("blocked", counts.blocked), ("junior_runs_skipped", counts.junior_runs_skipped),
+    ]
+    pen.begin_map()
+    for field in fields {
+        pen.key(field.0)
+        pen.count(field.1)
+    }
+    pen.end_map()
+}
+
+/// Writes the letters that keep the most pins out, the most first, each with its glyph's name.
+priv fn PinGate.write_blockers(gate: PinGate, mut pen: ams_sweep.JsonPen, names: Map<str, u32>) {
+    let most = gate.blocking.clone()
+    most.sort_by { a, b => b.blocks.cmp(a.blocks) }
+    most.truncate(BLOCKERS_NAMED)
+    pen.begin_list()
+    for held in most {
+        // Of two names for one code point the later counts.
+        let letter = "?"
+        names.for_each { name, codepoint => if codepoint == held.codepoint { letter = name.clone() } }
+        pen.begin_map()
+        pen.key("codepoint")
+        pen.text(ams_sweep.point_text(held.codepoint))
+        pen.key("letter")
+        pen.text(letter)
+        pen.key("blocks")
+        pen.count(held.blocks)
+        pen.key("sole_blocker_of")
+        pen.count(held.alone)
+        pen.end_map()
+    }
+    pen.end_list()
+}

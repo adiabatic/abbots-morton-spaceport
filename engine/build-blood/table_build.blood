@@ -1,4 +1,4 @@
-// `ams build-tables`: one table build, from its request to its committed windows head: the kernel's `build-tables` process, which builds the one table `every-set`, for every combination of the stylistic sets, with the spec dump and every prior part fed to it through pipes and its window payload read from one (`kernel_run.blood`); the payload written beside the last build's by the windows writer (`windows_route.blood`); or, when nothing the kernel reads and nothing that decides what a build writes has moved since the last green run, the table on disk re-stamped with no kernel run (`table_files.blood`). A whole build runs it inside its own process; the accept's remake, the scratch builds and the tests run it alone.
+// `ams build-tables`: one table build, from its request to its committed windows head: the kernel's `build-tables` process, which builds the one table `every-set`, for every combination of the stylistic sets, with the spec dump and every prior part fed to it through pipes and its window payload read from one (`kernel_run.blood`); the payload written beside the last build's by the windows writer (`windows_route.blood`); or, when nothing the kernel reads and nothing that decides what a build writes has moved since the last green run, the table on disk re-stamped with no kernel run (`table_files.blood`). A whole build runs it inside its own process; the tests run it alone.
 //
 // **A build.** `ams build-tables <request> [--timings]` reads one JSON object at a path that may be a pipe the caller hands the binary (`/dev/fd/<number>`). It holds exactly these fields, no object in it holding a key twice:
 //
@@ -35,7 +35,7 @@
 //
 // A run whose answer is not taken within the grace exits 1 with its heads committed.
 //
-// **A settle.** `ams build-tables --settle <request>` writes the table-reuse record of a build whose tables its caller vouches for (`full_run` in engine/pipeline/run_build.py says when). Its request, `ams-table-settle-request/2`, is `{"format", "directory", "lines", "pending"}`: the build's directory, the key as it is now, and the build's `pending`. The record is written when every line of the key but the dump's is the one the build had, and the files on disk are the ones it left, each hashed again. Otherwise a `[warn]` line says why and there is no record, which costs one kernel run and fails nothing. The answer is `{"format": "ams-table-settle/1", "recorded", "why"}`.
+// **A settle.** `ams build-tables --settle <request>` writes the table-reuse record of a build whose tables its caller vouches for (`BuildWork.settle_reuse` in `build_command.blood` does the same for a build). Its request, `ams-table-settle-request/2`, is `{"format", "directory", "lines", "pending"}`: the build's directory, the key as it is now, and the build's `pending`. The record is written when every line of the key but the dump's is the one the build had, and the files on disk are the ones it left, each hashed again. Otherwise a `[warn]` line says why and there is no record, which costs one kernel run and fails nothing. The answer is `{"format": "ams-table-settle/1", "recorded", "why"}`.
 //
 // **Errors.** A usage mistake exits 2 with the usage. Everything else exits 1 with `ams: ` and a message on standard error and nothing on standard output, but for a stop, which exits with 128 and the signal's number and `ams: stopped by <signal>`. A stop that is recorded is what the run says it ended by, whatever failed after it. The one thing an exit other than 0 may leave on standard output is the beginning of an answer whose reader stopped taking it, with no newline at its end.
 namespace ams_build
@@ -300,16 +300,18 @@ pub fn answer_run(text: str, limit: u64) needs { ams_sweep.Posix, std.sys.Clock 
     write_bounded(1, std.bytes.of_str("$text\n"), limit) catch { BuildError { message } => fail run_failure("stdout: $message") }
 }
 
-/// Holds a build to the rule that every file it writes is a file of its own, over the request read at `request_name`, which was `request_stat`, and the dump, which was `spec_stat`.
-pub fn own_run_files(request_name: str, request_stat: std.sys.Stat, request: TableRequest, spec_stat: std.sys.Stat) needs { std.sys.Fs, std.sys.Env, KernelPosix } fails { RunFailure } {
+/// Holds a build to the rule that every file it writes is a file of its own, over the request named `request_name` and, for a run that read it and the dump from files, what stood at the two (`read`).
+pub fn own_run_files(request_name: str, read: Option<(std.sys.Stat, std.sys.Stat)>, request: TableRequest) needs { std.sys.Fs, std.sys.Env, KernelPosix } fails { RunFailure } {
     let claim = ams_sweep.path_in(request.claims, FOLD_CLAIM_NAME)
-    let held: Vec<HeldFile> = [
-        HeldFile { what: "the request", path: request_name.clone(), found: .Some(request_stat), written: false },
-        HeldFile { what: "spec", path: request.spec.clone(), found: .Some(spec_stat), written: false },
-        HeldFile { what: "kernel", path: request.kernel.clone(), found: stat_there(request.kernel), written: false },
-        HeldFile { what: "relink_lock", path: request.relink_lock.clone(), found: stat_there(request.relink_lock), written: false },
-        HeldFile { what: "the fold claim", path: claim.clone(), found: stat_there(claim), written: true },
-    ]
+    // Each file is held to the ones before it, so what the run writes comes after what it reads.
+    let held: Vec<HeldFile> = []
+    if read is .Some(stats) {
+        held.push(HeldFile { what: "the request", path: request_name.clone(), found: .Some(stats.0), written: false })
+        held.push(HeldFile { what: "spec", path: request.spec.clone(), found: .Some(stats.1), written: false })
+    }
+    held.push(HeldFile { what: "kernel", path: request.kernel.clone(), found: stat_there(request.kernel), written: false })
+    held.push(HeldFile { what: "relink_lock", path: request.relink_lock.clone(), found: stat_there(request.relink_lock), written: false })
+    held.push(HeldFile { what: "the fold claim", path: claim.clone(), found: stat_there(claim), written: true })
     let counts = counts_file()
     if move counts is .Some(file) { held.push(move file) }
     own_files(request.directory, held) catch { FilesRefusal { message, .. } => fail run_failure(message) }
@@ -322,7 +324,7 @@ priv fn run_table_build(path: str, timings: bool, watch: RunWatch) needs { std.s
     let grace = request.limits.grace
     watch.set_grace(grace)
     let (spec, spec_stat) = read_input("the spec dump", request.spec, grace) catch { BuildError { message } => fail run_failure(message) }
-    own_run_files(path, stat, request, spec_stat)?
+    own_run_files(path, .Some((stat, spec_stat)), request)?
     let run = TableRun { request, spec, counts: OutputCounts.from_env(), cycle: cycle_run(), lines: RunLines { timings, limit: grace }, decides: true }
     let built = build_telling(run, watch, false, { move _ => .Ok(()) }, { _ => () })?
     answer_run(built.answer(RunPeaks.own()), grace)?
@@ -358,7 +360,7 @@ priv fn run_settle(path: str, watch: RunWatch) needs { std.sys.Host, ams_sweep.P
 }
 
 /// Writes the record a settle asks for, or answers why there is none. A stop before the record's rename leaves none.
-priv fn settle_tables(request: SettleTables, watch: RunWatch) -> Option<str> needs { std.sys.Host, ams_sweep.Posix } fails { RunFailure } {
+pub fn settle_tables(request: SettleTables, watch: RunWatch) -> Option<str> needs { std.sys.Host, ams_sweep.Posix } fails { RunFailure } {
     let refusal = settle_refusal(request.directory, request.pending, request.lines)
     if refusal.is_some() { return refusal }
     watch.begin()?

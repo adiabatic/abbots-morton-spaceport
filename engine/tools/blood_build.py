@@ -234,13 +234,49 @@ def sources_digest(root: Path) -> str:
 
 
 def code_digest(root: Path) -> str:
-    """`sources_digest` without what `key_lines` leaves out, the sources' whole-line comments and the compiler's arguments: what `build_record.same_code` compares."""
-    lines = _code_lines(root, source_paths(root))
-    return build_record.digest(root, (), extra=(*lines, _harfbuzz_line(root)))
+    """The digest of the lines a key over the whole program carries (`key_lines`): `sources_digest` without the sources' whole-line comments and the compiler's arguments. It is what `build_record.same_code` compares, and the program's code in the stamps of a build."""
+    return _lines_digest(key_lines(root))
+
+
+def _lines_digest(lines: Iterable[str]) -> str:
+    return build_record.digest(REPO_ROOT, (), extra=lines)
+
+
+# The definitions of `ams` whose reach decides what a table build leaves in its directory (`driver_digest`): `build_telling`, which builds the table or re-stamps the one on disk (the `table-build` part in engine/perf/faults.yaml); `build_tables_command`, which reads a table build's request and the spec dump, runs one, and writes the table-reuse record (`--settle`); and `parse_run_request`, which reads `ams run`'s request, its `tables` section among it.
+TABLE_DRIVER_ENTRIES = (
+    "ams_build.build_telling",
+    "ams_build.build_tables_command",
+    "ams_build.parse_run_request",
+)
+# The definitions of `ams` whose own file the digest covers without what they reach, which is the whole build: the program's entry, which provides the services the table build runs under; `run`, which hands the command line on and reports a failure; `dispatch`, which picks the command; and the path of `ams run` from its request to `build_telling`, which `ams build` joins at `run_stages`. The code before that of `ams build`, which reads the checkout, makes the request, runs the gates and makes the font again on its own, is left out: what it decides of a table is the spec dump, a line of the key by itself, and the rest of the request, the stamp, the widths, the limits and the paths, changes none.
+TABLE_DRIVER_HOMES = (
+    "ams.main",
+    "ams_build.run",
+    "ams_build.dispatch",
+    "ams_build.run_command",
+    "ams_build.run_whole_build",
+    "ams_build.run_stages",
+    "ams_build.run_branches",
+)
+
+
+def driver_digest(root: Path) -> str:
+    """The digest of the code that makes the tables (`reach_lines`): the sources that `TABLE_DRIVER_ENTRIES` reach and that define `TABLE_DRIVER_HOMES`, every source of the kernel's packages, the manifests of every package, the workspace's files, the compiler version and the HarfBuzz line. Where the compiler cannot say what the entries reach, it covers all of the program's code. Code the entries do not reach is left out, and none of it writes a table's files: the font's compile, its read-back and the review code run once the tables are made, over them or the font made from them, and the spec loader decides what goes into a table only through the spec dump, which the table-reuse key hashes by itself (`BuildStamps.reuse_lines` in `engine/build-blood/build_stamps.blood`). A home's own file counts and not what it reaches, so an edit to a file the entries do not reach moves nothing here even where a home's code leads to it. engine/test_blood_code_closure.py holds what the homes name directly outside the files hashed to a list of code that writes no table file; what that code reaches in turn is not held."""
+    return _lines_digest(reach_lines(root, TABLE_DRIVER_ENTRIES, TABLE_DRIVER_HOMES, whole=("kernel",)))
+
+
+def record_facts(root: Path) -> dict[str, str]:
+    """What the program's record says of its code beside its sources (`build_record.record_text`), and by which reading of them: the digest of this module, whose rules decide the others."""
+    return {
+        "reader": _reader_digest(),
+        "code": code_digest(root),
+        "driver": driver_digest(root),
+        "kernel": _lines_digest(key_lines(root, "kernel")),
+    }
 
 
 def key_lines(root: Path, *groups: str) -> list[str]:
-    """The `label\\tdigest` lines that a key, stamp or green record over the program's code, or over what some groups of its commands run, carries: the compiler version the workspace's lock pins (`compiler_version`), the workspace's own files, each source of the packages whose code the commands of `groups` run, without its whole-line comments (`_code_lines`), and the HarfBuzz line (`_harfbuzz_line`). Without `groups` they cover every package, which most keys take: that costs a run after an edit to code the key does not cover, and leaves no list to go stale. A key over part of the code carries `reach_lines` instead, as the table build's code digest (`run_build.table_build_code_digest`) and the sweeps' keys (`skip_keys.deep_sweep_skip_lines`) do."""
+    """The `label\\tdigest` lines that a key, stamp or green record over the program's code, or over what some groups of its commands run, carries: the compiler version the workspace's lock pins (`compiler_version`), the workspace's own files, each source of the packages whose code the commands of `groups` run, without its whole-line comments (`_code_lines`), and the HarfBuzz line (`_harfbuzz_line`). Without `groups` they cover every package, which most keys take: that costs a run after an edit to code the key does not cover, and leaves no list to go stale. A key over part of the code carries `reach_lines` instead, as the table driver's digest (`driver_digest`) and the sweeps' keys (`skip_keys.deep_sweep_skip_lines`) do."""
     root = Path(root)
     packages = sorted({package for group in groups for package in GROUPS[group]}) or PACKAGES
     return [
@@ -581,6 +617,13 @@ def store_lock(root: Path) -> Iterator[None]:
         yield
 
 
+def _write_record(binary: Path, record: Path, sources: str, facts: Mapping[str, str], linker: str) -> None:
+    """Put the record of `binary` in place whole, since a program that runs meanwhile reads it."""
+    staged = record.with_name(f"{record.name}.{os.getpid()}.new")
+    staged.write_text(build_record.record_text(binary, sources, **facts, compiler=linker), encoding="utf-8")
+    staged.replace(record)
+
+
 def build(
     *,
     binary: Path,
@@ -590,18 +633,20 @@ def build(
     first_run: Callable[[], None],
     capture: bool,
     timeout: float,
-    code: Callable[[], str] | None = None,
+    facts: Callable[[], Mapping[str, str]] = dict,
 ) -> subprocess.CompletedProcess:
-    """Build the program at `binary` and return the compiler's result, the failed one when it fails, with all it wrote on `stderr`. The caller holds the relink lock exclusively. `record` is the binary's record (`build_record.record_path`), `sources` the digest of what the program is built from, `code` the same without comments, for a caller that asks `build_record.same_code`, and `paths` the files a build watches for an edit while it compiles; `first_run` runs the new binary to its exit before the record vouches for it. With `capture` false the compiler writes to this process's stdout and stderr; with it, its output is held, and a line on stderr says that a compile begins.
+    """Build the program at `binary` and return the compiler's result, the failed one when it fails, with all it wrote on `stderr`. The caller holds the relink lock exclusively. `record` is the binary's record (`build_record.record_path`), `sources` the digest of what the program is built from, `facts` what else the record says of them (`record_facts`), and `paths` the files a build watches for an edit while it compiles; `first_run` runs the new binary to its exit before the record vouches for it. With `capture` false the compiler writes to this process's stdout and stderr; with it, its output is held, and a line on stderr says that a compile begins.
 
-    A binary its record vouches for is left alone, and no compiler starts. Otherwise the compiler writes the new one beside its place, under a name with this process's id, and it is renamed there, so a failed or stopped build leaves none half-written, and a compiler that outlives a killed build writes nothing a later one takes; what such a compiler left is deleted. The record, removed before the compile, is written after the binary's first run, and names the C compiler the build linked with. A compile the sources moved under is made again. Raises `BloodError` where the program cannot be built here, `build_record.SourcesMovedError` after `build_record.ATTEMPTS` compiles and `build_record.NoBinaryError` when the compiler left no binary.
+    A binary its record vouches for is left alone, and no compiler starts. Where an edit to this module has changed how the sources are read since, the record is written again with `facts` as they are, because the program stamps a build by its record, and a stamp that no reader of the sources works out would leave every build stale. Otherwise the compiler writes the new one beside its place, under a name with this process's id, and it is renamed there, so a failed or stopped build leaves none half-written, and a compiler that outlives a killed build writes nothing a later one takes; what such a compiler left is deleted. The record, removed before the compile, is written after the binary's first run, and names the C compiler the build linked with. A compile the sources moved under is made again. Raises `BloodError` where the program cannot be built here, `build_record.SourcesMovedError` after `build_record.ATTEMPTS` compiles and `build_record.NoBinaryError` when the compiler left no binary.
     """
     for _attempt in range(build_record.ATTEMPTS):
         held = build_record.signature(paths())
         built_from = sources()
-        if build_record.current(binary, record, built_from):
+        linker = build_record.compiler(binary, record)
+        if linker is not None and build_record.current(binary, record, built_from):
+            if not build_record.names(binary, record, "reader", _reader_digest()):
+                _write_record(binary, record, built_from, facts(), linker)
             return subprocess.CompletedProcess([], 0, b"", b"")
-        built_code = None if code is None else code()
         command = find_compiler(REPO_ROOT)
         if capture:
             print(f"compiling {PROGRAM} in release mode", file=sys.stderr, flush=True)
@@ -630,11 +675,12 @@ def build(
             return subprocess.CompletedProcess(arguments, finished.returncode, b"", finished.stdout or b"")
         if not staged.is_file():
             raise build_record.NoBinaryError(f"blood left no binary at {staged}")
+        named = facts()
         if build_record.signature(paths()) != held:
             continue
         staged.replace(binary)
         first_run()
-        record.write_text(build_record.record_text(binary, built_from, built_code, linker), encoding="utf-8")
+        _write_record(binary, record, built_from, named, linker)
         return subprocess.CompletedProcess(arguments, 0, b"", b"")
     raise build_record.SourcesMovedError(
         f"the program's sources changed during each of {build_record.ATTEMPTS} builds"

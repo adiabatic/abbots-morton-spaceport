@@ -1,0 +1,106 @@
+// The tests of the pin gate: what it makes of each status the checker gives, over a page and a font of the test's own, its summary, and what fails it.
+namespace ams_build
+
+/// One pin a line of `site/index.html`, by what the mini font makes of it, in order: it passes, fails, is pending, passes though it is pending, is invalid and is refused by the checker, both though they are pending, has Junior runs alone, holds a letter the spec lacks, and does not fit its text. ·Pea and ·Tea neither join nor ligate there.
+priv const GATE_PINS: [str; 9] = [
+    "<span data-expect=\"·Pea | ·Tea\">\u{e650}\u{e652}</span>",
+    "<span data-expect=\"·Pea ~x~ ·Tea\">\u{e650}\u{e652}</span>",
+    "<span data-expect=\"·Pea ~x~ ·Tea\" data-expect-pending=\"why\">\u{e650}\u{e652}</span>",
+    "<span data-expect=\"·Pea | ·Tea\" data-expect-pending=\"why\">\u{e650}\u{e652}</span>",
+    "<span data-expect=\"·Pea.noentry | ·Tea\" data-expect-pending=\"why\">\u{e650}\u{e652}</span>",
+    "<span data-expect=\"\\\u{5d0} | \\\u{5d1}\" data-expect-pending=\"why\">\u{5d0}\u{5d1}</span>",
+    "<span data-expect=\"·Pea ·Tea\"><span class=\"force-junior\">\u{e650}\u{e652}</span></span>",
+    "<span data-expect=\"·May | ·Tea\">\u{e665}\u{e652}</span>",
+    "<span data-expect=\"·Pea\">\u{e650}\u{e652}</span>",
+]
+
+/// Writes a checkout of these pins at `at`, with the mini font as its Senior, and loads it with ·Pea and ·Tea.
+priv fn pin_checkout(at: str, pins: [str]) -> BuildInputs needs { std.sys.Host } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.make_dir_all("$at/site")?
+    std.sys.Fs.make_dir_all("$at/build")?
+    put_text("$at/site/index.html", std.text.join(pins.to_vec(), "\n"))?
+    put_text("$at/site/the-manual.html", "<p>No pins.</p>\n")?
+    put_text("$at/postscript_glyph_names.yaml", std.sys.Fs.read_text(package_file("../../postscript_glyph_names.yaml"))?)?
+    put_mini_font("$at/build/Senior-Regular.otf")?
+    put_text("$at/build/Senior.glyph-facts.json", "{\"format\": \"ams-glyph-facts/1\", \"glyphs\": {}}")?
+    gate_inputs(at, "$at/build", [("qsPea", 0xE650), ("qsTea", 0xE652)])
+}
+
+test "each status of a pin reaches its count, and what fails the gate is listed" {
+    provide { std.sys.Host, ams_sweep.Posix, ams_sweep.Harfbuzz } {
+        let dir = std.r#test.TempDir.with_prefix("ams-pin-gate")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let inputs = pin_checkout(dir.path(), GATE_PINS)?
+        let gate = run_pin_gate(inputs)?
+        assert gate.pages.len() == 1 && gate.pages[0].0 == "site/index.html"
+        assert gate.pages[0].1 == PageCounts { pins: 9, checked: 6, passed: 1, failed: 2, pending: 1, pending_passing: 1, invalid: 1, blocked: 1, junior_runs_skipped: 1 }
+        assert gate.pins_in_scope == 6 && gate.replayed == 6
+        assert gate.disagreements.len() == 3
+        assert gate.disagreements[0].starts_with("site/index.html:2 '·Pea ~x~ ·Tea': [Senior-Regular.otf] No interpretation matched for run ")
+        assert gate.disagreements[1].starts_with("site/index.html:5 '·Pea.noentry | ·Tea': site/index.html:5: unknown modifier .noentry")
+        assert gate.disagreements[2].starts_with("site/index.html:6 ") && gate.disagreements[2].contains("non-monotonic clusters")
+        assert gate.pending == ["site/index.html:3 '·Pea ~x~ ·Tea': pending (why)"]
+        assert gate.pending_passing == ["site/index.html:4 '·Pea | ·Tea': passes, but carries data-expect-pending='why'"]
+        assert gate.failure() == .Some("Manual-pin gate failed (3 disagreements)")
+        let summary = std.sys.Fs.read_text("${dir.path()}/build/$PINS_SUMMARY")?
+        assert summary == gate.summary_text(read_glyph_names(inputs.checkout.glyph_names())?)
+        assert summary.contains("\"top_blocking_letters\": [\n    {\n      \"codepoint\": \"U+E665\",\n      \"letter\": \"qsMay\",\n      \"blocks\": 1,\n      \"sole_blocker_of\": 1\n    }\n  ],\n  \"pass\": false\n}\n")
+    }
+}
+
+test "a summary that holds the same bytes stays the file it was, and a font that is not there is refused" {
+    provide { std.sys.Host, ams_sweep.Posix, ams_sweep.Harfbuzz } {
+        let dir = std.r#test.TempDir.with_prefix("ams-pin-gate")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let inputs = pin_checkout(dir.path(), GATE_PINS[..1])?
+        let path = "${dir.path()}/build/$PINS_SUMMARY"
+        assert run_pin_gate(inputs)?.failure() is .None
+        let first = std.sys.Fs.lstat(path)?.inode
+        assert run_pin_gate(inputs)?.failure() is .None && std.sys.Fs.lstat(path)?.inode == first
+        std.sys.Fs.remove(inputs.checkout.built("Senior-Regular.otf"))?
+        let refused = try run_pin_gate(inputs)
+        assert refused is .Err(error) && error.message == "${inputs.checkout.built("Senior-Regular.otf")}: No such file or directory (os error 2)"
+    }
+}
+
+test "a gate with nothing in scope or with a pin left unchecked does not count as passed" {
+    let gate = empty_pin_gate()
+    assert gate.failure() == .Some("Manual-pin gate passed with no pins in scope, which proves nothing about the font")
+    gate.pins_in_scope = 3
+    gate.replayed = 2
+    assert gate.failure() == .Some("Manual-pin gate replayed 2 of 3 pins in scope")
+    gate.replayed = 3
+    assert gate.failure() is .None
+    gate.pending.push("a pending pin fails nothing")
+    assert gate.failure() is .None
+    gate.disagreements.push("a pin")
+    assert gate.failure() == .Some("Manual-pin gate failed (1 disagreements)")
+}
+
+test "the summary has every count, each reason for what is left out, and the letters that keep the most pins out" {
+    let names: Map<str, u32> = Map.new()
+    for (name, codepoint) in [("qsOld", 0xE650u32), ("qsPea", 0xE650u32)] { names.insert(name.clone(), codepoint) }
+    let gate = empty_pin_gate()
+    let empty = "{\n  \"pins_in_scope\": 0,\n  \"replayed\": 0,\n  \"pages\": {},\n  \"skipped\": {},\n  \"disagreements\": [],\n  \"pending\": [],\n  \"pending_passing\": [],\n  \"top_blocking_letters\": [],\n  \"pass\": true\n}\n"
+    assert gate.summary_text(names) == empty
+    gate.pins_in_scope = 3
+    gate.replayed = 2
+    gate.pages.push(("a.html", PageCounts { pins: 7, checked: 3, passed: 1, pending: 2, blocked: 4, junior_runs_skipped: 5 }))
+    gate.pages.push(("b.html", PageCounts { junior_runs_skipped: 6 }))
+    gate.pending.push("·Pea")
+    // Of twelve letters the one named first comes first among those that keep out as many, and two are left out.
+    for letter in 0xE651u32..0xE65C { count_blocked(mut gate.blocking, letter, true) }
+    for _ in 0..2 { count_blocked(mut gate.blocking, 0xE650, false) }
+    let text = gate.summary_text(names)
+    assert text.starts_with("{\n  \"pins_in_scope\": 3,\n  \"replayed\": 2,\n  \"pages\": {\n    \"a.html\": {\n      \"pins\": 7,\n      \"checked\": 3,\n      \"passed\": 1,\n      \"failed\": 0,\n      \"pending\": 2,\n      \"pending_passing\": 0,\n      \"invalid\": 0,\n      \"blocked\": 4,\n      \"junior_runs_skipped\": 5\n    },\n    \"b.html\": {")
+    assert text.contains("\"skipped\": {\n    \"Junior runs: the build compiles Senior only; make test checks Junior runs against the built Junior\": 11,\n    \"pins with a letter the alphabet switch leaves out\": 4\n  },")
+    assert text.contains("\"pending\": [\n    \"\\u00b7Pea\"\n  ],")
+    assert text.contains("\"top_blocking_letters\": [\n    {\n      \"codepoint\": \"U+E650\",\n      \"letter\": \"qsPea\",\n      \"blocks\": 2,\n      \"sole_blocker_of\": 0\n    },\n    {\n      \"codepoint\": \"U+E651\",\n      \"letter\": \"?\",\n      \"blocks\": 1,\n      \"sole_blocker_of\": 1\n    },")
+    assert text.contains("\"U+E659\"") && !text.contains("\"U+E65A\"") && !text.contains("\"U+E65B\"")
+}
+
+test "the letters a pin lacks are the Quikscript letters of its text that the spec has not, each once" {
+    let alphabet: Set<u32> = Set.new()
+    alphabet.insert(0xE652)
+    assert missing_letters("\u{e665}-\u{e652}\u{e650}\u{e665}\u{e680}", alphabet) == [0xE650, 0xE665] && missing_letters("\u{e652} a", alphabet).is_empty()
+}

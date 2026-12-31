@@ -8,6 +8,7 @@ The specs are small dumps written here field by field. The kernel's own tests ha
 import hashlib
 import json
 import os
+import subprocess
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -15,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from engine.pipeline import kernel_exec
+from engine.fixtures import kernel_runs
 from engine.pipeline.table import TABLE
 from engine.tools import ams_program, console
 
@@ -34,8 +35,7 @@ FINDING = 3
 
 
 def _run(verb: str, *arguments: object, stdin: bytes | None = None) -> CompletedProcess:
-    words = [*kernel_exec.COMMAND, verb, *map(str, arguments)]
-    return kernel_exec._run_kernel(words, verb, stdin, timeout=kernel_exec.TIMEOUT)
+    return kernel_runs.run(verb, *arguments, stdin=stdin)
 
 
 def _clean(verb: str, *arguments: object, stdin: bytes | None = None) -> bytes:
@@ -570,8 +570,7 @@ class TestTheStatuses:
         assert list(tmp_path.iterdir()) == []
 
     def test_no_arguments_is_a_usage_error(self):
-        arguments = [str(ams_program.BINARY)]
-        done = kernel_exec._run_kernel(arguments, "no verb", timeout=kernel_exec.TIMEOUT)
+        done = subprocess.run([str(ams_program.BINARY)], capture_output=True, timeout=60)
         assert (done.returncode, done.stdout) == (USAGE_ERROR, b"")
 
     def test_a_feature_the_spec_never_mentions_is_a_failed_run_that_names_it(self, spec, tmp_path):

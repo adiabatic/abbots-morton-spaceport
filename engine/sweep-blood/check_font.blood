@@ -3,7 +3,7 @@
 // The default cluster level leaves a variation selector in its letter's cluster. A character's glyph is one of the cluster that covers it: the first as the right side of a junction and as a token's glyph, and the last as the left side.
 namespace ams_sweep
 
-/// The `format` of a glyph-facts sidecar, which `engine/pipeline/glyph_facts.py` writes.
+/// The `format` of a glyph-facts sidecar, which a build writes (`engine/build-blood/glyph_facts.blood`).
 priv const GLYPH_FACTS_FORMAT: str = "ams-glyph-facts/1"
 
 /// Why a check stops short of an answer.

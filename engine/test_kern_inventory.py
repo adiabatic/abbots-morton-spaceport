@@ -1,4 +1,4 @@
-"""The kern inventory's Python side: the digest of its pages and glyph-name map that the review server compares with the one the font builder stamps (`kern_inventory.sources_digest`), the builder's table of HTML 4.01's named references, held to Python's, and the gates' position check over what a build wrote (`run_build_gates.kern_inventory_check_failure`, `engine/tools/check_inventory_exec.py`). engine/test_after_tables_exec.py holds the run that writes it, and engine/test_run_build_green.py where the gates run the check and how a red one ends the run. When the inventory is kept and when it is written anew, the witness search, the document, its shape and the Manual's words are the build package's to test (`engine/build-blood/after_tables_tests.blood` and the `kern_inventory` tests beside it), and the position check's shaping is the sweep package's (`engine/sweep-blood/check_inventory_tests.blood` and the runs of the case folder `engine/sweep-blood/fixtures/runs/pins/`).
+"""The kern inventory's Python side: the digest of its pages and glyph-name map that the review server compares with the one the font builder stamps (`kern_inventory.sources_digest`), the builder's table of HTML 4.01's named references, held to Python's, and the position check over what a run wrote (`engine/fixtures/inventory_check.py`), which a build makes in its own process (`engine/build-blood/inventory_gate_tests.blood` holds what the build says of it). When the inventory is kept and when it is written anew, the witness search, the document, its shape and the Manual's words are the build package's to test (`engine/build-blood/after_tables_tests.blood` and the `kern_inventory` tests beside it), and the position check's shaping is the sweep package's (`engine/sweep-blood/check_inventory_tests.blood` and the runs of the case folder `engine/sweep-blood/fixtures/runs/pins/`).
 
 `head_line`, `write_head` and `write_tables` write a build directory of tables from tables in memory, as a build leaves them for the kern stage to read; the sweeps' session build (`engine/fixtures/sweep_cases.py`) uses them too.
 
@@ -12,31 +12,20 @@ import gzip
 import hashlib
 import json
 import warnings
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from engine.pipeline import (
-    after_tables_exec,
-    build_exec,
-    fixtures,
-    glyph_chain_exec,
-    kern,
-    kern_inventory,
-    kernel_exec,
-    kernel_io,
-    minting,
-    row_delta,
-    table_build_exec,
-)
+from engine.fixtures import builder_runs, chain_runs, drawn_glyphs, inventory_check, table_runs
+from engine.pipeline import fingerprint, fixtures, kern, kern_inventory, kernel_exec, kernel_io, row_delta
 from engine.pipeline import table as table_module
 from engine.pipeline.table import DecisionTable, JoinTable
 from engine.review import store_lock
 from engine.test_glyph_chain_exec import kernable_spec
 from engine.test_sweep_boundary import mini  # noqa: F401 (`mini` is a fixture)
-from engine.tools import ams_program, check_inventory_exec, sweep_binary
+from engine.tools import ams_program
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 STAMP = "kern-inventory-boundary"
@@ -80,7 +69,7 @@ def write_head(out_dir: Path, line: str, stamp: str) -> None:
         table_module.HEAD_FILE_STAMP: {
             "name": head_file.name,
             "size": head_file.stat().st_size,
-            "sha256": row_delta.file_sha256(head_file),
+            "sha256": fingerprint.file_sha256(head_file),
         },
     }
     base = row_delta.Part(row_delta.base_name(output, 0), 0, "", 0, 0)
@@ -136,141 +125,31 @@ def moved(document: dict, *, glyph: bool) -> dict:
     return changed
 
 
-@pytest.fixture(scope="module")
-def written(tmp_path_factory) -> Path:
-    """A directory holding what the after-tables run writes over a mini build stamped `STAMP`, its inventory among it."""
-    from engine.pipeline import defects, run_build
-
-    root = tmp_path_factory.mktemp("kern-inventory")
-    spec, out = kernable_spec(), root / "out"
+@pytest.mark.usefixtures("one_inventory")
+def test_the_position_check_passes_a_run_s_inventory_and_names_what_differs(tmp_path):
+    """HarfBuzz sets every text of the inventory a run writes as the inventory says, over the font the same run wrote, and the check names the text of a document with a glyph or a position moved."""
+    spec, out = kernable_spec(), tmp_path / "out"
     out.mkdir()
-    table_build_exec.build_tables(spec, root / "tables", inputs=STAMP)
-    after_tables_exec.run(
-        spec,
-        root / "tables",
-        STAMP,
-        out,
-        namer_dots=glyph_chain_exec.namer_dot_glyphs(),
-        allow=defects.read_allow(run_build.CONTACT_ALLOW_YAML),
-        inventory=True,
-        say=lambda line: None,
-    )
-    return out
+    table_runs.build_tables(spec, tmp_path / "tables", inputs=STAMP)
+    chain_runs.after_tables(spec, tmp_path / "tables", STAMP, out)
+    target = out / kern_inventory.KERN_INVENTORY_JSON
+    document = json.loads(target.read_text(encoding="utf-8"))
+    copies, overlay = inventory_check.letter_copies(spec), kern.overlay_configs(spec)
 
+    def problems() -> list[str]:
+        return inventory_check.check_positions(out / "Senior-Regular.otf", target, copies, overlay)
 
-@pytest.mark.usefixtures("one_inventory")
-def test_the_gates_position_check_passes_a_build_s_inventory_and_names_what_differs(written, tmp_path):
-    """HarfBuzz sets every text of the inventory a run writes as the inventory says, over the font the same run wrote, and the check names a document with a glyph or a position moved, text by text, with the count, the font and the first three. An inventory that is missing, of another format or stamped for other tables is due, so the check fails it without shaping anything."""
-    from engine.pipeline import run_build_gates
-
-    spec = kernable_spec()
-    font, target = tmp_path / "Senior-Regular.otf", tmp_path / kern_inventory.KERN_INVENTORY_JSON
-    font.write_bytes((written / font.name).read_bytes())
-    document = json.loads((written / target.name).read_text(encoding="utf-8"))
-    target.write_bytes((written / target.name).read_bytes())
-
-    def failure() -> str | None:
-        return run_build_gates.kern_inventory_check_failure(tmp_path, STAMP, spec)
-
-    assert document["texts"] and failure() is None
+    assert document["texts"] and problems() == []
     for glyph in (True, False):
-        target.write_text(
-            json.dumps(moved(document, glyph=glyph), ensure_ascii=False, separators=(",", ":")) + "\n"
-        )
-        problems = check_inventory_exec.check_positions(
-            font,
-            target,
-            check_inventory_exec.letter_copies(spec),
-            kern.overlay_configs(spec),
-            texts=len(document["texts"]),
-        )
-        assert len(problems) == 1 and problems[0].startswith("texts[")
-        assert (
-            failure()
-            == f"1 kern inventory text(s) disagree with HarfBuzz on {font} with kern off: {problems[0]}"
-        )
-    target.write_text(json.dumps({**document, "stamp": {**document["stamp"], "tables": "other"}}))
-    assert "is stamped for other tables than the ones on disk" in (failure() or "")
-    target.write_text(json.dumps({**document, "format": "ams-kern-inventory/0"}))
-    assert (failure() or "").startswith(f"no kern inventory at {target}")
-    target.unlink()
-    assert (failure() or "").startswith(f"no kern inventory at {target}")
-
-
-@pytest.mark.usefixtures("one_inventory")
-def test_a_check_that_cannot_be_made_fails_with_its_message(written, tmp_path, monkeypatch):
-    """An inventory whose stamp stands but whose texts the check refuses, a font it cannot read, a missing font, and a binary that does not build or answers nonsense each give the gate a failure to record, not an exception."""
-    from engine.pipeline import run_build_gates
-
-    spec = kernable_spec()
-    font, target = tmp_path / "Senior-Regular.otf", tmp_path / kern_inventory.KERN_INVENTORY_JSON
-    whole = (written / target.name).read_bytes()
-    font.write_bytes((written / font.name).read_bytes())
-
-    def failure() -> str:
-        return run_build_gates.kern_inventory_check_failure(tmp_path, STAMP, spec) or ""
-
-    failed = "the kern inventory's position check failed: "
-    broken = json.loads(whole)
-    broken["texts"][0]["x"] = None
-    target.write_text(json.dumps(broken))
-    assert failure().startswith(f"{failed}the sweep binary exited 1 on check-inventory: ")
-    target.write_bytes(whole)
-    font.write_bytes(b"no font")
-    assert failure().startswith(f"{failed}the sweep binary exited 1 on check-inventory: ")
-    font.unlink()
-    assert failure().startswith(f"no compiled font at {font}")
-    font.write_bytes(b"unread")
-    monkeypatch.setattr(sweep_binary, "run", lambda arguments: b"no\n")
-    assert failure() == f"{failed}check-inventory answered b'no\\n', which is no position check"
-
-    def unbuilt():
-        raise ams_program.BuildError("the program did not build (blood exited 1)")
-
-    monkeypatch.setattr(ams_program, "ensure_built", unbuilt)
-    assert failure() == f"{failed}the program did not build (blood exited 1)"
+        target.write_text(json.dumps(moved(document, glyph=glyph), ensure_ascii=False) + "\n")
+        (problem,) = problems()
+        assert problem.startswith("texts[")
 
 
 def test_the_check_s_copies_are_the_glyph_chain_s(mini):
-    """The position check names each letter's ss10 copy as the build's minting does (`minting.mint_raw_glyphs`, which the glyph chain's minting is held to)."""
+    """The position check names each letter's ss10 copy as the build's minting does (`drawn_glyphs.mint_raw_glyphs`, which the glyph chain's minting is held to)."""
 
-    assert check_inventory_exec.letter_copies(mini.spec) == minting.mint_raw_glyphs(mini.spec)[2]
-
-
-def test_a_check_answer_outside_its_specification_is_refused(tmp_path, monkeypatch):
-    """The position check's answer is one JSON object of its format, its text count and its problems, and it counts the texts the inventory holds; anything else raises `CheckRunError` naming what came back."""
-    monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
-    answers = iter(
-        [
-            b'{"format":"ams-inventory-check/1","texts":2,"problems":["texts[0] x"]}\n',
-            b'{"format":"ams-inventory-check/1","texts":2,"problems":[1]}\n',
-            b'{"format":"other","texts":2,"problems":[]}\n',
-            b"no\n",
-            b'{"format":"ams-inventory-check/1","texts":1,"problems":[]}\n',
-        ]
-    )
-    called: list[list[str]] = []
-
-    def run(arguments):
-        called.append(list(arguments))
-        return next(answers)
-
-    monkeypatch.setattr(sweep_binary, "run", run)
-    font, inventory = tmp_path / "Senior.otf", tmp_path / "kern-inventory.json"
-    assert check_inventory_exec.check_positions(
-        font, inventory, {"qsTea": "qsTea.ss10"}, ["ss10"], texts=2
-    ) == ["texts[0] x"]
-    assert called[0][:3] == ["check-inventory", str(font), str(inventory)]
-    assert called[0][3].startswith("--copies=") and called[0][4:] == ["--overlay=ss10"]
-    for _ in range(3):
-        with pytest.raises(check_inventory_exec.CheckRunError, match="^check-inventory answered "):
-            check_inventory_exec.check_positions(font, inventory, {}, [], texts=2)
-    with pytest.raises(
-        check_inventory_exec.CheckRunError,
-        match="^check-inventory checked 1 texts of an inventory that holds 2$",
-    ):
-        check_inventory_exec.check_positions(font, inventory, {}, [], texts=2)
-    assert all(len(arguments) == 4 for arguments in called[1:])
+    assert inventory_check.letter_copies(mini.spec) == drawn_glyphs.mint_raw_glyphs(mini.spec)[2]
 
 
 def _echoed(spec, directory: Path, root: Path, names: Path, *, marks: bool) -> dict:
@@ -280,14 +159,7 @@ def _echoed(spec, directory: Path, root: Path, names: Path, *, marks: bool) -> d
         (DecisionTable(config=table_module.TABLE), JoinTable(config=table_module.TABLE, rows=())),
         STAMP,
     )
-    request = glyph_chain_exec.request_document(
-        spec,
-        directory,
-        STAMP,
-        namer_dots=glyph_chain_exec.namer_dot_glyphs(),
-        allow=(),
-        configs=("default",),
-    )
+    request = chain_runs.request_document(spec, directory, STAMP, configs=("default",))
     request["format"] = "ams-kern-inventory-request/2"
     request["inventory"] = {
         "pages": [{"name": name, "path": str(root / name)} for name in kern_inventory.MANUAL_PAGES],
@@ -299,7 +171,7 @@ def _echoed(spec, directory: Path, root: Path, names: Path, *, marks: bool) -> d
     path = directory / "request.json"
     path.write_text(json.dumps(request))
     dump = str(kernel_exec._spec_dump(spec))
-    return json.loads(build_exec.run(["kern-inventory", dump, str(path), "--kern-request"]))["inventory"]
+    return json.loads(builder_runs.run(["kern-inventory", dump, str(path), "--kern-request"]))["inventory"]
 
 
 @pytest.mark.usefixtures("one_inventory")

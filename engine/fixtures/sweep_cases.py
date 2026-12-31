@@ -18,9 +18,10 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from engine.fixtures import program_runs as runs_module
+from engine.fixtures import program_runs as runs_module, spec_dumps, table_readings
+from engine.fixtures import table_runs
 from engine.fixtures.program_runs import ProgramRun
-from engine.pipeline import conform, kernel_io, table_build_exec
+from engine.pipeline import conform, kernel_io
 from engine.pipeline import table as table_module
 from engine.pipeline.table import DecisionTable
 from engine.tools import sweep_facts_exec, sweep_run_exec
@@ -123,7 +124,7 @@ def rules_head_line(decision: DecisionTable, stamp: str) -> str:
     head = {
         "inputs": stamp,
         "config": table_module.TABLE,
-        "rules": [table_module._rule_row(rule) for rule in decision.rules],
+        "rules": [table_readings.rule_row(rule) for rule in decision.rules],
         "identity_guard_rules": 0,
         "cited_provenance": [],
         "deep_classes": [],
@@ -158,7 +159,7 @@ def build_into(directory: Path) -> None:
                 sweep_facts_exec.sweep_facts(
                     out / f"{name}.json", font, mini.spec, tables, STAMP, mini.kern_classes
                 )
-        (decision, _joins), _digest = table_build_exec.build_tables(mini.spec)
+        (decision, _joins), _digest = table_runs.build_tables(mini.spec)
         write_head(out / "heads", rules_head_line(decision, STAMP), STAMP)
         out = directory / "leaky"
         out.mkdir()
@@ -220,7 +221,7 @@ def _request(spec, mode: str) -> dict:
 
 def runs(build: Path) -> list[ProgramRun]:
     """The driver's runs over the session build `build`, which `build_into` wrote, as the module docstring says."""
-    spec = kernel_io.read_spec(build / "mini" / "spec.json")
+    spec = spec_dumps.read_spec(build / "mini" / "spec.json")
     found: list[ProgramRun] = []
     for mode, perturbations in MODES.items():
         request = (json.dumps(_request(spec, mode), indent=1) + "\n").encode()

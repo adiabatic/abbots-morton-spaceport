@@ -15,7 +15,7 @@ import pytest
 from fontTools.ttLib import TTFont
 
 from engine.fixtures import make_compile_readings
-from engine.pipeline import build_exec, spec_load
+from engine.pipeline import build_exec, fingerprint
 from engine.tools import ams_program
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -211,7 +211,7 @@ def test_the_stylistic_sets_show_their_labels(tmp_path):
 def test_a_font_and_the_build_s_keys_tell_an_aliased_bitmap_from_one_written_out(
     tmp_path,
 ):
-    """An accented letter takes its accent's place from the combining mark that shares the accent's bitmap through an alias. So the fonts differ where the shared bitmaps that the keys read differ, though the records say the same. Of two documents with the same records the later one's stand."""
+    """An accented letter takes its accent's place from the combining mark that shares the accent's bitmap through an alias. So the fonts differ where the font-data lines of the build's keys (`fingerprint.font_data_lines`) differ, though the records say the same. Of two documents with the same records the later one's stand."""
     junior = Inputs(tmp_path / "junior", "junior", "the layout of a compiled Junior, copied")
     letters = junior.at("letters.yaml")
     aliased = letters.read_text()
@@ -225,19 +225,19 @@ def test_a_font_and_the_build_s_keys_tell_an_aliased_bitmap_from_one_written_out
         f"{written_out}---\n{aliased}",
     ]
     assert len(set(texts)) == len(texts)
-    fonts, says, shares = [], [], []
+    kept = tmp_path / "checkout" / "glyph_data" / "letters.yaml"
+    kept.parent.mkdir(parents=True)
+    fonts, lines = [], []
     for text in texts:
         letters.write_text(text)
         junior.compiled()
         fonts.append(junior.at("R.otf").read_bytes())
-        (read,) = spec_load.read_glyph_files([text])
-        assert isinstance(read, spec_load.GlyphFileRead)
-        says.append(read.documents)
-        shares.append(read.shared_bitmaps)
-    assert shares[0] == [[["acute.prop", "uni0301.prop"]]]
-    assert says[1] == says[0] and shares[1] != shares[0] and fonts[1] != fonts[0]
-    assert says[2] == says[0] and shares[2] == shares[0] and fonts[2] == fonts[0]
-    assert says[4] == says[3] and shares[4] != shares[3] and fonts[4] != fonts[3]
+        kept.write_text(text)
+        lines.append(fingerprint.font_data_lines(tmp_path / "checkout"))
+    assert [line.split("\t")[0] for line in lines[0]] == ["glyph_data/letters.yaml#font"]
+    assert lines[1] != lines[0] and fonts[1] != fonts[0]
+    assert lines[2] == lines[0] and fonts[2] == fonts[0]
+    assert lines[4] != lines[3] and fonts[4] != fonts[3]
 
 
 # What no font is made from.

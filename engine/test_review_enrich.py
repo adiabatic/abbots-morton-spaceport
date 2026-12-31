@@ -4,8 +4,8 @@ import random
 import re
 from pathlib import Path
 
-from engine.review.enrich import LETTERS
-from engine.review.unit_ids import BASE58_ALPHABET, unit_id_for
+from engine.fixtures.contract_stamps import LETTERS
+from engine.fixtures.unit_ids import BASE58_ALPHABET, unit_id_for
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 

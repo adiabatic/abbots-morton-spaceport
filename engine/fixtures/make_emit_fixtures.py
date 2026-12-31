@@ -1,6 +1,6 @@
 """Write the inputs of the emission's whole runs (`engine/build-blood/emit_build_tests.blood`), which `engine/test_every_set_emission.py` compiles a font from too, into the build package's fixtures, `engine/build-blood/fixtures/`, which the paths below are relative to. `emit_build_tests.blood` holds the texts the program emits over them to parts written there by hand.
 
-The fixtures (`FIXTURES`), each a spec dump, the request's fields the dump leaves out (`extras.json`, as `glyph_chain_exec.request_document` writes them) and its table, `every-set` (`table.TABLE`), as a build makes it (`head-every-set.txt`, the head file's line unpacked, and `joins-every-set.tsv`):
+The fixtures (`FIXTURES`), each a spec dump, the request's fields the dump leaves out (`extras.json`, as `chain_runs.request_document` writes them) and its table, `every-set` (`table.TABLE`), as a build makes it (`head-every-set.txt`, the head file's line unpacked, and `joins-every-set.tsv`):
 
 - `letters`: the dump and the extras of `glyph-chain/letters/`, the extras under `emit/letters/` without ·It's kern record and the `stops` group's, which reach ·Tea's coverage-only entry (the tests' refusal of that entry keeps them), and its table, built with ·Tea's `policy.order` `(full, half)`.
 - `chain-letters`: the same dump's table under `glyph-chain/letters/`, built the same way and stamped as the glyph chain's fixtures are.
@@ -8,7 +8,7 @@ The fixtures (`FIXTURES`), each a spec dump, the request's fields the dump leave
 - `narrowed`: under `emit/narrowed/`, the rune files narrowed to `NARROWED_RUNES`' dump, extras with no kern record and no kern glyph, and its table, whose head leaves out the certificates, which the emission does not read, and keeps the rules `kept_rule` keeps, with the masks of the combinations each is reached under. The alphabet forms ·See+Utter under a guard whose blocking followers make a class, and its rules carry joint rows, lookahead slots past the first and marker tags.
 - `every-set`: under `emit/every-set/`, the rune files narrowed to `EVERY_SET_RUNES`' dump, extras as `narrowed`'s, and its table, its head without the certificates. The alphabet holds every letter a set changes, ·Tea, ·It and ·Owe, and ·Tea's ligature with ·Oy. `engine/test_every_set_emission.py` compiles it and shapes it under every combination.
 
-Run it from the repository root: `uv run python -m engine.fixtures.make_emit_fixtures` writes `letters`' extras again; `--tables` also builds every fixture's table again with `ams build-tables` (`table_build_exec.build_tables`) from its checked-in dump; `--narrowed-dump` first writes `narrowed`'s dump and extras again from the rune files as they stand; and `--every-set` first writes `every-set`'s dump and extras again from the rune files. A run that changes an input can change what the parts there name: run those tests next.
+Run it from the repository root: `uv run python -m engine.fixtures.make_emit_fixtures` writes `letters`' extras again; `--tables` also builds every fixture's table again with `ams build-tables` (`table_runs.build_tables`) from its checked-in dump; `--narrowed-dump` first writes `narrowed`'s dump and extras again from the rune files as they stand; and `--every-set` first writes `every-set`'s dump and extras again from the rune files. A run that changes an input can change what the parts there name: run those tests next.
 
 `engine/test_fixture_writers.py` holds `letters`' extras and every fixture's table to what this writes; it leaves out the dumps and extras of `narrowed` and `every-set`, which follow the rune files, so a glyph edit makes them differ from the files here.
 """
@@ -26,7 +26,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from engine.pipeline import glyph_chain_exec, kernel_io, spec_load, table, table_build_exec
+from engine.fixtures import chain_runs, spec_dumps, table_runs
+from engine.pipeline import kernel_io, spec_load, table
 from engine.pipeline.model import KernBlock, KernGlyph, KernGroup, ResolvedSpec
 
 FIXTURES_ROOT = Path(__file__).resolve().parents[1] / "build-blood" / "fixtures"
@@ -95,7 +96,7 @@ FIXTURES = (
 
 def spec_of(fixture: Fixture) -> ResolvedSpec:
     """The fixture's spec: its dump read back, with the kern records its extras hold, which the dump leaves out and the kern stage's resolution is decoded against."""
-    spec = kernel_io.spec_of(fixture.dump.read_text())
+    spec = spec_dumps.spec_of(fixture.dump.read_text())
     kern = json.loads(fixture.extras.read_text())["kern"]
     runes = {
         name: dataclasses.replace(rune, kern=kernel_io._decode(KernBlock, kern["runes"][name]))
@@ -150,7 +151,7 @@ def kept_rule(index: int, rule: list[Any]) -> bool:
 
 def build_tables(fixture: Fixture, scratch: Path) -> None:
     """Build the fixture's table again with `ams build-tables` and write its head and join table. `narrowed`'s head keeps the rules `kept_rule` keeps, and its and `every-set`'s leave out the certificates, which the emission does not read."""
-    spec = kernel_io.spec_of(fixture.dump.read_text())
+    spec = spec_dumps.spec_of(fixture.dump.read_text())
     if fixture.tea_full_first:
         tea = spec.runes["qsTea"]
         policy = dataclasses.replace(tea.policy, order=("full", "half"))
@@ -158,7 +159,7 @@ def build_tables(fixture: Fixture, scratch: Path) -> None:
             spec, runes={**spec.runes, "qsTea": dataclasses.replace(tea, policy=policy)}
         )
     build = scratch / f"tables-{fixture.name}"
-    table_build_exec.build_tables(spec, build, inputs=fixture.stamp)
+    table_runs.build_tables(spec, build, inputs=fixture.stamp)
     line = gzip.decompress((build / HEAD_FILE).read_bytes()).decode()
     if fixture.name in ("narrowed", "every-set"):
         marker, payload = line.rstrip("\n").split("\t", 1)
@@ -181,13 +182,7 @@ def narrowed_dump(fixture: Fixture, runes_wanted: str = NARROWED_RUNES) -> None:
     spec = dataclasses.replace(spec, runes=runes, kern_glyphs={}, kern_groups={})
     fixture.tables.mkdir(parents=True, exist_ok=True)
     kernel_io.write_spec(spec, fixture.dump)
-    request = glyph_chain_exec.request_document(
-        spec,
-        fixture.tables,
-        fixture.stamp,
-        namer_dots=glyph_chain_exec.namer_dot_glyphs(),
-        allow=(),
-    )
+    request = chain_runs.request_document(spec, fixture.tables, fixture.stamp)
     fixture.extras.write_text(json.dumps({key: request[key] for key in EXTRAS_KEYS}, indent=1) + "\n")
 
 

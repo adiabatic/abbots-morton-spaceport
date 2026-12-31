@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from engine.fixtures import process_memory
 from engine.review import landing, verdict_store
 from engine.review.serve import DELTA_FORMAT, receive_autosave_locked
 from engine.review.store_lock import LockBusy, holder, lock_path_for, store_lock
@@ -23,7 +24,7 @@ from engine.review.verdict_store import (
     orphan_path,
     orphans_dir_for,
 )
-from engine.tools import ams_program, peak_rss, sweep_binary
+from engine.tools import ams_program, sweep_binary
 
 NOW = "2026-12-17T12:00:00Z"
 WAIT_SECONDS = 20.0
@@ -103,7 +104,7 @@ def watched(process: subprocess.Popen, stop: threading.Event, killed: list[str])
     def watch() -> None:
         started = time.monotonic()
         while not stop.is_set() and process.poll() is None:
-            resident = peak_rss.resident_bytes(process.pid) or 0
+            resident = process_memory.resident_bytes(process.pid) or 0
             if resident > WATCH_BYTES or time.monotonic() - started > WATCH_SECONDS:
                 killed.append(f"resident {resident}" if resident > WATCH_BYTES else "time")
                 process.kill()
@@ -548,7 +549,7 @@ def test_a_store_the_land_does_not_read_stops_it_with_nothing_moved(binary, repo
 
 def test_a_swapped_out_tree_waits_where_discard_paths_finds_it(binary, repo):
     """A land that leaves the swapped-out tree to its caller renames it beside the served corpus, to the first name a leftover does not hold, and the cycle finds both (`landing.discard_paths`), which a delete cut short leaves for the next pass."""
-    leftover = corpus(landing.discard_path_for(repo["live"]), "old", [], marker="leftover")
+    leftover = corpus(repo["live"].with_name(f"{repo['live'].name}.discard"), "old", [], marker="leftover")
     corpus(repo["next"], "B", ["u-1"], marker="new")
     code, _out, err = run_land(land_argv(repo, keep_discard=True))
     assert code == 0, err
@@ -573,7 +574,7 @@ def test_clone_tree_writes_never_touch_the_source(tmp_path):
 
 
 def test_the_code_digest_moves_with_a_protocol_served_or_status_module_only(tmp_path):
-    """The digest the server advertises and the cycle compares covers exactly the land protocol's modules, on the server's side and in the program's sources, among which the sweep package's write the store the server reads and take the lock its saves take, the modules the server answers its other routes from with the pipeline and validation trees those run, and the modules its /status runs beside `status.py`, so an edit to one of them, the store's writer in the binary and the kern stage the kerning routes run among them, makes the cycle restart a server started before it, and an edit to another review module, a test of the binary's or a tool does not. A missing file hashes as empty, so every named one is checked to exist in the tree."""
+    """The digest the server advertises and the cycle compares covers exactly the land protocol's modules, on the server's side and in the program's sources, among which the sweep package's write the store the server reads and take the lock its saves take, the modules the server answers its other routes from with the pipeline those run, and the modules its /status runs beside `status.py`, so an edit to one of them, the store's writer in the binary and the kern stage the kerning routes run among them, makes the cycle restart a server started before it, and an edit to another review module, a test of the binary's or a tool does not. A missing file hashes as empty, so every named one is checked to exist in the tree."""
     engine_dir = Path(landing.__file__).resolve().parent.parent
     assert all((engine_dir / name).is_file() for name in landing.STATUS_MODULES)
     assert all((engine_dir / "tools" / name).is_file() for name in landing.STATUS_TOOL_MODULES)
@@ -591,7 +592,6 @@ def test_the_code_digest_moves_with_a_protocol_served_or_status_module_only(tmp_
     watched_paths += [
         engine / "pipeline" / "kern.py",
         engine / "pipeline" / "spec_load.py",
-        engine / "validation" / "shaping.py",
     ]
     others = [
         review / "build.py",
@@ -616,9 +616,8 @@ ROUTE_IMPORTS_OUTSIDE_THE_DIGEST = {
     "engine/review/__init__.py": "an empty package file",
     "engine/review/snapshot.py": "the snapshot's reader, which the digest covers by `STATUS_MODULES`",
     "engine/review/store_lock.py": "a land-protocol module, which the digest covers by `PROTOCOL_MODULES`",
-    "engine/tools/blood_build.py": "the build of the Blood programs, which the digest covers by `STATUS_TOOL_MODULES`",
+    "engine/tools/blood_build.py": "the build of the program, which the digest covers by `STATUS_TOOL_MODULES`",
     "engine/tools/ams_program.py": "the program's build and start, which the digest covers by `STATUS_TOOL_MODULES`",
-    "engine/tools/check_inventory_exec.py": "the kern inventory's position check, which run_build_gates' gates run and the routes never call",
     "engine/tools/console.py": "the build's terminal lines",
     "engine/tools/cycle_paths.py": "the cycle's own paths, read by build and gate functions the routes never call",
     "engine/tools/cycle_timings.py": "the timings journal",
@@ -627,10 +626,7 @@ ROUTE_IMPORTS_OUTSIDE_THE_DIGEST = {
     "engine/tools/lock_digest.py": "uv.lock's line of the run_build key, which the routes never compute",
     "engine/tools/cores.py": "pool widths",
     "engine/tools/peak_rss.py": "memory telemetry",
-    "engine/tools/pins_exec.py": "the pin checker's runner, which run_build_gates' Manual-pin gate runs and the routes never call",
     "engine/tools/skip_keys.py": "the build's skip keys, read by build and gate functions the routes never call",
-    "engine/tools/sweep_facts_exec.py": "the sweep facts' runner, which run_build_gates' conformance sweep runs and the routes never call",
-    "engine/tools/sweep_run_exec.py": "the sweep driver's runner, which run_build_gates' conformance sweep runs and the routes never call",
 }
 
 
@@ -691,7 +687,6 @@ STATUS_IMPORTS_OUTSIDE_THE_DIGEST = {
     "engine/review/__init__.py": "an empty package file",
     "engine/review/enrich.py": "the spec loader `snapshot_exec.write_spec` uses for a take or a sweep, neither of which /status runs",
     "engine/review/settled_build.py": "whether a green build stands, which `snapshot take` and a retake ask and /status never does",
-    "engine/tools/check_inventory_exec.py": "the kern inventory's position check, which run_build_gates' gates run and /status never calls",
     "engine/tools/console.py": "the build's terminal lines",
     "engine/tools/cycle_paths.py": "the cycle's own paths, read by build and gate functions /status never calls",
     "engine/tools/cycle_timings.py": "the timings journal",
@@ -699,10 +694,7 @@ STATUS_IMPORTS_OUTSIDE_THE_DIGEST = {
     "engine/tools/lock_digest.py": "uv.lock's line of the run_build key, which /status never computes",
     "engine/tools/cores.py": "pool widths",
     "engine/tools/peak_rss.py": "memory telemetry, which /status never calls",
-    "engine/tools/pins_exec.py": "the pin checker's runner, which run_build_gates' Manual-pin gate runs and /status never calls",
     "engine/tools/skip_keys.py": "the build's skip keys, read by build and gate functions /status never calls",
-    "engine/tools/sweep_facts_exec.py": "the sweep facts' runner, which run_build_gates' conformance sweep runs and /status never calls",
-    "engine/tools/sweep_run_exec.py": "the sweep driver's runner, which run_build_gates' conformance sweep runs and /status never calls",
 }
 
 

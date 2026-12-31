@@ -10,7 +10,7 @@ import pytest
 
 from engine.tools import console
 from engine.tools.cycle_timings import parse_inner_timings
-from engine.tools.peak_rss import bytes_to_gb, rss_token
+from engine.tools.peak_rss import bytes_to_gb
 
 
 class _Clock:
@@ -72,7 +72,7 @@ def test_the_writers_default_to_stdout_resolved_at_write_time(capsys):
 
 def test_timing_writes_exactly_what_the_timings_journal_parses():
     sink = io.StringIO()
-    console.timing("build_tables", 243.05, rss_token(8_940_000_000), file=sink)
+    console.timing("build_tables", 243.05, "rss_gb=8.94", file=sink)
     console.timing("review.build enrich", 12.0, "\t(4 shards)", file=sink)
     assert parse_inner_timings(sink.getvalue()) == [
         {"label": "build_tables", "elapsed_s": 243.1, "rss_gb": 8.94},

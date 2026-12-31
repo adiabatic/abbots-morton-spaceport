@@ -8,7 +8,6 @@ from engine.pipeline.fixtures import mini_spec
 from engine.pipeline.model import (
     Bitmap,
     CellId,
-    Settled,
     feature_config_token,
     locked_glyph_name,
     marker_glyph_name,
@@ -23,13 +22,6 @@ class TestIdentity:
         assert a == b
         assert hash(a) == hash(b)
         assert len({a, b}) == 1
-
-    def test_settled_carries_junction_and_extension(self):
-        settled = Settled(
-            cell=CellId("qsMay", "loop", None, "x-height", ()), junction="x-height", extension=1
-        )
-        assert settled.junction == "x-height"
-        assert settled.extension == 1
 
 
 class TestBitmap:

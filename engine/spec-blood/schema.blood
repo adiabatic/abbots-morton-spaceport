@@ -118,10 +118,10 @@ pub fn Schema.parse(text: str, name: str) -> Schema fails { PyErr } {
 }
 
 /// A JSON number no float holds.
-priv struct UnheldNumber {}
+pub struct UnheldNumber {}
 
 /// A JSON value in the tree.
-priv fn Tree.from_json(mut t: Tree, doc: ams_kernel.Json, node: u32) -> Ref fails { UnheldNumber } {
+pub fn Tree.from_json(mut t: Tree, doc: ams_kernel.Json, node: u32) -> Ref fails { UnheldNumber } {
     let refs: Vec<Ref> = []
     match doc.kind(node) {
         .Null => t.none(),

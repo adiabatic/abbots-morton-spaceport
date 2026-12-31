@@ -7,17 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from engine.pipeline import (
-    compile_exec,
-    fixtures,
-    kern,
-    kernel_exec,
-    kernel_io,
-    minting,
-    model,
-    readback_exec,
-    spec_load,
-)
+from engine.fixtures import chain_runs, compile_runs, drawn_glyphs, readback_runs, table_runs
+from engine.pipeline import kern, kernel_io, model, spec_load
 from engine.pipeline.spec_load import SpecError, SpecWarning, load_spec
 from engine.test_glyph_chain_exec import kernable_spec
 
@@ -127,13 +118,13 @@ class TestTheLoader:
 
 
 def _redrawn_spec() -> tuple[model.ResolvedSpec, model.CellId]:
-    """The mini fixture spec (`kernable_spec`) with ss06 registered as a cosmetic set and a `cosmetic:` record on the stance of the first unjoined cell `default` reaches, whose drawing drops one ink pixel. ss06 settles as `default` does, so the cell is read from `default`'s table built alone (`kernel_exec.build_alone`)."""
+    """The mini fixture spec (`kernable_spec`) with ss06 registered as a cosmetic set and a `cosmetic:` record on the stance of the first unjoined cell `default` reaches, whose drawing drops one ink pixel. ss06 settles as `default` does, so the cell is read from `default`'s table built alone (`table_runs.build_alone`)."""
     base = kernable_spec()
-    decision, _joins = kernel_exec.build_alone(base, ["default"])["default"]
+    decision, _joins = table_runs.build_alone(base, ["default"])["default"]
     cells = sorted(
         (
             cell
-            for cell in minting.mint_cell_glyphs(base, decision)
+            for cell in drawn_glyphs.mint_cell_glyphs(base, decision)
             if cell.entry is None
             and cell.exit is None
             and not cell.adjustments
@@ -167,8 +158,8 @@ def _redrawn_spec() -> tuple[model.ResolvedSpec, model.CellId]:
 def built(tmp_path_factory):
     spec, target = _redrawn_spec()
     directory = tmp_path_factory.mktemp("senior-cosmetic")
-    emission = fixtures.built_emission(spec, directory / "tables")
-    font_path = compile_exec.build_font(emission.glyphs, emission.code(), directory / "SeniorCosmetic.otf")
+    emission = chain_runs.built_emission(spec, directory / "tables")
+    font_path = compile_runs.build_font(emission.glyphs, emission.code(), directory / "SeniorCosmetic.otf")
     return SimpleNamespace(target=target, emission=emission, font_path=font_path)
 
 
@@ -192,7 +183,7 @@ class TestTheEmittedFont:
 
     def test_read_back_passes_and_checks_the_lookup(self, built):
         """The compiled font reads back clean (`ams readback`) against the plan it emitted, which counts the cosmetic lookup's substitutions and registrations. The read-back cases build the same font and hold its refusals of a copy that moves the letters after it and of a plan whose lookup the font does not hold (`cosmetic-copy-widened` and `cosmetic-plan-widened` in engine/build-blood/fixtures/whole-read-backs/cases.json)."""
-        report = readback_exec.verify(built.font_path, built.emission.texts["plan"].encode()).report
+        report = readback_runs.verify(built.font_path, built.emission.texts["plan"].encode()).report
         assert report["pass"], report["divergences"]
         assert report["checked"]["cosmetic_substitutions"] == len(
             next(iter(built.emission.plan["gsub"]["cosmetic_lines"].values()))

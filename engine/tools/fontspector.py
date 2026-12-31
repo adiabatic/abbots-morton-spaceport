@@ -27,7 +27,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from engine.pipeline import fingerprint
-from engine.pipeline.build_family import font_file_name
+from engine.tools.suite_fonts import STYLES, font_file_name
 
 ROOT = Path(__file__).resolve().parents[2]
 SITE = Path("site")
@@ -35,7 +35,6 @@ PROFILE = Path("engine") / "tools" / "fontspector.toml"
 # A cache of a download pinned by hash, so deleting it costs one fetch.
 STORE = Path("var") / "fontspector"
 FAMILIES = ("mono", "junior", "senior")
-STYLES = ("Regular", "Bold")
 
 VERSION = "1.9.3"
 RELEASES = "https://github.com/fonttools/fontspector/releases/download"

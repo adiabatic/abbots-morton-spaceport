@@ -1,6 +1,6 @@
-"""The keys that say whether a build stage is current, and the green records they are compared with: run_build's skip key and what its moved labels mean (`run_build_skip_lines`, `kern_only_rebuild`, `only_gate_side_moved`, `stage_a_current`), gate:conform's (`conform_skip_fingerprint`), the deep sweep's (`deep_sweep_skip_lines`, `deep_sweep_status`) and the deep replay's (`ReplayDepths`, `record_deep_replay_green`, `deep_replay_status`). The artifact cycle (`engine.tools.artifact_cycle`) plans a pass with them, and run_build, its gates, the font publish (`engine.tools.build_fonts`), the snapshot's green-build check (`engine/review/settled_build.py`) and the deep sweep and replay record and read them through the same functions, so a hand run and a pass agree on what is current.
+"""The keys that say whether a build stage is current, and the green records they are compared with: run_build's skip key and what its moved labels mean (`run_build_skip_lines`, `kern_only_rebuild`, `only_gate_side_moved`, `stage_a_current`), gate:conform's (`conform_skip_fingerprint`), the deep sweep's (`deep_sweep_skip_lines`, `deep_sweep_status`) and the deep replay's (`ReplayDepths`, `record_deep_replay_green`, `deep_replay_status`). The artifact cycle (`engine.tools.artifact_cycle`) plans a pass with them, and run_build, the font publish (`engine.tools.build_fonts`), the snapshot's green-build check (`engine/review/settled_build.py`) and the deep sweep and replay record and read them through the same functions, so a hand run and a pass agree on what is current.
 
-The module imports neither the cycle driver, the review server nor run_build, since run_build and its gates import it. gate:make-test's key is `engine.tools.make_test_key`, and the engine suite's is `contracts_closure.contracts_closure`. The module is under engine/tools/, outside the code `fingerprint.pipeline_code_paths` hashes, so an edit to it moves no key it computes.
+The build's keys hold data and the program's sources and no Python, since none decides what a build makes. The module imports neither the cycle driver, the review server nor run_build, since run_build imports it. gate:make-test's key is `engine.tools.make_test_key`, and the engine suite's is `contracts_closure.contracts_closure`.
 """
 
 from __future__ import annotations
@@ -23,55 +23,54 @@ BEHAVIOR_CLASSES = cycle_paths.BUILD_OUT / "behavior_classes.json"
 BEHAVIOR_CLASSES_FORMAT = "ams-behavior-classes/1"
 CONFORM_MAX_LENGTH_DEFAULT = 4
 DEEP_SWEEP_MAX_LENGTH_DEFAULT = 5
-# One letter past the build's own replay (`run_build_exec.REPLAY_MAX_LENGTH`), the depth at which a text first puts a letter in the third lookahead slot behind a letter on the left. The deep replay checks that one extra letter, and `make replay-deep ARGS='--max-length 6'` goes deeper on demand.
+# One letter past the build's own replay (`REPLAY_MAX_LENGTH` in engine/build-blood/build_inputs.blood), the depth at which a text first puts a letter in the third lookahead slot behind a letter on the left. The deep replay checks that one extra letter, and `make replay-deep ARGS='--max-length 6'` goes deeper on demand.
 DEEP_REPLAY_MAX_LENGTH_DEFAULT = 5
-# The Python that writes what the glyph chain and the font compile read beside the spec's dump and the tables, which `deep_sweep_skip_lines` hashes beside the Blood code that makes the font and sweeps it (`SWEEP_BLOOD_ENTRIES`): the after-tables run's request, with the glyph files and the fonts' paths (`after_tables_exec`, `compile_exec`) and the choice of those files (`font_sources`), and the glyph chain's part of it, with the runes' kern, cosmetic and variation records and the namer dot's drawings, which that module also reads from their glyph file (`glyph_chain_exec`, `namer_dot_glyphs`). The Blood code holds what turns a build's plan into the font's bytes: the emission that writes the rune feature code and the compile that writes the fonts from it.
-COMPILE_CODE_FILES = (
-    "engine/pipeline/after_tables_exec.py",
-    "engine/pipeline/compile_exec.py",
-    "engine/pipeline/font_sources.py",
-    "engine/pipeline/glyph_chain_exec.py",
-)
-# The sweep's own Python, which `deep_sweep_skip_lines` hashes beside the font-compilation code and the Blood code that makes the font and sweeps it, so an edit to any of it reruns gate:conform and makes the deep sweep and its targeted mode due, as an edit to the code that compiles the font does: what decides what the sweeps sweep and what their answers make of the font: the rosters, the maximum lengths and the plan-time check (engine/pipeline/conform.py), the deep sweep's plan, widths, green records and targeted key (engine/tools/deep_sweep.py), and the modules that write the facts' request and the driver's and read their answers (engine/tools/sweep_facts_exec.py, engine/tools/sweep_run_exec.py). The Blood code holds the facts' writer, the unit and the driver.
-# What the sweeps also execute and the keys leave out: engine/pipeline/run_build_gates.py, whose sweep half hands the run to `sweep_run_exec.conform_sweep` and reads its summary's `pass` beside the defect gate, the pin gate and the command line, so keying on it would rerun gate:conform for every edit to those (engine/test_run_build_green.py holds the sweep half, and an edit to it reruns the run_build gates as a gate-side label); engine/tools/sweep_binary.py and engine/tools/ams_program.py, through which every caller starts and builds the program, and engine/tools/blood_build.py, whose `reach_lines` picks the Blood sources these lines hash, which decide nothing a sweep finds; and the table build's modules the requests and the plan-time check are written with (`labels.features_for_config` and `labels.spec_alphabet`, `model.settlement_features`, `model.isolated_overlay_active` and `model.raw_rename_map`, `kernel_exec`'s spec dump), which the table build runs too, so an edit to one moves the tables' stamp and the table-reuse key and builds the tables and the font again, with the string replay over them; the sweep keys leave such an edit out as they leave out a rune edit, which also rebuilds both, and key on the rule shapes the build emits instead (`conform_skip_fingerprint` says why). engine/test_build_code_closure.py holds the roster to the closures it names.
+# The deep sweep's own Python, which `deep_sweep_skip_lines` hashes beside the Blood code that makes the font and sweeps it, so an edit to any of it makes the deep sweep and its targeted mode due: what decides what the sweep sweeps and what it makes of the answers, which is the configurations, the maximum lengths and the plan-time check (engine/pipeline/conform.py), the plan, the widths, the green records and the targeted key (engine/tools/deep_sweep.py), and the modules that write the facts' request and the driver's and read their answers (engine/tools/sweep_facts_exec.py, engine/tools/sweep_run_exec.py). gate:conform runs none of it: `ams conform` decides what it sweeps, so its key leaves these lines out (`conform_skip_lines`).
+# What the deep sweep also executes and the key leaves out: engine/tools/sweep_binary.py and engine/tools/ams_program.py, through which every caller starts and builds the program, and engine/tools/blood_build.py, whose `reach_lines` picks the Blood sources these lines hash, which decide nothing a sweep finds; and the modules its requests and its plan-time check are written with (`labels.features_for_config` and `labels.spec_alphabet`, `model.settlement_features`, `model.isolated_overlay_active` and `model.raw_rename_map`, `kernel_exec`'s spec dump), each of which restates what the program computes for itself.
 SWEEP_CODE_FILES = (
     "engine/pipeline/conform.py",
     "engine/tools/deep_sweep.py",
     "engine/tools/sweep_facts_exec.py",
     "engine/tools/sweep_run_exec.py",
 )
-# The definitions whose reach `deep_sweep_skip_lines` hashes the Blood sources of (`blood_build.reach_lines`), beside every source of the packages whose code `ams kernel` runs (`blood_build.GROUPS`), which builds the tables the font is compiled from: `ams run`, which builds the tables, compiles Regular and Bold and reads them back (`run_command`); `ams after-tables`, which compiles and reads them back in a kern-only pass and in the accept's remake (`after_tables_command`); the facts the sweep reads beside the font (`sweep_facts_command`); the driver (`sweep_run`) and the unit it starts as a process of its own (`sweep_font`); and `ams spec`, which loads the spec the build and the sweep read (`ams_spec.run`); and what the homes (`SWEEP_BLOOD_HOMES`) run before each command, which reads the command line (`ams_kernel.unicode_arguments`) and opens the standard streams a parent left closed (`ams_sweep.open_missing_streams`). The review's code, `explain`, `probe`, `check-sets` and the kern recompile of the review's kerning view are outside what they reach, and engine/test_blood_code_closure.py holds that.
+# The definitions whose reach `deep_sweep_skip_lines` hashes the Blood sources of (`blood_build.reach_lines`), beside every source of the packages whose code `ams kernel` runs (`blood_build.GROUPS`), which builds the tables the font is compiled from: the load of the checkout (`BuildInputs.load`) and the request of everything after the tables (`BuildInputs.after_request`), which names the glyph files and carries the kern, cosmetic and variation records and the namer dot's drawings; the run that builds the tables, compiles Regular and Bold and reads them back (`run_stages`), whose part after the tables is also a kern-only build's; gate:conform's sweep (`run_conformance`); the facts the deep sweep has written for it (`sweep_facts_command`), the driver it asks (`sweep_run`) and the unit both sweeps start as a process of its own (`sweep_font`); the load of the spec for a Python caller (`ams_spec.run_load`); and what the homes (`SWEEP_BLOOD_HOMES`) run before each command, which reads the command line (`ams_kernel.unicode_arguments`) and settles and opens the standard streams (`ams_kernel.settle_streams`, `ams_sweep.open_missing_streams`). The stamps and digests, the gates and the kern-only build of engine/build-blood/build_command.blood, the review's code, `explain`, `probe`, `check-sets` and the kern recompile of the review's kerning view are outside what they reach, and engine/test_blood_code_closure.py holds that.
 SWEEP_BLOOD_ENTRIES = (
-    "ams_build.run_command",
-    "ams_build.after_tables_command",
+    "ams_build.BuildInputs.load",
+    "ams_build.BuildInputs.after_request",
+    "ams_build.run_stages",
+    "ams_build.run_conformance",
     "ams_build.sweep_facts_command",
     "ams_sweep.sweep_run",
     "ams_sweep.sweep_font",
     "ams_sweep.open_missing_streams",
     "ams_kernel.unicode_arguments",
-    "ams_spec.run",
+    "ams_spec.run_load",
     "ams_kernel.settle_streams",
 )
-# The definitions whose own file `deep_sweep_skip_lines` hashes without what they reach: the program's entry, and what hands a command line to a command of the builder's or of the sweeps' (`run`, `dispatch`). Everything else they name is reached by `SWEEP_BLOOD_ENTRIES`, runs one of the program's other commands or is one of its usage texts, and engine/test_blood_code_closure.py lists those.
+# The definitions whose own file `deep_sweep_skip_lines` hashes without what they reach: the program's entry, what hands a command line to a command of the builder's, of the sweeps' or of the loader's (`run`, `dispatch`), and gate:conform's command. Everything else they name is reached by `SWEEP_BLOOD_ENTRIES`, runs one of the program's other commands, is one of its usage texts or decides nothing of a sweep, and engine/test_blood_code_closure.py lists those.
 SWEEP_BLOOD_HOMES = (
     "ams.main",
     "ams_build.run",
     "ams_build.dispatch",
+    "ams_build.conform_command",
     "ams_sweep.run",
     "ams_sweep.dispatch",
+    "ams_spec.run",
 )
 # The ledger the spec loader holds the checkout's runes to (`spec_load.DEFAULT_LIGATURE_OMISSIONS_PATH`).
 LIGATURE_OMISSIONS_LABEL = "engine/ligature-omissions.yaml"
 
 
 def run_build_skip_lines(root: Path = ROOT) -> list[str]:
-    """Return the per-file `label\\tdigest` lines behind `run_build_skip_fingerprint`: every data input and pipeline module individually (each data input by its prose-insensitive digest, `fingerprint.data_lines`, which leaves out every rune's `kern` block), one line per rune for its `kern` block alone (`fingerprint.kern_lines`, labeled `<rune label>#kern`), one line per file the full font compile reads for its non-Quikscript part (`fingerprint.font_data_lines`, labeled `<label>#font`; glyph_data/punctuation.yaml's, whose data line covers the rest of it, holds only which of its glyphs share a bitmap), the contact allow-list by its own prose-insensitive digest, and uv.lock by its dependency pins (`fingerprint.lock_digest`, which ignores the project's own version block, so a version bump leaves the line unchanged and a fontTools or uharfbuzz bump changes it). The green record stores these lines, so a skip miss can name which input changed, and the pass can check whether every changed label reaches the font alone (`kern_only_rebuild`).
+    """Return the per-file `label\\tdigest` lines behind `run_build_skip_fingerprint`: every file the tables read, by its prose-insensitive digest (`fingerprint.data_lines`, which leaves out every rune's `kern` block), one line per rune for its `kern` block alone (`fingerprint.kern_lines`, labeled `<rune label>#kern`), one line per file the full font compile reads for its non-Quikscript part (`fingerprint.font_data_lines`, labeled `<label>#font`; glyph_data/punctuation.yaml's, whose data line covers the rest of it, holds only which of its glyphs share a bitmap), the contact allow-list by its own prose-insensitive digest, the ledger of ligature omissions, and the program's sources (`blood_build.key_lines`), whose HarfBuzz line is what of `uv.lock` a build reads. The green record stores these lines, so a skip miss can name which input changed, and the pass can check whether every changed label reaches the font alone (`kern_only_rebuild`).
 
     The allow-list is here and in no fingerprint component. Only the defect gate reads it, so a bless must change this key and should not change the corpus's stamp. A missing allow-list contributes no line, as `path_lines` drops a missing file.
 
     The ledger of right-facing ligature omissions (`LIGATURE_OMISSIONS_LABEL`) has a line of its own and is in no fingerprint component either: the spec loader refuses the runes over it and takes nothing else from it.
 
-    While the alphabet switch is set, the lines end with its token (`spec_load.alphabet_lines`), so a green over the whole alphabet never covers a small one, nor the reverse; the label is build-side (`gate_side_label`), so a moved token rebuilds. With the switch unset no line is added. No other variable a build reads changes what it makes: the rest are widths, budgets, limits and records of the run.
+    While the alphabet switch is set, the lines end with its token (`spec_load.alphabet_lines`), so a green over the whole alphabet never covers a small one, nor the reverse; the label is neither gate-side nor font-only, so a moved token rebuilds. With the switch unset no line is added. No other variable a build reads changes what it makes: the rest are widths.
+
+    The two Manual pages are in no line, though the pin gate checks their pins and the kern inventory shows their words: an edit to a page builds nothing, and the font suite checks the edited pin (`engine/build-blood/pin_gate.blood`).
     """
     from engine.pipeline import fingerprint, spec_load
 
@@ -82,21 +81,9 @@ def run_build_skip_lines(root: Path = ROOT) -> list[str]:
     if allow.is_file():
         lines.append(f"{fingerprint.CONTACT_ALLOW_LABEL}\t{fingerprint.contact_allow_digest(allow)}")
     lines += fingerprint.path_lines(root, [root / LIGATURE_OMISSIONS_LABEL])
-    lines += fingerprint.path_lines(root, fingerprint.pipeline_code_paths(root))
-    lines.append(f"uv.lock\t{_lock_line_digest(root / 'uv.lock')}")
     lines += spec_load.alphabet_lines()
     lines += blood_build.key_lines(root)
     return lines
-
-
-def _lock_line_digest(path: Path) -> str:
-    """Return `fingerprint.lock_digest`, or `_sha256_path`'s `absent` for a missing lock, which is what the fake repos without one record."""
-    from engine.pipeline import fingerprint
-
-    try:
-        return fingerprint.lock_digest(path)
-    except OSError:
-        return "absent"
 
 
 def _files_of(lines: list[str]) -> dict[str, str]:
@@ -108,7 +95,7 @@ def run_build_skip_files(root: Path = ROOT) -> dict[str, str]:
 
 
 def run_build_skip_fingerprint(root: Path = ROOT) -> str:
-    """Return the content key over everything a full run_build reads: the data inputs and pipeline code per file, the contact allow-list the defect gate reads, and uv.lock's dependency pins. A key equal to the recorded green means a rerun would reproduce engine/out/build byte for byte. A different key says only that something changed; which lines changed decides whether the pass runs a full build or a kern-only rebuild (`kern_only_rebuild`)."""
+    """Return the content key over what a full run_build reads and runs (`run_build_skip_lines`). A key equal to the recorded green means a rerun would reproduce engine/out/build byte for byte. A different key says only that something changed; which lines changed decides whether the pass runs a full build or a kern-only rebuild (`kern_only_rebuild`)."""
     return _digest_lines(run_build_skip_lines(root))
 
 
@@ -138,15 +125,10 @@ def moved_input_labels(record: dict | None, current: dict[str, str]) -> list[str
 
 
 def gate_side_label(label: str) -> bool:
-    """Return whether one `run_build_skip_lines` label names an input the run_build gates read and the build does not. When only such inputs changed since a green build, that build's font is still the one a build would make (`build_fonts.senior_staleness`), and a build of them reuses the tables on disk (`run_build.table_reuse_lines`). Three kinds qualify, and `fingerprint.tables_value` covers none of them, so an enumeration on disk stays current. The contact allow-list (`fingerprint.CONTACT_ALLOW_LABEL`) is read by the defect gate, which reads minted glyphs and mints none. The ligature-omission ledger (`LIGATURE_OMISSIONS_LABEL`) can only make the spec loader refuse the runes. The gate-side code (`fingerprint.GATE_SIDE_CODE_MODULES`, whose comment says what each is) never runs in the table build or the font compile, and engine/test_build_code_closure.py checks that the build never reaches it.
-
-    `uv.lock` is not gate-side, although the tables' stamp does not cover it either. It pins uharfbuzz and fontTools, so a bump can change what HarfBuzz does with the compiled font and what the build's checks read of it, and this must never vouch for a font checked under a different toolchain; the font compile's own toolchain is what the Blood workspace's lock pins, in the tables' stamp. No Blood source is gate-side, one that only a check runs included, so an edit to one rebuilds. Its line covers only the dependency pins (`fingerprint.lock_digest`), so the project's own version bump leaves the line unchanged and never reaches this question.
-    """
+    """Return whether one `run_build_skip_lines` label names a reviewed ledger, which a build is held to and makes nothing from. When only such inputs changed since a green build, that build's font is still the one a build would make (`build_fonts.senior_staleness`), and a build of them reuses the tables on disk, since neither is in the tables' stamp (`fingerprint.tables_value`) or the table-reuse key. The contact allow-list (`fingerprint.CONTACT_ALLOW_LABEL`) is read by the defect gate, which reads minted glyphs and mints none. The ligature-omission ledger (`LIGATURE_OMISSIONS_LABEL`) can only make the spec loader refuse the runes. No Blood source is gate-side, one that only a check runs included, so an edit to one rebuilds."""
     from engine.pipeline import fingerprint
 
-    if label in (fingerprint.CONTACT_ALLOW_LABEL, LIGATURE_OMISSIONS_LABEL):
-        return True
-    return label in fingerprint.GATE_SIDE_CODE_MODULES
+    return label in (fingerprint.CONTACT_ALLOW_LABEL, LIGATURE_OMISSIONS_LABEL)
 
 
 def kern_side_label(label: str) -> bool:
@@ -169,7 +151,7 @@ def font_only_label(label: str) -> bool:
 
 
 def kern_only_rebuild(record: dict | None, current: dict[str, str]) -> list[str] | None:
-    """Return the labels that changed since the last green build when every one reaches the font alone (`font_only_label`: a kern line or a font-data line), and None otherwise: no green record, nothing changed, or another input moved. The list is empty when nothing changed but the record is marked (`green_record.artifacts_replaced`): a later run replaced that build's font, and recompiling it over the tables on disk puts it back. The cycle then plans `run_build --kern-only`, which recompiles the font over the tables on disk, and the pass uses this to decide whether it may record a green. The kern blocks feed no table, no settlement and no review unit (`fingerprint.rune_file_digest` leaves them out), and the font data feeds only the non-Quikscript glyphs and the Latin features, which no Quikscript text reaches, so a prior green over every other input vouches for everything but the font, which the child rebuilds and reads back. The rebuild is sound only with two more checks. The build on disk must be one the pass can stand on (`build_fonts.kern_only_base_present`), its tables carrying the stamp of the sources on disk, which is checked again before and after the child (`artifact_cycle.tables_stamped`). And the Stage A record must match the sources on disk (`stage_a_current`), before the plan and before and after the child, because the child keeps the Manual-pin summary it finds, and only a matching record shows it is a passing run's. A red build or a declined Stage A record leaves none, and the cycle then runs a full build."""
+    """Return the labels that changed since the last green build when every one reaches the font alone (`font_only_label`: a kern line or a font-data line), and None otherwise: no green record, nothing changed, or another input moved. The list is empty when nothing changed but the record is marked (`green_record.artifacts_replaced`): a later run replaced that build's font, and recompiling it over the tables on disk puts it back. The cycle then plans `run_build --kern-only`, which recompiles the font over the tables on disk, and the pass uses this to decide whether it may record a green. The kern blocks feed no table, no settlement and no review unit (`fingerprint.data_lines` leaves them out), and the font data feeds only the non-Quikscript glyphs and the Latin features, which no Quikscript text reaches, so a prior green over every other input vouches for everything but the font, which the child rebuilds and reads back. The rebuild is sound only with two more checks. The build on disk must be one the pass can stand on (`build_fonts.kern_only_base_present`), its tables carrying the stamp of the sources on disk, which is checked again before and after the child (`artifact_cycle.tables_stamped`). And the Stage A record must match the sources on disk (`stage_a_current`), before the plan and before and after the child, because the child keeps the Manual-pin summary it finds, and only a matching record shows it is a passing run's. A red build or a declined Stage A record leaves none, and the cycle then runs a full build."""
     moved = moved_input_labels(record, current)
     if moved is None:
         described = record is not None and isinstance(record.get("files"), dict)
@@ -192,9 +174,9 @@ def moved_inputs_note(record: dict | None, current: dict[str, str], limit: int =
 
 
 def stage_a_current(root: Path = ROOT) -> bool:
-    """Return whether the Stage A record under engine/out/build matches what a pass over the sources on disk would write. A kern-only rebuild runs only over a matching record and carries it forward, since it rewrites nothing the record vouches for but the font's `kern` lookup, which the corpus does not read (`run_build.kern_only_run`). A build deletes the record before it rewrites anything there, and writes back the values it captured before reading its inputs only once its gates pass and those values still hold (`run_build_gates._settle_stage_a`). So a matching record shows that the Manual-pin summary beside it was written by a run whose gates passed over these Stage A inputs, and that the tables and Senior-Regular.otf are the ones that run built (unless an input was edited and reverted while that run ran, which `run_build_gates._settle_stage_a` cannot see: the build may have read the edit, and it records the sources without it).
+    """Return whether the Stage A record under engine/out/build matches what a pass over the sources on disk would write. A kern-only rebuild runs only over a matching record and carries it forward, since it rewrites nothing the record vouches for but the font's `kern` lookup, which the corpus does not read (`run_build.kern_only_run`). A build deletes the record before it rewrites anything there, and writes the values it took before it read its inputs only once its gates pass and the data still has them (`full_build` in engine/build-blood/build_command.blood). So a matching record shows that the Manual-pin summary beside it was written by a run whose gates passed over these Stage A inputs, and that the tables and Senior-Regular.otf are the ones that run built (unless an input was edited and reverted while that run ran, which no check sees: the build may have read the edit, and it records the sources without it).
 
-    The plain run_build skip requires it, so when run_build skips it always holds. Of the inputs the run_build key names (`run_build_skip_lines`), uv.lock, the lines that reach the font alone (`font_only_label`), the contact allow-list and the ligature-omission ledger are outside every Stage A component.
+    The plain run_build skip requires it, so when run_build skips it always holds. Of the inputs the run_build key names (`run_build_skip_lines`), the lines that reach the font alone (`font_only_label`), the contact allow-list and the ligature-omission ledger are outside every Stage A component.
     """
     from engine.pipeline import fingerprint
 
@@ -203,8 +185,12 @@ def stage_a_current(root: Path = ROOT) -> bool:
 
 
 def conform_skip_lines(root: Path = ROOT, max_length: int = CONFORM_MAX_LENGTH_DEFAULT) -> list[str] | None:
+    """Return the lines behind `conform_skip_fingerprint`: the deep sweep's without those of the Python that only the deep sweep runs (`SWEEP_CODE_FILES`), and the maximum length."""
     lines = deep_sweep_skip_lines(root)
-    return None if lines is None else [*lines, f"max_length\t{max_length}"]
+    if lines is None:
+        return None
+    shared = [line for line in lines if line.split("\t", 1)[0] not in SWEEP_CODE_FILES]
+    return [*shared, f"max_length\t{max_length}"]
 
 
 def conform_skip_files(
@@ -215,7 +201,7 @@ def conform_skip_files(
 
 
 def conform_skip_fingerprint(root: Path = ROOT, max_length: int = CONFORM_MAX_LENGTH_DEFAULT) -> str | None:
-    """Return the content key over what the per-edit sweep tests for, matching the deep sweep's key: the deep sweep's lines (`deep_sweep_skip_lines`: the behavior-class set the build enumerated from the emitted lookup, the font-compilation code in `COMPILE_CODE_FILES`, the glyph-name map, the sweep's own code in `SWEEP_CODE_FILES`, the uharfbuzz version, and the Blood code that makes the font and sweeps it) plus the maximum length, so a green at a shorter maximum length cannot satisfy a longer one. None when no behavior-class sidecar can be read, since what the lookup asks of the shaper is then unknown: the sweep is due and its green is neither recorded nor reused (`green_record.settle_green`).
+    """Return the content key over what the per-edit sweep tests for (`conform_skip_lines`): what the deep sweep's key holds but for its Python (`deep_sweep_skip_lines`: the behavior-class set the build enumerated from the emitted lookup, the glyph-name map, and the Blood code that makes the font and sweeps it, with the HarfBuzz it links), plus the maximum length, so a green at a shorter maximum length cannot satisfy a longer one. None when no behavior-class sidecar can be read, since what the lookup asks of the shaper is then unknown: the sweep is due and its green is neither recorded nor reused (`green_record.settle_green`).
 
     The key leaves out the rune digests, the tables' stamp and Senior-Regular.otf's bytes, because a rune edit changes all three on every pass. After the kernel's string replay (`replay-strings`, on every build), what the conformance sweep still checks is how HarfBuzz applies the shapes the emitted lookup gives it, which depends on a rule shape, the code that turns a plan into bytes, and the shaper. An edit that creates no new shape therefore leaves the green standing, and `deep_sweep_skip_lines` says what that green does not vouch for and which checks of every build hold it instead. The class enumeration (`behavior_classes` in `engine/build-blood/emit_gsub.blood`) refuses a formation row, a guard row or a `calt` stage of a shape it gives no token, so a new shape among those always changes the key; a field added to the emission's plan has to be given its tokens there by hand. The accepted cost is that a disagreement only HarfBuzz can see, in a text the kern inventory does not hold, waits for the next code change or deep sweep instead of the next rune edit. The set of texts the conformance sweep shapes is unchanged.
     """
@@ -224,7 +210,7 @@ def conform_skip_fingerprint(root: Path = ROOT, max_length: int = CONFORM_MAX_LE
 
 
 def deep_sweep_skip_lines(root: Path = ROOT) -> list[str] | None:
-    """Return the deep sweep's record key lines: the behavior-class set the build enumerated (engine/out/build/behavior_classes.json, which the build's emission writes: `behavior_classes` in `engine/build-blood/emit_gsub.blood`), the font-compilation code that turns a plan into bytes (`COMPILE_CODE_FILES`), the glyph-name map (postscript_glyph_names.yaml), which the compile builds the font's `cmap` from and which names the glyphs of the code points the sweep looks for, such as `uni200C` for the splitter, the sweep's own Python (`SWEEP_CODE_FILES`, which plans the sweeps and reads their answers; the comment beside it names what the sweeps execute that it leaves out, and why), the shaper version, and the Blood code that makes the font and sweeps it (`blood_build.reach_lines` over `SWEEP_BLOOD_ENTRIES` and `SWEEP_BLOOD_HOMES`, with every source of the kernel's packages, the manifests, the workspace's files, the compiler version and the HarfBuzz line), since an edit to the emission, the compile, the sweep's facts or its unit can change what the sweeps find and must make this sweep and the per-edit sweep due together. The Blood lines hash whole files (`blood_build.reached_sources` says which), so a code edit anywhere in a file that defines something those definitions reach moves a line, and one to a source that defines nothing they reach, holds no trait impl of a type or trait they reach, is outside the kernel's packages and holds none of `SWEEP_BLOOD_HOMES`, such as the review snapshot's, moves none. Where the compiler cannot say what they reach, the lines cover every package's sources (`blood_build.key_lines`). The code is hashed through `fingerprint.path_lines` and the Blood lines, so rewording a docstring or a comment leaves both sweeps' greens valid. None when no build has left a sidecar, in which case the caller should run the cycle before asking whether the deep sweep is due.
+    """Return the deep sweep's record key lines: the behavior-class set the build enumerated (engine/out/build/behavior_classes.json, which the build's emission writes: `behavior_classes` in `engine/build-blood/emit_gsub.blood`), the glyph-name map (postscript_glyph_names.yaml), which the compile builds the font's `cmap` from and which names the glyphs of the code points the sweep looks for, such as `uni200C` for the splitter, the sweep's own Python (`SWEEP_CODE_FILES`, which plans the deep sweep and reads its answers; the comment beside it names what the sweep executes that it leaves out, and why), and the Blood code that makes the font and sweeps it (`blood_build.reach_lines` over `SWEEP_BLOOD_ENTRIES` and `SWEEP_BLOOD_HOMES`, with every source of the kernel's packages, the manifests, the workspace's files, the compiler version and the HarfBuzz line, which names the shaper the program links), since an edit to the emission, the compile, the sweep's facts or its unit can change what the sweeps find and must make this sweep and the per-edit sweep due together. The Blood lines hash whole files (`blood_build.reached_sources` says which), so a code edit anywhere in a file that defines something those definitions reach moves a line, and one to a source that defines nothing they reach, holds no trait impl of a type or trait they reach, is outside the kernel's packages and holds none of `SWEEP_BLOOD_HOMES`, such as the review snapshot's, moves none. Where the compiler cannot say what they reach, the lines cover every package's sources (`blood_build.key_lines`). The code is hashed through `fingerprint.path_lines` and the Blood lines, so rewording a docstring or a comment leaves both sweeps' greens valid. None when no build has left a sidecar, in which case the caller should run the cycle before asking whether the deep sweep is due.
 
     The key leaves out the rune digests and Senior-Regular.otf's bytes, because a rune edit changes both on every pass, and the deep sweep tests HarfBuzz behavior at a depth the per-edit sweep cannot reach. It tests how HarfBuzz applies the set of shapes the emitted lookup gives it, so an edit that creates no new shape leaves its green standing.
 
@@ -233,14 +219,12 @@ def deep_sweep_skip_lines(root: Path = ROOT) -> list[str] | None:
     - The string replay holds the stored rules to the engine over every text up to its length, and the shipped-order walk holds the order the font tries them in, but neither forms a ligature with the font's lookups.
     - The emission refuses two formations that the font's guarded and plain lookups cannot make as settlement does, as when the last letter of a plain ligature begins a guarded one (`check_formation_order` in `engine/build-blood/emit_gsub.blood`), and the loader refuses a ligature of three letters.
     - Read-back holds the compiled font to the emission's plan, row for row, and its ink to the minted drawings, and simulates no shaping.
-    - The kern inventory's position check (`run_build_gates.kern_inventory_check_failure`) shapes every text of the inventory with HarfBuzz over the font just built and holds each glyph's name and place to settlement's, so it shapes the font of a rune edit that leaves both sweeps standing. It reads the texts the inventory holds and no others.
+    - The kern inventory's position check (`inventory_failure` in `engine/build-blood/inventory_gate.blood`) shapes every text of the inventory with HarfBuzz over the font just built and holds each glyph's name and place to settlement's, so it shapes the font of a rune edit that leaves both sweeps standing. It reads the texts the inventory holds and no others.
 
     There is no maximum-length line: a deep sweep runs at any maximum length from the per-edit sweep's 4 up (5 by default), so the depth a green covered is stored in the record's payload and compared with >=. Hashing it into the key would make a length-6 green fail a length-5 question.
 
     Each class is its own line label, not a shared `class` label with the token as its value, so the per-file map behind the key (`_files_of`, stored in the green record) has one entry per token and `moved_inputs_note` can name the new shape, which is all the "due" report says.
     """
-    import importlib.metadata
-
     from engine.pipeline import fingerprint
 
     try:
@@ -255,9 +239,8 @@ def deep_sweep_skip_lines(root: Path = ROOT) -> list[str] | None:
     lines = [f"class:{token}\tpresent" for token in classes]
     lines += fingerprint.path_lines(
         root,
-        [root / rel for rel in (*COMPILE_CODE_FILES, *SWEEP_CODE_FILES, "postscript_glyph_names.yaml")],
+        [root / rel for rel in (*SWEEP_CODE_FILES, "postscript_glyph_names.yaml")],
     )
-    lines.append(f"uharfbuzz\t{importlib.metadata.version('uharfbuzz')}")
     lines += blood_build.reach_lines(root, SWEEP_BLOOD_ENTRIES, SWEEP_BLOOD_HOMES, whole=("kernel",))
     return lines
 
@@ -415,7 +398,7 @@ def record_deep_replay_green(
 
 
 def deep_replay_structure_stamp(root: Path | None = None, spec: ResolvedSpec | None = None) -> str:
-    """Return the deep replay record's structure stamp: the hash of the kernel package's sources and the workspace's files (`blood_build.key_lines`, which drops the sources' whole-line comments but hashes the manifests and the lock as raw bytes, so a comment-only manifest edit moves the stamp), the cross-rune structure (`spec_load.spec_structure_digest`) and the capability features (`spec_load.capability_features`). `spec` is loaded from the tree at `root` when not given, and the root defaults at call time, as in `deep_replay_green_path`. It leaves out the build-side Python and the non-rune data files, which `run_build.locality_lines` hashes for the build's own replay, so an edit there leaves the deep replay current unless it moves a rune digest or something this stamp hashes. A record under another stamp carries no claim (`record_deep_replay_green`), so `deep_replay_status` reports it due and a walk without `--families` covers every text."""
+    """Return the deep replay record's structure stamp: the hash of the kernel package's sources and the workspace's files (`blood_build.key_lines`, which drops the sources' whole-line comments but hashes the manifests and the lock as raw bytes, so a comment-only manifest edit moves the stamp), the cross-rune structure (`spec_load.spec_structure_digest`) and the capability features (`spec_load.capability_features`). `spec` is loaded from the tree at `root` when not given, and the root defaults at call time, as in `deep_replay_green_path`. It leaves out the rest of the program's code and the non-rune data files, which the build's own replay is held to as well (`BuildStamps.replay` in engine/build-blood/build_stamps.blood), so an edit there leaves the deep replay current unless it moves a rune digest or something this stamp hashes. A record under another stamp carries no claim (`record_deep_replay_green`), so `deep_replay_status` reports it due and a walk without `--families` covers every text."""
     from engine.pipeline import kernel_exec, spec_load
 
     root = Path(ROOT if root is None else root)
@@ -497,7 +480,7 @@ def deep_replay_status(
 
 
 def deep_sweep_status(root: Path = ROOT, max_length: int = DEEP_SWEEP_MAX_LENGTH_DEFAULT) -> tuple[str, str]:
-    """Return whether the periodic deep sweep is current for what the build emits, as (status, note) for the cycle's one-line report. `current` means a green record matches the record key at this depth or deeper. `due` means something the deep sweep tests for has changed (a new rule shape, the compilation path, the shaper) or the recorded run was shallower than asked, and `make conform-deep` is the fix. `never-run` means there is no record, and `unknown` means no build has left a behavior-class sidecar to key on. This only reports: the deep sweep is never a cycle gate."""
+    """Return whether the periodic deep sweep is current for what the build emits, as (status, note) for the cycle's one-line report. `current` means a green record matches the record key at this depth or deeper. `due` means something the deep sweep tests for has changed (a new rule shape, the code that makes or sweeps the font, the shaper) or the recorded run was shallower than asked, and `make conform-deep` is the fix. `never-run` means there is no record, and `unknown` means no build has left a behavior-class sidecar to key on. This only reports: the deep sweep is never a cycle gate."""
     fingerprint = deep_sweep_skip_fingerprint(root)
     if fingerprint is None:
         return "unknown", "no behavior-class sidecar yet; it lands with the next build"

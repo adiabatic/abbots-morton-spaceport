@@ -10,7 +10,15 @@ from pathlib import Path
 
 import pytest
 
-from engine.tools import blood_build, contracts_closure, cycle_paths, green_record, make_test_key, skip_keys
+from engine.tools import (
+    blood_build,
+    blood_harfbuzz,
+    contracts_closure,
+    cycle_paths,
+    green_record,
+    make_test_key,
+    skip_keys,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -91,7 +99,7 @@ CONFTEST_LEAVES = (
 
 def test_make_tests_engine_files_are_the_pin_checker_the_root_conftest_imports():
     """`MAKE_TEST_ENGINE_FILES` is the font suite's pin checker: the modules of the root conftest's import closure under engine/ that the closures of its leaves (`CONFTEST_LEAVES`) leave out, which are the module that names the fonts and the pin checker's runner, binary leaf, its build and source fetch. The binary's own sources are in the key through `make_test_font_lines`. A module the conftest reaches that the list misses could change what the suite asserts while its key holds; a rebuild module it does not reach stays exempt."""
-    graph = make_test_key.contracts.ImportGraph(REPO_ROOT)
+    graph = contracts_closure.ImportGraph(REPO_ROOT)
     closure = set(graph.closure("conftest.py"))
     leaves = set().union(*(graph.closure(leaf) for leaf in CONFTEST_LEAVES))
     checker = {rel for rel in closure if rel.startswith("engine/")} - leaves
@@ -149,16 +157,14 @@ def test_make_test_runs_for_an_edit_to_any_file_its_tests_read():
 
 
 def test_make_tests_font_lines_key_the_senior_and_what_mono_and_junior_are_built_from(tmp_path, monkeypatch):
-    """`make_test_font_lines` keys the fonts the session publishes: the Senior's two styles under engine/out/build by content, its glyph-facts sidecar, whether it is current, and the import closure under engine/ of what builds Mono and Junior, with the program that loads the rune files, compiles them and checks the pins, and the spec's data. An edit to a module outside that closure or to a package's tests moves no line, one inside it moves a family line, and one to a package's source its own line. Each of `MAKE_TEST_PARSED_FILES` is among the data lines, which a comment-only edit to the registry leaves alone and a swap of two of its `features:` keys moves, since test/test_shared.py reads their order."""
+    """`make_test_font_lines` keys the fonts the session publishes: the Senior's two styles under engine/out/build by content, its glyph-facts sidecar, whether it is current, the program, which loads the rune files, compiles Mono and Junior and checks the pins, the spec's data, and the module that publishes the fonts. An edit to a module it imports or to a package's tests moves no line, and one to it or to a program's source its own line. Each of `MAKE_TEST_PARSED_FILES` is among the data lines, which a comment-only edit to the registry leaves alone and a swap of two of its `features:` keys moves, since test/test_shared.py reads their order."""
     from engine.pipeline import glyph_facts
     from engine.tools import build_fonts
 
     root = tmp_path / "root"
     files = {
-        "engine/pipeline/build_family.py": "from engine.pipeline import surface\n",
         "engine/pipeline/surface.py": "SURFACE = 1\n",
-        "engine/pipeline/settle.py": "SETTLE = 1\n",
-        "engine/tools/build_fonts.py": "BUILD_FONTS = 1\n",
+        "engine/tools/build_fonts.py": "from engine.pipeline import surface\n",
         "engine/spec-blood/load.blood": "fn load() {}\n",
         "engine/spec-blood/load_tests.blood": 'test "a test" {}\n',
         "engine/build-blood/compile.blood": "fn compile() {}\n",
@@ -180,11 +186,7 @@ def test_make_tests_font_lines_key_the_senior_and_what_mono_and_junior_are_built
 
     base = lines()
     assert base["senior_current"] == "current"
-    assert {key for key in base if key.startswith("family_code ")} == {
-        "family_code engine/pipeline/build_family.py",
-        "family_code engine/pipeline/surface.py",
-        "family_code engine/tools/build_fonts.py",
-    }
+    assert {key for key in base if key.endswith(".py")} == {"publish_code engine/tools/build_fonts.py"}
     assert "family_data glyph_data/runes/qsMay.yaml" in base
     may = root / "glyph_data/runes/qsMay.yaml"
     may.write_text("rune: qsMay\nkern:\n- {right: {family: qsMay}, by: -1}\n")
@@ -201,7 +203,7 @@ def test_make_tests_font_lines_key_the_senior_and_what_mono_and_junior_are_built
         "family_data glyph_data/script.yaml"
     }
     registry.write_text(files["glyph_data/script.yaml"])
-    (root / "engine/pipeline/settle.py").write_text("SETTLE = 2\n")
+    (root / "engine/pipeline/surface.py").write_text("SURFACE = 2\n")
     (root / "engine/spec-blood/load_tests.blood").write_text('test "another test" {}\n')
     assert lines() == base
     for source in (
@@ -212,9 +214,9 @@ def test_make_tests_font_lines_key_the_senior_and_what_mono_and_junior_are_built
         (root / source).write_text("fn edited() {}\n")
         assert {key for key, value in lines().items() if value != base[key]} == {source}
         (root / source).write_text(files[source])
-    (root / "engine/pipeline/surface.py").write_text("SURFACE = 2\n")
+    (root / "engine/tools/build_fonts.py").write_text("SITE = 1\n")
     moved = lines()
-    assert {key for key in base if moved[key] != base[key]} == {"family_code engine/pipeline/surface.py"}
+    assert {key for key in base if moved[key] != base[key]} == {"publish_code engine/tools/build_fonts.py"}
     (root / "engine/out/build/Senior-Regular.otf").write_text("another font\n")
     staleness[0] = "its inputs moved"
     again = lines()
@@ -411,11 +413,11 @@ def test_prior_make_test_fingerprint_reads_only_the_green_record(tmp_path):
     assert make_test_key.prior_make_test_fingerprint(green) is None
 
 
-def test_run_build_skip_fingerprint_moves_with_runes_the_lock_and_the_kernel(tmp_path):
+def test_run_build_skip_fingerprint_moves_with_runes_the_harfbuzz_pin_and_the_kernel(tmp_path):
     (tmp_path / "glyph_data" / "runes").mkdir(parents=True)
     (tmp_path / "engine" / "out" / "build").mkdir(parents=True)
     (tmp_path / "engine" / "kernel-blood").mkdir(parents=True)
-    (tmp_path / "uv.lock").write_text("lock-1")
+    (tmp_path / "uv.lock").write_text(_SKIP_LOCK)
     (tmp_path / "glyph_data" / "runes" / "qsX.yaml").write_text("a: 1\n")
     (tmp_path / "engine" / "kernel-blood" / "guard.blood").write_text("guard-1\n")
     first = skip_keys.run_build_skip_fingerprint(tmp_path)
@@ -423,7 +425,7 @@ def test_run_build_skip_fingerprint_moves_with_runes_the_lock_and_the_kernel(tmp
     (tmp_path / "glyph_data" / "runes" / "qsX.yaml").write_text("a: 2\n")
     second = skip_keys.run_build_skip_fingerprint(tmp_path)
     assert second != first
-    (tmp_path / "uv.lock").write_text("lock-2")
+    (tmp_path / "uv.lock").write_text(_SKIP_LOCK.replace("sha256:aa", "sha256:bb"))
     fourth = skip_keys.run_build_skip_fingerprint(tmp_path)
     assert fourth != second
     (tmp_path / "engine" / "kernel-blood" / "guard.blood").write_text("guard-2\n")
@@ -431,7 +433,7 @@ def test_run_build_skip_fingerprint_moves_with_runes_the_lock_and_the_kernel(tmp
 
 
 def test_conform_skip_fingerprint_includes_max_length_and_the_behavior_classes(tmp_path):
-    """The per-edit sweep's key is the deep sweep's key plus the maximum length. A new behavior class and the maximum length each change it; the font's bytes do not."""
+    """The per-edit sweep's key is the deep sweep's, but for the Python that only the deep sweep runs, plus the maximum length. A new behavior class and the maximum length each change it; the font's bytes do not."""
     (tmp_path / "engine" / "out" / "build").mkdir(parents=True)
     _write_behavior_classes(tmp_path, ["backtrack:1"])
     base = skip_keys.conform_skip_fingerprint(tmp_path, 5)
@@ -440,7 +442,11 @@ def test_conform_skip_fingerprint_includes_max_length_and_the_behavior_classes(t
     (tmp_path / "engine" / "out" / "build" / "Senior-Regular.otf").write_bytes(b"OTTO")
     assert skip_keys.conform_skip_fingerprint(tmp_path, 5) == base
     files = skip_keys.conform_skip_files(tmp_path, 5)
-    assert files is not None and "class:backtrack:1" in files and files["max_length"] == "5"
+    deep = skip_keys.deep_sweep_skip_files(tmp_path)
+    assert files is not None and deep is not None
+    assert "class:backtrack:1" in files and files["max_length"] == "5"
+    assert deep.keys() - files.keys() == set(skip_keys.SWEEP_CODE_FILES)
+    assert files.keys() - deep.keys() == {"max_length"}
     _write_behavior_classes(tmp_path, ["backtrack:1", "lookahead:4"])
     assert skip_keys.conform_skip_fingerprint(tmp_path, 5) != base
 
@@ -473,7 +479,7 @@ def test_a_build_whose_behavior_classes_do_not_read_has_no_conform_key(tmp_path,
 
 
 def _fake_run_build_root(tmp_path):
-    """Build a repo skeleton with one file of each kind the run_build skip key reads: each data input, the contact allow-list, the table-side and gate-side pipeline code, the kernel and the pin checker, and uv.lock. It also writes a behavior-class sidecar, the compile code and Senior-Regular.otf for the conform key. The files are real so the tests see the labels the real readers produce."""
+    """Build a repo skeleton with one file of each kind the run_build skip key reads: each data input, the two reviewed ledgers, the kernel and the pin checker, and uv.lock, which pins the HarfBuzz the program links. Beside them are a module of the pipeline, which no build key reads, and a behavior-class sidecar, the deep sweep's Python and Senior-Regular.otf for the sweeps' keys. The files are real so the tests see the labels the real readers produce."""
     for rel in (
         "glyph_data/runes",
         "engine/schema",
@@ -487,40 +493,34 @@ def _fake_run_build_root(tmp_path):
         (tmp_path / rel).mkdir(parents=True, exist_ok=True)
     _write_behavior_classes(tmp_path, ["backtrack:1"])
     for rel, text in (
-        ("engine/pipeline/compile_exec.py", "compile = 1\n"),
-        ("engine/pipeline/kern.py", "kern = 1\n"),
         ("glyph_data/runes/qsX.yaml", "rune: qsX\n"),
         ("engine/schema/rune.json", "{}\n"),
         ("glyph_data/script.yaml", "script: 1\n"),
         ("glyph_data/punctuation.yaml", "punctuation: 1\n"),
         ("glyph_data/latin_letters.yaml", "glyphs: {a: {bitmap: ['#']}}\n"),
         ("engine/contact-allow.yaml", "- signature: junction-1\n  why: blessed once\n"),
-        ("engine/pipeline/manual_pins.py", "pins = 1\n"),
+        (skip_keys.LIGATURE_OMISSIONS_LABEL, "- {rune: qsX}\n"),
         ("engine/pipeline/settle.py", "settle = 1\n"),
-        ("engine/tools/pins_exec.py", "pins = 1\n"),
         ("engine/package.lock", "packages\n"),
         ("engine/sweep-blood/pin_check.blood", "fn check() {}\n"),
         ("engine/kernel-blood/package.blood", "manifest\n"),
         ("engine/kernel-blood/engine.blood", "fn settle() {}\n"),
-        ("uv.lock", "lock-1\n"),
+        ("uv.lock", _SKIP_LOCK),
     ):
         (tmp_path / rel).write_text(text)
     (tmp_path / "engine" / "out" / "build" / "Senior-Regular.otf").write_bytes(b"OTTO")
     return tmp_path
 
 
-def test_gate_side_label_names_only_the_inputs_no_table_stage_reads():
-    """`gate_side_label` decides which inputs may change while the font on disk stays current (`build_fonts.senior_staleness`), so a label wrongly on it would let `make test` publish a font that no longer matches its sources. uv.lock is left off although the tables' stamp does not cover it, because it pins fontTools and uharfbuzz, and a bump there can change what the font does."""
+def test_gate_side_label_names_the_reviewed_ledgers_and_nothing_else(tmp_path):
+    """`gate_side_label` decides which inputs may change while the font on disk stays current (`build_fonts.senior_staleness`), so a label wrongly on it would let `make test` publish a font that no longer matches its sources. A build makes nothing from the two ledgers it is held to."""
     from engine.pipeline import fingerprint
 
-    assert skip_keys.gate_side_label(fingerprint.CONTACT_ALLOW_LABEL)
-    assert all(skip_keys.gate_side_label(label) for label in fingerprint.GATE_SIDE_CODE_MODULES)
-    for source in ("package.lock", "sweep-blood/pin_check.blood", "kernel-blood/engine.blood"):
-        assert not skip_keys.gate_side_label(f"engine/{source}"), source
-    assert not skip_keys.gate_side_label("uv.lock")
-    assert not skip_keys.gate_side_label("glyph_data/runes/qsPea.yaml")
-    assert not skip_keys.gate_side_label("glyph_data/script.yaml")
-    assert not skip_keys.gate_side_label("engine/pipeline/settle.py")
+    labels = skip_keys.run_build_skip_files(_fake_run_build_root(tmp_path))
+    assert {label for label in labels if skip_keys.gate_side_label(label)} == {
+        fingerprint.CONTACT_ALLOW_LABEL,
+        skip_keys.LIGATURE_OMISSIONS_LABEL,
+    }
 
 
 def test_an_edit_to_the_ligature_omission_ledger_builds_and_is_gate_side(tmp_path):
@@ -538,34 +538,28 @@ def test_an_edit_to_the_ligature_omission_ledger_builds_and_is_gate_side(tmp_pat
     assert skip_keys.only_gate_side_moved(record, current)
 
 
-def test_every_run_build_label_is_stamped_the_toolchain_kern_or_gate_side(tmp_path):
-    """Every label in the run_build key must be covered by the tables' stamp, named by `gate_side_label`, or reach the font alone (`font_only_label`: a rune's kern line or a font-data line); otherwise a kern-only rebuild, or a font a gate-side edit leaves current (`build_fonts.senior_staleness`), would rest on artifacts that no longer match that input. The one exception is uv.lock, which is none of them, so a change to it prevents both. A new key line that fits no group fails this test."""
+def test_every_run_build_label_is_stamped_font_only_or_gate_side(tmp_path):
+    """Every label in the run_build key must be covered by the tables' stamp, named by `gate_side_label`, or reach the font alone (`font_only_label`: a rune's kern line or a font-data line); otherwise a kern-only rebuild, or a font a gate-side edit leaves current (`build_fonts.senior_staleness`), would rest on artifacts that no longer match that input. A new key line that fits no group fails this test."""
     from engine.pipeline import fingerprint
 
     root = _fake_run_build_root(tmp_path)
     stamped = {line.split("\t", 1)[0] for line in fingerprint.data_lines(root)}
-    stamped |= {
-        line.split("\t", 1)[0] for line in fingerprint.path_lines(root, fingerprint.table_code_paths(root))
-    }
     stamped |= {line.split("\t", 1)[0] for line in blood_build.key_lines(root)}
     labels = [line.split("\t", 1)[0] for line in skip_keys.run_build_skip_lines(root)]
     assert [
         label
         for label in labels
         if label not in stamped
-        and label != "uv.lock"
         and not skip_keys.gate_side_label(label)
         and not skip_keys.font_only_label(label)
     ] == []
-    assert stamped & set(labels)
-    assert [label for label in labels if skip_keys.gate_side_label(label)]
+    assert stamped <= set(labels)
     assert [label for label in labels if skip_keys.kern_side_label(label)]
     assert [label for label in labels if skip_keys.font_data_label(label)] == [
         "glyph_data/latin_letters.yaml#font",
         "glyph_data/punctuation.yaml#font",
     ]
     assert not stamped & {label for label in labels if skip_keys.font_only_label(label)}
-    assert "uv.lock" in labels
 
 
 def test_a_missing_allow_list_contributes_no_line(tmp_path):
@@ -591,81 +585,74 @@ def test_the_allow_list_line_ignores_prose(tmp_path):
     assert skip_keys.run_build_skip_fingerprint(root) != before
 
 
-def test_a_gate_side_edit_moves_the_run_key_and_leaves_the_sweeps_alone(tmp_path):
-    """The run_build key and the conform key cover different inputs. The conformance sweep shapes the compiled font and re-settles the windows beside it. It reads no allow-list or Manual-pin code, so editing either changes the run_build key and leaves the conform key alone. A rune edit, a pipeline edit, an edit to uv.lock that moves no HarfBuzz pin and the font's bytes also leave the conform key alone; the kernel's string replay inside run_build covers rune edits. A behavior class the lookup has not emitted before, a package's source, the compile code, the uharfbuzz version and the maximum length each change it."""
+def test_the_sweeps_keys_hold_what_the_sweeps_test_for_and_not_what_a_build_reads(tmp_path):
+    """The run_build key and the sweeps' keys cover different inputs. A sweep shapes the compiled font and re-settles the windows beside it, and what it tests is how HarfBuzz applies the shapes of the emitted rules. So an edit to a reviewed ledger or to a rune, which the kernel's string replay inside run_build covers, moves the run_build key and leaves both sweeps' keys alone, as another font does. A behavior class the lookup has not emitted before, a package's source and the HarfBuzz pin move both, the maximum length the per-edit sweep's, and the deep sweep's own Python the deep sweep's alone. No Python of the pipeline that neither runs moves any of the three."""
     root = _fake_run_build_root(tmp_path)
-    conform = skip_keys.conform_skip_fingerprint(root, 4)
-    run_key = skip_keys.run_build_skip_fingerprint(root)
-    for rel, text in (
-        ("engine/contact-allow.yaml", "- signature: junction-2\n"),
-        ("engine/pipeline/manual_pins.py", "pins = 2\n"),
-        ("glyph_data/runes/qsX.yaml", "rune: qsX\nstances: {}\n"),
-        ("engine/pipeline/settle.py", "settle = 2\n"),
-        ("uv.lock", "lock-2\n"),
-    ):
-        (root / rel).write_text(text)
-        moved = skip_keys.run_build_skip_fingerprint(root)
-        assert moved != run_key, rel
-        assert skip_keys.conform_skip_fingerprint(root, 4) == conform, rel
-        run_key = moved
-    (root / "engine/out/build/Senior-Regular.otf").write_text("OTTO and then some\n")
-    assert skip_keys.conform_skip_fingerprint(root, 4) == conform
 
-    for rel, text in (
-        ("engine/kernel-blood/engine.blood", "fn settle() { loop {} }\n"),
-        ("engine/build-blood/emit_gsub.blood", "fn emit() {}\n"),
-        ("engine/build-blood/compile.blood", "fn compile() {}\n"),
-        ("engine/pipeline/compile_exec.py", "compile = 2\n"),
-    ):
+    def keys() -> dict[str, str | None]:
+        return {
+            "build": skip_keys.run_build_skip_fingerprint(root),
+            "conform": skip_keys.conform_skip_fingerprint(root, 4),
+            "deep": skip_keys.deep_sweep_skip_fingerprint(root),
+        }
+
+    def moved(rel: str, text: str) -> set[str]:
+        before = keys()
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text(text)
-        moved = skip_keys.conform_skip_fingerprint(root, 4)
-        assert moved != conform, rel
-        conform = moved
+        after = keys()
+        assert None not in after.values()
+        return {name for name in before if before[name] != after[name]}
+
+    for rel, text, expected in (
+        ("engine/contact-allow.yaml", "- signature: junction-2\n", {"build"}),
+        (skip_keys.LIGATURE_OMISSIONS_LABEL, "- {rune: qsY}\n", {"build"}),
+        ("glyph_data/runes/qsX.yaml", "rune: qsX\nstances: {}\n", {"build"}),
+        ("engine/pipeline/settle.py", "settle = 2\n", set()),
+        ("engine/out/build/Senior-Regular.otf", "OTTO and then some\n", set()),
+        ("engine/kernel-blood/engine.blood", "fn settle() { loop {} }\n", {"build", "conform", "deep"}),
+        ("engine/build-blood/emit_gsub.blood", "fn emit() {}\n", {"build", "conform", "deep"}),
+        ("uv.lock", _SKIP_LOCK.replace("sha256:aa", "sha256:bb"), {"build", "conform", "deep"}),
+        *((module, "EDITED = 1\n", {"deep"}) for module in skip_keys.SWEEP_CODE_FILES),
+    ):
+        assert moved(rel, text) == expected, rel
+    before = keys()
     _write_behavior_classes(root, ["backtrack:1", "lookahead:4"])
-    assert skip_keys.conform_skip_fingerprint(root, 4) != conform
-    assert skip_keys.conform_skip_fingerprint(root, 5) != skip_keys.conform_skip_fingerprint(root, 4)
+    after = keys()
+    assert after["build"] == before["build"]
+    assert after["conform"] != before["conform"] and after["deep"] != before["deep"]
+    assert skip_keys.conform_skip_fingerprint(root, 5) != after["conform"]
     files = skip_keys.conform_skip_files(root, 4)
-    assert files is not None
-    assert "class:lookahead:4" in files and "uharfbuzz" in files
-    assert "semantics" not in files and "Senior-Regular.otf" not in files
+    assert files is not None and "class:lookahead:4" in files
 
 
 def test_only_gate_side_moved_takes_no_input_the_build_reads():
     """`only_gate_side_moved` is false with no usable green record, with nothing moved, over a record whose files a later run replaced, and as soon as one input the build reads moved. The test also checks `moved_input_labels`, because the annotated labels the note prints, such as `name (changed)`, would match no `gate_side_label` entry."""
+    allow, ledger = "engine/contact-allow.yaml", skip_keys.LIGATURE_OMISSIONS_LABEL
     stored = {
         "glyph_data/runes/qsX.yaml": "r1",
-        "engine/contact-allow.yaml": "c1",
-        "engine/pipeline/manual_pins.py": "m1",
-        "engine/tools/pins_exec.py": "e1",
+        allow: "c1",
+        ledger: "o1",
         "engine/sweep-blood/pin_check.blood": "b1",
-        "uv.lock": "l1",
     }
     record = {"files": dict(stored)}
     assert not skip_keys.only_gate_side_moved(record, dict(stored))
     assert not skip_keys.only_gate_side_moved(None, dict(stored))
     assert not skip_keys.only_gate_side_moved({"fingerprint": "fp"}, dict(stored))
 
-    blessed = {**stored, "engine/contact-allow.yaml": "c2", "engine/pipeline/manual_pins.py": "m2"}
-    assert skip_keys.only_gate_side_moved(record, blessed)
-    assert not skip_keys.only_gate_side_moved({**record, "fingerprint": "", "replaced": "fp"}, blessed)
-    assert skip_keys.moved_input_labels(record, blessed) == [
-        "engine/contact-allow.yaml",
-        "engine/pipeline/manual_pins.py",
-    ]
-    assert skip_keys.moved_inputs_note(record, blessed) == (
-        "engine/contact-allow.yaml (changed), engine/pipeline/manual_pins.py (changed)"
-    )
-    assert skip_keys.only_gate_side_moved(record, {**stored, "engine/tools/pins_exec.py": "e2"})
-    dropped = {name: value for name, value in stored.items() if name != "engine/contact-allow.yaml"}
+    reviewed = {**stored, allow: "c2", ledger: "o2"}
+    assert skip_keys.only_gate_side_moved(record, reviewed)
+    assert not skip_keys.only_gate_side_moved({**record, "fingerprint": "", "replaced": "fp"}, reviewed)
+    assert skip_keys.moved_input_labels(record, reviewed) == [allow, ledger]
+    assert skip_keys.moved_inputs_note(record, reviewed) == f"{allow} (changed), {ledger} (changed)"
+    dropped = {name: value for name, value in stored.items() if name != allow}
     assert skip_keys.only_gate_side_moved(record, dropped)
 
     for build_side in (
-        {**blessed, "uv.lock": "l2"},
-        {**blessed, "engine/sweep-blood/pin_check.blood": "b2"},
-        {**blessed, "glyph_data/runes/qsX.yaml": "r2"},
-        {**blessed, "engine/pipeline/settle.py": "s1"},
-        {name: value for name, value in blessed.items() if name != "uv.lock"},
+        {**reviewed, "engine/sweep-blood/pin_check.blood": "b2"},
+        {**reviewed, "glyph_data/runes/qsX.yaml": "r2"},
+        {**reviewed, "engine/kernel-blood/settle.blood": "s1"},
+        {name: value for name, value in reviewed.items() if name != "glyph_data/runes/qsX.yaml"},
     ):
         assert not skip_keys.only_gate_side_moved(record, build_side)
 
@@ -676,7 +663,7 @@ def _write_behavior_classes(root, classes, fmt=None):
     (build_out / "behavior_classes.json").write_text(
         json.dumps({"format": fmt or skip_keys.BEHAVIOR_CLASSES_FORMAT, "classes": list(classes)})
     )
-    for rel in skip_keys.COMPILE_CODE_FILES:
+    for rel in skip_keys.SWEEP_CODE_FILES:
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"# {rel}\n")
@@ -693,32 +680,32 @@ def test_deep_sweep_skip_lines_need_a_sidecar_in_the_expected_format(tmp_path):
     assert skip_keys.deep_sweep_skip_lines(tmp_path) is None
 
 
-def test_deep_sweep_skip_lines_name_the_classes_the_code_and_the_shaper(tmp_path):
+def test_deep_sweep_skip_lines_name_the_classes_the_code_and_the_harfbuzz(tmp_path):
     _write_behavior_classes(tmp_path, ["namer-dot", "settle:bk1-la2"])
     lines = skip_keys.deep_sweep_skip_lines(tmp_path)
     assert lines is not None
     assert lines[:2] == ["class:namer-dot\tpresent", "class:settle:bk1-la2\tpresent"]
     files = skip_keys.deep_sweep_skip_files(tmp_path)
     assert files is not None
-    assert set(skip_keys.COMPILE_CODE_FILES) <= set(files)
-    assert "uharfbuzz" in files
+    assert set(skip_keys.SWEEP_CODE_FILES) <= set(files)
+    assert blood_harfbuzz.PACKAGE_HOME.as_posix() in files
     assert not any(name.startswith("max_length") for name in files)
     assert green_record._digest_lines(lines) == skip_keys.deep_sweep_skip_fingerprint(tmp_path)
 
 
-def test_deep_sweep_fingerprint_moves_with_a_class_or_the_compile_code(tmp_path):
-    """A new behavior class, a statement edit to the compile's boundary, and a statement edit to the font builder's assembly each move the key. Rewording a compile module's docstring or comment does not, because the compile code is hashed through `fingerprint.path_lines`."""
+def test_deep_sweep_fingerprint_moves_with_a_class_or_the_code(tmp_path):
+    """A new behavior class, a statement edit to the deep sweep's Python, and a statement edit to the font builder's assembly each move the key. Rewording a module's docstring or comment does not, because the Python is hashed through `fingerprint.path_lines`."""
     _write_behavior_classes(tmp_path, ["namer-dot"])
     base = skip_keys.deep_sweep_skip_fingerprint(tmp_path)
     _write_behavior_classes(tmp_path, ["namer-dot", "guard-form:zwnj"])
     grown = skip_keys.deep_sweep_skip_fingerprint(tmp_path)
     assert grown != base
-    code = tmp_path / skip_keys.COMPILE_CODE_FILES[0]
-    code.write_text('"""Emit."""\nEMIT = 1\n')
+    code = tmp_path / skip_keys.SWEEP_CODE_FILES[0]
+    code.write_text('"""Sweep."""\nSWEEP = 1\n')
     written = skip_keys.deep_sweep_skip_fingerprint(tmp_path)
-    code.write_text('"""Emit, reworded."""\n\nEMIT = 1  # noted\n')
+    code.write_text('"""Sweep, reworded."""\n\nSWEEP = 1  # noted\n')
     assert skip_keys.deep_sweep_skip_fingerprint(tmp_path) == written
-    code.write_text('"""Emit, reworded."""\nEMIT = 2\n')
+    code.write_text('"""Sweep, reworded."""\nSWEEP = 2\n')
     rewritten = skip_keys.deep_sweep_skip_fingerprint(tmp_path)
     assert rewritten != written
     assembly = tmp_path / "engine" / "build-blood" / "assembly.blood"
@@ -737,7 +724,7 @@ def test_deep_sweep_fingerprint_moves_with_a_class_or_the_compile_code(tmp_path)
 def test_the_sweeps_keys_move_with_the_blood_code_that_makes_and_sweeps_the_font_and_no_other(
     tmp_path, monkeypatch
 ):
-    """Over a copy of the packages' sources, an edit to Blood code that builds the tables, makes the font, reads it back, writes the sweep's facts or runs its driver or unit, to the kernel's packages, to the spec's loader, to the program's entry, to a manifest or to the glyph-name map, which the font's `cmap` is compiled from, moves both sweeps' keys, and an edit to the review's code, the kern recompile of the review's kerning view, `explain`, `probe` or `check-sets` moves neither (`SWEEP_BLOOD_ENTRIES`). The compiler is asked about this checkout alone, so the copy is answered with what it says the sweeps reach here, which a definition nothing calls leaves as it is."""
+    """Over a copy of the packages' sources, an edit to Blood code that builds the tables, makes the font, reads it back, writes the sweep's facts or runs its driver or unit, to the kernel's packages, to the spec's loader, to the program's entry, to a manifest or to the glyph-name map, which the font's `cmap` is compiled from, moves both sweeps' keys, and an edit to the review's code, the kern recompile of the review's kerning view, `explain`, `probe` or `check-sets` moves neither (`SWEEP_BLOOD_ENTRIES`), nor does one to the stamps, the digests or the build's own gates and kern-only pass, which decide nothing a sweep finds. The compiler is asked about this checkout alone, so the copy is answered with what it says the sweeps reach here, which a definition nothing calls leaves as it is."""
     from engine.test_blood_build import checkout_answers
 
     monkeypatch.setattr(blood_build, "_ask_reach", checkout_answers())
@@ -784,6 +771,10 @@ def test_the_sweeps_keys_move_with_the_blood_code_that_makes_and_sweeps_the_font
         "build-blood/after_tables.blood",
         "build-blood/after_read_back.blood",
         "build-blood/table_build.blood",
+        "build-blood/build_inputs.blood",
+        "build-blood/run_build.blood",
+        "build-blood/conform_gate.blood",
+        "build-blood/conform_command.blood",
         "kernel-blood/fold.blood",
         "spec-blood/load.blood",
         "ams-blood/main.blood",
@@ -801,8 +792,195 @@ def test_the_sweeps_keys_move_with_the_blood_code_that_makes_and_sweeps_the_font
         "build-blood/explain.blood",
         "build-blood/probe.blood",
         "build-blood/check_sets.blood",
+        "build-blood/build_command.blood",
+        "build-blood/build_stamps.blood",
+        "build-blood/pin_gate.blood",
+        "build-blood/inventory_gate.blood",
+        "spec-blood/digests.blood",
     ):
         assert moved(relative) == set(), relative
+
+
+# Of a checkout, what its keys and `ams build --stamps` read. The packages' tests and fixtures and the HarfBuzz source are in no key.
+STAMPED = (
+    "engine/pipeline",
+    "engine/tools",
+    "engine/schema",
+    *(f"engine/{package}" for package in blood_build.PACKAGES),
+    *(path.as_posix() for path in blood_build.WORKSPACE_FILES),
+    "engine/contact-allow.yaml",
+    skip_keys.LIGATURE_OMISSIONS_LABEL,
+    "glyph_data",
+    "postscript_glyph_names.yaml",
+    "site/the-manual.html",
+    "uv.lock",
+)
+
+
+@pytest.fixture(scope="module")
+def stamped_copy(tmp_path_factory) -> Path:
+    """A copy of the checkout whose program is this one's, with a behavior-class sidecar, without which the sweeps have no key."""
+    root = tmp_path_factory.mktemp("stamped")
+    left_out = shutil.ignore_patterns("__pycache__", "*_tests.blood", "fixtures", "harfbuzz")
+    for name in STAMPED:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        if (REPO_ROOT / name).is_dir():
+            shutil.copytree(REPO_ROOT / name, root / name, ignore=left_out)
+        else:
+            shutil.copyfile(REPO_ROOT / name, root / name)
+    built = root / "engine" / "out" / "build"
+    built.mkdir(parents=True)
+    (built / "behavior_classes.json").write_text(
+        json.dumps({"format": skip_keys.BEHAVIOR_CLASSES_FORMAT, "classes": ["namer-dot"]})
+    )
+    return root
+
+
+def _stage_keys(root: Path) -> dict[str, object]:
+    """The key of each stage over the checkout at `root`: the stamps by the program itself, which Python's readers must work out alike, and the skip keys."""
+    from engine.pipeline import build_exec, fingerprint
+
+    ran = build_exec.invoke(["build", f"--root={root}", "--stamps"])
+    assert ran.returncode == 0, ran.stderr.decode()
+    stamps = json.loads(ran.stdout)
+    assert stamps["tables"] == fingerprint.tables_value(root)
+    assert stamps["stage_a"] == fingerprint.stage_a(root)
+    assert stamps["runes"] == fingerprint.rune_digests(root)
+    return {
+        "tables": stamps["tables"],
+        "stage A": stamps["stage_a"],
+        "table reuse": stamps["reuse"],
+        "replay": (stamps["replay"], stamps["runes"]),
+        "build": skip_keys.run_build_skip_fingerprint(root),
+        "conform": skip_keys.conform_skip_fingerprint(root),
+        "deep sweep": skip_keys.deep_sweep_skip_fingerprint(root),
+        "deep replay": (skip_keys.deep_replay_structure_stamp(root), fingerprint.rune_digests(root)),
+        "font suite": make_test_key.make_test_font_lines(root),
+    }
+
+
+# The keys that move with whatever the data digests of `fingerprint.data_lines` tell apart: a build of it stamps other tables, though the kernel need not run for it.
+STAMPING = {"tables", "stage A", "replay", "build"}
+
+
+@pytest.mark.parametrize(
+    ("label", "at", "becomes", "moved"),
+    [
+        pytest.param(
+            "glyph_data/runes/qsPea.yaml",
+            r'(\nstances:\n(?:.*\n)*?    bitmap:\n    - ")([ #])',
+            lambda found: found[1] + {" ": "#", "#": " "}[found[2]],
+            {*STAMPING, "table reuse", "deep replay", "font suite"},
+            id="a letter's drawing",
+        ),
+        pytest.param(
+            "glyph_data/runes/qsPea.yaml",
+            r"(\nductus:\n  \w+: \|\n    )",
+            r"\1Reworded. ",
+            {"table reuse"},
+            id="a letter's ductus",
+        ),
+        pytest.param(
+            "glyph_data/runes/qsAh.yaml",
+            r"(\nkern:\n(?:.*\n)*?.*\bby: )-?\d+",
+            r"\g<1>-9",
+            {"build", "font suite"},
+            id="a letter's kern",
+        ),
+        pytest.param(
+            "glyph_data/script.yaml",
+            r'(\blabel: ")',
+            r"\1Renamed: ",
+            {*STAMPING, "font suite"},
+            id="a set's name in the menus",
+        ),
+        pytest.param(
+            "glyph_data/script.yaml",
+            r"\bselector: 0xFE00",
+            "selector: 0xFE0E",
+            {*STAMPING, "font suite"},
+            id="a variation sequence",
+        ),
+        pytest.param(
+            "glyph_data/script.yaml",
+            r"\bkind: taste",
+            "kind: capability",
+            {*STAMPING, "table reuse", "font suite"},
+            id="a set's kind",
+        ),
+        pytest.param(
+            "glyph_data/punctuation.yaml",
+            r"(\n  periodcentered\.prop:.*\n    y_offset: )\d+",
+            r"\g<1>9",
+            STAMPING,
+            id="the namer dot's place",
+        ),
+        pytest.param(
+            "glyph_data/punctuation.yaml",
+            r"(\n    kern:\n    - .*\bby: )-?\d+",
+            r"\g<1>-9",
+            {"build", "font suite"},
+            id="a mark's kern",
+        ),
+        pytest.param(
+            "glyph_data/metadata.yaml", r"\bversion: ", r"\g<0>9", {"build"}, id="the fonts' version"
+        ),
+        pytest.param(
+            "postscript_glyph_names.yaml",
+            r"\nperiodcentered: \w+",
+            "\nperiodcentered: 0x2027",
+            {"build", "conform", "deep sweep"},
+            id="a glyph's code point",
+        ),
+        pytest.param(
+            "engine/contact-allow.yaml",
+            r"(\n- signature: \S+):y\d+",
+            r"\1:y99",
+            {"build"},
+            id="a reviewed contact",
+        ),
+        pytest.param(
+            skip_keys.LIGATURE_OMISSIONS_LABEL,
+            r"\A",
+            "# A comment.\n",
+            {"build"},
+            id="the reviewed omissions",
+        ),
+        pytest.param("site/the-manual.html", r"\Z", "<p>A passage.</p>\n", set(), id="a Manual page"),
+        pytest.param(
+            "engine/pipeline/run_build.py", r"\Z", "\nEDITED = 1\n", set(), id="the build's wrapper"
+        ),
+        pytest.param(
+            "engine/tools/deep_sweep.py", r"\Z", "\nEDITED = 1\n", {"deep sweep"}, id="the deep sweep's tool"
+        ),
+        pytest.param(
+            make_test_key.MAKE_TEST_PUBLISH_CODE,
+            r"\Z",
+            "\nEDITED = 1\n",
+            {"font suite"},
+            id="the fonts' publish",
+        ),
+    ],
+)
+def test_an_edit_moves_the_key_of_each_stage_that_reads_it_and_no_other(
+    stamped_copy, monkeypatch, label, at, becomes, moved
+):
+    """Over a copy of the checkout, with the stamps from the program: an edit moves the key of every stage whose result it can change, so none takes an old result for the new sources', and of no other, so none is made again for nothing. An edit to what the tables read stamps them anew, and runs the kernel again only where it changes the spec dump, which a set's name, a variation sequence and a mark's drawing do not. Prose is in the dump and in no other key, so an edit to it makes no build due, and the next one that is runs the kernel. engine/test_blood_sources.py holds the keys to the program's sources."""
+    from engine.tools import build_fonts
+
+    monkeypatch.setattr(build_fonts, "senior_staleness", lambda _root: None)
+    monkeypatch.delenv("AMS_RUNES", raising=False)
+    path = stamped_copy / label
+    text = path.read_text(encoding="utf-8")
+    edited, edits = re.subn(at, becomes, text, count=1)
+    assert edits == 1 and edited != text
+    before = _stage_keys(stamped_copy)
+    path.write_text(edited, encoding="utf-8")
+    try:
+        after = _stage_keys(stamped_copy)
+    finally:
+        path.write_text(text, encoding="utf-8")
+    assert {name for name in before if before[name] != after[name]} == moved
 
 
 def test_deep_sweep_status_walks_unknown_never_run_due_and_current(tmp_path, monkeypatch):
@@ -860,11 +1038,9 @@ def test_a_shallower_deep_sweep_green_keeps_a_deeper_green_under_the_same_key(tm
 def test_run_build_skip_files_carry_the_lines_behind_the_fingerprint(tmp_path):
     (tmp_path / "glyph_data" / "runes").mkdir(parents=True)
     (tmp_path / "engine" / "out" / "build").mkdir(parents=True)
-    (tmp_path / "uv.lock").write_text("lock-1")
     (tmp_path / "glyph_data" / "runes" / "qsX.yaml").write_text("a: 1\n")
     files = skip_keys.run_build_skip_files(tmp_path)
-    assert "glyph_data/runes/qsX.yaml" in files
-    assert "uv.lock" in files
+    assert {"glyph_data/runes/qsX.yaml", "glyph_data/runes/qsX.yaml#kern"} <= files.keys()
     assert green_record._digest_lines(
         skip_keys.run_build_skip_lines(tmp_path)
     ) == skip_keys.run_build_skip_fingerprint(tmp_path)
@@ -994,13 +1170,13 @@ def test_stage_a_current_compares_the_record_against_the_live_sources(tmp_path, 
 
     out = tmp_path / "engine" / "out" / "build"
     out.mkdir(parents=True)
-    monkeypatch.setattr(fingerprint, "stage_a", lambda root: {"data": "d", "pipeline_code": "p"})
+    monkeypatch.setattr(fingerprint, "stage_a", lambda root: {"data": "d", "code": "c"})
     assert skip_keys.stage_a_current(tmp_path) is False
     (out / fingerprint.STAGE_A_FILENAME).write_text(
-        json.dumps({"format": fingerprint.FORMAT, "data": "d", "pipeline_code": "p"})
+        json.dumps({"format": fingerprint.STAGE_A_FORMAT, "data": "d", "code": "c"})
     )
     assert skip_keys.stage_a_current(tmp_path) is True
-    monkeypatch.setattr(fingerprint, "stage_a", lambda root: {"data": "moved", "pipeline_code": "p"})
+    monkeypatch.setattr(fingerprint, "stage_a", lambda root: {"data": "moved", "code": "c"})
     assert skip_keys.stage_a_current(tmp_path) is False
 
 
@@ -1054,26 +1230,22 @@ def test_a_kern_only_rebuild_also_recompiles_the_font_over_moved_font_data():
 _SKIP_LOCK = (
     "version = 1\n\n"
     '[[package]]\nname = "abbots-morton-spaceport"\nversion = "16.0.0"\nsource = { virtual = "." }\n\n'
-    '[[package]]\nname = "fonttools"\nversion = "4.61.1"\nsource = { registry = "https://pypi.org/simple" }\n'
+    '[[package]]\nname = "fonttools"\nversion = "4.61.1"\nsource = { registry = "https://pypi.org/simple" }\n\n'
+    '[[package]]\nname = "uharfbuzz"\nversion = "0.50.2"\nsdist = { url = "https://example.invalid/u.tar.gz", hash = "sha256:aa" }\n'
 )
 
 
-def test_a_version_bump_of_the_lock_moves_no_run_build_input_while_a_pin_bump_still_rebuilds(tmp_path):
-    """The run_build skip key hashes `uv.lock` without the project's own block (`fingerprint.lock_digest`). Changing the project version, which `make bump-minor`'s `uv lock` writes, leaves the line and the key unchanged, so the green stands and nothing counts as moved. Changing a dependency pin moves the line, and because the lock is not gate-side the pass rebuilds. The `lock-1` stand-ins elsewhere in this module have no project block and hash by raw bytes, which the earlier tests cover."""
+def test_the_run_build_key_reads_the_lock_for_its_harfbuzz_pin_alone(tmp_path):
+    """No Python of a build decides what it makes, so of `uv.lock` the key holds the HarfBuzz the program links and nothing else: the project's own version, which `make bump-minor` writes there, and a pin of a package that only the tools and the tests run move nothing, and another HarfBuzz moves its line, which rebuilds everything."""
     root = _fake_run_build_root(tmp_path)
-    (root / "uv.lock").write_text(_SKIP_LOCK)
     stored = skip_keys.run_build_skip_files(root)
-    key = skip_keys.run_build_skip_fingerprint(root)
-    record = {"fingerprint": key, "files": stored}
-    (root / "uv.lock").write_text(_SKIP_LOCK.replace('version = "16.0.0"', 'version = "16.1.0"'))
-    assert skip_keys.run_build_skip_files(root)["uv.lock"] == stored["uv.lock"]
-    assert skip_keys.run_build_skip_fingerprint(root) == key
-    assert skip_keys.moved_input_labels(record, skip_keys.run_build_skip_files(root)) is None
-    (root / "uv.lock").write_text(_SKIP_LOCK.replace('version = "4.61.1"', 'version = "4.62.0"'))
+    record = {"fingerprint": skip_keys.run_build_skip_fingerprint(root), "files": stored}
+    for old, new in (("16.0.0", "16.1.0"), ("4.61.1", "4.62.0")):
+        assert _SKIP_LOCK.count(old) == 1
+        (root / "uv.lock").write_text(_SKIP_LOCK.replace(old, new))
+        assert skip_keys.run_build_skip_files(root) == stored
+    (root / "uv.lock").write_text(_SKIP_LOCK.replace("sha256:aa", "sha256:bb"))
     current = skip_keys.run_build_skip_files(root)
-    assert current["uv.lock"] != stored["uv.lock"]
-    assert skip_keys.run_build_skip_fingerprint(root) != key
-    assert skip_keys.moved_input_labels(record, current) == ["uv.lock"]
+    assert skip_keys.moved_input_labels(record, current) == [blood_harfbuzz.PACKAGE_HOME.as_posix()]
     assert not skip_keys.only_gate_side_moved(record, current)
     assert skip_keys.kern_only_rebuild(record, current) is None
-    assert skip_keys.moved_inputs_note(record, current) == "uv.lock (changed)"

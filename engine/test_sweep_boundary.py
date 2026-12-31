@@ -1,6 +1,6 @@
 """The sweeps' Python-to-binary boundary, and the mini builds the sweeps' fixtures hold.
 
-The conformance gate and `make conform-deep` run the sweeps in the program: `ams sweep-facts` writes the facts every unit reads (`engine/tools/sweep_facts_exec.py`), and `ams sweep sweep-run` cuts the units, runs them, merges their results and writes the summary (`engine/tools/sweep_run_exec.py`). The sweeps' own behavior is the packages' tests' (`sweep_facts_cases_tests.blood` in `engine/build-blood/`, `sweep_unit_tests.blood` and `sweep_run_tests.blood` in `engine/sweep-blood/`, and `engine/test_program_runs_units.py`). This module holds what crosses the boundary: the requests the exec modules write, how they decode the answers and refusals, that every caller reads the answer's `pass` and not the exit status, how a stop reaches the driver and leaves no unit behind, and the constants the Blood code and the Python both spell.
+`make conform-deep` runs the sweeps in the program: `ams sweep-facts` writes the facts every unit reads (`engine/tools/sweep_facts_exec.py`), and `ams sweep sweep-run` cuts the units, runs them, merges their results and writes the summary (`engine/tools/sweep_run_exec.py`). The conformance gate makes its own run in one process (`ams conform`). The sweeps' own behavior is the packages' tests' (`sweep_facts_cases_tests.blood` in `engine/build-blood/`, `sweep_unit_tests.blood` and `sweep_run_tests.blood` in `engine/sweep-blood/`, and `engine/test_program_runs_units.py`). This module holds what crosses the boundary: the requests the exec modules write, how they decode the answers and refusals, that every caller reads the answer's `pass` and not the exit status, how a stop reaches the driver and leaves no unit behind, and the constants the Blood code and the Python both spell.
 
 It also builds the two mini fonts `mini` and `leaky`, which `engine/fixtures/sweep_cases.py` builds once a run into the session build `sweep-mini`, over which `engine/test_program_runs_sweep.py` runs the driver. `mini` is the pipeline's mini fixture with the kern lookup, two ligatures, the ZWNJ lock, the space, the namer dot, the ss10 copies and a cosmetic set, compiled from the kernel's own tables as run_build compiles the shipped font, and compiled again with substitutions that double a letter before a space (`_doubling_code`) and that swap one ss10 copy for another before a space (`_swapping_code`). `leaky` shows the leak the ZWNJ lock closes: with a join row shipped ahead of its boundary row (`_misordered`), HarfBuzz settles a letter across a ZWNJ exactly when the lock leaves the rune after the ZWNJ raw (`_without_the_lock_on`).
 """
@@ -26,29 +26,24 @@ from typing import IO, Any, cast
 import pytest
 from fontTools.ttLib import TTFont
 
-from engine.pipeline import (
-    compile_exec,
-    conform,
-    fixtures,
-    kern,
-    minting,
-    table_build_exec,
+from engine.fixtures import (
+    chain_runs,
+    compile_runs,
+    drawn_glyphs,
+    gsub_rules,
+    inventory_check,
+    sweep_runs,
+    table_runs,
 )
-from engine.pipeline.labels import BOUNDARY_GLYPH_NAMES
-from engine.pipeline.model import (
-    SS10_COPY_SUFFIX,
-    Bitmap,
-    CosmeticRecord,
-    FeatureInfo,
-    KernBlock,
-    KernFollower,
-    KernRecord,
-)
-from engine.tools import ams_program, cycle_stop, gsub_rules, sweep_binary
+from engine.fixtures.inventory_check import SS10_COPY_SUFFIX
+from engine.pipeline import conform, fixtures, kern
+from engine.pipeline.model import Bitmap, CosmeticRecord, FeatureInfo, KernBlock, KernFollower, KernRecord
+from engine.tools import ams_program, cycle_stop, sweep_binary
 
 # The settlement configurations the mini font's units sweep.
 CONFIGS = ("default", "ss03")
 STAMP = "sweep-boundary"
+BOUNDARY_GLYPH_NAMES = {"space", "uni200C", "periodcentered", "periodcentered.lowered"}
 KERN_RECORDS = {
     "qsPea": (KernRecord(rune="qsPea", right=KernFollower(family=("qsIt", "qsLow", "qsDay")), by=-1),),
     "qsIt": (KernRecord(rune="qsIt", right=KernFollower(family=("qsPea",)), by=-1),),
@@ -282,7 +277,7 @@ def _isolated_without_a_live_exit(rune):
 
 
 def build_mini(directory: Path) -> SimpleNamespace:
-    """The mini fixture with two kern records, ·May isolated without a live exit (`_isolated_without_a_live_exit`), and ss06 registered as a cosmetic set that redraws one stance (`_redrawn`), its table built by the kernel, compiled into `directory` with the kern lookup, the ss10 copies and the cosmetic copies as run_build compiles the shipped font, and compiled again with `_doubling_code` appended, again with `_swapping_code`, and again without the cosmetic lookup, its copies' glyphs kept (`uncosmetic`). Returns the spec, the four fonts, the table (`table_build_exec.build_tables`' pair), the kern assignment a build writes beside the font (`kern_classes`), and the glyph inventory."""
+    """The mini fixture with two kern records, ·May isolated without a live exit (`_isolated_without_a_live_exit`), and ss06 registered as a cosmetic set that redraws one stance (`_redrawn`), its table built by the kernel, compiled into `directory` with the kern lookup, the ss10 copies and the cosmetic copies as run_build compiles the shipped font, and compiled again with `_doubling_code` appended, again with `_swapping_code`, and again without the cosmetic lookup, its copies' glyphs kept (`uncosmetic`). Returns the spec, the four fonts, the table (`table_runs.build_tables`' pair), the kern assignment a build writes beside the font (`kern_classes`), and the glyph inventory."""
     base = build_mini_spec()
     runes = {
         name: (
@@ -294,20 +289,20 @@ def build_mini(directory: Path) -> SimpleNamespace:
     }
     spec = dataclasses.replace(base, runes=runes)
     built = directory / "tables"
-    tables, _digest = table_build_exec.build_tables(spec, built, inputs=STAMP)
-    cell_glyphs = minting.mint_cell_glyphs(spec, tables[0])
-    plain = fixtures.emission(spec, built, inputs=STAMP)
+    tables, _digest = table_runs.build_tables(spec, built, inputs=STAMP)
+    cell_glyphs = drawn_glyphs.mint_cell_glyphs(spec, tables[0])
+    plain = chain_runs.emission(spec, built, inputs=STAMP)
     spec = _redrawn(spec, cell_glyphs)
-    emission = fixtures.emission(spec, built, inputs=STAMP, answered=("kern_classes",))
+    emission = chain_runs.emission(spec, built, inputs=STAMP, answered=("kern_classes",))
     assert emission.chain.glyphs["cosmetic"] and set(emission.chain.cosmetic_substitutions) == {"ss06"}
     glyphs, code = emission.glyphs, emission.code()
-    font = compile_exec.build_font(glyphs, code, directory / "SeniorSweep.otf")
+    font = compile_runs.build_font(glyphs, code, directory / "SeniorSweep.otf")
     order = glyph_order(font)
-    doubled = compile_exec.build_font(glyphs, code + _doubling_code(order), directory / "SeniorDoubled.otf")
+    doubled = compile_runs.build_font(glyphs, code + _doubling_code(order), directory / "SeniorDoubled.otf")
     gsub_rules.write_sequences(doubled, {name: [name, name] for name in _doubled_letters(order)})
-    swapped = compile_exec.build_font(glyphs, code + _swapping_code(order), directory / "SeniorSwapped.otf")
+    swapped = compile_runs.build_font(glyphs, code + _swapping_code(order), directory / "SeniorSwapped.otf")
     # The glyphs of the font with ss06, the cosmetic copies among them, and the substitutions of the spec without it.
-    uncosmetic = compile_exec.build_font(
+    uncosmetic = compile_runs.build_font(
         glyphs,
         [
             *json.loads(plain.texts["substitution"]),
@@ -342,8 +337,8 @@ def build_leaky(directory: Path) -> SimpleNamespace:
     """`leaky_spec`, with its table built by the kernel and no kern lookup, not even the word space's, compiled into `directory` four ways: as built (`font`), with one join row copied ahead of its boundary row (`misordered`, `_misordered`), with the ZWNJ lock leaving the ligature without an entry raw (`unlocked`, `_without_the_lock_on`), and with both (`misordered_unlocked`). `misordered_unlocked_whole` is that last font with its settlement lookup kept whole, holding its own rules in their order, which is how a lookup that holds its own rules reads a ZWNJ after the input (`_kept_whole`)."""
     spec = leaky_spec()
     built = directory / "tables"
-    tables, _digest = table_build_exec.build_tables(spec, built, inputs=STAMP)
-    emission = fixtures.emission(spec, built, inputs=STAMP)
+    tables, _digest = table_runs.build_tables(spec, built, inputs=STAMP)
+    emission = chain_runs.emission(spec, built, inputs=STAMP)
     assert not any(rune.kern.records for rune in spec.runes.values()), "the fonts leave the kern lookup out"
     code, gpos_code = json.loads(emission.texts["substitution"]), json.loads(emission.texts["cursive"])
     leak = _misordered(spec, emission)
@@ -355,12 +350,12 @@ def build_leaky(directory: Path) -> SimpleNamespace:
         "misordered_unlocked": _without_the_lock_on(leak.code, entryless),
     }
     fonts = {
-        name: compile_exec.build_font(
+        name: compile_runs.build_font(
             emission.glyphs, statements + gpos_code, directory / f"SeniorLeak-{name}.otf"
         )
         for name, statements in variants.items()
     }
-    fonts["misordered_unlocked_whole"] = compile_exec.build_font(
+    fonts["misordered_unlocked_whole"] = compile_runs.build_font(
         emission.glyphs,
         _kept_whole(variants["misordered_unlocked"]) + gpos_code,
         directory / "SeniorLeak-misordered_unlocked_whole.otf",
@@ -395,6 +390,9 @@ SPELLED = {
     "facts request": ("build-blood/sweep_facts.blood", "SWEEP_FACTS_REQUEST_FORMAT"),
     "facts answer": ("build-blood/sweep_facts.blood", "SWEEP_FACTS_ANSWER_FORMAT"),
     "cosmetic configurations": ("build-blood/sweep_facts.blood", "FACTS_COSMETIC_CONFIGS"),
+    "settlement configurations swept": ("build-blood/build_inputs.blood", "SETTLEMENT_CONFIGS"),
+    "overlay configurations swept": ("build-blood/build_inputs.blood", "OVERLAY_CONFIG"),
+    "cosmetic configurations swept": ("build-blood/build_inputs.blood", "COSMETIC_CONFIGS"),
     "boundary glyphs": ("build-blood/sweep_facts.blood", "FACTS_BOUNDARY_GLYPHS"),
     "staging suffix": ("build-blood/sweep_facts.blood", "FACTS_STAGING_SUFFIX"),
     "run request": ("sweep-blood/sweep_request.blood", "RUN_REQUEST_FORMAT"),
@@ -483,9 +481,8 @@ def _strings(path: str, name: str) -> list[str]:
 
 
 def test_the_constants_the_programs_and_the_python_both_spell_are_equal():
-    """The behavior classes' format, which the emission writes and the sweeps' keys read; the facts' format, which `ams sweep-facts` writes and the unit reads; the requests' and answers' formats, which the exec modules write and read; the configurations and glyph names the facts restate from `conform`, `labels` and `model`; the kern assignment's format the facts read from the kern stage's file; and the staging suffix the facts write through, as `output_sink` names it. The Blood code writes the ss10 suffix into the strings that hold a copy's name."""
-    from engine.pipeline import model, output_sink
-    from engine.pipeline.labels import BOUNDARY_GLYPH_NAMES as LABELS
+    """The behavior classes' format, which the emission writes and the sweeps' keys read; the facts' format, which `ams sweep-facts` writes and the unit reads; the requests' and answers' formats, which the exec modules write and read; the configurations the facts restate from `conform` and the glyph names they restate from the font; the configurations and the lengths that gate:conform sweeps (`engine/build-blood/conform_gate.blood`), which the deep sweep takes from `conform`; the kern assignment's format the facts read from the kern stage's file; and the staging suffix the facts write through, as `output_sink` names it. The Blood code writes the ss10 suffix into the strings that hold a copy's name."""
+    from engine.pipeline import output_sink
     from engine.tools import sweep_facts_exec, sweep_run_exec
     from engine.tools.skip_keys import BEHAVIOR_CLASSES_FORMAT
 
@@ -497,8 +494,11 @@ def test_the_constants_the_programs_and_the_python_both_spell_are_equal():
         "facts request": [sweep_facts_exec.REQUEST_FORMAT],
         "facts answer": [sweep_facts_exec.ANSWER_FORMAT],
         "cosmetic configurations": list(conform.COSMETIC_CONFIGS),
-        "boundary glyphs": sorted(LABELS),
-        "ss10 suffix": [model.SS10_COPY_SUFFIX],
+        "settlement configurations swept": list(conform.SETTLEMENT_CONFIGS),
+        "overlay configurations swept": list(conform.OVERLAY_CONFIGS),
+        "cosmetic configurations swept": list(conform.COSMETIC_CONFIGS),
+        "boundary glyphs": sorted(BOUNDARY_GLYPH_NAMES),
+        "ss10 suffix": [inventory_check.SS10_COPY_SUFFIX],
         "staging suffix": [output_sink.STAGING_SUFFIX],
         "run request": [sweep_run_exec.REQUEST_FORMAT],
         "run answer": [sweep_run_exec.ANSWER_FORMAT],
@@ -510,6 +510,12 @@ def test_the_constants_the_programs_and_the_python_both_spell_are_equal():
         assert re.findall(r'}(\.\w+)"', text) == expected["ss10 suffix"], source
     del expected["ss10 suffix"]
     assert spelled == expected
+    gate = (REPO_ROOT / "engine" / "build-blood" / "conform_gate.blood").read_text()
+    lengths = {
+        name: int(length)
+        for name, length in re.findall(r"^pub const (\w+_MAX_LENGTH): u64 = (\d+)$", gate, re.M)
+    }
+    assert lengths == {name: getattr(conform, name) for name in lengths} and len(lengths) == 3
 
 
 def _driver_configs() -> list[dict[str, Any]]:
@@ -552,20 +558,19 @@ def build_mini_spec():
 
 @pytest.mark.usefixtures("one_driver")
 def test_the_facts_requests_fields_are_the_glyph_chains(mini, tmp_path):
-    """The facts' request names the table and the cosmetic records as the glyph chain's request does, and with no table directory names no table."""
-    from engine.pipeline import glyph_chain_exec
+    """The facts' request names the cosmetic records as the glyph chain's request does (`minting.spec_extras`), and with no table directory names no table."""
+    from engine.pipeline import minting
     from engine.tools import sweep_facts_exec
 
     font, output = tmp_path / "Senior.otf", tmp_path / "facts.json"
     ours = sweep_facts_exec.request_document(mini.spec, tmp_path, STAMP, font, None, output)
-    chain = glyph_chain_exec.request_document(
-        mini.spec, tmp_path, STAMP, namer_dots=glyph_chain_exec.namer_dot_glyphs(), allow=()
+    assert ours["cosmetic"] and ours["cosmetic"] == minting.spec_extras(mini.spec)["cosmetic"]
+    assert (ours["inputs"], ours["font"], ours["kern_classes"], ours["output"]) == (
+        STAMP,
+        str(font),
+        None,
+        str(output),
     )
-    assert {key: ours[key] for key in ("inputs", "table", "cosmetic")} == {
-        key: chain[key] for key in ("inputs", "table", "cosmetic")
-    }
-    assert ours["cosmetic"]
-    assert (ours["font"], ours["kern_classes"], ours["output"]) == (str(font), None, str(output))
     assert list(ours) == ["format", "inputs", "table", "cosmetic", "font", "kern_classes", "output"]
     assert sweep_facts_exec.request_document(mini.spec, None, STAMP, font, None, output)["table"] is None
 
@@ -932,55 +937,6 @@ def test_a_driver_answer_beside_an_error_line_is_refused(monkeypatch, tmp_path, 
     assert said == ["[progress] 1/1 units"]
 
 
-def test_gate_conforms_sweep_writes_the_facts_then_asks_the_driver_over_them(monkeypatch, tmp_path):
-    """`conform_sweep` writes the facts over the table under the build, stamped as the gate checked them, and the kern assignment it names, then hands the driver a conform request over those facts, the build's font and its summary, every text to the maximum length and no trigger, window ceiling or report, and returns its answer."""
-    from engine.tools import sweep_facts_exec, sweep_run_exec
-
-    asked: list[tuple] = []
-
-    def facts(path, font, spec, tables_dir, inputs, kern_classes):
-        asked.append((font, tables_dir, inputs, kern_classes))
-        path.write_text("{}\n")
-        return path
-
-    handed: list[dict] = []
-    monkeypatch.setattr(sweep_facts_exec, "sweep_facts", facts)
-    answered = _counted(build_mini_spec(), 4)
-    monkeypatch.setattr(sweep_run_exec, "run", lambda request, say=None: handed.append(request) or answered)
-    answer = sweep_run_exec.conform_sweep(
-        build_mini_spec(), tmp_path, 4, 3, "stamp", tmp_path / "kern-classes.json", say=None
-    )
-    assert answer.summary == answered["summary"]
-    assert asked == [
-        (
-            tmp_path / "Senior-Regular.otf",
-            tmp_path,
-            "stamp",
-            tmp_path / "kern-classes.json",
-        )
-    ]
-    (request,) = handed
-    assert (request["driver"], request["jobs"], request["memo_windows"], request["report_seconds"]) == (
-        "conform",
-        3,
-        None,
-        None,
-    )
-    assert request["texts"] == {"kind": "exhaustive", "max_length": 4, "triggers": {}}
-    assert (request["font"], request["summary"]) == (
-        str(tmp_path / "Senior-Regular.otf"),
-        str(tmp_path / "conform_summary.json"),
-    )
-    assert Path(request["facts"]).name == "facts.json" and not Path(request["facts"]).exists()
-
-
-def _counted(spec, max_length: int) -> dict:
-    """A passing answer to gate:conform's request over `spec` at `max_length`: every acceptance configuration, in order, each having shaped every text of its lengths (`sweep_run_exec.expected_texts`), in the units the driver cuts."""
-    from engine.tools import sweep_run_exec
-
-    return driver_answer(sweep_run_exec.expected_texts(spec, max_length), sweep_run_exec.expected_units(spec))
-
-
 @pytest.mark.parametrize(
     ("another", "named"),
     [
@@ -1019,31 +975,31 @@ def _counted(spec, max_length: int) -> dict:
         "targeted",
     ],
 )
-def test_gate_conforms_sweep_refuses_an_answer_to_another_run(monkeypatch, tmp_path, another, named):
-    """gate:conform's answer must be for exactly `conform.ACCEPTANCE_CONFIGS`, in order, each having shaped every text of its lengths as `sweep_run_exec.expected_texts` counts them apart from the driver, in the units `sweep_run_exec.expected_units` counts, with peaks for none other and no targeted counts; a whole answer that is not, even one whose summary passed, raises `ams_program.RunError` naming how it differs, which the gate records as a failed red check (`TestTheConformanceSweep` in engine/test_run_build_green.py)."""
-    from engine.tools import sweep_facts_exec, sweep_run_exec
+def test_an_answer_to_another_run_is_refused(another, named):
+    """An answer must be for exactly the configurations asked for, in order, each having shaped every text of its lengths as `sweep_run_exec.expected_texts` counts them apart from the driver, in the units asked for, with peaks for none other and no targeted counts in the exhaustive mode (`Answer.held_to`); a whole answer that is not, even one whose summary passed, raises `ams_program.RunError` naming how it differs."""
+    from engine.tools import sweep_run_exec
 
     spec = build_mini_spec()
-    texts = sweep_run_exec.expected_texts(spec, 4)
+    texts, units = sweep_run_exec.expected_texts(spec, 4), sweep_runs.expected_units(spec)
     assert list(texts) == list(conform.ACCEPTANCE_CONFIGS)
-    monkeypatch.setattr(sweep_facts_exec, "sweep_facts", lambda path, *rest: path)
-    answered = another(texts, sweep_run_exec.expected_units(spec))
-    assert answered["summary"]["pass"] is True
-    monkeypatch.setattr(sweep_run_exec, "run", lambda request, say=None: answered)
+    whole = sweep_run_exec.Answer.of(driver_answer(texts, units))
+    assert whole.held_to(texts, units) == whole
+    answered = sweep_run_exec.Answer.of(another(texts, units))
+    assert answered.passed
     with pytest.raises(
         ams_program.RunError, match="sweep-run answered a run other than the one asked for"
     ) as refused:
-        sweep_run_exec.conform_sweep(spec, tmp_path, 4, 1, "stamp", None, say=None)
+        answered.held_to(texts, units)
     assert named in str(refused.value)
 
 
 def test_the_texts_a_sweep_must_shape_are_counted_apart_from_the_driver():
-    """`sweep_run_exec.expected_units` counts the units gate:conform's sweep cuts, 75 over the mini spec, as the driver's tests count them, and `sweep_run_exec.expected_texts` counts, from the spec's alphabet, every text of one symbol up to each configuration's maximum length, the overlay's and the cosmetic configurations' their own, and in a configuration given trigger letters only the texts that hold one. `engine/test_program_runs_sweep.py` holds the driver's runs over the mini build to these counts."""
+    """`sweep_runs.expected_units` counts the units gate:conform's sweep cuts, 75 over the mini spec, as the driver's tests count them, and `sweep_run_exec.expected_texts` counts, from the spec's alphabet, every text of one symbol up to each configuration's maximum length, the overlay's and the cosmetic configurations' their own, and in a configuration given trigger letters only the texts that hold one. `engine/test_program_runs_sweep.py` holds the driver's runs over the mini build to these counts."""
     from engine.tools import sweep_run_exec
 
     spec = build_mini_spec()
     size = len(conform.spec_alphabet(spec))
-    assert sweep_run_exec.expected_units(spec) == 3 + 6 * size == 75
+    assert sweep_runs.expected_units(spec) == 3 + 6 * size == 75
     counted = sweep_run_exec.expected_texts(spec, 3)
     assert list(counted) == list(conform.ACCEPTANCE_CONFIGS)
     assert counted["default"] == size + size**2 + size**3

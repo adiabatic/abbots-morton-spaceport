@@ -2,12 +2,11 @@
 
 The inputs are the small build of `engine/build-blood/fixtures/mini-build/`, laid out with its table by `engine/fixtures/mini_build.py`: a spec, its one table (`every-set`), a glyph file of two letters, the metadata, a glyph-name map and a Manual page. A whole run is held to what its parts write when each runs alone, to the files, phases and lines it is for, to counts that agree across its files, and to HarfBuzz, which sets the inventory's texts over the run's font where the inventory says.
 
-Which files a run may write, and what a refusal leaves, are most of what is here: a request can name one file twice through a spelling, a link, a descriptor or a staging name, and nothing may be lost by it. `engine/test_after_tables_exec.py` tests the caller's side.
+Which files a run may write, and what a refusal leaves, are most of what is here: a request can name one file twice through a spelling, a link, a descriptor or a staging name, and nothing may be lost by it. `engine/test_after_tables_runs.py` runs it over the mini fixture's spec.
 """
 
 import json
 import os
-import shutil
 import subprocess
 import threading
 from collections.abc import Callable, Iterator, Sequence
@@ -16,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from engine.fixtures import mini_build
+from engine.fixtures import mini_build, spec_dumps
 from engine.pipeline import build_exec
 from engine.tools import ams_program
 
@@ -376,20 +375,11 @@ def test_a_run_writes_what_its_parts_write_in_processes_of_their_own(build):
     assert by_stage["readback"]["commit"] == build.request["commit"]
     assert by_stage["readback"]["settle_rules"] == str(held["rules"])
     # HarfBuzz sets every text of the inventory over the run's font where the inventory says.
-    from engine.pipeline import kernel_io
-    from engine.tools import check_inventory_exec
+    from engine.fixtures import inventory_check
 
-    copies = check_inventory_exec.letter_copies(kernel_io.read_spec(build.input / "spec.json"))
-    assert (
-        check_inventory_exec.check_positions(
-            build.out / "Senior-Regular.otf",
-            build.out / INVENTORY,
-            copies,
-            ["ss10"],
-            texts=len(inventory["texts"]),
-        )
-        == []
-    )
+    copies = inventory_check.letter_copies(spec_dumps.read_spec(build.input / "spec.json"))
+    font = build.out / "Senior-Regular.otf"
+    assert inventory_check.check_positions(font, build.out / INVENTORY, copies, ["ss10"]) == []
 
     directory, chained, read_back, inventoried = _alone(build)
     for name in CHAIN | {"kern.tsv", "kern-classes.json", "Senior.glyph-facts.json", INVENTORY}:

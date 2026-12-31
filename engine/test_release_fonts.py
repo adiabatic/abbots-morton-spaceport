@@ -16,7 +16,7 @@ import yaml
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 
-from engine.pipeline import build_family, fingerprint
+from engine.pipeline import fingerprint
 from engine.test_build_fonts import _fake_build
 from engine.tools import (
     ams_program,
@@ -25,6 +25,7 @@ from engine.tools import (
     green_record,
     make_test_key,
     release_fonts,
+    suite_fonts,
 )
 from engine.tools.release_fonts import Completed, FontFile
 
@@ -641,15 +642,15 @@ class TestTheFontsCurrency:
         site.mkdir()
         build_fonts.build(site, ("senior",), root)
 
-        def fake_build(out_dir, fonts, at):
+        def fake_build(out_dir, fonts=("mono", "junior"), root=None):
             names = [
-                build_family.font_file_name(font, style) for font in fonts for style, _ in build_family.STYLES
+                suite_fonts.font_file_name(font, style) for font in fonts for style in suite_fonts.STYLES
             ]
             for name in names:
                 (Path(out_dir) / name).write_bytes(name.encode())
             return [Path(out_dir) / name for name in names]
 
-        monkeypatch.setattr(build_family, "build_mono_and_junior", fake_build)
+        monkeypatch.setattr(build_fonts, "build_mono_and_junior", fake_build)
         for name in release_fonts.release_font_names()[:4]:
             (site / name).write_bytes(name.encode())
         return root
@@ -669,13 +670,13 @@ class TestTheFontsCurrency:
             "site/AbbotsMortonSpaceportSansSenior-Bold.otf is not what `make all` publishes for this tree"
         )
 
-    def test_a_spec_binary_that_fails_is_the_reason_and_named_as_the_binarys(self, build_root, monkeypatch):
-        """A program that does not build, under the Senior's currency check or under the Mono and Junior build, is the reason, named as the spec loader's failure and not as a spec the loader refuses."""
+    def test_a_program_that_fails_is_the_reason_and_named_as_its_failure(self, build_root, monkeypatch):
+        """A program that does not build, under the Senior's currency check or under the Mono and Junior build, is the reason, named as the program's failure and not as sources it refuses."""
 
         def fails(*_arguments, **_rest):
             raise ams_program.BuildError("no blood on PATH")
 
-        monkeypatch.setattr(build_family, "build_mono_and_junior", fails)
+        monkeypatch.setattr(build_fonts, "build_mono_and_junior", fails)
         assert release_fonts.fonts_staleness(build_root) == "ams failed: no blood on PATH"
         monkeypatch.setattr(build_fonts, "senior_staleness", fails)
         assert release_fonts.fonts_staleness(build_root) == "ams failed: no blood on PATH"

@@ -1,18 +1,14 @@
 """Serialization at the kernel interface between the Python pipeline and the kernel (`engine/kernel-blood/`): the resolved-spec dump the kernel reads, and the kern request its kern break collection reads beside it.
 
-The resolved-spec dump (`spec_json` / `spec_of`, the bytes `spec_bytes` hands `build-tables` through a pipe, and the file wrappers `write_spec` / `read_spec`) carries a whole `model.ResolvedSpec` through canonical JSON and back. What the kernel writes back, the tables and the windows artifact, `table` reads.
+The resolved-spec dump (`spec_json`, the bytes `spec_bytes` hands `resolve-kern` through a pipe, and the file `write_spec` writes) holds a whole `model.ResolvedSpec` as canonical JSON, and `_decode` reads its records back (`spec_load.resolved_spec`). What the kernel writes back, the tables and the windows artifact, `table` reads.
 
 Canonical means byte-reproducible. Every dataclass field is written, defaults included and `None` as `null`. Separators are compact and the output is ASCII. Mappings keep their iteration order and are never key-sorted, because collection order in a resolved spec affects settlement: stance declaration order ranks the stances `policy.order` omits, exit declaration order is the final tiebreak's last key, and a rune's policy lists are gathered in declaration order. The resolved membership sets (the values of `Policy.groups` and `ScriptRegistry.predicate_classes`) are `frozenset`s and have no order, so they are written sorted to keep the dump stable across runs.
 
 The codec walks `dataclasses.fields` and the resolved type hints, so a field added to `model.py` enters the dump with no edit here. A type the codec has no rule for, or a value whose runtime type does not match its declared type, raises at dump time instead of being dropped. `Provenance` is the one type written by hand, as `[file, path]`. A field whose metadata sets `model.KERNEL_FIELD` to False is the one kind the codec skips (`_kernel_fields`): the dump leaves it out and a parsed dump gives it its default. Those are the fields `model.py` marks with `KERNEL_FIELD: False`, which its module docstring lists, so none of them reaches a byte the kernel reads.
 
-The dump includes the prose fields (`ductus`, `notes`, `why`) verbatim even though settlement does not read them, so a dump read back through this module reproduces the spec `spec_load` built, less the fields the codec skips.
+The dump includes the prose fields (`ductus`, `notes`, `why`) verbatim even though settlement does not read them, so a dump read back reproduces the spec `spec_load` built, less the fields the codec skips.
 
-The kern request (`kern_request_json`, format `KERN_REQUEST_FORMAT`) is the second document: what the kern stage hands the kernel's `resolve-kern` beside the dump (`kernel_exec.resolve_kern`). It carries the kern records the dump leaves out (`kern_payload`), the cells the stage meets with their glyph records, the configurations kern.tsv reports, the table's join table path and the cells its windows head lists beside a boundary with the combinations each is beside under, the letters' ss10 copies, and for the kernel's `kern-inventory` (`kernel_exec.kern_inventory`) the inventory section (`inventory_section`); `engine/kernel-blood/kern_input.blood` parses it, and the kernel's `kern-echo` must reproduce this text byte for byte (`engine/test_kernel_io.py`). Its records go through the same codec, in the same canonical form. No table hash, reuse key or stamp reads it, so a kern edit still changes no byte the table build reads.
-
-The canned-answer document (`settle_answers_json`, format `SETTLE_ANSWERS_FORMAT`) is what `kern-inventory` settles texts from in place of the kernel when a test hands it a stand-in settler's answers.
-
-The canned answers of a ligature outgoing check (`outgoing_answers_json`, format `OUTGOING_ANSWERS_FORMAT`) stand in for a settler in the check's tests: The font builder hands them to the kernel's `ligature-outgoing`, whose request it writes itself (`engine/build-blood/outgoing.blood`).
+The kern request (`kern_request_json`, format `KERN_REQUEST_FORMAT`) is the second document: what the kern stage hands the kernel's `resolve-kern` beside the dump (`kernel_exec.resolve_kern`). It carries the kern records the dump leaves out (`kern_payload`), the cells the stage meets with their glyph records, the configurations kern.tsv reports, the table's join table path and the cells its windows head lists beside a boundary with the combinations each is beside under, the letters' ss10 copies, and a null where a request of the kernel's `kern-inventory` has its inventory section; `engine/kernel-blood/kern_input.blood` parses it, and the kernel's `kern-echo` must reproduce this text byte for byte (`engine/test_kernel_io.py`). Its records go through the same codec, in the same canonical form. No table hash, reuse key or stamp reads it, so a kern edit still changes no byte the table build reads.
 """
 
 from __future__ import annotations
@@ -21,7 +17,7 @@ import dataclasses
 import json
 import types
 import typing
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +30,6 @@ from engine.pipeline.model import (
     KernGroup,
     Provenance,
     ResolvedSpec,
-    ScriptRegistry,
 )
 
 SPEC_FORMAT = "ams-spec/1"
@@ -179,40 +174,20 @@ def _decode(hint: Any, value: Any) -> Any:
     raise _unserializable(hint)
 
 
-def registry_payload(registry: ScriptRegistry) -> Any:
-    """Returns the script registry in the dump's form, for hashing what the kernel reads of it (`run_build.memo_structure_stamp`)."""
-    return _encode(ScriptRegistry, registry)
-
-
 def spec_json(spec: ResolvedSpec) -> str:
-    """Returns the canonical dump of a resolved spec, `{"format": SPEC_FORMAT, "runes": ..., "registry": ...}`. Two calls on one spec return identical text, and a spec read back through `spec_of` dumps to the same text. The kernel's `spec-echo` must reproduce this text byte for byte (`engine/test_kernel_io.py`). Raises TypeError when a field's declared type or runtime value has no codec rule, so a `model.py` change the codec cannot handle fails here instead of producing a dump with a field missing."""
+    """Returns the canonical dump of a resolved spec, `{"format": SPEC_FORMAT, "runes": ..., "registry": ...}`. Two calls on one spec return identical text, and a spec read back from its dump dumps to the same text. The kernel's `spec-echo` must reproduce this text byte for byte (`engine/test_kernel_io.py`). Raises TypeError when a field's declared type or runtime value has no codec rule, so a `model.py` change the codec cannot handle fails here instead of producing a dump with a field missing."""
     return json.dumps({"format": SPEC_FORMAT, **_encode(ResolvedSpec, spec)}, separators=(",", ":"))
 
 
-def spec_of(text: str) -> ResolvedSpec:
-    """Parses a `spec_json` dump back into the dataclass tree, with the container types `model.py` declares: tuples, frozensets, and dicts in the dump's key order. Raises ValueError when the format marker is missing or wrong, or when a record's fields are not exactly its dataclass's fields, so a dump from an older `model.py` fails instead of loading partially."""
-    payload = json.loads(text)
-    if not isinstance(payload, dict):
-        raise ValueError(f"not an {SPEC_FORMAT} dump: the text is not a JSON object")
-    if payload.get("format") != SPEC_FORMAT:
-        raise ValueError(f"not an {SPEC_FORMAT} dump: format marker is {payload.get('format')!r}")
-    return _decode(ResolvedSpec, {key: item for key, item in payload.items() if key != "format"})
-
-
 def spec_bytes(spec: ResolvedSpec) -> bytes:
-    """Returns the canonical dump with a trailing newline as UTF-8 bytes: what `write_spec` writes and what `kernel_exec.build_table_files` hands `build-tables` through an inherited pipe. The dump is ASCII, so the encoding changes no byte."""
+    """Returns the canonical dump with a trailing newline as UTF-8 bytes: what `write_spec` writes and what `kernel_exec.resolve_kern` hands the kernel through an inherited pipe. The dump is ASCII, so the encoding changes no byte."""
     return (spec_json(spec) + "\n").encode("utf-8")
 
 
 def write_spec(spec: ResolvedSpec, path: Path) -> None:
-    """Writes `spec_bytes`, the canonical dump as plain text with a trailing newline, so a file holds exactly what `build-tables` reads through its pipe. It is not gzipped like the artifacts under `engine/out/`, so it can be read with grep and diff."""
+    """Writes `spec_bytes`, the canonical dump as plain text with a trailing newline, so a file holds exactly what the program's commands read as a spec. It is not gzipped like the artifacts under `engine/out/`, so it can be read with grep and diff."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(spec_bytes(spec))
-
-
-def read_spec(path: Path) -> ResolvedSpec:
-    """The `write_spec` inverse. Raises OSError when the file is absent and ValueError when its contents are not a dump this build understands."""
-    return spec_of(path.read_text())
 
 
 def kern_payload(spec: ResolvedSpec) -> dict[str, Any]:
@@ -229,17 +204,6 @@ def _cell_glyph(cell: CellId, record: GlyphRecord) -> dict[str, Any]:
     return {
         "cell": [cell.rune, cell.stance, cell.entry, cell.exit, list(cell.adjustments)],
         "record": _encode(GlyphRecord, record),
-    }
-
-
-def inventory_section(
-    words: Sequence[Sequence[int]], marks: Mapping[str, int], stamp: Mapping[str, str]
-) -> dict[str, Any]:
-    """Returns the kern request's inventory section, what `kern-inventory` reads beside the kern stage's inputs: the Manual's words as code point lists, each kern glyph's code point in the order of `marks`, which the kernel requires to be the spec's kern glyphs in their order, and the stamp the document carries, its `tables`, the tables' stamp, and `manual`, the digest of its other sources (`kern_inventory.sources_digest`)."""
-    return {
-        "words": [list(word) for word in words],
-        "marks": dict(marks),
-        "stamp": {"tables": stamp["tables"], "manual": stamp["manual"]},
     }
 
 
@@ -260,9 +224,8 @@ def kern_request_json(
     configs: Sequence[str],
     table: KernTable,
     ss10: Sequence[tuple[str, int]],
-    inventory: Mapping[str, Any] | None = None,
 ) -> str:
-    """Returns the kern request, `{"format": KERN_REQUEST_FORMAT, "kern": ..., "cells": ..., "realized": ..., "configs": ..., "table": ..., "ss10": ..., "inventory": ...}`, in the dump's canonical form: the spec's kern records (`kern_payload`); each minted cell with its glyph record, in the order of the stage's glyph mapping, and each overlay source cell the stage realized; the configuration tokens kern.tsv reports, each a combination of the table's sets, from which the kernel makes each one's view of the table; the table (`KernTable`) as `{"joins", "beside", "combinations": {"sets", "beside"}}`, each label list sorted and each mask list parallel to it; each ss10 copy as `(copy, cell index)`; and the inventory section (`inventory_section`), None for a resolution. `engine/kernel-blood/kern_input.blood` reads it, and says what it refuses."""
+    """Returns the kern request, `{"format": KERN_REQUEST_FORMAT, "kern": ..., "cells": ..., "realized": ..., "configs": ..., "table": ..., "ss10": ..., "inventory": null}`, in the dump's canonical form: the spec's kern records (`kern_payload`); each minted cell with its glyph record, in the order of the stage's glyph mapping, and each overlay source cell the stage realized; the configuration tokens kern.tsv reports, each a combination of the table's sets, from which the kernel makes each one's view of the table; the table (`KernTable`) as `{"joins", "beside", "combinations": {"sets", "beside"}}`, each label list sorted and each mask list parallel to it; each ss10 copy as `(copy, cell index)`; and no inventory section, which a resolution has none of. `engine/kernel-blood/kern_input.blood` reads it, and says what it refuses."""
     return json.dumps(
         {
             "format": KERN_REQUEST_FORMAT,
@@ -279,7 +242,7 @@ def kern_request_json(
                 },
             },
             "ss10": [[copy, index] for copy, index in ss10],
-            "inventory": inventory,
+            "inventory": None,
         },
         separators=(",", ":"),
     )
@@ -292,59 +255,6 @@ def kern_request_bytes(
     configs: Sequence[str],
     table: KernTable,
     ss10: Sequence[tuple[str, int]],
-    inventory: Mapping[str, Any] | None = None,
 ) -> bytes:
-    """Returns `kern_request_json` with a trailing newline as UTF-8 bytes, what `kernel_exec.resolve_kern` and `kernel_exec.kern_inventory` hand the kernel on its standard input. The request is ASCII, so the encoding changes no byte."""
-    return (kern_request_json(spec, cells, realized, configs, table, ss10, inventory) + "\n").encode("utf-8")
-
-
-SETTLE_ANSWERS_FORMAT = "ams-settle-answers/1"
-SETTLE_UNLISTED = ("refused", "error")
-"""What a canned-answer document answers for a text it does not list: a refusal, as a test's stand-in settler does, or an error that fails the run, as a recorded settlement wants."""
-
-SettleAnswer = tuple[str | None, Sequence[int], Sequence[CellId | str] | None]
-"""One canned answer: the configuration it answers under (None for every one), the text's code points, and its slots (a letter's cell or a boundary's label), or None for a refusal."""
-
-
-def settle_answers_json(answers: Iterable[SettleAnswer], *, unlisted: str) -> str:
-    """Returns the canned-answer document `kern-inventory --settle-answers=` reads in place of settling texts (`parse_settle_answers` in `engine/kernel-blood/kern_input.blood`): `{"format": SETTLE_ANSWERS_FORMAT, "unlisted": ..., "answers": [[config, [codepoint, ...], slots], ...]}`, a cell written `[rune, stance, entry, exit, [adjustments]]` and a boundary as its label. Raises ValueError for an `unlisted` outside `SETTLE_UNLISTED`."""
-    if unlisted not in SETTLE_UNLISTED:
-        raise ValueError(f"unlisted is {unlisted!r}, not one of {SETTLE_UNLISTED}")
-
-    def slot(value: CellId | str) -> Any:
-        if isinstance(value, str):
-            return value
-        return [value.rune, value.stance, value.entry, value.exit, list(value.adjustments)]
-
-    return json.dumps(
-        {
-            "format": SETTLE_ANSWERS_FORMAT,
-            "unlisted": unlisted,
-            "answers": [
-                [config, list(text), None if slots is None else [slot(one) for one in slots]]
-                for config, text, slots in answers
-            ],
-        },
-        separators=(",", ":"),
-    )
-
-
-OUTGOING_ANSWERS_FORMAT = "ams-outgoing-answers/1"
-
-
-OutgoingAnswers = Sequence[Sequence[tuple[Sequence[str] | None, Sequence[str] | None]]]
-"""The canned answers of a ligature outgoing check: for each mapping and each configuration, the case results of the windows in the check's order under the actual projection and under the expected one, each list None where it answers nothing."""
-
-
-def outgoing_answers_json(answers: OutgoingAnswers) -> str:
-    """Returns the canned-answer document `ligature-outgoing --settle-answers=` reads in place of settling windows (`parse_outgoing_answers` in `engine/kernel-blood/outgoing_request.blood`): `{"format": OUTGOING_ANSWERS_FORMAT, "answers": [[[actual, expected], …], …]}`, each half a list of case results or null. A case result, in the document's own format, is a settled record as seven tab-separated fields (rune, stance, entry, exit, comma-joined adjustments, junction, extension, with an empty field for a missing height) or a refusal object `{"raise": bucket, "message": text}`, which that file's `canned_outcome` reads."""
-    return json.dumps(
-        {
-            "format": OUTGOING_ANSWERS_FORMAT,
-            "answers": [
-                [[None if half is None else list(half) for half in pair] for pair in configs]
-                for configs in answers
-            ],
-        },
-        separators=(",", ":"),
-    )
+    """Returns `kern_request_json` with a trailing newline as UTF-8 bytes, what `kernel_exec.resolve_kern` hands the kernel on its standard input. The request is ASCII, so the encoding changes no byte."""
+    return (kern_request_json(spec, cells, realized, configs, table, ss10) + "\n").encode("utf-8")

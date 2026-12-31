@@ -1,4 +1,4 @@
-"""Settlement tests over three kinds of spec: the mini spec (`fixtures.mini_spec`, a hand transcription of rune data for a few letters), synthetic specs for ranking stages the real records do not exercise (`fixtures.synthetic_spec`, `fixtures.prospect_spec`), and the loaded rune YAML (`load_default_spec`) for records the mini spec does not transcribe, such as the round-1 verdict records. Every window settles in the kernel. Each table of windows below is settled by one guard sweep and one `kernel_exec.settle_sequences` call, so the module costs a few kernel invocations instead of one per row. A test that asks for a window its table does not list gets a KeyError.
+"""Settlement tests over three kinds of spec: the mini spec (`fixtures.mini_spec`, a hand transcription of rune data for a few letters), synthetic specs for ranking stages the real records do not exercise (`fixtures.synthetic_spec`, `fixtures.prospect_spec`), and the loaded rune YAML (`load_default_spec`) for records the mini spec does not transcribe, such as the round-1 verdict records. Every window settles in the kernel. Each table of windows below is settled by one guard sweep and one `kernel_runs.settle_sequences` call, so the module costs a few kernel invocations instead of one per row. A test that asks for a window its table does not list gets a KeyError.
 
 Rows marked AUTHORED-DATA FINDING assert what the authored rune data does where it differs from the old font. They record the runes' behavior for the author to rule on, not kernel bugs.
 """
@@ -8,13 +8,15 @@ import json
 
 import pytest
 
-from engine.pipeline import conform, fixtures, kernel_exec, minting, spec_load
-from engine.pipeline.model import CellId, Condition, PolicyRecord, Settled, When
-from engine.pipeline.settle import (
+from engine.fixtures import drawn_glyphs, kernel_runs, settlement
+from engine.pipeline import conform, fixtures, spec_load
+from engine.pipeline.model import CellId, Condition, PolicyRecord, When
+from engine.fixtures.settlement import (
     EDGE,
     LeftContext,
     RightToken,
     SettleError,
+    Settled,
     cell_label,
     form_ligatures,
     guard_blocks,
@@ -33,13 +35,13 @@ def _name_to_codepoint(spec) -> dict[str, int]:
 
 
 def _traces(spec, requests):
-    """Settles a table of windows in one batch: one guard sweep, ligature formation against it, then one `kernel_exec.settle_sequences` call. That call invokes the kernel once per token position per feature configuration for every `SETTLE_CASE_BATCH_SIZE` windows, instead of once per row."""
-    guard = kernel_exec.guard_sweep(spec)
+    """Settles a table of windows in one batch: one guard sweep, ligature formation against it, then one `kernel_runs.settle_sequences` call, which runs the kernel once per token position per feature configuration instead of once per row."""
+    guard = kernel_runs.guard_sweep(spec)
     formed = [
         (form_ligatures(spec, tokens_from_codepoints(spec, codepoints), guard), frozenset(features))
         for codepoints, features in requests
     ]
-    return kernel_exec.settle_sequences(spec, formed)
+    return kernel_runs.settle_sequences(spec, formed)
 
 
 def _settled(spec, requests):
@@ -203,11 +205,11 @@ def test_entry_extension_suppressed_when_left_junction_already_extended(row_sett
 
 
 def test_a_committed_junction_nothing_accepts_is_unreachable():
-    """A left context forged with an exit at `top`, a height qsIt cannot enter at, is a window the lookahead closure never builds, and the kernel returns an error instead of settling it. The error arrives as `settle.SettleError` with bucket `E-UNREACHABLE` and the kernel's message. `engine_commit_tests.blood`'s test “a left that committed a junction nothing accepts is an unaccepted exit” is the kernel's own. `ex-y8` is `top` in the mini registry."""
+    """A left context forged with an exit at `top`, a height qsIt cannot enter at, is a window the lookahead closure never builds, and the kernel returns an error instead of settling it. The error arrives as `settlement.SettleError` with bucket `E-UNREACHABLE` and the kernel's message. `engine_commit_tests.blood`'s test “a left that committed a junction nothing accepts is an unaccepted exit” is the kernel's own. `ex-y8` is `top` in the mini registry."""
     forged = LeftContext("letter", Settled(CellId("qsTea", "full", None, "top"), junction="top", extension=0))
-    case = kernel_exec.case_line(forged, RightToken("letter", "qsIt"), (EDGE, EDGE, EDGE, EDGE))
+    case = kernel_runs.case_line(forged, RightToken("letter", "qsIt"), (EDGE, EDGE, EDGE, EDGE))
     with pytest.raises(SettleError) as caught:
-        kernel_exec.settle_cases(SPEC, [case], frozenset(), decode=kernel_exec.trace_of)
+        kernel_runs.trace_of(kernel_runs.settle_cases(SPEC, [case])[0])
     assert caught.value.bucket == "E-UNREACHABLE"
     assert str(caught.value) == (
         "E-UNACCEPTED-EXIT: qsTea.full.ex-y8 committed an exit at top but qsIt has no acceptor cell "
@@ -409,8 +411,8 @@ TEA_JAI_CONTEXT_NAMES = tuple(
 
 
 def _drawn(spec, *settled):
-    """The glyph records of the settled cells, as `ams draw` draws them (`minting.realized`), in the order given."""
-    drawn = minting.realized(spec, [item.cell for item in settled])
+    """The glyph records of the settled cells, as `ams draw` draws them (`drawn_glyphs.realized`), in the order given."""
+    drawn = drawn_glyphs.realized(spec, [item.cell for item in settled])
     return [drawn[item.cell] for item in settled]
 
 
@@ -649,7 +651,7 @@ def test_a_formed_followers_verdict_is_the_same_whatever_follows_it(real_spec, r
 
 
 @pytest.fixture(scope="module")
-def guard_by_configuration(real_spec) -> dict[frozenset[str], kernel_exec.FormationGuard]:
+def guard_by_configuration(real_spec) -> dict[frozenset[str], settlement.FormationGuard]:
     """One single-configuration guard sweep for every subset of the capability features the quantified guard covers, plus every acceptance configuration, so ss10, which no stance unlocks, is swept too."""
     features = spec_load.capability_features(real_spec)
     subsets = {
@@ -658,7 +660,7 @@ def guard_by_configuration(real_spec) -> dict[frozenset[str], kernel_exec.Format
         for subset in itertools.combinations(features, size)
     }
     subsets |= {conform.features_for_config(config) for config in conform.ACCEPTANCE_CONFIGS}
-    return {subset: kernel_exec.guard_sweep_under(real_spec, subset) for subset in subsets}
+    return {subset: kernel_runs.guard_sweep_under(real_spec, subset) for subset in subsets}
 
 
 def test_no_configuration_frees_a_window_the_quantified_guard_blocks(real_guard, guard_by_configuration):
@@ -672,7 +674,7 @@ def test_no_configuration_frees_a_window_the_quantified_guard_blocks(real_guard,
 def test_ss03_and_ss05_are_the_sets_the_guard_verdict_map_depends_on(
     real_spec, real_guard, guard_by_configuration
 ):
-    """The guard verdict map is not the same in every configuration, and ss03 and ss05 are the only features that change it. Every configuration with ss03 sweeps the quantified map. Every configuration without it sweeps a stricter map, which also blocks windows `(X_qsUtter, ·Tea, r2)` for the qsUtter-trailing ligatures that qsTea's ss03 unlock names as lefts: there, the ss03 x-height entry into full ·Tea is the only join the ligature can offer the ·Tea. The configurations without ss03 or ss05 (default, ss04, ss07, ss10) share one such map. The ones with ss05 but not ss03 (ss05, ss04+ss05) share a second map that blocks every window the first blocks and more, because ss05's both-baseline pairing lets the ·Tea take the unformed ·Utter's baseline join and still join r2 at the baseline. The font is correct either way, because formation runs before the ss markers and `settle.form_ligatures` reads the quantified sweep in every configuration: ·Day·Utter·Tea forms the ligature under default with ·Tea unjoined, and ·Tea joins it only under ss03 (`test_formation_survives_where_the_ligature_serves_the_follower` checks both). So a configuration delta may assume that ss04, ss07 and ss10 change no formation verdict, and that ss03 and ss05 change only these."""
+    """The guard verdict map is not the same in every configuration, and ss03 and ss05 are the only features that change it. Every configuration with ss03 sweeps the quantified map. Every configuration without it sweeps a stricter map, which also blocks windows `(X_qsUtter, ·Tea, r2)` for the qsUtter-trailing ligatures that qsTea's ss03 unlock names as lefts: there, the ss03 x-height entry into full ·Tea is the only join the ligature can offer the ·Tea. The configurations without ss03 or ss05 (default, ss04, ss07, ss10) share one such map. The ones with ss05 but not ss03 (ss05, ss04+ss05) share a second map that blocks every window the first blocks and more, because ss05's both-baseline pairing lets the ·Tea take the unformed ·Utter's baseline join and still join r2 at the baseline. The font is correct either way, because formation runs before the ss markers and `settlement.form_ligatures` reads the quantified sweep in every configuration: ·Day·Utter·Tea forms the ligature under default with ·Tea unjoined, and ·Tea joins it only under ss03 (`test_formation_survives_where_the_ligature_serves_the_follower` checks both). So a configuration delta may assume that ss04, ss07 and ss10 change no formation verdict, and that ss03 and ss05 change only these."""
     tea = RightToken("letter", "qsTea")
     ligatures_ss03_names = {
         name
@@ -837,7 +839,7 @@ REAL_WINDOWS = tuple(
 @pytest.fixture(scope="module")
 def real_guard(real_spec):
     """The kernel's complete late-formation guard verdict map for the loaded rune YAML, the same memoized sweep `_traces` forms every real-spec window against."""
-    return kernel_exec.guard_sweep(real_spec)
+    return kernel_runs.guard_sweep(real_spec)
 
 
 @pytest.fixture(scope="module")

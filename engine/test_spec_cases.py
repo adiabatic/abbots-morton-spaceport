@@ -98,7 +98,7 @@ def test_a_name_that_is_no_cases_folder_is_refused(root, written, name):
 
 def test_the_writing_test_is_run_by_name_with_the_cases_in_its_variable(root, monkeypatch):
     """The names the command shares with the Blood source are the ones that stand there."""
-    source = (REPO_ROOT / spec_cases.TESTS).read_text(encoding="utf-8")
+    source = (REPO_ROOT / spec_cases.PACKAGE / "case_tests.blood").read_text(encoding="utf-8")
     assert f'\ntest "{spec_cases.TEST}" {{' in source
     assert f'WRITTEN_VARIABLE: str = "{spec_cases.VARIABLE}"' in source
     ran = []

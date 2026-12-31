@@ -1,0 +1,54 @@
+// The position check of the kern inventory a run has written ([`inventory_failure`]): every text of `kern-inventory.json` shaped with HarfBuzz over the Senior beside it with `kern` off, and each glyph's name and pen position held to the inventory's (`engine/sweep-blood/check_inventory.blood`). So the review's kerning view never draws a text otherwise than the font sets it.
+//
+// The check shapes the texts that are there. That they are all there is the run's to see to, which keeps an inventory only while it lists the pairs its kern stage finds and otherwise writes it anew (`kern_inventory.blood`). The digest of the Manual's pages in the inventory's stamp is not held, since an edit to a page leaves the inventory's texts settled over these tables and this font.
+namespace ams_build
+
+priv const INVENTORY_FILE: str = "kern-inventory.json"
+/// What a letter's copy under the isolated overlay has after the letter's name.
+priv const OVERLAY_COPY_SUFFIX: str = ".ss10"
+/// How many of the texts that differ a failure names.
+priv const TEXTS_NAMED: u64 = 3
+
+/// Why the inventory under `directory` fails its position check against the Senior there, or None where it passes. The inventory is due wherever a run ends, so one that is missing, does not read as an inventory or is stamped for other tables than those stamped `stamp` fails too, and so does a missing font. A run that has staged its files hands their directory over, and a whole build its own.
+pub fn inventory_failure(inputs: BuildInputs, directory: str, stamp: str) -> Option<str> needs { ams_sweep.Harfbuzz, std.sys.Fs } {
+    let path = ams_sweep.path_in(directory, INVENTORY_FILE)
+    let font = ams_sweep.path_in(directory, "Senior-Regular.otf")
+    let read = try ams_sweep.read_named_json(path)
+    let missing = "no kern inventory at $path to check against the font, which the build writes over these tables; run `uv run python -m engine.pipeline.run_build`"
+    let .Ok(doc) = move read else { return .Some(missing) }
+    let .Some(tables) = inventory_stamp(doc) else { return .Some(missing) }
+    if tables != stamp { return .Some("the kern inventory at $path is stamped for other tables than the ones on disk, so it was not checked against the font; run `uv run python -m engine.pipeline.run_build`") }
+    if !is_regular(font) { return .Some("no compiled font at $font to check the kern inventory against; run `uv run python -m engine.pipeline.run_build`") }
+    let checked = try ams_sweep.check_positions(move doc, path, letter_copies(inputs.spec), overlay_configs(inputs.spec), font)
+    match checked {
+        .Err(error) => .Some("the kern inventory's position check failed: ${error.message}"),
+        .Ok(found) => if found.problems.is_empty() { .None } else { .Some(inventory_disagreement(found.problems, font)) },
+    }
+}
+
+/// The tables' stamp in an inventory, empty where its stamp has none, or None for a document that is no inventory.
+priv fn inventory_stamp(doc: ams_kernel.Json) -> Option<str> {
+    let top = doc.root
+    if doc.kind(top) != .Object || !equals_text(doc, doc.field(top, "format"), ams_kernel.INVENTORY_FORMAT) { return .None }
+    let .Some(stamp) = doc.field(top, "stamp") else { return .None }
+    let .Some(texts) = doc.field(top, "texts") else { return .None }
+    if doc.kind(stamp) != .Object || doc.kind(texts) != .Array { return .None }
+    .Some(if doc.field(stamp, "tables") is .Some(tables) && doc.kind(tables) == .String { doc.text(tables).to_owned() } else { "" })
+}
+
+/// Each letter's copy under the isolated overlay, by the letter's name: the runes with a code point, which leaves the ligatures out, as the minting gives copies (`mint.blood`).
+priv fn letter_copies(spec: ams_spec.ResolvedSpec) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for rune in spec.runes.values_view() { if rune.codepoint.is_some() && (rune.sequence ?? []).is_empty() { out.insert(rune.name.clone(), "${rune.name}$OVERLAY_COPY_SUFFIX") } }
+    out
+}
+
+/// The configurations under which every letter gives way to its copy: each set the registry draws through the isolated overlay.
+priv fn overlay_configs(spec: ams_spec.ResolvedSpec) -> Vec<str> {
+    let out: Vec<str> = []
+    spec.registry.features.for_each { set, info => if ams_spec.is_text(info.overlay, "isolated") { out.push(set.clone()) } }
+    out
+}
+
+/// The failure of texts that HarfBuzz sets otherwise than the inventory says: how many, the font, and the first of them.
+priv fn inventory_disagreement(problems: [str], font: str) -> str { "${problems.len()} kern inventory text(s) disagree with HarfBuzz on $font with kern off: ${std.text.join(problems[..std.num.min(problems.len(), TEXTS_NAMED)].to_vec(), "; ")}" }

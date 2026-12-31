@@ -122,7 +122,7 @@ pub fn WholeEnd.verdict(end: WholeEnd) -> (str, str) {
 }
 
 test "the gates' summaries, lines and arguments are the ones they document" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-passes")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -177,7 +177,7 @@ test "the gates' summaries, lines and arguments are the ones they document" {
 }
 
 test "gates over a table that has not moved walk no text, record that anew, check the table again, and leave the other two summaries in place" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-again")?
         defer std.r#test.TempDir.close_quiet(move dir)

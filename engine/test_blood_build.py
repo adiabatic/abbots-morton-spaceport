@@ -139,18 +139,9 @@ def test_the_sources_are_the_packages_files_without_their_tests(group, package, 
     assert [path.relative_to(home).as_posix() for path in read if home in path.parents] == list(counted)
 
 
-def table_driver_answer() -> tuple[str, ...]:
-    """What the compiler says the table driver reaches in this checkout (`run_build.TABLE_DRIVER_ENTRIES` and `TABLE_DRIVER_HOMES`), as `blood_build._ask_reach` gives it, from the answer `blood_build.REACH_FILE` keeps where it keeps one."""
-    reached = blood_build.reached_sources(
-        REPO_ROOT, run_build.TABLE_DRIVER_ENTRIES, run_build.TABLE_DRIVER_HOMES
-    )
-    assert reached is not None
-    return tuple(path.relative_to(REPO_ROOT / blood_build.WORKSPACE).as_posix() for path in reached)
-
-
-# The questions the keys ask the compiler about what definitions reach (`blood_build.reached_sources`): the table driver's (`run_build.table_build_code_digest`) and the sweeps' (`skip_keys.deep_sweep_skip_lines`).
+# The questions the keys ask the compiler about what definitions reach (`blood_build.reached_sources`): the table driver's (`blood_build.driver_digest`) and the sweeps' (`skip_keys.deep_sweep_skip_lines`).
 REACH_QUESTIONS = (
-    (run_build.TABLE_DRIVER_ENTRIES, run_build.TABLE_DRIVER_HOMES),
+    (blood_build.TABLE_DRIVER_ENTRIES, blood_build.TABLE_DRIVER_HOMES),
     (skip_keys.SWEEP_BLOOD_ENTRIES, skip_keys.SWEEP_BLOOD_HOMES),
 )
 
@@ -168,18 +159,19 @@ def checkout_answers() -> Callable[[Path, tuple[str, ...], tuple[str, ...]], tup
 
 
 def keys(root: Path = REPO_ROOT) -> dict[str, Any]:
-    """Every key, stamp and record's lines that cover the program's sources."""
-    spec = fixtures.mini_spec()
+    """Every key, stamp and record's lines that cover the program's sources. What the program's record says of them is among them (`blood_build.record_facts`), since the program stamps a build by it: its code, in the tables' stamp and the string replay's, the kernel's and the table driver's, in the table-reuse key."""
+    facts = blood_build.record_facts(root)
     return {
         "deep sweep": skip_keys.deep_sweep_skip_lines(root),
-        "deep replay": skip_keys.deep_replay_structure_stamp(root, spec),
-        "locality": run_build.locality_lines(spec, root),
-        "memo": run_build.memo_structure_stamp(spec, root),
+        "conform": skip_keys.conform_skip_lines(root),
+        "deep replay": skip_keys.deep_replay_structure_stamp(root, fixtures.mini_spec()),
+        "program": facts["code"],
+        "kernel": facts["kernel"],
+        "table driver": facts["driver"],
         "tables' stamp": run_build.tables_inputs(),
         "tables_value": fingerprint.tables_value(root),
-        "stage_a": fingerprint.stage_a(root)["pipeline_code"],
+        "stage_a": fingerprint.stage_a(root)["code"],
         "review_code": fingerprint.review_code_value(root),
-        "table build": run_build.table_build_code_digest(root),
         "run_build": skip_keys.run_build_skip_lines(root),
         "font suite": make_test_key.make_test_font_lines(root),
         "contracts": contracts_closure.contracts_closure(root),
@@ -213,7 +205,7 @@ def test_a_key_moves_with_the_sources_the_compiler_and_the_harfbuzz_pin(tmp_path
 
 
 def test_every_key_covers_the_programs(monkeypatch, tmp_path):
-    """Each carries the compiler-version line that `key_lines` and `reach_lines` both give, so none passes for current after a change of compiler; `fingerprint.hash_code` adds `key_lines` to each digest it makes over code."""
+    """Each carries the compiler-version line that `key_lines` and `reach_lines` both give, so none passes for current after a change of compiler."""
     monkeypatch.setattr(make_test_key, "_sha256_path", lambda path: f"digest of {path.name}")
     monkeypatch.setattr(contracts_closure, "_sha256_path", lambda path: f"digest of {path.name}")
     monkeypatch.setattr("engine.tools.build_fonts.senior_staleness", lambda _root: None)
@@ -500,6 +492,8 @@ def checkout(tmp_path, monkeypatch) -> Path:
     monkeypatch.setattr(ams_program, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(ams_program, "sources_digest", lambda: blood_build.sources_digest(tmp_path))
     monkeypatch.setattr(ams_program, "BINARY", blood_build.binary())
+    # The stand-in compiler answers no question about what definitions reach.
+    monkeypatch.setattr(blood_build, "driver_digest", lambda _root: "driver")
     monkeypatch.setattr(ams_program, "LOCK_PATH", blood_build.relink_lock())
     return tmp_path
 
@@ -543,7 +537,7 @@ def test_a_program_is_compiled_once_until_a_source_changes(checkout, monkeypatch
     compile_line = f"{blood_build.ENTRY} {blood_build.BUILD_WORKERS} {blood_build.BUILD_WORKERS}"
     ams_program.build_binary()
     assert compiles(checkout) == [compile_line]
-    assert ams_program.compiler_sha256() == LINKER
+    assert build_record.compiler(ams_program.BINARY, build_record.record_path(ams_program.BINARY)) == LINKER
     assert build_record.current(
         ams_program.BINARY, build_record.record_path(ams_program.BINARY), ams_program.sources_digest()
     )
@@ -554,6 +548,40 @@ def test_a_program_is_compiled_once_until_a_source_changes(checkout, monkeypatch
     (checkout / "engine" / "kernel-blood" / "main.blood").write_text("edited\n", encoding="utf-8")
     ams_program.build_binary()
     assert compiles(checkout) == [compile_line] * 2
+
+
+def record_lines() -> dict[str, str]:
+    """The lines of the program's record, by their names."""
+    text = build_record.record_path(ams_program.BINARY).read_text(encoding="utf-8")
+    return dict(line.split(" ", 1) for line in text.splitlines())
+
+
+def test_a_build_records_what_the_program_stamps_its_files_by(checkout):
+    """The program refuses to build where its record lacks a line it reads (`ProgramRecord.read` in `engine/build-blood/build_stamps.blood`)."""
+    ams_program.build_binary()
+    held = record_lines()
+    assert held == {
+        "sources": ams_program.sources_digest(),
+        "binary": build_record.file_digest(ams_program.BINARY),
+        **blood_build.record_facts(checkout),
+        "compiler": LINKER,
+    }
+    source = (REPO_ROOT / "engine/build-blood/build_stamps.blood").read_text(encoding="utf-8")
+    read = re.search(r"^pub struct ProgramRecord \{\n(.*?)^\}", source, re.M | re.S)
+    assert read is not None and set(re.findall(r"^    pub (\w+):", read[1], re.M)) <= held.keys()
+
+
+def test_another_reading_of_the_sources_writes_the_record_again_and_compiles_nothing(checkout, monkeypatch):
+    """Which code makes the tables, and what of a source counts, are rules of `blood_build` and not of the sources. An edit to them leaves the program the one its sources build, and its record saying what no reader of them works out any longer."""
+    ams_program.build_binary()
+    before = record_lines()
+    monkeypatch.setattr(blood_build, "driver_digest", lambda _root: "another driver")
+    ams_program.build_binary()
+    assert record_lines() == before
+    monkeypatch.setattr(blood_build, "_reader_digest", lambda: "another reader")
+    ams_program.build_binary()
+    assert record_lines() == {**before, "reader": "another reader", "driver": "another driver"}
+    assert len(compiles(checkout)) == 1
 
 
 def test_a_compile_the_sources_moved_under_is_made_again(checkout):

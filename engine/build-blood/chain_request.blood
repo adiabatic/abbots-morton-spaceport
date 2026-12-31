@@ -1,4 +1,4 @@
-// The fields of the glyph chain's request that other commands' requests hold as well. `glyph_chain_exec.request_document` writes them. The chain's own `emit` and `compile` are read by the chain.
+// The fields of the glyph chain's request that other commands' requests hold as well. A build makes them from its checkout (`BuildInputs.after_request` in `build_inputs.blood`), and the tests' `chain_runs.request_document` writes them. The chain's own `emit` and `compile` are read by the chain.
 //
 // - `format`: the format of the request that holds the fields.
 // - `inputs`: the stamp that the table's windows head must carry.

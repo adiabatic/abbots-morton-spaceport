@@ -1,4 +1,4 @@
-"""Tests for the boundary between the build and its glyph chain (`engine/pipeline/glyph_chain_exec.py`): the request the build writes, the answer it decodes into the records, texts and summary fields the build writes and compiles, the kern stage's resolution decoded as the review server's kern stage decodes `resolve-kern`'s (`kern.resolve`), and each way the chain refuses, raised as the build raises it: the kern stage's authoring errors (`kern.KernError`) and broken invariants (`kern.KernInternalError`), the binary's refusal of its input (`GlyphChainError`) and an answer outside the specification (`GlyphChainAnswerError`), with each defect gate's findings in the answer. What the binary mints, kerns and finds, and the texts of its messages, are held by its own tests (`engine/build-blood/glyph_chain_build_tests.blood` and its modules' tests). The Python stages that run beside a build's are held to the binary's answer over the same builds: the minting and the kern resolution the review server's kern routes run (`engine/pipeline/minting.py`, `kern.resolve`), and that server's check of the breaks a kern edit moves (`defects.check_kerned_breaks`), so none of them describes a font other than the one the build compiles.
+"""The glyph chain (`ams glyph-chain`, `engine/build-blood/glyph_chain.blood`) over specs made here, as the tests run it (`engine/fixtures/chain_runs.py`): the records, the texts, the resolution and the findings it answers, and each way its kern stage refuses, with each defect gate's findings in the answer. What the program mints, kerns and finds, and the texts of its messages, are held by its own tests (`engine/build-blood/glyph_chain_build_tests.blood` and its modules' tests). The Python stages that run beside a build's are held to the program's answer over the same builds: the minting and the kern resolution the review server's kern routes run (`engine/pipeline/minting.py`, `kern.resolve`), and that server's check of the breaks a kern edit moves (`defects.check_kerned_breaks`), so none of them describes a font other than the one a build compiles.
 
 The builds are kernel builds of the pipeline's mini fixture and of `engine/test_kern_glyphs.py`'s marked alphabet. The mini fixture's ·May draws its x-height exit's ink in its base drawing, so its isolated cell exits live and the kern stage refuses its ss10 copy; the other cases build the fixture with that exit declined `safe`. A case that varies what the dump leaves out (kern records, cosmetic records, variation sequences, the allow-list) or what the gates alone read (drawings, anchors, bands) reads the build it varies.
 """
@@ -8,26 +8,14 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
-import subprocess
-import sys
-import time
 from collections.abc import Collection
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from engine.pipeline import (
-    build_exec,
-    conform,
-    defects,
-    fixtures,
-    glyph_chain_exec,
-    kern,
-    kernel_exec,
-    minting,
-    run_build,
-    table_build_exec,
-)
+from engine.fixtures import chain_runs, kern_tables, table_runs
+from engine.pipeline import defects, fixtures, kern, minting
 from engine.pipeline import table as table_module
 from engine.pipeline.model import (
     Bitmap,
@@ -48,7 +36,7 @@ from engine.tools import ams_program, pins_exec
 STAMP = "glyph-chain-exec"
 # The marked alphabet's registry registers no capability set, so the one combination it reports is `default`.
 MARKED_CONFIGS = ("default",)
-DOTS = glyph_chain_exec.namer_dot_glyphs()
+DOTS = chain_runs.namer_dot_glyphs()
 
 
 def _replace_rune(spec: ResolvedSpec, name: str, **changes) -> ResolvedSpec:
@@ -95,53 +83,26 @@ def builds(tmp_path_factory) -> dict[str, Path]:
     built: dict[str, Path] = {}
     for name, spec in (("mini", fixtures.mini_spec()), ("kernable", kernable_spec())):
         built[name] = root / name
-        table_build_exec.build_tables(spec, built[name], inputs=STAMP)
+        table_runs.build_tables(spec, built[name], inputs=STAMP)
     marked = load_marked(root / "marked-sources")
     built["marked"] = root / "marked"
-    table_build_exec.build_tables(marked, built["marked"], inputs=STAMP)
+    table_runs.build_tables(marked, built["marked"], inputs=STAMP)
     return built
 
 
-def _chain(
-    spec: ResolvedSpec,
-    build: Path,
-    *,
-    allow: Collection[str] = (),
-    joins: Path | None = None,
-    configs: tuple[str, ...] | None = None,
-) -> glyph_chain_exec.GlyphChain:
-    """The chain over the table under `build`, reporting `configs`, or the spec's reported configurations when None, every file answered."""
-    request = glyph_chain_exec.request_document(
-        spec,
-        build,
-        STAMP,
-        namer_dots=DOTS,
-        allow=allow,
-        configs=configs,
-        answered=glyph_chain_exec.ANSWERABLE,
-        joins=joins,
-    )
-    ran = glyph_chain_exec.run(spec, request)
-    assert ran.stderr == ""
-    assert ran.peaks.resident is None or ran.peaks.resident > 0
-    return ran.chain
-
-
-def _table(build: Path) -> tuple[table_module.DecisionTable, table_module.JoinTable]:
-    return (
-        table_module.read_windows_head(build)[1],
-        table_module.read_join_tsv(table_module.joins_path(build)),
-    )
+def _chain(spec: ResolvedSpec, build: Path, **options: Any) -> chain_runs.GlyphChain:
+    """The chain over the table under `build` with `options`, every file answered."""
+    return chain_runs.glyph_chain(spec, build, STAMP, answered=chain_runs.ANSWERABLE, **options)
 
 
 def _resolves_as_the_review_server_does(
-    spec: ResolvedSpec, build: Path, chain: glyph_chain_exec.GlyphChain
+    spec: ResolvedSpec, build: Path, chain: chain_runs.GlyphChain
 ) -> kern.KernResolution:
-    """The answer's resolution, decoded (`fixtures.kern_resolution`), is the one the kernel's `resolve-kern` gives over the same tables and the binary's minted cells (`kern.resolve`), and the answered `kern.tsv` and `kern-classes.json` are that resolution's, the second with the word space's sides and pairs (`_word_space_added`)."""
-    resolution = fixtures.kern_resolution(spec, chain, _table(build))
+    """The answer's resolution, decoded (`chain_runs.kern_resolution`), is the one the kernel's `resolve-kern` gives over the same tables and the binary's minted cells (`kern.resolve`), and the answered `kern.tsv` and `kern-classes.json` are that resolution's, the second with the word space's sides and pairs (`_word_space_added`)."""
+    resolution = chain_runs.kern_resolution(spec, chain, table_runs.read_tables(build))
     cells = chain.glyphs["cells"]
-    assert resolution == kern.resolve(spec, _table(build), cells, chain.ss10_copies)
-    assert chain.texts["kern_tsv"] == kern.kern_tsv(resolution)
+    assert resolution == kern.resolve(spec, table_runs.read_tables(build), cells, chain.ss10_copies)
+    assert chain.texts["kern_tsv"] == kern_tables.kern_tsv(resolution)
     selected = [record.name for record in chain.glyphs["variation"].values()]
     _word_space_added(chain.texts["kern_classes"], kern.classes_document(resolution, cells), selected)
     return resolution
@@ -164,9 +125,9 @@ def _word_space_added(text: str, resolved: dict, selected: list[str]) -> None:
     )
 
 
-def _draws_as_the_chain_mints(spec: ResolvedSpec, build: Path, chain: glyph_chain_exec.GlyphChain) -> None:
+def _draws_as_the_chain_mints(spec: ResolvedSpec, build: Path, chain: chain_runs.GlyphChain) -> None:
     """A draw of the table's reachable cells (`minting.draw`, `engine/build-blood/draw.blood`), which the review server's kern routes and the tests that hand the kern stage cells of their own take their glyphs from, answers the chain's records group by group and in order, its overlay sources and its copies' substitutions and sequences: the namer dot's glyphs aside, which the chain alone draws."""
-    drawn = minting.draw(spec, minting.reachable_cells(spec, _table(build)[0]))
+    drawn = minting.draw(spec, minting.reachable_cells(spec, table_runs.read_tables(build)[0]))
     for group in ("cells", "bare", "copies", "cosmetic", "variation", "realized"):
         assert list(drawn.glyphs[group].items()) == list(chain.glyphs[group].items()), group
     assert list(chain.glyphs["dots"].items()) == list(DOTS.items()) and not drawn.glyphs["dots"]
@@ -177,20 +138,24 @@ def _draws_as_the_chain_mints(spec: ResolvedSpec, build: Path, chain: glyph_chai
 
 
 def _kerned_breaks_as_the_review_server_checks_them(
-    spec: ResolvedSpec, build: Path, chain: glyph_chain_exec.GlyphChain, allow: Collection[str] = ()
+    spec: ResolvedSpec, build: Path, chain: chain_runs.GlyphChain, allow: Collection[str] = ()
 ) -> None:
     """The findings the answer has at kerned breaks are the ones the review server's check gives over the same cells, join table and kerned breaks (`defects.check_kerned_breaks`, a draw's contact check), although the gates check a break that a join row records with the row and the draw checks every break alike. The binary's gates report a break that a join row records before the others, so the two are compared sorted."""
-    table = _table(build)
-    resolution = fixtures.kern_resolution(spec, chain, table)
+    table = table_runs.read_tables(build)
+    resolution = chain_runs.kern_resolution(spec, chain, table)
     (report,) = defects.check_kerned_breaks(
-        spec, allow, chain.glyphs["cells"], [resolution.member_values()], table_module.joins_path(build)
+        spec,
+        allow,
+        chain.glyphs["cells"],
+        [kern_tables.member_values(resolution)],
+        table_module.joins_path(build),
     )
     for answered, checked in ((chain.errors, report.errors), (chain.blessed, report.blessed)):
         kerned = [defect for defect in answered if re.search(r":kern[+-]\d+$", defect.signature)]
         assert sorted(_lines(kerned)) == sorted(_lines(checked))
 
 
-def _codes(chain: glyph_chain_exec.GlyphChain, kind: str = "errors") -> set[str]:
+def _codes(chain: chain_runs.GlyphChain, kind: str = "errors") -> set[str]:
     return {defect.code for defect in getattr(chain, kind)}
 
 
@@ -203,8 +168,8 @@ def test_the_kernable_mini_build_answers_the_records_texts_resolution_and_findin
     spec = kernable_spec()
     chain = _chain(spec, builds["kernable"])
     assert len(chain.glyphs["cells"]) > 100 and chain.glyphs["dots"]
-    assert list(chain.texts) == list(glyph_chain_exec.ANSWERABLE)
-    assert chain.texts["kern_tsv"].startswith(kern.TSV_COMMENT)
+    assert list(chain.texts) == list(chain_runs.ANSWERABLE)
+    assert chain.texts["kern_tsv"].startswith(kern_tables.TSV_COMMENT)
     assert json.loads(chain.texts["glyph_facts"])["format"] == "ams-glyph-facts/1"
     _draws_as_the_chain_mints(spec, builds["kernable"], chain)
     _resolves_as_the_review_server_does(spec, builds["kernable"], chain)
@@ -212,7 +177,7 @@ def test_the_kernable_mini_build_answers_the_records_texts_resolution_and_findin
     assert chain.summary["defect_errors"] == _lines(chain.errors)
     assert chain.summary["defect_flags"] == _lines(chain.flags)
     assert chain.unused_records and chain.waiting_on_absent_family
-    assert chain.summary["rules"] == len(_table(builds["kernable"])[0].rules) > 0
+    assert chain.summary["rules"] == len(table_runs.read_tables(builds["kernable"])[0].rules) > 0
 
 
 def test_the_pin_checker_reads_the_sidecar_the_chain_writes(builds, tmp_path):
@@ -243,7 +208,7 @@ def test_an_allow_list_blesses_what_it_names(builds):
     """An allow-list that names every finding of the mini fixture, beside the reviewed list's entries, which name findings of the real letters, blesses each and leaves no error. The fixture's own findings are taken from a run without a list: its letters' records are not the rune files', so the reviewed list need not name them."""
     spec = kernable_spec()
     found = {defect.signature for defect in _chain(spec, builds["kernable"]).errors}
-    reviewed = defects.read_allow(run_build.CONTACT_ALLOW_YAML)
+    reviewed = defects.read_allow(chain_runs.CONTACT_ALLOW_YAML)
     allow = found | reviewed
     assert reviewed - found
     chain = _chain(spec, builds["kernable"], allow=allow)
@@ -405,16 +370,6 @@ def test_an_authoring_error_refuses_the_kern_stage_as_kern_error(builds, code):
     assert str(caught.value).startswith(f"{code}: ")
 
 
-def test_a_refused_kern_stage_still_shows_the_stages_the_binary_timed(builds, capsys):
-    """With `timings`, the binary's `[t]` lines reach this process's stdout before its answer is decoded, so a build whose kern stage refuses still shows the read and the minting it timed."""
-    spec = _with_kern(kernable_spec(), "qsIt", *REFUSALS["E-KERN-UNMATCHED"])
-    request = glyph_chain_exec.request_document(spec, builds["kernable"], STAMP, namer_dots=DOTS, allow=())
-    with pytest.raises(kern.KernError):
-        glyph_chain_exec.run(spec, request, timings=True)
-    labels = [line.split()[1] for line in capsys.readouterr().out.splitlines() if line.startswith("[t] ")]
-    assert labels == ["glyph_chain_read", "glyph_minting"]
-
-
 def test_a_join_row_that_breaks_a_live_junction_refuses_the_kern_stage_as_kern_internal_error(
     builds, tmp_path
 ):
@@ -429,180 +384,10 @@ def test_a_join_row_that_breaks_a_live_junction_refuses_the_kern_stage_as_kern_i
         _chain(kernable_spec(), builds["kernable"], joins=broken)
 
 
-def test_a_request_the_binary_refuses_raises_its_message(builds):
-    """A stamp the heads do not carry is refused by the binary, whose message names the head and both stamps."""
-    request = glyph_chain_exec.request_document(
-        kernable_spec(), builds["kernable"], "another-stamp", namer_dots=DOTS, allow=()
-    )
+def test_a_stamp_the_heads_do_not_carry_is_refused(builds):
+    """The program's message names the head and both stamps."""
     with pytest.raises(
-        glyph_chain_exec.GlyphChainError,
+        ams_program.RunError,
         match='stamped "glyph-chain-exec" where the build is stamped "another-stamp"',
     ):
-        glyph_chain_exec.run(kernable_spec(), request)
-
-
-@pytest.mark.parametrize(
-    "script",
-    ["", "import os\nos.close(1)\nos.close(2)\n"],
-    ids=["silent", "closes-its-pipes"],
-)
-def test_a_binary_past_its_time_limit_is_killed_and_reaped(monkeypatch, tmp_path, script):
-    """`TIMEOUT` bounds the reads and the exit alike, so a run whose binary hangs, with its pipes open or closed, ends with an error that names the limit, and the process is killed and reaped."""
-    started: list[subprocess.Popen] = []
-
-    def spawn(arguments, *, stdin):
-        started.append(
-            subprocess.Popen(
-                [sys.executable, "-S", "-c", f"{script}import time\ntime.sleep(60)"],
-                stdin=stdin,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
-        )
-        return started[-1]
-
-    monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
-    monkeypatch.setattr(build_exec, "spawn", spawn)
-    monkeypatch.setattr(kernel_exec, "_spec_dump", lambda spec: tmp_path / "spec.json")
-    monkeypatch.setattr(glyph_chain_exec, "TIMEOUT", 1)
-    began = time.monotonic()
-    with pytest.raises(
-        glyph_chain_exec.GlyphChainAnswerError, match="^the build binary gave no answer within 1 seconds"
-    ):
-        glyph_chain_exec.run(kernable_spec(), {"answered": []})
-    assert time.monotonic() - began < 30
-    assert started[0].returncode == -9
-
-
-ANSWER = {
-    "format": glyph_chain_exec.ANSWER_FORMAT,
-    "glyphs": {group: [] for group in glyph_chain_exec.GLYPH_GROUPS},
-    "ss10_copies": {},
-    "ss10_sources": {},
-    "cosmetic_substitutions": {},
-    "cosmetic_sources": {},
-    "variation_sequences": [],
-    "summary": {
-        "rules": 0,
-        "settled_cell_glyphs": 0,
-        "total_glyphs": 0,
-        "kern_facing_pairs": 0,
-        "defect_errors": [],
-        "defect_flags": [],
-        "unused_records": [],
-        "waiting_on_absent_family": [],
-        "unmatched_allows": [],
-        "notes": [],
-        "variation_sequences": [],
-    },
-    "defects": {key: [] for key in glyph_chain_exec.DEFECT_KEYS},
-    "texts": {},
-    "resolution": {key: [] for key in glyph_chain_exec.RESOLUTION_KEYS},
-}
-
-
-def _decode(stdout: bytes, answered: tuple[str, ...] = ()) -> glyph_chain_exec.GlyphChain:
-    return glyph_chain_exec.decode_answer(glyph_chain_exec.parse_answer(stdout), answered)
-
-
-def _encoded(answer: dict) -> bytes:
-    return (json.dumps(answer, separators=(",", ":")) + "\n").encode()
-
-
-def test_an_answer_without_a_text_the_request_asked_for_is_refused():
-    """The answer carries exactly the texts its request's `answered` names, so a build never writes a file the answer left out, nor one it did not ask for."""
-    texts = {"kern_tsv": "", "kern_classes": ""}
-    assert list(_decode(_encoded(_with(("texts",), texts)), ("kern_tsv", "kern_classes")).texts) == [
-        "kern_tsv",
-        "kern_classes",
-    ]
-    for answered in (("kern_tsv", "kern_classes", "glyph_facts"), ("kern_tsv",), ()):
-        with pytest.raises(glyph_chain_exec.GlyphChainAnswerError, match="texts for other files"):
-            _decode(_encoded(_with(("texts",), texts)), answered)
-
-
-def test_an_answer_with_a_field_twice_is_refused():
-    """A plain read keeps the last of two fields of one name, so a finding given first and an empty list after it would read as none."""
-    empty = b'"defect_errors":[]'
-    twice = _encoded(ANSWER).replace(empty, b'"defect_errors":["collision"],' + empty)
-    assert twice != _encoded(ANSWER)
-    with pytest.raises(glyph_chain_exec.GlyphChainAnswerError, match="holds a key twice"):
-        _decode(twice)
-
-
-def test_the_decoder_reads_the_answer_and_the_kern_stage_s_refusals():
-    assert _decode(_encoded(ANSWER)).glyphs["cells"] == {}
-    issues = {"format": glyph_chain_exec.ANSWER_FORMAT, "kern_issues": [["E-KERN-UNMATCHED", "a message"]]}
-    with pytest.raises(kern.KernError) as caught:
-        _decode(_encoded(issues))
-    assert caught.value.issues == (("E-KERN-UNMATCHED", "a message"),)
-    internal = {"format": glyph_chain_exec.ANSWER_FORMAT, "kern_internal": "a message"}
-    with pytest.raises(kern.KernInternalError, match="a message"):
-        _decode(_encoded(internal))
-
-
-RECORD = {
-    "name": "qsIt.sole",
-    "bitmap": ["#"],
-    "y_offset": 0,
-    "entry": None,
-    "exit": [1, 0],
-    "entry_curs_only": None,
-    "advance_width": None,
-    "exit_ink_y": None,
-    "convention_exempt": [],
-    "safety_checks": [["exit", "x-height"]],
-    "provenance": "",
-}
-
-
-def _with(path: tuple, value) -> dict:
-    answer = json.loads(json.dumps(ANSWER))
-    target = answer
-    for step in path[:-1]:
-        target = target[step]
-    target[path[-1]] = value
-    return answer
-
-
-BROKEN = {
-    "another format": _with(("format",), "ams-glyph-chain/0"),
-    "a key too many": _with(("extra",), 1),
-    "a record with a field missing": _with(
-        ("glyphs", "cells"),
-        [{"cell": ["qsIt", "sole", None, None, []], "record": {**RECORD, "provenance": None}}],
-    ),
-    "a cell twice": _with(
-        ("glyphs", "cells"), [{"cell": ["qsIt", "sole", None, None, []], "record": RECORD}] * 2
-    ),
-    "a count that is a boolean": _with(("summary", "total_glyphs"), True),
-    "a count below zero": _with(("summary", "total_glyphs"), -1),
-    "a rule count below zero": _with(("summary", "rules"), -1),
-    "a rule count that is no count": _with(("summary", "rules"), None),
-    "a summary that counts rules by configuration": {
-        **ANSWER,
-        "summary": {"configs": ["default"], "rules_per_config": {"default": 0}, **ANSWER["summary"]},
-    },
-    "a finding of two fields": _with(("defects", "errors"), [["E-ANCHOR", "anchor:x:entry"]]),
-    "a resolution with a key missing": _with(("resolution",), {"configs": []}),
-    "no kern issue": {"format": glyph_chain_exec.ANSWER_FORMAT, "kern_issues": []},
-    "a source that is no cell": _with(("ss10_sources",), {"qsIt.ss10": ["qsIt", "sole"]}),
-    "texts out of order": _with(("texts",), {"glyph_facts": "", "kern_classes": ""}),
-    "a text no request can ask for": _with(("texts",), {"summary": ""}),
-    "an issue of three fields": {
-        "format": glyph_chain_exec.ANSWER_FORMAT,
-        "kern_issues": [["E-KERN-UNMATCHED", "a message", "more"]],
-    },
-    "a code point twice in one selector": _with(
-        ("variation_sequences",), [[0xFE00, [[0xE650, "qsPea.full"], [0xE650, "qsPea.half"]]]]
-    ),
-}
-
-
-@pytest.mark.parametrize("case", BROKEN)
-def test_the_decoder_refuses_an_answer_outside_the_specification(case):
-    with pytest.raises(glyph_chain_exec.GlyphChainAnswerError):
-        _decode(_encoded(BROKEN[case]))
-    assert _decode(
-        _encoded(_with(("glyphs", "cells"), [{"cell": ["qsIt", "sole", None, None, []], "record": RECORD}]))
-    ).glyphs["cells"]
+        chain_runs.glyph_chain(kernable_spec(), builds["kernable"], "another-stamp")

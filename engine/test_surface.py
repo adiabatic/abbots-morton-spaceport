@@ -1,13 +1,14 @@
-"""Tests for engine/pipeline/surface.py's cell enumeration under feature configurations and its check of `cells:` rows, and for how `ams draw` draws a cell of the checked-in runes (`minting.realized`): its drawing bound in the order explicit `cells:` row, then side bindings, then the base drawing, its anchors and stubs, and the error for disagreeing side bindings. Most tests use the checked-in spec; the tests that load a rune text of their own use a synthetic rune."""
+"""Tests for engine/fixtures/surface.py's cell enumeration under feature configurations and its check of `cells:` rows, and for how `ams draw` draws a cell of the checked-in runes (`drawn_glyphs.realized`): its drawing bound in the order explicit `cells:` row, then side bindings, then the base drawing, its anchors and stubs, and the error for disagreeing side bindings. Most tests use the checked-in spec; the tests that load a rune text of their own use a synthetic rune."""
 
 import textwrap
 import warnings
 
 import pytest
 
-from engine.pipeline import glyph_chain_exec, minting, surface
+from engine.fixtures import drawn_glyphs, surface
+from engine.pipeline import minting
 from engine.pipeline.model import Bitmap, CellId
-from engine.pipeline.spec_load import SpecError, SpecWarning, load_default_spec
+from engine.pipeline.spec_load import SpecWarning, load_default_spec
 from engine.test_spec_load import load_tmp_spec
 
 
@@ -100,8 +101,8 @@ def test_qspea_pairings_and_dip_cells(spec):
 
 
 def drawn(spec, cell: CellId):
-    """The cell's glyph record as `ams draw` draws it (`minting.realized`)."""
-    return minting.realized(spec, [cell])[cell]
+    """The cell's glyph record as `ams draw` draws it (`drawn_glyphs.realized`)."""
+    return drawn_glyphs.realized(spec, [cell])[cell]
 
 
 def sibling(spec, rune: str, stance: str, name: str) -> tuple[str, ...]:
@@ -181,18 +182,10 @@ def test_exit_ink_rows_and_entry_stubs_are_drawn(spec):
 
 
 def test_a_cell_no_stance_offers_is_refused(spec):
-    with pytest.raises(glyph_chain_exec.GlyphChainError, match="never offers"):
+    with pytest.raises(minting.DrawError, match="never offers"):
         drawn(spec, CellId("qsIt", "sole", "top", None, ()))
-    with pytest.raises(glyph_chain_exec.GlyphChainError, match="no feature configuration"):
+    with pytest.raises(minting.DrawError, match="no feature configuration"):
         drawn(spec, CellId("qsIt", "sole", "x-height", "x-height", ()))
-
-
-def test_effective_rows_synthesize_unlock_anchors(spec):
-    entries, exits, granted = surface.effective_rows(spec, "qsTea", "full", frozenset({"ss03"}))
-    assert entries["x-height"].x == 0
-    assert [unlock.feature for unlock in granted[("entry", "x-height")]] == ["ss03"]
-    entries, _exits, _granted = surface.effective_rows(spec, "qsTea", "full", frozenset())
-    assert "x-height" not in entries
 
 
 DISAGREEING_RUNE = textwrap.dedent("""\
@@ -219,7 +212,7 @@ DISAGREEING_RUNE = textwrap.dedent("""\
 
 def test_side_binding_disagreement_is_a_build_error(tmp_path):
     spec = load_tmp_spec(tmp_path, {"qsMay": DISAGREEING_RUNE})
-    with pytest.raises(glyph_chain_exec.GlyphChainError) as caught:
+    with pytest.raises(minting.DrawError) as caught:
         drawn(spec, CellId("qsMay", "sole", "x-height", "x-height", ()))
     message = str(caught.value)
     assert "disagreeing side bindings" in message

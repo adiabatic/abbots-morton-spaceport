@@ -1,4 +1,4 @@
-"""Tests the decision and join tables the kernel builds from the mini fixture spec, each configuration's built alone (`kernel_exec.build_alone`, through `build_tables` here) and the table `every-set` (`kernel_exec.build_every_set`): the enumeration's shape, rule ordering, joint flags, per-configuration differences, the deep-class collapse, stable TSV output, that every-set's rules answer its own rows, and that rewording a refusal's `why` changes no table. A refusal's `why` is the only rune prose the kernel reads, and only the ranking shows it.
+"""Tests the decision and join tables the kernel builds from the mini fixture spec, each configuration's built alone (`table_runs.build_alone`, through `build_tables` here) and the table `every-set` (`table_runs.build_every_set`): the enumeration's shape, rule ordering, joint flags, per-configuration differences, the deep-class collapse, stable TSV output, that every-set's rules answer its own rows, and that rewording a refusal's `why` changes no table. A refusal's `why` is the only rune prose the kernel reads, and only the ranking shows it.
 
 The kernel builds every table here, and every check is an independent Python reading of it. `replay` implements first-match-wins separately from the kernel, so it can catch a fold mistake that the fold's own replay (`replay_rows` in `engine/kernel-blood/first_rows.blood`) shares. Claims that need the enumerated rows the artifacts drop, or a fold to mutate, are tested in the kernel's package, in `engine/kernel-blood/first_rows_tests.blood`, `enumerate_tests.blood`, `grain_tests.blood`, `fold_tests.blood`, `rulefold_tests.blood` and `table_replay_tests.blood`, and for E-UNACCEPTED-EXIT in `engine_commit_tests.blood`.
 
@@ -9,14 +9,11 @@ import dataclasses
 
 import pytest
 
-from engine.pipeline import build_exec, fixtures, kernel_exec, kernel_io, model, table
+from engine.fixtures import builder_runs, table_readings, table_runs
+from engine.fixtures.table_readings import BOUNDARYISH, BOUNDARY_LOOKAHEAD_CLASS, NA_LABEL
+from engine.pipeline import fixtures, kernel_io, model, table
 from engine.pipeline.model import feature_config_token
-from engine.pipeline.table import (
-    BOUNDARY_LOOKAHEAD_CLASS,
-    BOUNDARYISH,
-    NA_LABEL,
-    JoinRow,
-)
+from engine.pipeline.table import JoinRow
 from engine.tools import ams_program
 
 SPEC = fixtures.mini_spec()
@@ -25,9 +22,9 @@ SPEC = fixtures.mini_spec()
 def build_tables(
     spec: model.ResolvedSpec, features: frozenset[str]
 ) -> tuple[table.DecisionTable, table.JoinTable]:
-    """The decision and join tables of the configuration `features` turn on, built alone (`kernel_exec.build_alone`)."""
+    """The decision and join tables of the configuration `features` turn on, built alone (`table_runs.build_alone`)."""
     config = feature_config_token(features)
-    return kernel_exec.build_alone(spec, [config])[config]
+    return table_runs.build_alone(spec, [config])[config]
 
 
 def tea_chain_spec(reach):
@@ -55,7 +52,7 @@ def ss03_tables():
 
 def test_every_set_rules_answer_its_own_rows():
     """The table `every-set`'s rules answer each of its rows under first-match-wins, and each rule is the first match for some row (`replay`), as each configuration's table built alone does below."""
-    decision, joins = kernel_exec.build_every_set(SPEC)
+    decision, joins = table_runs.build_every_set(SPEC)
     replay(decision)
     assert joins.config == table.TABLE and decision.combinations.sets == joins.sets
     assert all(row.under for row in joins.rows)
@@ -466,7 +463,7 @@ class TestDeepClasses:
     def test_class_ids_are_content_addressed(self, default_tables):
         decision, _joins = default_tables
         for token, members in decision.deep_classes.items():
-            assert token == table.deep_class_id(members)
+            assert token == table_readings.deep_class_id(members)
             assert members == tuple(sorted(members))
             assert len(members) > 1
             assert token not in BOUNDARYISH
@@ -495,17 +492,17 @@ def refusal_sentences(spec, window, scratch):
     dump = scratch / f"{len(list(scratch.iterdir()))}.json"
     kernel_io.write_spec(spec, dump)
     ams_program.ensure_built()
-    report = build_exec.run(["explain", str(dump), window]).decode()
+    report = builder_runs.run(["explain", str(dump), window]).decode()
     return [
         line.split("(refuse) ", 1)[1] for line in report.splitlines() if line.startswith("    - (refuse) ")
     ]
 
 
 def test_a_refuse_why_rewording_leaves_the_tables_byte_identical_and_reaches_the_explain(tmp_path):
-    """Checks the assumption behind `fingerprint.rune_file_digest` leaving out a refusal's `why`: the kernel reads that text only when it builds a ranking. Rewording it leaves the decision TSV, the join TSV, and `table.table_digest` unchanged, while the explain output's refusal message shows the new words and not the old ones. The test compares the TSV bytes as well as the digest, because the artifacts are what a stamp describes."""
+    """Checks the assumption behind a rune's data digest (`engine/spec-blood/digests.blood`) leaving out the text of a refusal's `why`: the kernel reads that text only when it builds a ranking. Rewording it leaves the decision TSV, the join TSV, and `table.table_digest` unchanged, while the explain output's refusal message shows the new words and not the old ones. The test compares the TSV bytes as well as the digest, because the artifacts are what a stamp describes."""
     spec = fixtures.mini_spec()
     reworded = refuse_reworded_spec(spec, "qsIt", REFUSE_WHY_MARKER)
-    tables = {"before": kernel_exec.build_every_set(spec), "after": kernel_exec.build_every_set(reworded)}
+    tables = {"before": table_runs.build_every_set(spec), "after": table_runs.build_every_set(reworded)}
     for name, (decision, joins) in tables.items():
         decision.write_tsv(tmp_path / f"{name}-decision.tsv")
         joins.write_tsv(tmp_path / f"{name}-joins.tsv")

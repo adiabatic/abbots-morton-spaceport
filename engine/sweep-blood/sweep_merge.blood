@@ -252,6 +252,26 @@ pub fn summarize_results(font: str, results: [ConfigResult], targeted: bool) -> 
     summary
 }
 
+/// Writes the summary as an answer gives it, the kept divergences as lines in `divergence_exemplars` where there are any.
+pub fn SweepSummary.write(summary: SweepSummary, mut pen: JsonPen) {
+    pen.begin_map()
+    pen.key("sequences")
+    pen.count(summary.sequences)
+    pen.key("shaping_runs")
+    pen.count(summary.shaping_runs)
+    pen.key("divergences")
+    pen.count(summary.divergences)
+    pen.key("pass")
+    pen.bool(summary.divergences == 0)
+    pen.key("notes")
+    pen.texts(summary.notes)
+    if !summary.exemplar_lines.is_empty() {
+        pen.key("divergence_exemplars")
+        pen.texts(summary.exemplar_lines)
+    }
+    pen.end_map()
+}
+
 /// Writes a count, or refuses one that the summary's reader could not hold.
 priv fn write_summary_count(mut pen: JsonPen, value: u64, field: str) fails { SweepError } {
     if value > std.i64.MAX.to_u64() { fail sweep_failure("the summary's $field, $value, is more than it writes") }
@@ -302,43 +322,35 @@ pub struct RunPeaks {
     pub resident: u64,
 }
 
+/// What a run gave: the summary, each configuration's merged result in the request's order, and what the run held.
+pub struct SweptRun {
+    pub summary: SweepSummary,
+    pub results: Vec<ConfigResult>,
+    pub peaks: RunPeaks,
+}
+
 /// The answer of a run, one line.
-pub fn answer_line(request: RunRequest, work: SweepWork, summary: SweepSummary, results: [ConfigResult], peaks: RunPeaks) -> str {
+pub fn answer_line(request: RunRequest, work: SweepWork, run: SweptRun) -> str {
     let pen = JsonPen.new(COMPACT)
     pen.begin_map()
     pen.key("format")
     pen.text(RUN_ANSWER_FORMAT)
     pen.key("summary")
-    pen.begin_map()
-    pen.key("sequences")
-    pen.count(summary.sequences)
-    pen.key("shaping_runs")
-    pen.count(summary.shaping_runs)
-    pen.key("divergences")
-    pen.count(summary.divergences)
-    pen.key("pass")
-    pen.bool(summary.divergences == 0)
-    pen.key("notes")
-    pen.texts(summary.notes)
-    if !summary.exemplar_lines.is_empty() {
-        pen.key("divergence_exemplars")
-        pen.texts(summary.exemplar_lines)
-    }
-    pen.end_map()
+    run.summary.write(mut pen)
     pen.key("sequences_by_config")
     pen.begin_map()
-    for result in results {
+    for result in run.results {
         pen.key(result.config)
         pen.count(result.sequences)
     }
     pen.end_map()
     pen.key("results")
     pen.begin_list()
-    for result in results { write_result(mut pen, result) }
+    for result in run.results { write_result(mut pen, result) }
     pen.end_list()
     pen.key("peaks")
     pen.begin_map()
-    for peak in peaks.configs {
+    for peak in run.peaks.configs {
         pen.key(request.configs[peak.config].name)
         pen.count(peak.bytes)
     }
@@ -346,9 +358,9 @@ pub fn answer_line(request: RunRequest, work: SweepWork, summary: SweepSummary, 
     pen.key("driver_peak")
     pen.begin_map()
     pen.key("footprint")
-    pen.count(peaks.footprint)
+    pen.count(run.peaks.footprint)
     pen.key("resident")
-    pen.count(peaks.resident)
+    pen.count(run.peaks.resident)
     pen.end_map()
     pen.key("units")
     pen.count(work.units.len())

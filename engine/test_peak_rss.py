@@ -2,8 +2,6 @@ import os
 import subprocess
 import sys
 
-import pytest
-
 from engine.tools import peak_rss
 from engine.tools.cycle_timings import parse_inner_timings
 
@@ -22,30 +20,11 @@ def test_self_and_children_peaks_are_normalized_bytes():
 def test_gb_means_decimal_gigabytes_everywhere():
     assert peak_rss.bytes_to_gb(8_940_000_000) == 8.94
     assert peak_rss.format_gb(8_940_000_000) == "8.94"
-    assert peak_rss.rss_token(8_940_000_000) == "rss_gb=8.94"
 
 
-def test_rss_token_round_trips_through_the_inner_line_grammar():
-    line = f"[t] build_tables_total 243.1s {peak_rss.rss_token(8_940_000_000)}"
+def test_a_lines_peak_reads_back_through_the_inner_line_grammar():
+    line = "[t] build_tables_total 243.1s rss_gb=8.94"
     assert parse_inner_timings(line) == [{"label": "build_tables_total", "elapsed_s": 243.1, "rss_gb": 8.94}]
-
-
-@pytest.mark.skipif(
-    sys.platform != "darwin" and not sys.platform.startswith("linux"), reason="no resident source here"
-)
-def test_another_live_processs_resident_set_reads_until_it_is_reaped():
-    """`resident_bytes` reads a live process this user owns, rising by the pages it touched, and None once it is reaped."""
-    touch = "import sys, time\nb = bytearray(64 * 1024 * 1024)\nfor i in range(0, len(b), 4096): b[i] = 1\nprint(flush=True)\ntime.sleep(30)"
-    child = subprocess.Popen([sys.executable, "-c", touch], stdout=subprocess.PIPE)
-    try:
-        assert child.stdout is not None
-        child.stdout.readline()
-        resident = peak_rss.resident_bytes(child.pid)
-        assert resident is not None and resident > 64 * 1024 * 1024
-    finally:
-        child.kill()
-        child.wait()
-    assert peak_rss.resident_bytes(child.pid) is None
 
 
 def test_reap_returns_the_child_peak_and_sets_returncode():

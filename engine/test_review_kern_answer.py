@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from engine.fixtures import kern_payloads
 from engine.pipeline import kern, minting
 from engine.review import kern_routes, kern_writer, store_lock
 from engine.test_kern import (
@@ -141,7 +142,7 @@ class TestTheWhole:
         assert reply["changes"][3]["after"] == "- {right: {family: qsTea, stance: full}, by: 0}"
         assert len(reply["files"]) == 4 and reply["kept"] == [key(FLIPPED_TEA)]
         assert [entry["suggested"] for entry in reply["values"]["feed"]["kept"]] == [-1]
-        assert kern_routes.check_values_payload(reply["values"]) == []
+        assert kern_payloads.check_values_payload(reply["values"]) == []
         (event,) = events(tree)
         assert (event["event"], event["seq"], len(event["blocks"])) == ("applied", reply["seq"], 4)
         status, undone = tree.routes.post_undo({"undoes": reply["seq"]})
@@ -999,7 +1000,7 @@ class TestWhatTheAuthorSet:
         letters(tree, "qsNo", "qsTea", 1)
         payload = letters(tree, "qsNo", "qsTea", None)[1]["values"]
         assert payload["decided"]["letters"] == {} and payload["tried"]["letters"] == {"qsNo|qsTea": [1]}
-        assert kern_routes.check_values_payload(payload) == []
+        assert kern_payloads.check_values_payload(payload) == []
 
     def test_a_journal_from_before_answers_reads_as_it_did(self, tmp_path):
         def grid(seq: int, by: int, **fields) -> dict:

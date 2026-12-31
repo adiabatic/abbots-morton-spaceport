@@ -1,0 +1,232 @@
+// `ams build --kern-only` over the small checkout ([`BuildBench`]): what it stands on, what leaves the build as it was, and what a pass replaces.
+namespace ams_build
+
+/// Builds a checkout, and answers what stands in its directory then.
+priv fn BuildBench.stands(bench: BuildBench) -> Vec<NamedText> needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } {
+    let _ = bench.pass([])?
+    bench.files()?
+}
+
+/// Where a pass over the checkout works.
+priv fn BuildBench.staging(bench: BuildBench) -> str { "${bench.out}-kern-only" }
+
+/// What a red that changed nothing ends its message with.
+priv fn BuildBench.changed_nothing(bench: BuildBench) -> str { " (nothing under ${bench.out} changed; what the pass made is under ${bench.staging()})" }
+
+test "a kern-only build refuses a build that did not pass, or that is of other sources" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-kern-refuses")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let record = "refused kern_only: --kern-only makes the font again over a build that passed, and ${bench.out}/$STAGE_A_RECORD is missing or names other sources than the ones on disk; run a full build (`uv run python -m engine.pipeline.run_build`)"
+        let none = bench.run("build", ["--kern-only"])?
+        assert none.red() == record && !std.sys.Fs.exists(bench.out)?
+        let before = bench.stands()?
+        // Data of the tables', and the program's code.
+        bench.edit("glyph_data/script.yaml", "draws no letter", "draws none")?
+        let moved = bench.run("build", ["--kern-only"])?
+        assert moved.red() == record && !moved.replaced() && !moved.settled()
+        bench.edit("glyph_data/script.yaml", "draws none", "draws no letter")?
+        bench.write_record("other code")?
+        assert bench.run("build", ["--kern-only"])?.red() == record
+        bench.write_record("code of the tests")?
+        assert files_moved(before, bench.files()?) == ""
+        let pins = bench.built(PIN_SUMMARY)
+        let refusal = "refused kern_only: --kern-only keeps the build's Manual-pin summary, and ${bench.out}/$PIN_SUMMARY does not read; run a full build (`uv run python -m engine.pipeline.run_build`)"
+        for text in ["{", "[]"] {
+            bench.write("checkout/engine/out/build/$PIN_SUMMARY", text)?
+            assert bench.run("build", ["--kern-only"])?.red() == refusal
+        }
+        std.sys.Fs.remove("${bench.out}/$PIN_SUMMARY")?
+        let unread = bench.run("build", ["--kern-only"])?
+        assert unread.red() == refusal && !unread.replaced()
+        bench.write("checkout/engine/out/build/$PIN_SUMMARY", pins)?
+        // A build whose gate went red has no record.
+        bench.edit("site/the-manual.html", "·Tea | ·Pea", "·Tea ~b~ ·Pea")?
+        assert bench.run("build", [])?.red().starts_with("found pins: ") && bench.run("build", ["--kern-only"])?.red() == record
+        assert !std.sys.Fs.exists(bench.staging())?
+    }
+}
+
+test "a kern-only build that goes red before it publishes leaves every file as it was" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-kern-red")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let before = bench.stands()?
+        // Two kerns of one pair, and a glyph-name map that is none.
+        bench.edit("glyph_data/runes/qsPea.yaml", SMALL_KERN, "by: 1}\n- {right: {family: qsPea}, by: 2}")?
+        let kern = bench.run("build", ["--kern-only"])?
+        assert kern.red().starts_with("found glyph_chain: E-KERN-INCOMPARABLE: ") && kern.red().ends_with(bench.changed_nothing()) && !kern.replaced() && !kern.settled()
+        bench.edit("glyph_data/runes/qsPea.yaml", "by: 1}\n- {right: {family: qsPea}, by: 2}", SMALL_KERN)?
+        let names = bench.read("checkout/postscript_glyph_names.yaml")
+        bench.write("checkout/postscript_glyph_names.yaml", "[]\n")?
+        let named = bench.run("build", ["--kern-only"])?
+        assert named.red().starts_with("found glyph_chain: GlyphChainError: ") && named.red().ends_with(bench.changed_nothing()) && !named.replaced()
+        bench.write("checkout/postscript_glyph_names.yaml", names)?
+        assert files_moved(before, bench.files()?) == ""
+        // An inventory that puts a glyph where the font does not is kept, and found by the position check.
+        let inventory = bench.built(KERN_INVENTORY)
+        std.sys.write_text("${bench.out}/$KERN_INVENTORY", inventory.replace("\"x\":[0,2]", "\"x\":[0,3]"))?
+        let doctored = bench.files()?
+        let held = bench.run("build", ["--kern-only"])?
+        assert held.red().starts_with("found inventory: ") && held.red().contains(" disagree with HarfBuzz on ${bench.staging()}/Senior-Regular.otf ") && held.red().ends_with(bench.changed_nothing())
+        assert !held.replaced() && !held.settled() && files_moved(doctored, bench.files()?) == ""
+        // Read-back's figures go into the timings journal however the pass ended.
+        assert held.lines().len() == 1 && held.lines()[0].starts_with("[t] readback ")
+        std.sys.write_text("${bench.out}/$KERN_INVENTORY", inventory)?
+        assert bench.run("build", ["--kern-only"])?.red() == "-"
+    }
+}
+
+test "an input that moves while a kern-only build runs leaves every file as it was" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-kern-moved")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let before = bench.stands()?
+        bench.edit("glyph_data/runes/qsPea.yaml", SMALL_KERN, "by: 2}")?
+        let page = "site/the-manual.html"
+        let overtaken = "overtaken kern_only: an input changed while --kern-only ran, so the font may not be the sources'; run it again${bench.changed_nothing()}"
+        for (name, from, to) in [
+            ("glyph_data/runes/qsPea.yaml", "by: 2}", "by: 3}"), ("glyph_data/metadata.yaml", "A Designer", "Another Designer"), ("glyph_data/script.yaml", "draws no letter", "draws none"),
+            ("engine/contact-allow.yaml", "[]", "- {signature: \"contact:a:b:y0\", why: \"none\"}"),
+        ] {
+            // The page is read in the last phase, with every other input read by then.
+            let pins = bench.hold_at(page)?
+            let pid = bench.start("build", ["--kern-only"])?
+            bench.until_said("[phase] kern_inventory\n")
+            bench.edit(name, from, to)?
+            bench.let_go(page, pins)?
+            let end = bench.ended(pid)
+            assert end.red() == overtaken && !end.replaced() && !end.settled()
+            bench.edit(name, to, from)?
+        }
+        // A stop ends it at once, over a build it has not touched.
+        let pins = bench.hold_at(page)?
+        let pid = bench.start("build", ["--kern-only"])?
+        bench.until_said("[phase] kern_inventory\n")
+        bench.stop(pid)
+        let end = bench.ended(pid)
+        assert end.status == 143 && end.answer == ""
+        std.sys.Fs.remove("${bench.root}/$page")?
+        bench.write("checkout/$page", pins)?
+        assert files_moved(before, bench.files()?) == ""
+        assert bench.run("build", ["--kern-only"])?.red() == "-"
+    }
+}
+
+test "an edit saved between the load and the font's making overtakes a kern-only build" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-kern-early")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let before = bench.stands()?
+        let plan = plan_build(["--root=${bench.root}", "--kern-only"])?
+        let watch = RunWatch.over([], -1)
+        defer watch.release()
+        let loaded = load_work(plan, .Some("${bench.home}/program/kernel.sh"), watch)?
+        let .Ok(work) = move loaded else { assert false }
+        bench.edit("glyph_data/runes/qsPea.yaml", SMALL_KERN, "by: 2}")?
+        let ended = kern_only_build(plan, work, watch)?
+        let .Some(red) = ended.red else { assert false }
+        assert red.kind == .Overtaken && red.stage == "kern_only" && !ended.replaced && files_moved(before, bench.files()?) == ""
+    }
+}
+
+test "a kern-only build replaces what changed alone, and leaves what a whole build would" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-kern-pass")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let before = bench.stands()?
+        let same = bench.run("build", ["--kern-only"])?
+        assert same.red() == "-" && !same.replaced() && same.settled() && files_moved(before, bench.files()?) == ""
+        bench.edit("glyph_data/runes/qsPea.yaml", SMALL_KERN, "by: 2}")?
+        let record = bench.built(STAGE_A_RECORD)
+        let end = bench.run("build", ["--kern-only", "--commit=abc1234"])?
+        assert end.red() == "-"
+        assert end.replaced() && end.settled() && !std.sys.Fs.exists(bench.staging())?
+        assert files_moved(before, bench.files()?) == "Senior-Bold.otf Senior-Regular.otf ~$STAGE_A_RECORD kern-classes.json kern.tsv ~pipeline_summary.json readback_summary.json"
+        assert bench.built(STAGE_A_RECORD) == record && bench.built("readback_summary.json").contains("\"font\": \"${bench.out}/Senior-Regular.otf\"")
+        let doc = end.doc()
+        let held = ams_kernel.parse_json(bench.built("pipeline_summary.json"))?
+        assert ams_sweep.json_value_text(doc, at_key(doc, doc.root, "summary")) == ams_sweep.json_value_text(held, held.root)
+        assert text_at(held, held.root, "font") == "${bench.out}/Senior-Regular.otf" && text_at(held, held.root, "bold_font") == "${bench.out}/Senior-Bold.otf"
+        assert end.lines().len() == 1 && end.lines()[0].starts_with("[t] readback ") && end.lines()[0].contains(" commit=abc1234")
+        assert bench.read("program/started") == ""
+        bench.only_restamps()?
+    }
+}
+
+/// Holds a build that a pass left to be what a whole build makes: one over it leaves the bytes of every file but those of a run's records.
+priv fn BuildBench.only_restamps(bench: BuildBench) needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } {
+    let before = bench.files()?
+    let _ = bench.pass([])?
+    for name in files_moved(before, bench.files()?).split(" ") { assert name.starts_with("~") || name == REPLAY_SUMMARY || name == "windows-every-set.head.json.gz" }
+}
+
+test "a kern-only build makes an inventory again that a page has moved from under, and publishes it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-kern-stale")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let before = bench.stands()?
+        bench.write("checkout/site/the-manual.html", "$SMALL_PINS<p>\u{e650}\u{e679} \u{e679}\u{e650}</p>\n")?
+        let end = bench.run("build", ["--kern-only"])?
+        assert end.red() == "-"
+        assert end.replaced() && end.settled() && !end.errors.contains("kept=true") && end.errors.contains("[t] kern_inventory ")
+        assert files_moved(before, bench.files()?) == "~$STAGE_A_RECORD kern-inventory.json ~pipeline_summary.json"
+        bench.only_restamps()?
+        // One that is gone is made too, and one that is of other tables.
+        std.sys.Fs.remove("${bench.out}/$KERN_INVENTORY")?
+        assert bench.run("build", ["--kern-only"])?.red() == "-" && bench.has(KERN_INVENTORY)
+        std.sys.write_text("${bench.out}/$KERN_INVENTORY", bench.built(KERN_INVENTORY).replace("\"tables\":\"", "\"tables\":\"0"))?
+        assert bench.run("build", ["--kern-only"])?.red() == "-" && !bench.built(KERN_INVENTORY).contains("\"tables\":\"0${bench.stamps(.None)?.tables}\"")
+    }
+}
+
+test "a defect that a kern-only build finds is published with its red" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-kern-defect")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let _ = bench.pass([])?
+        let font = std.sys.Fs.read("${bench.out}/Senior-Regular.otf")?
+        bench.edit("glyph_data/runes/qsPea.yaml", SMALL_KERN, CLASHING_KERN)?
+        let end = bench.run("build", ["--kern-only"])?
+        assert end.red().starts_with("found defects: ") && end.red().contains(" defect-gate error(s): E-CONTACT ") && end.red().ends_with("; see pipeline_summary.json")
+        assert end.replaced() && end.settled() && bench.has(STAGE_A_RECORD) && bench.built("pipeline_summary.json").contains("E-CONTACT")
+        assert std.sys.Fs.read("${bench.out}/Senior-Regular.otf")? != font
+        // The edit taken back, the next pass puts the font back.
+        bench.edit("glyph_data/runes/qsPea.yaml", CLASHING_KERN, SMALL_KERN)?
+        assert bench.run("build", ["--kern-only"])?.red() == "-" && std.sys.Fs.read("${bench.out}/Senior-Regular.otf")? == font
+    }
+}
+
+test "a kern-only build cut off while it replaces files leaves nothing that vouches for them" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-kern-cut")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let _ = bench.pass([])?
+        bench.edit("glyph_data/runes/qsPea.yaml", SMALL_KERN, "by: 2}")?
+        // No file goes in the place of a folder, and the fonts come before this one.
+        std.sys.Fs.remove("${bench.out}/kern.tsv")?
+        std.sys.Fs.make_dir_all("${bench.out}/kern.tsv/held")?
+        let end = bench.run("build", ["--kern-only"])?
+        assert end.status == 1 && end.answer == "" && end.errors.contains("ams: ${bench.out}/kern.tsv: ")
+        assert !bench.has(STAGE_A_RECORD) && !bench.has("pipeline_summary.json")
+        assert bench.run("build", ["--kern-only"])?.red().starts_with("refused kern_only: ")
+        std.sys.Fs.remove_tree("${bench.out}/kern.tsv")?
+        let _ = bench.pass([])?
+    }
+}

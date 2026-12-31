@@ -1,4 +1,4 @@
-"""Tests for engine/pipeline/fingerprint.py: the streamed file digest and the sweep that checks no engine/ module hashes a file read whole, the path hashes (content sensitivity, order independence, missing files), the Stage A record, the prose-insensitive rune, allow-list, code, lock, and font digests, and the gate closures that hash code raw.
+"""Tests for engine/pipeline/fingerprint.py: the streamed file digest and the sweep that checks no engine/ module hashes a file read whole, the path hashes (content sensitivity, order independence, missing files), the stamps, which the program writes and this module works out for their readers, the Stage A record, which key each data file's digests reach and which edits move them (engine/spec-blood/digests_tests.blood holds each digest to what it keeps of its file), how long an answer of the spec loader's stands, the code, lock and font digests, and the gate closures that hash code raw.
 
 `file_sha256` streams a file so that hashing it never holds the whole file in memory. That helps only if every hash in engine/ goes through it, so the read-whole sweep checks this in code; a list of callers in a docstring would go stale unnoticed. Modules that cannot import fingerprint copy the streamed read inline, and a test here checks that each copy returns the same value as `file_sha256`.
 """
@@ -6,18 +6,20 @@
 import ast
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
 import textwrap
+import time
 import tomllib
 from pathlib import Path
 
 import pytest
 import yaml
 
-from engine.pipeline import fingerprint, row_delta, spec_exec, spec_load
-from engine.tools import ams_program, contracts_closure, green_record, make_test_key, skip_keys
+from engine.pipeline import build_exec, fingerprint, run_build, spec_exec, spec_load
+from engine.tools import contracts_closure, green_record, make_test_key, skip_keys
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -46,13 +48,6 @@ SCHEMA_TEST_NAMES = (
 )
 
 
-def _fresh_read(text: str) -> list:
-    """`text`'s documents as the spec loader's YAML reader reads them in a process of its own, past `spec_load.read_yaml`'s keeping."""
-    ams_program.ensure_built()
-    answer = spec_exec.run(["read-yaml"], stdin=json.dumps([text]).encode())
-    return json.loads(answer.stdout)["texts"][0]["documents"]
-
-
 def _fake_repo(tmp_path):
     root = tmp_path / "repo"
     (root / "glyph_data" / "runes").mkdir(parents=True)
@@ -74,28 +69,25 @@ def _fake_repo(tmp_path):
     (root / "engine" / "schema" / "rune.schema.json").write_text("{}\n")
     (root / "engine" / "contact-allow.yaml").write_text("[]\n")
     (root / "engine" / "pipeline" / "table.py").write_text("TABLE = 1\n")
-    (root / "engine" / "pipeline" / "conform.py").write_text("CONFORM = 1\n")
     (root / "engine" / "kernel-blood" / "guard.blood").write_text("let guard = true\n")
     (root / "engine" / "review" / "build.py").write_text("BUILD = 1\n")
     (root / "engine" / "sweep-blood" / "review_scan.blood").write_text("// The scan.\nlet chunk = 2048\n")
     (root / "engine" / "sweep-blood" / "pin_check.blood").write_text("let traits = 2\n")
     (root / "engine" / "tools").mkdir(parents=True, exist_ok=True)
     (root / "engine" / "tools" / "sweep_binary.py").write_text("BINARY = 1\n")
-    (root / "engine" / "tools" / "pins_exec.py").write_text("PINS = 1\n")
     (root / "uv.lock").write_text(
         '[[package]]\nname = "uharfbuzz"\nversion = "0.1.0"\nsdist = { url = "https://example.invalid/u.tar.gz", hash = "sha256:aa" }\n'
     )
     (root / "engine" / "review" / "serve.py").write_text("SERVE = 1\n")
     (root / "engine" / "review" / "static" / "app.js").write_text("export const app = 1;\n")
     (root / "engine" / "build-blood" / "assembly.blood").write_text("let assembly = 1\n")
-    (root / "engine" / "pipeline" / "compile_exec.py").write_text("COMPILE_EXEC = 1\n")
     (root / "site" / "AbbotsMortonSpaceportSansSenior-Regular.otf").write_bytes(b"senior-font")
     (root / "site" / "AbbotsMortonSpaceportSansJunior-Regular.otf").write_bytes(b"junior-font")
     return root
 
 
 # Every component a tree's sources give without a build or a snapshot: the Stage A record's, and the table-diff corpus's `review_code`, `static` and `font_inputs`.
-COMPONENTS = (*fingerprint.STAGE_A_COMPONENTS, "review_code", "static", "font_inputs")
+COMPONENTS = ("data", "code", "review_code", "static", "font_inputs")
 
 
 def _components(root: Path) -> dict:
@@ -202,7 +194,6 @@ def test_the_inline_streamed_reads_answer_what_the_helper_does(tmp_path):
     sample.write_bytes(bytes(range(256)) * 4096)
     expected = fingerprint.file_sha256(sample)
     assert green_record._sha256_path(sample) == expected
-    assert row_delta.file_sha256(sample) == expected
 
 
 def test_hash_paths_is_content_sensitive_and_stable(tmp_path):
@@ -238,7 +229,7 @@ def test_review_code_excludes_the_non_build_modules(tmp_path):
 
 
 def test_review_code_covers_the_programs_the_leaf_and_the_harfbuzz_pin(tmp_path):
-    """The corpus is built by `ams sweep review-corpus`, so `review_code` moves with an edit to a package's code or manifest, the workspace's lock, the leaf that starts the `ams sweep` commands, and the HarfBuzz `uv.lock` pins; a whole-line comment in a package's source is prose. One program holds every package, so an edit to any of them, the pin checker's source and the kernel's among them, moves `pipeline_code` as well, while an edit to the leaf moves `review_code` alone."""
+    """The corpus is built by `ams sweep review-corpus`, so `review_code` moves with an edit to a package's code or manifest, the workspace's lock, the leaf that starts the `ams sweep` commands, and the HarfBuzz `uv.lock` pins; a whole-line comment in a package's source is prose. One program holds every package, so an edit to any of them, the pin checker's source and the kernel's among them, moves `code` as well, while an edit to the leaf moves `review_code` alone."""
     assert {REPO_ROOT / relative for relative in fingerprint.REVIEW_TOOL_MODULES} <= set(
         fingerprint.review_code_paths(REPO_ROOT)
     )
@@ -257,7 +248,7 @@ def test_review_code_covers_the_programs_the_leaf_and_the_harfbuzz_pin(tmp_path)
     scan.write_text("// The scan, reworded.\nlet chunk = 2048\n")
     assert _components(root) == values[-1]
     scan.write_text("// The scan, reworded.\nlet chunk = 1024\n")
-    moved_only("review_code", "pipeline_code")
+    moved_only("review_code", "code")
     for name in (
         "sweep-blood/pin_check.blood",
         "sweep-blood/package.blood",
@@ -266,24 +257,48 @@ def test_review_code_covers_the_programs_the_leaf_and_the_harfbuzz_pin(tmp_path)
     ):
         path = root / "engine" / name
         path.write_text(f"{path.read_text()}edited\n")
-        moved_only("review_code", "pipeline_code")
+        moved_only("review_code", "code")
     (root / "engine" / "tools" / "sweep_binary.py").write_text("BINARY = 2\n")
     moved_only("review_code")
     lock = root / "uv.lock"
     lock.write_text(lock.read_text().replace('version = "0.1.0"', 'version = "0.2.0"'))
-    moved_only("review_code", "pipeline_code")
+    moved_only("review_code", "code")
     lock.unlink()
     assert fingerprint.harfbuzz_pin_line(root) == "uharfbuzz\tunpinned"
 
 
-def test_stage_a_round_trip(tmp_path):
-    root = _fake_repo(tmp_path)
-    out_dir = root / "engine" / "out" / "build"
-    out_dir.mkdir(parents=True)
-    record = fingerprint.write_stage_a(out_dir, fingerprint.stage_a(root))
-    assert record["format"] == fingerprint.FORMAT
-    values = fingerprint.read_stage_a(out_dir)
-    assert values == {key: record[key] for key in fingerprint.STAGE_A_COMPONENTS}
+def test_read_stage_a_gives_the_values_of_a_record_of_the_program_s_form(tmp_path):
+    """The form is the one `BuildStamps.stage_a_text` writes (`engine/build-blood/build_stamps.blood`): the format and the values `stage_a` gives, among them the alphabet's token where there is one."""
+    source = (REPO_ROOT / "engine" / "build-blood" / "build_stamps.blood").read_text()
+    assert f'"{fingerprint.STAGE_A_FORMAT}"' in source and f'"{fingerprint.STAGE_A_FILENAME}"' in source
+    values = {"data": "d", "code": "c", spec_load.ALPHABET_LABEL: "qsPea,qsTea"}
+    path = tmp_path / fingerprint.STAGE_A_FILENAME
+    path.write_text(json.dumps({"format": fingerprint.STAGE_A_FORMAT, **values}))
+    assert fingerprint.read_stage_a(tmp_path) == values
+
+
+SMALL_ALPHABET = "qsUtter, qsPea,qsTea,qsSee,qsAh,qsSee_qsUtter"
+
+
+@pytest.mark.parametrize("alphabet", [None, SMALL_ALPHABET], ids=["whole", "small"])
+def test_the_program_stamps_a_build_as_its_readers_work_the_stamps_out(monkeypatch, alphabet):
+    """`ams build` stamps the tables and the Stage A record itself, from the data's digests and the record of what it was built from, and Python asks whether a build on disk is the sources' by working the same stamps out from the sources. So the two are one, over the whole alphabet and over a small one, whose token both carry."""
+    if alphabet is None:
+        monkeypatch.delenv(spec_load.RUNES_ENV, raising=False)
+    else:
+        monkeypatch.setenv(spec_load.RUNES_ENV, alphabet)
+    token = spec_load.alphabet_token()
+    readers = {
+        "tables": run_build.tables_inputs(),
+        "stage_a": fingerprint.stage_a(REPO_ROOT),
+        "runes": fingerprint.rune_digests(REPO_ROOT),
+    }
+    options = [] if token is None else [f"--runes={token}"]
+    ran = build_exec.invoke(["build", f"--root={REPO_ROOT}", "--stamps", *options])
+    assert ran.returncode == 0, ran.stderr.decode()
+    stamps = json.loads(ran.stdout)
+    assert {name: stamps[name] for name in readers} == readers
+    assert (spec_load.ALPHABET_LABEL in stamps["stage_a"]) == (alphabet is not None)
 
 
 def test_read_stage_a_tolerates_missing_and_malformed(tmp_path):
@@ -356,7 +371,7 @@ def test_wording_a_bless_or_reformatting_the_allow_list_moves_nothing(tmp_path):
 
 def test_contact_allow_digest_ignores_prose_and_falls_back_to_bytes(tmp_path):
     """A signature change moves the digest and a `why` change does not. A malformed allow-list digests to its raw bytes, so two different broken drafts get different values; `defects.read_allow` rejects either one."""
-    path = tmp_path / "contact-allow.yaml"
+    path = _fake_repo(tmp_path) / fingerprint.CONTACT_ALLOW_LABEL
     path.write_text(ALLOW_LIST)
     parsed = fingerprint.contact_allow_digest(path)
     path.write_text(ALLOW_LIST.replace("already draws on", "has always drawn on"))
@@ -371,20 +386,31 @@ def test_contact_allow_digest_ignores_prose_and_falls_back_to_bytes(tmp_path):
     assert fingerprint.contact_allow_digest(path) not in (parsed, broken_digest)
 
 
-def test_the_tables_stamp_still_tracks_the_runes_and_the_pipeline_code(tmp_path):
+def test_the_build_s_stamps_track_its_data_and_the_program_and_no_python(tmp_path):
+    """No Python decides what a build makes, so an edit to a module moves neither the tables' stamp, the Stage A record nor the run_build skip key. A rune, the registry and any source of the program move all three, one of the font compile's among them (engine/build-blood/assembly.blood), since one program makes the tables and the font."""
     root = _fake_repo(tmp_path)
-    before = fingerprint.tables_value(root)
-    (root / "glyph_data" / "runes" / "qsPea.yaml").write_text("family: qsPea\nedited: true\n")
-    moved_rune = fingerprint.tables_value(root)
-    assert moved_rune != before
-    (root / "glyph_data" / "script.yaml").write_text("alphabet: [edited]\n")
-    moved_data = fingerprint.tables_value(root)
-    assert moved_data != moved_rune
-    (root / "engine" / "pipeline" / "table.py").write_text("TABLE = 2\n")
-    moved_code = fingerprint.tables_value(root)
-    assert moved_code != moved_data
-    (root / "engine" / "kernel-blood" / "guard.blood").write_text("let guard = false\n")
-    assert fingerprint.tables_value(root) != moved_code
+
+    def keys():
+        return (
+            fingerprint.tables_value(root),
+            fingerprint.stage_a(root),
+            skip_keys.run_build_skip_fingerprint(root),
+        )
+
+    held = keys()
+    for module in ("engine/pipeline/table.py", "engine/tools/sweep_binary.py", "engine/review/build.py"):
+        (root / module).write_text("EDITED = 1\n")
+        assert keys() == held, module
+    for path, text in (
+        ("glyph_data/runes/qsPea.yaml", "family: qsPea\nedited: true\n"),
+        ("glyph_data/script.yaml", "alphabet: [edited]\n"),
+        ("engine/kernel-blood/guard.blood", "let guard = false\n"),
+        ("engine/build-blood/assembly.blood", "let assembly = 2\n"),
+    ):
+        (root / path).write_text(text)
+        moved = keys()
+        assert all(after != before for after, before in zip(moved, held, strict=True)), path
+        held = moved
 
 
 KERNED_RUNE = textwrap.dedent("""\
@@ -396,7 +422,7 @@ KERNED_RUNE = textwrap.dedent("""\
 
 
 def test_a_kern_edit_moves_only_the_rune_s_kern_line_and_the_suite_closure(tmp_path):
-    """A rune's `kern:` block reaches no table or settlement, so `rune_file_digest` leaves it out and every key built from it stays put: the tables' stamp, the `data` component and Stage A. It reaches the run_build skip key through the rune's kern line alone (`kern_lines`), which is the one label that moves, so the cycle reads the edit as a kern-only rebuild (`skip_keys.kern_only_rebuild`). The engine suite's closure hashes the whole document (`rune_document_digest`). Rewording a kern record's `why` moves nothing."""
+    """A rune's `kern:` block reaches no table or settlement, so its data line leaves it out and every key built from it stays put: the tables' stamp, the `data` component and Stage A. It reaches the run_build skip key through the rune's kern line alone (`kern_lines`), which is the one label that moves, so the cycle reads the edit as a kern-only rebuild (`skip_keys.kern_only_rebuild`). The engine suite's closure hashes the whole document (`rune_document_digest`). Rewording a kern record's `why` moves nothing."""
     root = _fake_repo(tmp_path)
     rune = root / "glyph_data" / "runes" / "qsPea.yaml"
     rune.write_text(KERNED_RUNE)
@@ -405,9 +431,9 @@ def test_a_kern_edit_moves_only_the_rune_s_kern_line_and_the_suite_closure(tmp_p
         return (
             fingerprint.tables_value(root),
             fingerprint.data_value(root),
-            fingerprint.rune_file_digest(rune),
+            fingerprint.rune_digests(root),
             skip_keys.run_build_skip_fingerprint(root),
-            fingerprint.rune_kern_digest(rune),
+            fingerprint.kern_lines(root),
             fingerprint.rune_document_digest(rune),
         )
 
@@ -429,68 +455,94 @@ def test_a_kern_edit_moves_only_the_rune_s_kern_line_and_the_suite_closure(tmp_p
     assert skip_keys.kern_only_rebuild({"files": lines_before}, skip_keys.run_build_skip_files(root)) is None
 
 
-def test_a_file_is_parsed_once_for_each_content_and_no_projection_changes_the_parse(tmp_path, monkeypatch):
-    """`_parsed` keeps each file's parse by content, so a key's two lines for one rune file, and every later key of the process, share it; a file the spec loader reads is parsed by its reader (`spec_load.read_yaml`), and the contact allow-list by PyYAML. Each projection therefore has to leave the document as it found it: after every digest has been taken, the kept parse still equals a fresh one, and the digests come out as they first did. An edit is another content, so it is parsed and its digests move."""
+def _digest_runs(monkeypatch) -> list[list[str]]:
+    """The arguments of every start of the spec loader from here on."""
+    runs: list[list[str]] = []
+    run = spec_exec.run
+
+    def counting(arguments, **rest):
+        runs.append(list(arguments))
+        return run(arguments, **rest)
+
+    monkeypatch.setattr(spec_exec, "run", counting)
+    return runs
+
+
+def _settle(root: Path) -> None:
+    """Wait until every data file of `root` is old enough for its times to tell it from a later content."""
+    newest = max(state[-1] for state in fingerprint._file_states(root))
+    while time.time_ns() - newest <= fingerprint._SETTLED_AGE:
+        time.sleep(0.005)
+
+
+def test_one_process_answers_for_every_digest_until_a_file_changes(tmp_path, monkeypatch):
+    """The keys of a pass ask for the digests of the same files many times over, so one start of the spec loader answers them all. A file that is edited, added, removed, or replaced by one of the same size and modification time is another state, which another start answers for."""
     root = _fake_repo(tmp_path)
     rune = root / "glyph_data" / "runes" / "qsPea.yaml"
-    rune.write_text(
-        KERNED_RUNE.replace("kern:", "notes: A note.\nductus: {draw: Down.}\nkern:").replace(
-            "by: -2", "by: -2, why: A rationale"
-        )
-    )
-    glyphs = root / fingerprint.GLYPH_KERN_PATH
-    glyphs.write_text(
-        "glyphs:\n  period: {bitmap: ['#'], kern: [{right: {family: qsPea}, by: -1, why: Why.}]}\n"
-    )
     allow = root / fingerprint.CONTACT_ALLOW_LABEL
-    allow.write_text("- {signature: 'contact:a:b', why: Blessed.}\n")
-    loads: list[str] = []
-    real_load = fingerprint.yaml.load
-
-    def counting_load(text, Loader):
-        loads.append(text)
-        return real_load(text, Loader=Loader)
-
-    reads: list[list[str]] = []
-    real_read = spec_load.read_yaml
-
-    def counting_read(texts):
-        reads.append(list(texts))
-        return real_read(texts)
-
-    monkeypatch.setattr(fingerprint.yaml, "load", counting_load)
-    monkeypatch.setattr(spec_load, "read_yaml", counting_read)
-    fingerprint._parsed.cache_clear()
+    runs = _digest_runs(monkeypatch)
 
     def digests():
         return (
-            fingerprint.rune_file_digest(rune),
-            fingerprint.rune_kern_digest(rune),
+            fingerprint.data_lines(root),
+            fingerprint.kern_lines(root),
+            fingerprint.font_data_lines(root),
+            fingerprint.rune_digests(root),
             fingerprint.rune_document_digest(rune),
-            fingerprint.glyph_file_digest(glyphs),
-            fingerprint.glyph_kern_digest(glyphs),
-            fingerprint.loader_data_digest(glyphs),
             fingerprint.contact_allow_digest(allow),
+            fingerprint.tables_value(root),
         )
 
+    _settle(root)
     first = digests()
-    assert reads == [[rune.read_text()], [glyphs.read_text()]]
-    assert loads == [allow.read_text()]
-    kept = fingerprint._parsed(rune.read_bytes(), fingerprint._loader_document)
-    assert [kept] == _fresh_read(rune.read_text())
-    assert fingerprint._parsed(glyphs.read_bytes(), fingerprint._loader_documents) == _fresh_read(
-        glyphs.read_text()
-    )
-    assert fingerprint._parsed(allow.read_bytes(), fingerprint._load_yaml) == real_load(
-        allow.read_text(), Loader=fingerprint._SAFE_LOADER
-    )
     assert digests() == first
-    assert (len(reads), len(loads)) == (2, 1)
-    rune.write_text(rune.read_text().replace("by: -2", "by: -1"))
-    edited = digests()
-    assert (len(reads), len(loads)) == (3, 1)
-    assert edited[0] == first[0] and edited[1] != first[1] and edited[3:] == first[3:]
-    fingerprint._parsed.cache_clear()
+    assert runs == [["digests", str(root)]]
+    held = rune.stat()
+    replacement = tmp_path / "qsPea.yaml"
+    replacement.write_text("family: qsTea\n")
+    os.utime(replacement, ns=(held.st_atime_ns, held.st_mtime_ns))
+    replacement.replace(rune)
+    assert (rune.stat().st_size, rune.stat().st_mtime_ns) == (held.st_size, held.st_mtime_ns)
+    _settle(root)
+    replaced = digests()
+    assert len(runs) == 2 and replaced[0] != first[0]
+    added = root / "glyph_data" / "runes" / "qsTea.yaml"
+    added.write_text("family: qsTea\n")
+    _settle(root)
+    assert set(digests()[3]) == {"qsPea", "qsBay", "qsTea"} and len(runs) == 3
+    added.unlink()
+    assert digests() == replaced
+
+
+def test_a_file_changed_a_moment_ago_is_read_again(tmp_path, monkeypatch):
+    """Two contents of one size written within one step of the clock that stamps files can have the same times, so an answer over a file that new is not kept."""
+    root = _fake_repo(tmp_path)
+    monkeypatch.setattr(fingerprint, "_SETTLED_AGE", 3600 * 10**9)
+    runs = _digest_runs(monkeypatch)
+    assert fingerprint.data_lines(root) == fingerprint.data_lines(root)
+    assert len(runs) == 2
+
+
+def test_a_file_that_is_not_there_has_no_digest(tmp_path):
+    """A tree may hold only some of the data files, and the lines leave out the ones it does not. Asked for one file that is not there, a digest raises as opening it would."""
+    root = tmp_path / "bare"
+    (root / "glyph_data").mkdir(parents=True)
+    (root / "glyph_data" / "punctuation.yaml").write_text("glyphs: {}\n")
+    assert [line.split("\t")[0] for line in fingerprint.data_lines(root)] == ["glyph_data/punctuation.yaml"]
+    assert fingerprint.rune_digests(root) == {}
+    with pytest.raises(FileNotFoundError):
+        fingerprint.rune_document_digest(root / "glyph_data" / "runes" / "qsPea.yaml")
+    with pytest.raises(FileNotFoundError):
+        fingerprint.contact_allow_digest(root / fingerprint.CONTACT_ALLOW_LABEL)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="the superuser opens every file")
+def test_a_file_that_does_not_open_is_named(tmp_path):
+    root = _fake_repo(tmp_path)
+    rune = root / "glyph_data" / "runes" / "qsPea.yaml"
+    rune.chmod(0)
+    with pytest.raises(spec_exec.SpecRunError, match="Permission denied: .*qsPea.yaml"):
+        fingerprint.data_value(root)
 
 
 def test_a_font_data_edit_moves_only_its_font_line(tmp_path):
@@ -616,93 +668,11 @@ def test_font_data_is_read_as_the_font_compile_reads_it(tmp_path, name, built, e
     assert line(f"# A comment.\n{built}") == held
 
 
-def test_a_gate_side_code_edit_moves_the_run_key_but_not_the_tables_stamp(tmp_path):
-    """Editing the module that runs and decodes the pin checker for the Manual-pin gate (engine/tools/pins_exec.py) moves `pipeline_code` and the run_build skip key but not `tables_value`, so the build after it re-stamps the tables on disk and runs the gates again. conform.py and every package's source, the pin checker's included, stay in the tables' stamp, because one program holds the packages and writes the tables and the font."""
-    root = _fake_repo(tmp_path)
-    runner = root / "engine" / "tools" / "pins_exec.py"
-    assert runner not in fingerprint.table_code_paths(root)
-    assert runner in fingerprint.pipeline_code_paths(root)
-    assert root / "engine" / "pipeline" / "conform.py" in fingerprint.table_code_paths(root)
-    before = _code_keyed(root)
-    runner.write_text("PINS = 2\n")
-    after = _code_keyed(root)
-    assert after[0] != before[0]
-    assert after[1] == before[1]
-    assert after[2] != before[2]
-    for path in (
-        root / "engine" / "pipeline" / "conform.py",
-        root / "engine" / "sweep-blood" / "pin_check.blood",
-    ):
-        before = _code_keyed(root)
-        path.write_text(f"{path.read_text()}CHANGED = 1\n")
-        assert all(moved != held for moved, held in zip(_code_keyed(root), before)), path
-
-
-def test_a_manual_pin_gate_edit_moves_the_run_key_but_not_the_tables_stamp(tmp_path):
-    """Editing manual_pins.py, the Manual-pin gate, moves `pipeline_code` and the run_build skip key but not `tables_value`, so the tables on disk stay current."""
-    root = _fake_repo(tmp_path)
-    pins = root / "engine" / "pipeline" / "manual_pins.py"
-    pins.write_text("PINS = 1\n")
-    before = _code_keyed(root)
-    pins.write_text("PINS = 2\n")
-    after = _code_keyed(root)
-    assert after[0] != before[0]
-    assert after[1] == before[1]
-    assert after[2] != before[2]
-
-
 def test_rune_digests_key_by_family_name(tmp_path):
     root = _fake_repo(tmp_path)
     digests = fingerprint.rune_digests(root)
     assert set(digests) == {"qsPea", "qsBay"}
-    assert digests["qsPea"] == fingerprint.rune_file_digest(root / "glyph_data" / "runes" / "qsPea.yaml")
-
-
-def test_pipeline_code_covers_the_pin_checker_and_the_kernel_and_isolates_edits(tmp_path):
-    root = _fake_repo(tmp_path)
-    assert root / "engine" / "tools" / "pins_exec.py" in fingerprint.pipeline_code_paths(root)
-    assert root / "engine" / "pipeline" / "compile_exec.py" in fingerprint.pipeline_code_paths(root)
-    before = _components(root)
-    (root / "engine" / "tools" / "pins_exec.py").write_text("PINS = 2\n")
-    after = _components(root)
-    assert after["pipeline_code"] != before["pipeline_code"]
-    assert {key: after[key] for key in COMPONENTS if key != "pipeline_code"} == {
-        key: before[key] for key in COMPONENTS if key != "pipeline_code"
-    }
-    (root / "engine" / "kernel-blood" / "guard.blood").write_text("let guard = false\n")
-    after_kernel = _components(root)
-    moved = ("pipeline_code", "review_code")
-    assert all(after_kernel[key] != after[key] for key in moved)
-    assert {key: after_kernel[key] for key in COMPONENTS if key not in moved} == {
-        key: after[key] for key in COMPONENTS if key not in moved
-    }
-
-
-def test_a_font_compile_edit_moves_the_run_key_and_the_tables_stamp(tmp_path):
-    """The font compile (engine/build-blood/compile.blood) assembles the glyph records into Senior-Regular.otf (engine/build-blood/assembly.blood), and engine/pipeline/compile_exec.py writes its requests, so an edit to either changes the fonts. It must move `pipeline_code` (and with it the Stage A record), the run_build skip key, and `tables_value` (and with it the conform sweep's check and the review corpus's `tables` component). A package's source moves `review_code` too, because the same program builds the corpus."""
-    root = _fake_repo(tmp_path)
-    before = _components(root)
-    before_tables = fingerprint.tables_value(root)
-    before_run = skip_keys.run_build_skip_fingerprint(root)
-    for path, text, moved in (
-        (
-            root / "engine" / "build-blood" / "assembly.blood",
-            "let assembly = 2\n",
-            ("pipeline_code", "review_code"),
-        ),
-        (root / "engine" / "pipeline" / "compile_exec.py", "COMPILE_EXEC = 2\n", ("pipeline_code",)),
-    ):
-        path.write_text(text)
-        after = _components(root)
-        after_tables = fingerprint.tables_value(root)
-        after_run = skip_keys.run_build_skip_fingerprint(root)
-        assert all(after[key] != before[key] for key in moved)
-        assert {key: after[key] for key in COMPONENTS if key not in moved} == {
-            key: before[key] for key in COMPONENTS if key not in moved
-        }
-        assert after_tables != before_tables
-        assert after_run != before_run
-        before, before_tables, before_run = after, after_tables, after_run
+    assert f"glyph_data/runes/qsPea.yaml\t{digests['qsPea']}" in fingerprint.data_lines(root)
 
 
 PROSE_RUNE = textwrap.dedent("""\
@@ -810,8 +780,6 @@ def _write_data(root, files):
 
 def test_a_schema_annotation_or_a_data_file_comment_moves_no_data_key(tmp_path):
     """Rewording a schema's `title` or `description` wherever a schema sits (the root, under `properties`, inside `anyOf`, under `$defs`), or the comments and formatting of a YAML data input, leaves `data_value`, `tables_value` and the run_build skip key unchanged. Dropping the annotations is sound only while the spec loader's schema check reads them past without evaluating them, which `test_the_schema_check_reads_past_the_annotations_and_evaluates_the_rest` holds it to."""
-    projected = fingerprint._projected_schema(json.loads(SCHEMA))
-    assert isinstance(projected, dict) and "title" not in projected and "description" not in projected
     root = _fake_repo(tmp_path)
     _write_data(root, DATA_FILES)
     before = (
@@ -867,14 +835,19 @@ def test_a_keyword_a_value_or_an_order_moves_the_data_value(tmp_path, label, old
     assert fingerprint.data_value(root) != before
 
 
-@pytest.mark.parametrize("name", fingerprint.SCHEMA_ANNOTATIONS)
+# The keywords of a schema that its digest leaves out where their values are texts.
+SCHEMA_ANNOTATIONS = ("title", "description")
+
+
+@pytest.mark.parametrize("name", SCHEMA_ANNOTATIONS)
 def test_a_schema_member_named_like_an_annotation_stays_in_the_digest(tmp_path, name):
     """Under `properties` and `$defs`, `title` and `description` name members, so their schemas are hashed and a change to them moves the digest, while those schemas' own annotations are dropped. Keyword values are kept whole, even an annotation's name inside `const`, `enum`, or `required`."""
-    path = tmp_path / "script.schema.json"
+    root = _fake_repo(tmp_path)
+    path = root / "engine" / "schema" / "script.schema.json"
 
     def digest(schema):
         path.write_text(json.dumps(schema))
-        return fingerprint.schema_file_digest(path)
+        return fingerprint.data_value(root)
 
     def feature(prop):
         return {"type": "object", "required": [name], "properties": {name: prop}}
@@ -907,7 +880,7 @@ EVALUATED = [
 def test_the_schema_check_reads_past_the_annotations_and_evaluates_the_rest():
     """What the data keys take for granted of the spec loader: it reads past the annotations they drop, and evaluates the keywords of `EVALUATED`, which they keep. The loader's own tests, named here, show that annotations change no check and that those keywords do."""
     evaluated, ignored = _schema_keywords()
-    annotations = set(fingerprint.SCHEMA_ANNOTATIONS)
+    annotations = set(SCHEMA_ANNOTATIONS)
     assert annotations <= ignored and ignored.isdisjoint(evaluated)
     assert {keyword for _schema, keyword, _changed in EVALUATED} <= evaluated
     source = (REPO_ROOT / SCHEMA_TESTS).read_text()
@@ -1024,7 +997,7 @@ def test_code_digest_falls_back_to_bytes_on_unparseable_python(tmp_path):
 
 
 def test_the_running_python_is_the_minor_version_the_checkout_pins():
-    """The Python projection is the running Python's AST dump, whose text differs between minor versions, so a machine on another one stamps the same tables differently and remakes no snapshot another machine accepted. `.python-version` pins the minor version: `uv run` makes the checkout's environment with it, and the remake makes the environment of the tree it exports with this process's Python (`accept.remake_environment`). The pin must satisfy `requires-python`."""
+    """The Python projection is the running Python's AST dump, whose text differs between minor versions, so a machine on another one gives the keys over Python code other values from the same files: the corpus's `review_code` component and the deep sweep's key. `.python-version` pins the minor version: `uv run` makes the checkout's environment with it, and the remake makes the environment of the tree it exports with this process's Python (`accept.remake_environment`). The pin must satisfy `requires-python`."""
     pinned = (REPO_ROOT / ".python-version").read_text(encoding="utf-8").strip()
     assert re.fullmatch(r"3\.\d+", pinned), f".python-version pins {pinned!r}, not a minor version"
     assert (
@@ -1058,30 +1031,32 @@ def test_path_lines_hash_everything_but_code_raw(tmp_path):
         assert digests[fingerprint._label(root, path)] != fingerprint.file_sha256(path)
 
 
-def _code_keyed(root):
-    return (
-        _components(root)["pipeline_code"],
-        fingerprint.tables_value(root),
-        skip_keys.run_build_skip_fingerprint(root),
-    )
-
-
-def test_a_docstring_edit_moves_no_code_keyed_component(tmp_path):
-    """Adding and then rewording a docstring in a pipeline module and `//` lines in a package's source leaves `pipeline_code`, `tables_value`, and the run_build skip key unchanged. A statement edit in either file moves all three."""
+def test_an_edit_to_prose_moves_no_code_keyed_component(tmp_path):
+    """Adding and then rewording a docstring in a module of the corpus build, and `//` lines in a package's source, leave `review_code`, `code`, `tables_value` and the run_build skip key unchanged. A statement edit to the module moves `review_code` alone, and one to the source all four."""
     root = _fake_repo(tmp_path)
-    table = root / "engine" / "pipeline" / "table.py"
+    build = root / "engine" / "review" / "build.py"
     guard = root / "engine" / "kernel-blood" / "guard.blood"
-    table.write_text('"""The table."""\n\nTABLE = 1\n')
+
+    def keys():
+        components = _components(root)
+        return (
+            components["review_code"],
+            components["code"],
+            fingerprint.tables_value(root),
+            skip_keys.run_build_skip_fingerprint(root),
+        )
+
+    build.write_text('"""The build."""\n\nBUILD = 1\n')
     guard.write_text("// The guard.\nlet guard = true\n")
-    before = _code_keyed(root)
-    table.write_text('"""The table, reworded."""\n\n\nTABLE = 1  # noted\n')
+    before = keys()
+    build.write_text('"""The build, reworded."""\n\n\nBUILD = 1  # noted\n')
     guard.write_text("// The guard, reworded.\n// And a second line.\nlet guard = true\n")
-    assert _code_keyed(root) == before
-    table.write_text('"""The table, reworded."""\n\n\nTABLE = 2  # noted\n')
-    moved = _code_keyed(root)
-    assert all(after != earlier for after, earlier in zip(moved, before))
+    assert keys() == before
+    build.write_text('"""The build, reworded."""\n\n\nBUILD = 2  # noted\n')
+    moved = keys()
+    assert moved[0] != before[0] and moved[1:] == before[1:]
     guard.write_text("// The guard, reworded.\nlet guard = false\n")
-    assert all(after != earlier for after, earlier in zip(_code_keyed(root), moved))
+    assert all(after != earlier for after, earlier in zip(keys(), moved, strict=True))
 
 
 def test_the_gate_closures_stay_raw_through_a_docstring_edit(tmp_path):
@@ -1111,8 +1086,8 @@ def test_the_gate_closures_stay_raw_through_a_docstring_edit(tmp_path):
 def test_the_projection_is_memoized_and_reprojects_when_the_file_moves(tmp_path, monkeypatch):
     """Repeated `hash_paths` calls over the same paths parse each Python file once per distinct content. A file rewritten with different content in the same instant still gets a new digest, which a key on size and mtime could miss."""
     root = _fake_repo(tmp_path)
-    table = root / "engine" / "pipeline" / "table.py"
-    table.write_text(f'"""Unique to this run."""\n\nTOKEN = "{tmp_path.name}-a"\n')
+    build = root / "engine" / "review" / "build.py"
+    build.write_text(f'"""Unique to this run."""\n\nTOKEN = "{tmp_path.name}-a"\n')
     parsed: list[object] = []
     real_parse = ast.parse
 
@@ -1121,17 +1096,17 @@ def test_the_projection_is_memoized_and_reprojects_when_the_file_moves(tmp_path,
         return real_parse(source, *args, **kwargs)
 
     monkeypatch.setattr(ast, "parse", counting_parse)
-    paths = fingerprint.table_code_paths(root)
+    paths = fingerprint.review_code_paths(root)
     first = fingerprint.hash_paths(root, paths)
-    assert parsed.count(table.read_bytes()) == 1
+    assert parsed.count(build.read_bytes()) == 1
     cold = len(parsed)
     assert fingerprint.hash_paths(root, paths) == first
     assert fingerprint.hash_paths(root, paths) == first
     assert len(parsed) == cold
-    table.write_text(f'"""Unique to this run."""\n\nTOKEN = "{tmp_path.name}-b"\n')
+    build.write_text(f'"""Unique to this run."""\n\nTOKEN = "{tmp_path.name}-b"\n')
     assert fingerprint.hash_paths(root, paths) != first
     assert len(parsed) == cold + 1
-    assert parsed.count(table.read_bytes()) == 1
+    assert parsed.count(build.read_bytes()) == 1
 
 
 MINI_FONT = REPO_ROOT / "engine" / "review" / "fixtures" / "mini" / "Senior-Regular.otf"
@@ -1364,36 +1339,3 @@ def test_the_font_content_digest_is_memoized_on_the_bytes_and_recomputed_when_th
     _font(MINI_FONT, font, _widen_a_glyph)
     assert fingerprint.font_content_digest(font) != first
     assert len(digested) == 2
-
-
-def _version_bump_keys(root, font):
-    return (fingerprint.font_content_digest(font), skip_keys.run_build_skip_files(root)["uv.lock"])
-
-
-def test_a_version_bump_moves_no_key_while_a_glyph_an_anchor_and_a_pin_move_each(tmp_path):
-    """Checks two keys together: a font's content digest (`font_content_digest`, which gate:make-test's key takes of the Senior) and the run_build skip key's `uv.lock` line. Rewriting only `head` and `name` in the font and only the project version in the lock moves neither. A glyph edit and a GPOS change each move the font's digest, and a dependency-pin change moves the lock line."""
-    root = _fake_repo(tmp_path)
-    lock = root / "uv.lock"
-    lock.write_text(LOCK)
-    senior = root / "engine" / "out" / "build" / "Senior-Regular.otf"
-    senior.parent.mkdir(parents=True)
-    senior.write_bytes(MINI_FONT.read_bytes())
-    base = _version_bump_keys(root, senior)
-    assert all(value is not None for value in base)
-
-    _font(MINI_FONT, senior, _bump_version)
-    lock.write_text(LOCK_BUMPED)
-    assert _version_bump_keys(root, senior) == base
-
-    _font(MINI_FONT, senior, _widen_a_glyph)
-    glyph = _version_bump_keys(root, senior)
-    assert glyph[0] != base[0] and glyph[1] == base[1]
-    _font(MINI_FONT, senior, _move_an_anchor)
-    anchor = _version_bump_keys(root, senior)
-    assert anchor[0] != base[0] and anchor[1] == base[1]
-    assert anchor[0] != glyph[0]
-
-    senior.write_bytes(MINI_FONT.read_bytes())
-    lock.write_text(LOCK_PIN_MOVED)
-    pin = _version_bump_keys(root, senior)
-    assert pin[0] == base[0] and pin[1] != base[1]

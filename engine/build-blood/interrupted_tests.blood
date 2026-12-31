@@ -2,7 +2,7 @@
 namespace ams_build
 
 test "a build whose every other read and write is interrupted loses no row, answer or line" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_build()
         let dir = std.r#test.TempDir.with_prefix("ams-tables-interrupted")?
         defer std.r#test.TempDir.close_quiet(move dir)

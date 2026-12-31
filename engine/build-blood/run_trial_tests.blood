@@ -64,7 +64,7 @@ pub fn WholeBench.settling(bench: WholeBench, pending: str) -> str {
 }
 
 test "a run writes, counts and answers what the commands of its sections do one after another" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-run-alone")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -118,7 +118,7 @@ test "a run writes, counts and answers what the commands of its sections do one 
 }
 
 test "a run reuses the tables that its caller recorded" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-run-reuse")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -134,7 +134,7 @@ test "a run reuses the tables that its caller recorded" {
 }
 
 test "a run over moved tables writes a segment" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-run-segment")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -153,7 +153,7 @@ test "a run over moved tables writes a segment" {
 }
 
 test "a red of the outgoing check, of the tables or of the packing has its message, and its members say what it came to" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-run-reds")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -184,7 +184,7 @@ test "a red of the outgoing check, of the tables or of the packing has its messa
 }
 
 test "a finding of the replay, of the witnesses or of the walk has its message" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-run-findings")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -207,7 +207,7 @@ test "a finding of the replay, of the witnesses or of the walk has its message" 
 }
 
 test "a kernel that is killed is a red of its stage" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-run-killed")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -223,7 +223,7 @@ test "a kernel that is killed is a red of its stage" {
 }
 
 test "a reused table is held to its head line too, by the witnesses where the replay walks nothing" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-run-held")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -300,7 +300,7 @@ test "a red of a walk changes no file that the glyph chain writes" {
 }
 
 test "a font of an earlier build has no kern assignment beside heads of a run that made none, and a run's own font keeps its own" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-run-undrawn")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -378,7 +378,7 @@ test "a stop ends the glyph chain at its next step" {
 }
 
 test "a run whose request does not hold changes nothing, and takes one request" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-run-refused")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -397,7 +397,7 @@ test "a run whose request does not hold changes nothing, and takes one request" 
 }
 
 test "a file that the run reads in its directory, or an output that is not its own file, is refused with nothing changed" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-run-own")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -431,7 +431,7 @@ test "a file that the run reads in its directory, or an output that is not its o
 }
 
 test "the files are checked before the outgoing check writes a line, takes the relink lock or answers" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-run-first")?
         defer std.r#test.TempDir.close_quiet(move dir)

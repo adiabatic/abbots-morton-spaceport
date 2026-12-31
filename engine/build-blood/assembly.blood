@@ -30,7 +30,17 @@ pub fn Variant.suffix(variant: Variant) -> str {
     }
 }
 
-/// The variant's name in a request.
+/// The file name the font of a style, `Regular` or `Bold`, is shipped under.
+pub fn Variant.file_name(variant: Variant, style: str) -> str {
+    let family = match variant {
+        .Senior => "AbbotsMortonSpaceportSansSenior",
+        .Junior => "AbbotsMortonSpaceportSansJunior",
+        .Mono => "AbbotsMortonSpaceportMono",
+    }
+    "$family-$style.otf"
+}
+
+/// The variant's name in a request and in `--only=`.
 pub fn Variant.label(variant: Variant) -> str {
     match variant {
         .Senior => "senior",

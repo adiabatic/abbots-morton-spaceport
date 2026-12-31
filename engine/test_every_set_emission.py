@@ -14,8 +14,9 @@ from pathlib import Path
 
 import pytest
 
+from engine.fixtures import chain_runs, compile_runs, kernel_runs, settlement
 from engine.fixtures import make_emit_fixtures as writer
-from engine.pipeline import compile_exec, fixtures, kernel_exec, labels, settle, table
+from engine.pipeline import kernel_exec, labels, table
 from engine.pipeline.model import CellId, ResolvedSpec, marker_glyph_name
 from engine.test_combined_sweep import _short, with_it_and_tea
 from engine.test_emission import combination_context_of, edit_head
@@ -38,7 +39,7 @@ class Built:
 
     spec: ResolvedSpec
     build: Path
-    emission: fixtures.Emission
+    emission: chain_runs.Emission
     sets: tuple[str, ...]
 
     def subsets(self) -> list[frozenset[str]]:
@@ -53,10 +54,10 @@ class Built:
         return ["+".join(sorted(features)) or "default" for features in self.subsets()]
 
 
-def _emission(spec: ResolvedSpec, build: Path) -> fixtures.Emission:
+def _emission(spec: ResolvedSpec, build: Path) -> chain_runs.Emission:
     """What the font builder emits for the fixture's table under `build`."""
     extras = json.loads(FIXTURE.extras.read_text())
-    return fixtures.emission(
+    return chain_runs.emission(
         spec, build, inputs=FIXTURE.stamp, extras={key: extras[key] for key in writer.EXTRAS_KEYS}
     )
 
@@ -78,9 +79,9 @@ def alone(built, tmp_path_factory) -> Path:
     return out_dir
 
 
-def _shaper(emission: fixtures.Emission, path: Path) -> Shaper:
+def _shaper(emission: chain_runs.Emission, path: Path) -> Shaper:
     """The font the font compile makes of `emission`."""
-    compile_exec.build_font(emission.glyphs, emission.code(), path)
+    compile_runs.build_font(emission.glyphs, emission.code(), path)
     return Shaper(path)
 
 
@@ -92,17 +93,17 @@ def shaper(built, tmp_path_factory) -> Shaper:
 def _expected(built: Built, texts: list[str], features: frozenset[str]) -> list[list[set[str]]]:
     """The glyphs settlement over the rune files gives each text with `features` on, a set for each position: the settled cell's glyph, or what a font can show for a boundary."""
     spec = built.spec
-    guard = kernel_exec.guard_sweep(spec)
+    guard = kernel_runs.guard_sweep(spec)
     names: dict[CellId, str] = {
         cell: record.name for cell, record in built.emission.chain.glyphs["cells"].items()
     }
     tokens = [
-        settle.form_ligatures(
-            spec, settle.tokens_from_codepoints(spec, [ord(character) for character in text]), guard
+        settlement.form_ligatures(
+            spec, settlement.tokens_from_codepoints(spec, [ord(character) for character in text]), guard
         )
         for text in texts
     ]
-    settled = kernel_exec.settle_sequences(spec, [(sequence, features) for sequence in tokens])
+    settled = kernel_runs.settle_sequences(spec, [(sequence, features) for sequence in tokens])
     return [
         [
             {names[trace.settled.cell]} if token.kind == "letter" else BOUNDARY_GLYPHS[token.kind]

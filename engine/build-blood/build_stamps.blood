@@ -1,0 +1,170 @@
+// The stamps and keys of a build ([`BuildStamps.of`]): what its files say they were made from, and what decides which of them the next build may keep.
+//
+// Two things decide what a build makes: the data of the checkout, by the digests `ams_spec.data_digests` takes of what each file says, and this program, by the digests its own record gives of the sources and the compiler it was built from ([`ProgramRecord.read`]). `engine/pipeline/fingerprint.py` works the tables' stamp out from the same two (`tables_value`), for the readers that ask whether a build on disk is the sources', so the lines hashed here and there are one format.
+namespace ams_build
+
+/// The Stage A record's name in the build directory: what the build a run's gates passed was made from. It is there only for a build that passed.
+pub const STAGE_A_RECORD: str = "inputs_fingerprint.json"
+priv const STAGE_A_FORMAT: str = "ams-stage-a/1"
+/// The stamp of the tables of a build of candidate rune files, whose sources no digest here names. A checkout's own stamp starts with a digest, so nothing takes these tables for a checkout's.
+priv const UNNAMED_INPUTS: str = "unnamed-sources"
+priv const RUNE_PREFIX: str = "glyph_data/runes/"
+priv const RUNE_SUFFIX: str = ".yaml"
+priv const STAMPS_FORMAT: str = "ams-build-stamps/1"
+
+/// What the record beside the program says it was built from (`engine/tools/build_record.py`): the SHA-256 of the program, and the digests of its code, of the C compiler that linked it, of the part of the code that makes the tables, and of the kernel's.
+pub struct ProgramRecord {
+    pub binary: str,
+    pub code: str,
+    pub compiler: str,
+    pub driver: str,
+    pub kernel: str,
+}
+
+/// What a record's line names as its `name`, or an empty text.
+priv fn recorded_line(text: str, name: str) -> str {
+    for line in text.lines() { if line.starts_with("$name ") { return line[name.len() + 1..].clone() } }
+    ""
+}
+
+/// Reads the record beside `program`, which must name that program: one that is another build's says nothing of this one.
+pub fn ProgramRecord.read(program: str) -> ProgramRecord needs { std.sys.Fs } fails { BuildError } {
+    let above = ams_sweep.parent_path(program) ?? "."
+    let path = ams_sweep.path_in(above, ".${program[above.len() + 1..]}.sources")
+    let text = read_regular_text(path) catch { BuildError { message } => fail build_failure("$path, the record of what this program was built from: $message; build it again with `make ams`") }
+    let record = ProgramRecord { binary: recorded_line(text, "binary"), code: recorded_line(text, "code"), compiler: recorded_line(text, "compiler"), driver: recorded_line(text, "driver"), kernel: recorded_line(text, "kernel") }
+    for name in ["binary", "code", "compiler", "driver", "kernel"] { if recorded_line(text, name).is_empty() { fail build_failure("$path names no $name; build the program again with `make ams`") } }
+    let own = ams_sweep.file_sha256(program) catch { ams_sweep.SweepError { message } => fail build_failure(message) }
+    if own != record.binary { fail build_failure("$path is the record of another build than $program; build the program again with `make ams`") }
+    record
+}
+
+pub struct BuildStamps {
+    /// The stamp the tables, the kern inventory and the window rows carry: the data the tables read and the whole of the program's code, and the alphabet for a small one.
+    pub tables: str,
+    /// What the kernel reads apart from each rune's content and each class's members, for the timings journal. The registry is in it as the dump holds it, so without what makes no table: the sets' labels, the variation sequences and the kern glyphs.
+    pub structure: str,
+    /// The code that makes the tables.
+    pub driver: str,
+    /// The C compiler the program was linked with.
+    pub compiler: str,
+    /// The SHA-256 of the program.
+    pub binary: str,
+    /// The SHA-256 of the spec dump.
+    pub spec: str,
+    /// Everything the string replay's result depends on apart from the rune files.
+    pub replay: str,
+    /// Each rune's digest, by its name.
+    pub runes: Vec<NamedText>,
+    /// The Stage A record's values, in its order.
+    pub stage_a: Vec<NamedText>,
+}
+
+/// The SHA-256 of lines, with an end between two of them and none after the last (`fingerprint.digest_lines`).
+priv fn lines_sha256(lines: [str]) -> str { ams_kernel.sha256_hex(std.bytes.of_str(std.text.join(lines.to_vec(), "\n"))) }
+
+priv fn digest_lines(digests: [ams_spec.FileDigest]) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in digests { out.push("${one.label}\t${one.digest}") }
+    out
+}
+
+/// The facts of a spec that cross the runes, as lines: the alphabet with its ligature sequences, the rune-local groups, and the features a settlement reads. A change to one can change what a text settles as though no rune it names moved.
+priv fn BuildInputs.crossing_lines(inputs: BuildInputs) -> Vec<str> {
+    let lines: Vec<str> = []
+    for rune in inputs.spec.runes.values_view() {
+        lines.push("rune\t${rune.name}\t${if rune.sequence is .Some(parts) { std.text.join(parts, " ") } else { "" }}")
+        rune.policy.groups.for_each { group, members => lines.push("group\t${rune.name}\t$group\t${std.text.join(sorted_texts(members.all()), " ")}") }
+    }
+    lines.push("capabilities\t${std.text.join(inputs.capabilities, ",")}")
+    lines
+}
+
+/// The digest of the data the tables read, all of it.
+pub fn data_value(digests: ams_spec.DataDigests) -> str { lines_sha256(digest_lines(digests.data)) }
+
+/// The stamps of a build of `inputs`, whose data had the digests `digests` before it was loaded, by the program `program` is the record of.
+pub fn BuildStamps.of(inputs: BuildInputs, digests: ams_spec.DataDigests, program: ProgramRecord) -> BuildStamps {
+    let data = digest_lines(digests.data)
+    let code = "code\t${program.code}"
+    let crossing = inputs.crossing_lines()
+    let stamped = data.clone()
+    stamped.push(code.clone())
+    let tables = lines_sha256(stamped)
+    let stage_a: Vec<NamedText> = [NamedText { name: "data", value: lines_sha256(data) }, NamedText { name: "code", value: program.code.clone() }]
+    if inputs.alphabet is .Some(token) {
+        tables = "$tables+alphabet=$token"
+        stage_a.push(NamedText { name: "alphabet", value: token.clone() })
+    }
+    let structure = crossing.clone()
+    structure.push("kernel\t${program.kernel}")
+    structure.push("registry\t${ams_spec.registry_json(inputs.spec.registry)}")
+    let replay = crossing
+    replay.push(code)
+    replay.push("max_length\t$REPLAY_MAX_LENGTH")
+    inputs.spec.registry.predicate_classes.for_each { name, members => replay.push("class\t$name\t${std.text.join(sorted_texts(members.all()), " ")}") }
+    let runes: Vec<NamedText> = []
+    for one in digests.data {
+        if one.label.starts_with(RUNE_PREFIX) {
+            runes.push(NamedText { name: one.label[RUNE_PREFIX.len()..one.label.len() - RUNE_SUFFIX.len()].clone(), value: one.digest.clone() })
+        } else {
+            replay.push("${one.label}\t${one.digest}")
+        }
+    }
+    if inputs.checkout.rune_files.is_some() {
+        // Nothing takes these tables for anyone's, so two programs' builds of one set of candidates can be held against each other byte for byte.
+        let none = lines_sha256([])
+        return BuildStamps { tables: UNNAMED_INPUTS, structure: none.clone(), driver: none.clone(), compiler: none.clone(), binary: program.binary.clone(), spec: none.clone(), replay: none, runes, stage_a: [] }
+    }
+    BuildStamps {
+        tables, structure: lines_sha256(structure), driver: program.driver.clone(), compiler: program.compiler.clone(), binary: program.binary.clone(),
+        spec: ams_kernel.sha256_hex(std.bytes.of_str(inputs.dump)), replay: lines_sha256(replay), runes, stage_a,
+    }
+}
+
+/// The table-reuse key. It names everything that decides what a table build leaves in its directory, and nothing that does not, so a build whose key is the record's may re-stamp the tables on disk, and an edit elsewhere costs no table build.
+pub fn BuildStamps.reuse_lines(stamps: BuildStamps) -> Vec<NamedText> {
+    [
+        NamedText { name: "format", value: TABLE_REUSE_FORMAT }, NamedText { name: "spec", value: stamps.spec.clone() }, NamedText { name: "compiler", value: stamps.compiler.clone() },
+        NamedText { name: "structure", value: stamps.structure.clone() }, NamedText { name: "driver", value: stamps.driver.clone() },
+    ]
+}
+
+/// The answer of `ams build --stamps`: one line of compact JSON, the table-reuse key under `reuse`.
+pub fn BuildStamps.text(stamps: BuildStamps) -> str {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_map()
+    pen.key("format")
+    pen.text(STAMPS_FORMAT)
+    pen.key("tables")
+    pen.text(stamps.tables)
+    for held in [("stage_a", stamps.stage_a.clone()), ("reuse", stamps.reuse_lines()), ("runes", stamps.runes.clone())] {
+        pen.key(held.0)
+        pen.begin_map()
+        for one in held.1 {
+            pen.key(one.name)
+            pen.text(one.value)
+        }
+        pen.end_map()
+    }
+    pen.key("replay")
+    pen.text(stamps.replay)
+    pen.end_map()
+    pen.take()
+}
+
+/// The Stage A record's text.
+pub fn BuildStamps.stage_a_text(stamps: BuildStamps) -> str {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.INDENTED)
+    pen.begin_map()
+    pen.key("format")
+    pen.text(STAGE_A_FORMAT)
+    for one in stamps.stage_a {
+        pen.key(one.name)
+        pen.text(one.value)
+    }
+    pen.end_map()
+    let text = pen.take()
+    text.push("\n")
+    text
+}

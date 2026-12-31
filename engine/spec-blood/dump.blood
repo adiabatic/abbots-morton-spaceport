@@ -38,6 +38,15 @@ pub fn spec_bytes(spec: ResolvedSpec) -> str fails { PyErr } {
     w.out
 }
 
+/// The registry as `spec_bytes` writes it, but for the members of each predicate class, which follow from the runes' content.
+pub fn registry_json(registry: ScriptRegistry) -> str {
+    let named = registry.clone()
+    for name in registry.predicate_classes.keys_view() { named.predicate_classes.insert(name.clone(), NameSet.new()) }
+    let w = Writer.new()
+    w.registry(named)
+    w.out
+}
+
 /// `json.dumps(kernel_io.kern_payload(spec), separators=(",", ":"))`, with a trailing newline.
 pub fn kern_payload_json(spec: ResolvedSpec) -> str fails { PyErr } {
     let w = Writer.new()

@@ -16,7 +16,8 @@ from typing import Any
 
 import pytest
 
-from engine.pipeline import kern, manual_pins, minting, spec_load, table_build_exec
+from engine.fixtures import drawn_glyphs, pin_scope, table_runs
+from engine.pipeline import kern, spec_load
 from engine.review import store_lock
 from engine.review.landing import clone_tree
 from engine.tools import (
@@ -157,10 +158,8 @@ def test_rows_that_patch_a_program_run_after_the_python_rows():
 
 
 def test_a_change_to_what_checks_or_makes_the_font_selects_the_rows_its_gates_catch():
-    for name in ("read-back", "shipped-order"):
-        assert "engine.pipeline.after_tables_exec" in MANIFEST.gates[name].modules, name
     for path in (
-        "engine/pipeline/after_tables_exec.py",
+        "engine/build-blood/build_inputs.blood",
         "engine/build-blood/after_tables.blood",
         "engine/build-blood/after_read_back.blood",
     ):
@@ -619,20 +618,21 @@ def test_a_refresh_a_stop_cuts_short_keeps_the_record_of_the_paths_it_did_not_re
     assert (root / "a.txt").read_text() == "a again\n"
 
 
-def test_the_defect_gate_covers_the_module_that_words_its_message():
-    """Row 37's required text comes from `run_build_gates._defect_gate_failure`, which run_build imports late, inside a function, so the gate names the module among its files and a change to it selects the row."""
-    graph = ImportGraph(REPO_ROOT)
-    assert "engine/pipeline/run_build_gates.py" in fault_kit.gate_paths(MANIFEST.gates["defects"], graph)
-    chosen = fault_kit.select(MANIFEST, "auto", frozenset({"engine/pipeline/run_build_gates.py"}), REPO_ROOT)
+def test_the_defect_gate_covers_the_source_that_words_its_message():
+    """Row 37's required text comes from `defect_failure` in the source of `ams build`, which no part's entries reach, so the gate names the source among its files and a change to it selects the row."""
+    source = "engine/build-blood/build_command.blood"
+    assert "defect-gate error(s): " in (REPO_ROOT / source).read_text(encoding="utf-8")
+    assert source in fault_kit.gate_paths(MANIFEST.gates["defects"], ImportGraph(REPO_ROOT))
+    chosen = fault_kit.select(MANIFEST, "auto", frozenset({source}), REPO_ROOT)
     assert "37" in [row.id for row in chosen.rows]
 
 
 def test_every_rows_alphabet_narrows_the_store_and_holds_a_manual_pin_and_a_ligature(tmp_path):
-    """`run_build` fails a build with no pin in scope, so each row's alphabet holds every Quikscript letter of some pin with a Senior run, which the gate then checks (`manual_pins.missing_letters`, #618's decision 59); it holds a ligature, since without one the formation lookup comes out empty and read-back fails the unfaulted build; and the switch accepts it. The pins are the pin pages' as the checker's collector reads them (`pins_exec.check_pins`, given no font), from copies this test makes, so the pages are among the inputs it reads."""
+    """`run_build` fails a build with no pin in scope, so each row's alphabet holds every Quikscript letter of some pin with a Senior run, which the gate then checks (`pin_scope.missing_letters`, #618's decision 59); it holds a ligature, since without one the formation lookup comes out empty and read-back fails the unfaulted build; and the switch accepts it. The pins are the pin pages' as the checker's collector reads them (`pins_exec.check_pins`, given no font), from copies this test makes, so the pages are among the inputs it reads."""
     spec = spec_load.load_spec(
         spec_load.DEFAULT_RUNES_DIR, spec_load.DEFAULT_REGISTRY_PATH, spec_load.DEFAULT_SCHEMA_DIR
     )
-    whole = manual_pins.spec_codepoints(spec)
+    whole = pin_scope.spec_codepoints(spec)
     for page in pins_exec.PIN_PAGES:
         (tmp_path / page).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / page).write_bytes((REPO_ROOT / page).read_bytes())
@@ -640,14 +640,14 @@ def test_every_rows_alphabet_narrows_the_store_and_holds_a_manual_pin_and_a_liga
         pin
         for pin in pins_exec.check_pins(tmp_path)
         if any(run.font == "senior" for run in pin.runs)
-        and any(ord(character) in manual_pins.QUIKSCRIPT_CODEPOINTS for character in pin.text)
-        and not manual_pins.missing_letters(pin.text, whole)
+        and any(ord(character) in pin_scope.QUIKSCRIPT_CODEPOINTS for character in pin.text)
+        and not pin_scope.missing_letters(pin.text, whole)
     ]
     assert pins
     for row in MANIFEST.rows:
         narrowed = spec_load.narrowed(spec, row.alphabet)
-        alphabet = manual_pins.spec_codepoints(narrowed)
-        assert any(not manual_pins.missing_letters(pin.text, alphabet) for pin in pins), row.id
+        alphabet = pin_scope.spec_codepoints(narrowed)
+        assert any(not pin_scope.missing_letters(pin.text, alphabet) for pin in pins), row.id
         assert any(rune.sequence for rune in narrowed.runes.values()), row.id
 
 
@@ -667,9 +667,9 @@ def test_the_kern_stage_resolves_over_every_rows_alphabet(store_spec, alphabet):
     """Every control build runs the kern stage over its alphabet's tables, whose breaks are not the whole alphabet's: a narrowed alphabet reaches only some of a rune's cells, and some breaks the whole alphabet never does, so its sides and its records' match sets can differ from the whole alphabet's, and the stage leaves every record error to the whole alphabet's build (`engine/kernel-blood/kern_records.blood`'s **Precedence.** paragraph and what `engine/kernel-blood/kern_pairs.blood` says of `E-KERN-NARROWER`). Each alphabet's tables are built by the kernel from the rune store, and its kern records resolved over them as the control's build resolves them, so a rune or punctuation edit that would fail a control's kern stage fails here, in a gate that runs on such an edit; nothing else builds the kit's controls."""
     spec = spec_load.narrowed(store_spec, alphabet)
     assert spec.narrowed
-    built, _digest = table_build_exec.build_tables(spec)
-    _bare, _copies, ss10_copies = minting.mint_raw_glyphs(spec)
-    resolution = kern.resolve(spec, built, minting.mint_cell_glyphs(spec, built[0]), ss10_copies)
+    built, _digest = table_runs.build_tables(spec)
+    _bare, _copies, ss10_copies = drawn_glyphs.mint_raw_glyphs(spec)
+    resolution = kern.resolve(spec, built, drawn_glyphs.mint_cell_glyphs(spec, built[0]), ss10_copies)
     assert resolution.pairs
 
 
@@ -870,26 +870,38 @@ def test_a_manifest_out_of_shape_is_refused(tmp_path):
             "engine/build-blood/table_build.blood",
             {"enumeration", "fold", "re-settle", "string-replay", "witness", "set-table", "shipped-order"},
         ),
-        ("engine/build-blood/table_gates.blood", {"string-replay", "witness", "set-table", "shipped-order"}),
+        (
+            "engine/build-blood/table_gates.blood",
+            {"string-replay", "witness", "set-table", "shipped-order", "conform"},
+        ),
         ("engine/build-blood/emit_gsub.blood", {"shipped-order", "read-back", "defects", "kern-inventory"}),
         ("engine/build-blood/readback_gsub.blood", {"read-back"}),
         ("engine/sweep-blood/sweep_run.blood", {"conform"}),
+        ("engine/build-blood/conform_gate.blood", {"conform"}),
+        ("engine/build-blood/inventory_gate.blood", {"kern-inventory"}),
+        ("engine/sweep-blood/check_inventory.blood", {"kern-inventory"}),
+        ("engine/spec-blood/digests.blood", set()),
         ("engine/kernel-blood/fold_tests.blood", set()),
         ("engine/build-blood/explain.blood", set()),
-        (
-            "engine/build-blood/run_build.blood",
-            {
-                "enumeration",
-                "fold",
-                "re-settle",
-                "string-replay",
-                "witness",
-                "set-table",
-                "shipped-order",
-                "read-back",
-                "defects",
-            },
+        *(
+            (
+                source,
+                {
+                    "enumeration",
+                    "fold",
+                    "re-settle",
+                    "string-replay",
+                    "witness",
+                    "set-table",
+                    "shipped-order",
+                    "read-back",
+                    "defects",
+                    "kern-inventory",
+                },
+            )
+            for source in ("engine/build-blood/build_command.blood", "engine/build-blood/run_build.blood")
         ),
+        ("engine/pipeline/run_build.py", set(MANIFEST.gates)),
     ],
 )
 def test_a_change_to_a_package_touches_the_gates_that_run_it(changed, gates):

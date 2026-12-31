@@ -1,8 +1,8 @@
-"""Tests for `engine/tools/gsub_rules.py`, the fontTools reader of a compiled GSUB's settlement rules the mini-font tests and the read-back fixture writer use, over lookups built by hand: a dispatch's outer rules read back as buckets, consecutive pieces of one refined rule as one, and what is no dispatch, no chained-context lookup or no rule of one input slot refused."""
+"""Tests for `engine/fixtures/gsub_rules.py`, the fontTools reader of a compiled GSUB's settlement rules the mini-font tests and the read-back fixture writer use, over lookups built by hand: a dispatch's outer rules read back as buckets, consecutive pieces of one refined rule as one, and what is no dispatch, no chained-context lookup or no rule of one input slot refused."""
 
 import pytest
 
-from engine.tools import gsub_rules
+from engine.fixtures import gsub_rules
 
 GLYPHS = ["A", "B", "C", "D", "A.alt1", "A.alt2", "A.alt3", "B.alt1", "uni200C", "space"]
 

@@ -1,4 +1,4 @@
-// Strict parsing of an `ams-spec/1` dump into the interned model, refusing what `kernel_io.spec_of` refuses. A record has exactly the fields its dataclass in `engine/pipeline/model.py` declares: a missing field and an unknown one are both errors, because a dump from another `model.py` is wrong, not partial.
+// Strict parsing of an `ams-spec/1` dump into the interned model, refusing what `spec_dumps.spec_of` refuses. A record has exactly the fields its dataclass in `engine/pipeline/model.py` declares: a missing field and an unknown one are both errors, because a dump from another `model.py` is wrong, not partial.
 //
 // Key order inside a record is not checked; key order inside a mapping is kept, because settlement reads it. Four refusals are stricter than Python's, and no canonical dump meets one: an integer outside `i64`, JSON nested past 127 levels, a lone surrogate escape, and a ligature `sequence` of exactly one component.
 //

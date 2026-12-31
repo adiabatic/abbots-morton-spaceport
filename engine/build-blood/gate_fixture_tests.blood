@@ -1,0 +1,29 @@
+// What the tests of the gates that follow a build run over: a loaded checkout made of a few letters, with no rune file read.
+namespace ams_build
+
+/// A checkout at `root` whose build directory is `directory`, over the letters `letters` and the boundary tokens, with ss10 the isolated overlay and ss06 a cosmetic set. Its dump, its cosmetic records and its kern records are empty.
+priv fn gate_inputs(root: str, directory: str, letters: [(str, i64)]) -> BuildInputs {
+    let runes: Map<str, ams_spec.Rune> = Map.new()
+    for letter in letters { runes.insert(letter.0.clone(), ams_spec.Rune { name: letter.0.clone(), codepoint: .Some(letter.1) }) }
+    let tokens: Map<str, ams_spec.BoundaryToken> = Map.new()
+    for token in [("space", 0x20i64), ("zwnj", 0x200Ci64), ("namer-dot", 0xB7i64)] { tokens.insert(token.0.clone(), ams_spec.BoundaryToken { codepoint: token.1, splits_runs: token.0 != "namer-dot" }) }
+    let features: Map<str, ams_spec.FeatureInfo> = Map.new()
+    features.insert("ss10", ams_spec.FeatureInfo { kind: "taste", description: "", overlay: .Some("isolated"), label: .None })
+    features.insert("ss06", ams_spec.FeatureInfo { kind: "taste", description: "", overlay: .Some("cosmetic"), label: .None })
+    let registry = ams_spec.ScriptRegistry { heights: Map.new(), boundary_tokens: tokens, features, interactions: [], predicate_classes: Map.new(), families: Map.new(), variation_sequences: [], kern_glyphs: [] }
+    BuildInputs {
+        checkout: Checkout.at(root, .Some(directory.clone())),
+        spec: ams_spec.ResolvedSpec { runes, registry, kern_glyphs: Map.new(), kern_groups: Map.new(), narrowed: false },
+        alphabet: .None,
+        dump: "",
+        table_sets: [],
+        capabilities: [],
+        kern: "{}",
+        extras: RequestExtras { cosmetic: [], variation_sequences: [], namer_dots: [] },
+        labels: [],
+        warnings: [],
+    }
+}
+
+/// Puts the font of the review's mini build at `path`.
+priv fn put_mini_font(path: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write_atomic(path, std.sys.Fs.read(package_file("../review/fixtures/mini/Senior-Regular.otf"))?)? }

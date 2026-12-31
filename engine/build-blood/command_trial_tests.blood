@@ -5,7 +5,7 @@ namespace ams_build
 priv const COMMAND_VARIABLE: str = "AMS_BUILD_TEST_COMMAND"
 
 /// Runs a command line in place of the test, in a process that a test started for it.
-priv fn be_the_command() needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
+priv fn be_the_command() needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
     let .Some(words) = std.sys.Env.var(COMMAND_VARIABLE) else { return }
     std.sys.Process.ignore_sigpipe()
     let rest: Vec<str> = if words == "" { [] } else { words.split("\n") }

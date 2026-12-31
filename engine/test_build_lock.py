@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import errno
 import fcntl
-import json
 import os
 import signal
 import subprocess
@@ -17,8 +16,6 @@ from pathlib import Path
 import pytest
 
 from engine.pipeline import build_lock, run_build
-from engine.test_glyph_chain_exec import kernable_spec
-from engine.tools import ams_program
 from engine.tools.cycle_timings import CYCLE_RUN_ENV
 
 LIMIT = 60.0
@@ -46,28 +43,23 @@ def pid_in(path: Path) -> int:
 
 
 CALLER = """
-import json, sys
+import sys
 from pathlib import Path
-from engine.pipeline import build_lock, run_build_exec
-request = json.loads(Path(sys.argv[1]).read_text())
-with build_lock.writing(Path(sys.argv[2]), "a full build") as lock:
-    run_build_exec.run(request, lock=lock.descriptor)
+from engine.pipeline import build_exec, build_lock, run_build
+from engine.tools import ams_program
+program, directory, ams_program.LOCK_PATH = map(Path, sys.argv[1:])
+build_exec.COMMAND = (str(program),)
+with build_lock.writing(directory, "a full build") as lock:
+    run_build.build([], lock=lock.descriptor)
 """
 
 
 def test_the_lock_lasts_as_long_as_what_a_killed_caller_left_running(tmp_path, capsys):
-    """The real program runs a stand-in for its kernel. Its caller is killed outright, then the binary, then the stand-in, and only the last lets the next run in, which has said what it waits for."""
-    ams_program.ensure_built()
-    directory, kernel_pid = tmp_path / "build", tmp_path / "kernel.pid"
-    directory.mkdir()
-    kernel = tmp_path / "kernel"
-    kernel.write_text(
-        f"#!/bin/sh\necho $$ >{kernel_pid}.new\nmv {kernel_pid}.new {kernel_pid}\nexec sleep 600\n"
-    )
-    kernel.chmod(0o755)
-    request = json.dumps(run_build.run_request(kernable_spec(), directory, "stamp", commit=None))
-    request_path = tmp_path / "request.json"
-    request_path.write_text(request.replace(json.dumps(str(ams_program.BINARY)), json.dumps(str(kernel))))
+    """A build whose program and its kernel are stand-ins. The caller is killed outright, then the program, then the kernel, and only the last lets the next run in, which has said what it waits for."""
+    directory, program = tmp_path / "build", tmp_path / "ams"
+    program_pid, kernel_pid = tmp_path / "program.pid", tmp_path / "kernel.pid"
+    program.write_text(f"#!/bin/sh\nsleep 600 &\necho $! >{kernel_pid}\necho $$ >{program_pid}\nwait\n")
+    program.chmod(0o755)
     started: list[int] = []
     entered = threading.Event()
 
@@ -77,32 +69,29 @@ def test_the_lock_lasts_as_long_as_what_a_killed_caller_left_running(tmp_path, c
 
     waiter = threading.Thread(target=next_run, daemon=True)
     caller = subprocess.Popen(
-        [sys.executable, "-c", CALLER, str(request_path), str(directory)],
+        [sys.executable, "-c", CALLER, str(program), str(directory), str(tmp_path / "relink.lock")],
         cwd=run_build.REPO_ROOT,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
     try:
-        started.append(pid_in(kernel_pid))
-        found = subprocess.run(
-            ["ps", "-o", "ppid=", "-p", str(started[0])], capture_output=True, text=True, check=True
-        )
-        binary = int(found.stdout)
-        started.append(binary)
-        assert binary != caller.pid
+        kernel = pid_in(kernel_pid)
+        started.append(kernel)
+        running = pid_in(program_pid)
+        started.append(running)
         caller.send_signal(signal.SIGKILL)
         caller.wait()
-        assert build_lock.process_runs(binary) and not free(directory)
+        assert build_lock.process_runs(running) and not free(directory)
         waiter.start()
         said: list[str] = []
         until(
             lambda: said.append(capsys.readouterr().out) or "[warn]" in "".join(said),
             "line of the waiting run",
         )
-        os.kill(binary, signal.SIGKILL)
-        until(lambda: not build_lock.process_runs(binary), "end of the binary")
-        assert build_lock.process_runs(started[0]) and not free(directory) and not entered.is_set()
-        os.kill(started[0], signal.SIGKILL)
+        os.kill(running, signal.SIGKILL)
+        until(lambda: not build_lock.process_runs(running), "end of the program")
+        assert build_lock.process_runs(kernel) and not free(directory) and not entered.is_set()
+        os.kill(kernel, signal.SIGKILL)
         assert entered.wait(LIMIT)
         waiter.join(LIMIT)
     finally:

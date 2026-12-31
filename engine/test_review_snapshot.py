@@ -1,6 +1,6 @@
 """Tests for the snapshot of the accepted build (`engine/review/snapshot.py`) at its boundary with the program, which takes, checks and installs it (`ams sweep snapshot-take`, `snapshot-load` and `snapshot-install`, run through `engine/review/snapshot_exec.py`): what a take writes from a build directory, its windows rows, placed as links and read back as the build's, its certificates against the witness stage's spelling of the same token streams, the digest and the directory it names, the `current` file and how many snapshots are kept, what a take and a load refuse, a head `table.read_windows_head` refuses, `install`, `find` and `make_current`, a caller that dies under each signal, a binary stopped after its commit, waited for while it finishes, the failures of the binary itself, the tables' stamp, and the tracked pointer: its record, the commit it stands for in a git tree, and the checked-in pointer's format, which must be the reader's, so a format bump takes the snapshot again in the same commit. The sweep package's own tests (`engine/sweep-blood/snapshot_tests.blood` and the runs of the case folder `engine/sweep-blood/fixtures/runs/snapshots/`, which `engine/test_program_runs_commands.py` runs) cover the format and what a take, a load and an install refuse.
 
-The build directory is a real table build of the pipeline's mini fixture spec (`table_build_exec.build_tables`, which writes the table `every-set` and its windows head and rows), with the frozen mini bundle's font and a small kern table copied beside it: a snapshot copies the font and the kern table and reads neither.
+The build directory is a real table build of the pipeline's mini fixture spec (`table_runs.build_tables`, which writes the table `every-set` and its windows head and rows), with the frozen mini bundle's font and a small kern table copied beside it: a snapshot copies the font and the kern table and reads neither.
 """
 
 import gzip
@@ -13,13 +13,15 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Iterable
 from pathlib import Path
 
 import pytest
 
-from engine.fixtures import tree_copy
-from engine.pipeline import fixtures, table_build_exec, witness
+from engine.fixtures import snapshot_pointers, table_runs, tree_copy
+from engine.pipeline import fixtures
 from engine.pipeline import table as table_module
+from engine.pipeline.model import ResolvedSpec
 from engine.review import snapshot, snapshot_exec
 from engine.tools import ams_program, sweep_binary
 
@@ -29,6 +31,28 @@ SPEC = fixtures.mini_spec()
 TABLE = table_module.TABLE
 # What a home's `current` names, case by case, which the sweep package's reader is held to as well (`engine/sweep-blood/snapshot_tests.blood`).
 CURRENT_CASES = REPO_ROOT / "engine" / "sweep-blood" / "fixtures" / "current-cases.json"
+
+
+def token_text(spec: ResolvedSpec, tokens: Iterable[str]) -> str:
+    """A second statement of how `ams sweep snapshot-take` spells a certificate: the text for its token stream (rune, ligature-rune, or boundary-label tokens). A ligature rune expands to its components, which the font's formation lookup forms back into the ligature."""
+    boundary_codepoints = {
+        {"space": "space", "zwnj": "uni200C", "namer-dot": "periodcentered"}[name]: token.codepoint
+        for name, token in spec.registry.boundary_tokens.items()
+    }
+    chars: list[str] = []
+    for token in tokens:
+        if token in boundary_codepoints:
+            chars.append(chr(boundary_codepoints[token]))
+            continue
+        rune = spec.runes[token]
+        for part in rune.sequence or (token,):
+            codepoint = spec.runes[part].codepoint
+            if codepoint is None:
+                raise ValueError(
+                    f"ligature rune {token} names {part}, which carries no codepoint — this expansion is one level deep only"
+                )
+            chars.append(chr(codepoint))
+    return "".join(chars)
 
 
 def content(path: Path) -> tuple[str, int]:
@@ -64,7 +88,7 @@ def built(build_once):
     """The build directory, made once a run (`build_once`)."""
 
     def make(out: Path) -> None:
-        table_build_exec.build_tables(SPEC, out, inputs="fp-snapshot")
+        table_runs.build_tables(SPEC, out, inputs="fp-snapshot")
         shutil.copyfile(MINI_FONT, out / "Senior-Regular.otf")
         (out / "kern.tsv").write_text("# kern table\nleading\tleading_side\n", encoding="utf-8")
 
@@ -119,7 +143,7 @@ def test_a_later_build_leaves_the_snapshots_windows_rows_as_they_were_taken(buil
     tree_copy.copytree(built, moving)
     taken = snapshot.take(moving, tmp_path / "home", spec=SPEC)
     rows = list(table_module.materialized_windows(taken.windows))
-    table_build_exec.build_tables(fixtures.mini_spec(), moving, inputs="fp-later")
+    table_runs.build_tables(fixtures.mini_spec(), moving, inputs="fp-later")
     assert table_module.windows_head(moving).stamps[table_module.INPUTS_STAMP] == "fp-later"
     assert snapshot.load(taken.directory).record == taken.record
     assert list(table_module.materialized_windows(taken.windows)) == rows
@@ -142,11 +166,11 @@ def _rules(build: Path) -> list[str]:
 def _spelled(tokens) -> list[int] | None:
     """The code points the witness stage spells a certificate's token stream as, each letter without the sets the table names a copy of it with, or None for one with no tokens."""
     stream = [token.split("@", 1)[0] for token in tokens]
-    return [ord(point) for point in witness._token_text(SPEC, stream)] if stream else None
+    return [ord(point) for point in token_text(SPEC, stream)] if stream else None
 
 
 def test_the_certificates_spell_what_the_witness_stage_settles(taken, built):
-    """Every certificate the binary writes is `witness._token_text` of the token stream its windows head holds for the rule, and the snapshot holds one certificate per rule in rule order. Every text holds a letter of the spec, the sets a copy of a letter is under being no part of a text."""
+    """Every certificate the binary writes is `token_text` of the token stream its windows head holds for the rule, and the snapshot holds one certificate per rule in rule order. Every text holds a letter of the spec, the sets a copy of a letter is under being no part of a text."""
     _stamp, decision = table_module.read_windows_head(built)
     held = certificates(taken.directory)
     assert [entry["rule"] for entry in held] == list(range(len(decision.rules)))
@@ -175,7 +199,7 @@ def _rewrite_certificates(build: Path, change) -> None:
 
 
 def test_a_certificate_spells_boundaries_and_ligatures_as_the_witness_stage_does(built, tmp_path):
-    """A certificate of boundaries around ligatures and letters spells as `witness._token_text` spells it, and a certificate with no tokens has no text; a token that names no rune is refused, naming the rule, and the home stays as it was."""
+    """A certificate of boundaries around ligatures and letters spells as `token_text` spells it, and a certificate with no tokens has no text; a token that names no rune is refused, naming the rule, and the home stays as it was."""
     tokens = ["uni200C", "qsTea_qsOy", "space", "qsDay_qsUtter", "periodcentered", "qsMay"]
     build = tmp_path / "build"
     tree_copy.copytree(built, build)
@@ -186,7 +210,7 @@ def test_a_certificate_spells_boundaries_and_ligatures_as_the_witness_stage_does
     _rewrite_certificates(build, crafted)
     taken = snapshot.take(build, tmp_path / "home", spec=SPEC)
     first, second = certificates(taken.directory)[:2]
-    assert first == {"rule": 0, "text": [ord(point) for point in witness._token_text(SPEC, tokens)]}
+    assert first == {"rule": 0, "text": [ord(point) for point in token_text(SPEC, tokens)]}
     assert second == {"rule": 1, "text": None}
     _rewrite_certificates(build, lambda held: held.__setitem__(0, ["qsNowhere"]))
     before = sorted(path.name for path in (tmp_path / "home").iterdir())
@@ -235,7 +259,7 @@ def test_take_refuses_a_build_missing_its_head_or_a_home_whose_current_names_not
     assert _tree(home) == []
     unnamed = tmp_path / "unnamed"
     tree_copy.copytree(built, unnamed)
-    table_build_exec.build_tables(SPEC, unnamed)
+    table_runs.build_tables(SPEC, unnamed)
     with pytest.raises(snapshot.SnapshotError, match="sources no fingerprint names"):
         snapshot.take(unnamed, home, spec=SPEC)
     no_font = tmp_path / "no-font"
@@ -526,7 +550,7 @@ def test_tables_stamp_is_the_stamp_the_head_records_or_none(built, tmp_path):
     assert snapshot.tables_stamp(built) == "fp-snapshot"
     assert snapshot.tables_stamp(tmp_path / "nothing") is None
     unnamed = tmp_path / "unnamed"
-    table_build_exec.build_tables(SPEC, unnamed)
+    table_runs.build_tables(SPEC, unnamed)
     assert table_module.windows_head(unnamed).stamps[table_module.INPUTS_STAMP] == table_module.UNNAMED_INPUTS
     assert snapshot.tables_stamp(unnamed) is None
     stopped = tmp_path / "stopped"
@@ -551,7 +575,7 @@ def test_the_commit_a_snapshot_stands_for_is_the_last_one_that_changed_the_point
     pointer.parent.mkdir(parents=True)
     _git(root, "init", "-q")
     assert snapshot.last_pointer_commit(root) is None
-    record = snapshot.write_pointer(taken, pointer)
+    record = snapshot_pointers.write_pointer(taken, pointer)
     assert snapshot.read_pointer(pointer) == record
     assert record == {
         "format": snapshot.POINTER_FORMAT,

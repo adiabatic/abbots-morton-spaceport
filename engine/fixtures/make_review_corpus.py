@@ -21,7 +21,7 @@ from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 
-from engine.fixtures import make_snapshot
+from engine.fixtures import make_snapshot, table_readings
 from engine.pipeline import table
 from engine.review import snapshot
 from engine.test_review_snapshot import content, record_digest
@@ -157,7 +157,7 @@ def _write_every_set(out: Path) -> dict:
     """Write the table for every combination of the stylistic sets into the build under `out` and, as a take lays it out, into the snapshot, and return the head of its windows rows."""
     build, held, name = out / "new", out / "snapshot", table.TABLE
     make_snapshot.write_table(build, after=False)
-    settlement = table.settlement_path(build).read_bytes()
+    settlement = table_readings.settlement_path(build).read_bytes()
     rules = [line for line in settlement.splitlines()[2:] if line]
     for kind in ("settlement", "joins"):
         _pack(held / f"{kind}-{name}.tsv.gz", (build / f"{kind}-{name}.tsv").read_bytes())

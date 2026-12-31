@@ -29,13 +29,13 @@
 //
 // A run killed outright, and one that a fault of this program's own ends, a trap anywhere in the process, has no answer and removes nothing. So these files are out of the way before the run changes anything they tell of: the four summaries from the start, and `kern-classes.json` from before the head until the fonts are the run's. Each has its name with `.earlier` after it, which nothing reads, until the run replaces it ([`RunWatch.parting`]). Such a run leaves the earlier font under this run's head, with nothing beside it that a pass over a finished build would take for this one's. Its kernels go on until they next write to a pipe of the run's or come to their end, and hold the caller's lock on the directory until then ([`handed_files`]), so no other build starts beside them.
 //
-// **Stops.** A stop signal ends everything at once: every kernel is killed and reaped, the set-table check stops, no head is committed after it, the glyph chain ends at its next step, and the run exits with 128 and the signal's number (`run_watch.blood`). It comes too late only once the run has nothing left to change but its last file. A run still held up when the grace has passed ends all the same, its withdrawals tried first ([`RunWatch.parting`]), and so does one whose glyph chain is past its limit or one of whose kernels does not die ([`RunWatch.abandon`]).
+// **Stops.** A stop signal ends everything at once: every kernel is killed and reaped, the set-table check stops, no head is committed after it, the glyph chain ends at its next step, and the run exits with 128 and the signal's number (`run_watch.blood`). It comes too late only once the run has nothing left to change but its last file, and never for a caller that goes on once the run has passed ([`RunNamed.followed`]). A run still held up when the grace has passed ends all the same, its withdrawals tried first ([`RunWatch.parting`]), and so does one whose glyph chain is past its limit or one of whose kernels does not die ([`RunWatch.abandon`]).
 //
 // **The lines.** On standard error, each written whole as it happens, whichever branch it comes from: `[phase] ligature_outgoing` and its `[t]`, `[phase] build_tables_total`, every line of a table build, `[t] build_tables_total` with this process's resident peak once the table is checked, and then the gates' lines and the glyph chain's around the commit's. `[t] glyph_chain` counts from the head's commit.
 //
 // **The answer.** One line of compact JSON on standard output, `{"format": "ams-run-build/2", …}`:
 //
-// - `red`: null for a run that passed, else the first red, `{"stage", "class", "bucket", "message", "issues"}`: the stage, by the names above; the exception `run_build` raises for a finding, or null for a stage that did not run to its end; an outgoing finding's bucket, or null; the message; and a `KernError`'s issues as `[code, message]` pairs, or null.
+// - `red`: null for a run that passed, else the first red, `{"stage", "class", "bucket", "message", "issues"}`: the stage, by the names above; the finding's class, or null for a stage that did not run to its end; an outgoing finding's bucket, or null; the message; and a `KernError`'s issues as `[code, message]` pairs, or null.
 // - `stages`: what each stage came to, an object of the names above in that order, each `"passed"`, `"refused"` for a finding, `"failed"` for one that was started and did not come to its end, one the run gave up included, or `"not run"`. `red`'s own is refused or failed, and a run with no red passed every stage it was asked for ([`RunAnswer.hold_to_its_stages`]). The outgoing check is not run where `outgoing` in the request is null.
 // - `replaced`: whether the run came as far as changing anything under the directory.
 // - `summary`: the object `pipeline_summary.json` holds, null on a red.
@@ -113,23 +113,28 @@ priv fn run_whole_build(path: str, watch: RunWatch) needs { std.sys.Host, std.ta
     let grace = request.tables.limits.grace
     watch.set_grace(grace)
     let (spec, spec_stat) = read_input("the spec dump", request.tables.spec, grace) catch { BuildError { message } => fail run_failure(message) }
-    let answer = run_stages(RunNamed { path: path.clone(), stat, spec_stat }, move request, move spec, watch)?
+    let answer = run_stages(RunNamed { path: path.clone(), read: .Some((stat, spec_stat)), vouches: .None, followed: false }, move request, move spec, watch)?
     answer_run(answer.text(), grace)?
 }
 
-/// The run's two inputs as they were read: the request's path, and what stood at it and at the dump's.
-priv struct RunNamed {
-    path: str,
-    stat: std.sys.Stat,
-    spec_stat: std.sys.Stat,
+/// What asks for a run.
+pub struct RunNamed {
+    /// What a refusal calls the request: its path, or the command that made it in this process.
+    pub path: str,
+    /// What stood at the request's path and at the dump's, for a run that read them from there.
+    pub read: Option<(std.sys.Stat, std.sys.Stat)>,
+    /// The file that vouches for what is in the directory, which the run deletes before it changes anything there, for a caller that has one.
+    pub vouches: Option<str>,
+    /// Whether the caller has more to do once every stage has passed, so that no stop comes too late for the run.
+    pub followed: bool,
 }
 
 /// Holds the run to the rule that every file it writes is its own, as **The request** says.
 priv fn own_whole_run(named: RunNamed, request: RunRequest) needs { ams_sweep.Posix, KernelPosix, std.sys.Env, std.sys.Fs } fails { RunFailure } {
-    own_run_files(named.path, named.stat, request.tables, named.spec_stat)?
+    own_run_files(named.path, named.read, request.tables)?
     own_gate_outputs(named.path, request.gates) catch { BuildError { message } => fail run_failure(message) }
     distinct_files(request.tables.spec, named.path, request.after) catch { BuildError { message } => fail run_failure(message) }
-    own_directory(named.path, request) catch { BuildError { message } => fail run_failure(message) }
+    own_directory(if named.read.is_some() { .Some(named.path.clone()) } else { .None }, request) catch { BuildError { message } => fail run_failure(message) }
 }
 
 /// A path with every link followed, or None where nothing stands at it.
@@ -139,7 +144,7 @@ priv fn standing_path(path: str) -> Option<str> needs { std.sys.Fs } {
 }
 
 /// Holds what one section reads or writes to be none of another's outputs, given that each section's own files are distinct: nothing the run reads but the tables is in the directory, as its path is spelled or with every link followed, and each output's name there has nothing or a regular file with no other name.
-priv fn own_directory(request_name: str, request: RunRequest) needs { KernelPosix, std.sys.Env, std.sys.Fs } fails { BuildError } {
+priv fn own_directory(request_name: Option<str>, request: RunRequest) needs { KernelPosix, std.sys.Env, std.sys.Fs } fails { BuildError } {
     let directory = request.tables.directory
     let found = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(directory))
     if found is .Err(error) { fail build_failure("$directory: ${ams_kernel.io_text(error.kind)}") }
@@ -634,7 +639,7 @@ priv fn run_branches(request_name: str, move request: RunRequest, move spec: Vec
 }
 
 /// Runs the build `request` asks for over the dump `spec`, and answers what it came to; or fails as **Errors** and **Stops** say.
-priv fn run_stages(named: RunNamed, move request: RunRequest, move spec: Vec<u8>, watch: RunWatch) -> RunAnswer needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
+pub fn run_stages(named: RunNamed, move request: RunRequest, move spec: Vec<u8>, watch: RunWatch) -> RunAnswer needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
     let lines = RunLines { timings: true, limit: request.tables.limits.grace }
     let answer = RunAnswer.none()
     let directory = request.tables.directory.clone()
@@ -665,6 +670,10 @@ priv fn run_stages(named: RunNamed, move request: RunRequest, move spec: Vec<u8>
     }
     ams_sweep.make_directories(directory) catch { std.os.Errno { code } => fail run_failure("$directory: ${ams_sweep.errno_text(std.os.Errno { code })}") }
     own_whole_run(named, request)?
+    if named.vouches is .Some(record) {
+        let removed = try ams_sweep.unlink_file(record)
+        if removed is .Err(error) && error.code != std.os.ENOENT { fail run_failure("$record: ${ams_sweep.errno_text(error)}") }
+    }
     let withdrawn: Vec<str> = []
     for name in RUN_WITHDRAWN { withdrawn.push(ams_sweep.path_in(directory, name)) }
     watch.parting(withdrawn)
@@ -672,8 +681,8 @@ priv fn run_stages(named: RunNamed, move request: RunRequest, move spec: Vec<u8>
     let outgoing = request.outgoing.is_some()
     let last = run_branches(named.path, move request, move spec, watch, lines, mut answer)
     answer.hold_to_its_stages(outgoing)
-    // The last file is put after the check a stop is too late from, so a run that says it was stopped leaves none.
-    let decided = try watch.proceed(true)
+    // The last file is put after the check a stop is too late from, so a run that says it was stopped leaves none. Where the caller goes on, a stop between the two is the caller's to find.
+    let decided = try watch.proceed(!named.followed)
     if move decided is .Err(stopped) {
         let _ = watch.withdraw()
         fail stopped

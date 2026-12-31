@@ -1,4 +1,4 @@
-"""Tests for the glyph-facts sidecar (`engine/pipeline/glyph_facts.py`): that the pin checker (`engine/sweep-blood/check_font.blood`, through `pins_exec.check_texts`) reads entries of each kind the font builder writes (`engine/build-blood/glyph_facts.blood`, whose tests hold what each entry records) under the format both give it. The sidecars here are frozen ones; `test_the_pin_checker_reads_the_sidecar_the_chain_writes` in `engine/test_glyph_chain_exec.py` reads the one the binary writes as it stands."""
+"""Tests for the glyph-facts sidecar: that the pin checker (`engine/sweep-blood/check_font.blood`, through `pins_exec.check_texts`) reads entries of each kind the font builder writes (`engine/build-blood/glyph_facts.blood`, whose tests hold what each entry records) under the format both give it. The sidecars here are frozen ones; `test_the_pin_checker_reads_the_sidecar_the_chain_writes` in `engine/test_glyph_chain_exec.py` reads the one the binary writes as it stands."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ SIDECARS = ENGINE / "build-blood" / "fixtures" / "readback"
 
 
 def _facts(glyphs: dict) -> dict:
-    return {"format": glyph_facts.GLYPH_FACTS_FORMAT, "glyphs": glyphs}
+    return {"format": "ams-glyph-facts/1", "glyphs": glyphs}
 
 
 def _built_sidecar(fixture: str) -> dict:

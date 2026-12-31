@@ -24,8 +24,8 @@ from typing import Any, cast
 import pytest
 from fontTools.ttLib import TTFont
 
-from engine.fixtures import make_snapshot, tree_copy
-from engine.pipeline import build_lock, fingerprint, fixtures, row_delta, spec_load, table_build_exec
+from engine.fixtures import make_snapshot, snapshot_pointers, table_readings, table_runs, tree_copy
+from engine.pipeline import build_lock, fingerprint, fixtures, row_delta, run_build, spec_load
 from engine.pipeline import table as table_module
 from engine.review import accept, accept_sweep, snapshot, snapshot_exec, status
 from engine.review.store_lock import hold_flock, lock_path_for, store_lock
@@ -63,7 +63,7 @@ def _patient_with_other_workers(monkeypatch):
 @pytest.fixture(scope="module")
 def built(tmp_path_factory):
     out = tmp_path_factory.mktemp("accept-build")
-    table_build_exec.build_tables(SPEC, out, inputs="fp-accept")
+    table_runs.build_tables(SPEC, out, inputs="fp-accept")
     shutil.copyfile(MINI_FONT, out / "Senior-Regular.otf")
     (out / "kern.tsv").write_text("# kern table\nleading\tleading_side\n", encoding="utf-8")
     return out
@@ -251,7 +251,7 @@ def _swap_font(tables: Path) -> None:
 
 def _swap_tables(tables: Path) -> None:
     """Puts the tables of a build stamped from other sources in the build's place."""
-    table_build_exec.build_tables(SPEC, tables, inputs="fp-landed")
+    table_runs.build_tables(SPEC, tables, inputs="fp-landed")
 
 
 @pytest.mark.parametrize("swap", [_swap_font, _swap_tables])
@@ -612,7 +612,7 @@ def test_an_accept_that_fails_after_it_installs_the_snapshot_says_what_is_instal
     pointer = repo / snapshot.POINTER_RELATIVE
     _git(repo, "init", "-q")
     accepted = snapshot.take(built, home, spec=SPEC)
-    snapshot.write_pointer(accepted, pointer)
+    snapshot_pointers.write_pointer(accepted, pointer)
     _git(repo, "add", str(snapshot.POINTER_RELATIVE))
     _git(repo, "commit", "-q", "-m", "accept")
     edited = tmp_path / "edited-build"
@@ -712,7 +712,7 @@ def test_the_apply_takes_the_snapshot_writes_the_pointer_and_empties_the_store(r
     current = snapshot.current(repo / "home")
     assert current is not None
     taken = snapshot.load(current)
-    assert snapshot.read_pointer(repo / snapshot.POINTER_RELATIVE) == snapshot.pointer_record(taken)
+    assert snapshot.read_pointer(repo / snapshot.POINTER_RELATIVE) == snapshot_pointers.pointer_record(taken)
     document = json.loads(store.read_text(encoding="utf-8"))
     assert document["manifest_generated_at"] == STAMP and document["verdicts"] == []
     assert "accepted" not in document and "cleared" not in document
@@ -833,7 +833,7 @@ def pointed(tmp_path, built):
     _git(root, "init", "-q")
     taken = snapshot.take(built, tmp_path / "original", spec=SPEC)
     (root / "engine").mkdir()
-    snapshot.write_pointer(taken, root / snapshot.POINTER_RELATIVE)
+    snapshot_pointers.write_pointer(taken, root / snapshot.POINTER_RELATIVE)
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "accept")
     return root, taken
@@ -893,7 +893,7 @@ def test_a_pass_finds_the_accepted_snapshot_missing_only_where_a_remake_can_inst
     (other / "kern.tsv").write_text("# another kern table\n", encoding="utf-8")
     another = snapshot.take(other, home, spec=SPEC)
     assert ac.missing_accepted_snapshot(root, home) == (taken.digest, commit)
-    snapshot.write_pointer(another, root / snapshot.POINTER_RELATIVE)
+    snapshot_pointers.write_pointer(another, root / snapshot.POINTER_RELATIVE)
     assert ac.missing_accepted_snapshot(root, home) is None
     assert ac.missing_accepted_snapshot(root, tmp_path / "empty-home") is None
     (root / snapshot.POINTER_RELATIVE).unlink()
@@ -1126,7 +1126,7 @@ def test_a_pass_remakes_the_accepted_snapshot_when_its_build_does_not_give_it(
     else:
         _with_table_digest(tables, "0" * 64)
         lying = snapshot.take(tables, tmp_path / "lying", spec=SPEC)
-        snapshot.write_pointer(lying, root / snapshot.POINTER_RELATIVE)
+        snapshot_pointers.write_pointer(lying, root / snapshot.POINTER_RELATIVE)
         _git(root, "commit", "-q", "-am", "accept a head the rows do not give")
         taken = lying
     commit = _git(root, "rev-parse", "HEAD")
@@ -1328,11 +1328,11 @@ def test_a_remake_builds_over_links_to_the_live_windows_parts_and_changes_no_fil
     root, taken = pointed
     live = root / "engine" / "out" / "build"
     if route == "head":
-        table_build_exec.build_tables(SPEC, live, inputs="fp-live")
+        table_runs.build_tables(SPEC, live, inputs="fp-live")
     else:
-        table_build_exec.build_tables(NARROW, live, inputs="fp-narrow")
+        table_runs.build_tables(NARROW, live, inputs="fp-narrow")
     if route == "fold":
-        table_build_exec.build_tables(SPEC, live, inputs="fp-accept")
+        table_runs.build_tables(SPEC, live, inputs="fp-accept")
     before = _inodes_and_bytes(live)
     linked = _windows_names(live)
     capsys.readouterr()
@@ -1340,7 +1340,7 @@ def test_a_remake_builds_over_links_to_the_live_windows_parts_and_changes_no_fil
     def build(_tree: Path, out: Path, scratch_home: Path) -> None:
         assert {path.name for path in out.iterdir()} == linked
         assert all(os.path.samefile(out / name, live / name) for name in linked)
-        table_build_exec.build_tables(SPEC, out, inputs="fp-accept")
+        table_runs.build_tables(SPEC, out, inputs="fp-accept")
         for name in (snapshot.FONT_NAME, "kern.tsv"):
             shutil.copyfile(built / name, out / name)
         snapshot.take(out, scratch_home, spec=SPEC)
@@ -1678,7 +1678,7 @@ def test_a_remake_whose_build_gives_another_digest_names_the_retake_and_installs
 def test_a_remake_that_misses_names_the_python_that_took_the_accepted_snapshot_when_another_remade_it(
     pointed, built, tmp_path, capsys
 ):
-    """The tables' stamp is the AST dump of the Python that builds it, so a remake under another Python than the one the pointer records misses on the stamp alone; the refusal names both, and says nothing of either when the pointer records none."""
+    """A commit whose tables' stamp hashes its Python code stamps its tables otherwise under another minor version, so a remake under another Python than the one the pointer records can miss on the stamp alone; the refusal names both, and says nothing of either when the pointer records none."""
     root, _taken = pointed
     pointer_path = root / snapshot.POINTER_RELATIVE
     pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
@@ -1725,7 +1725,7 @@ def test_the_remake_refuses_with_no_pointer_commit_or_another_snapshot_format(tm
 def test_the_remake_environment_shares_this_checkouts_uv_cache_and_python_without_its_virtual_environment(
     monkeypatch, tmp_path
 ):
-    """The tree's environment is made with this process's Python, so a tree exported from a commit with no `.python-version`, or another one, stamps its tables as this checkout does, and it leaves out the run id and the counts file of a pass that runs the remake."""
+    """The tree's environment is made with this process's Python, so a tree exported from a commit with no `.python-version`, or another one, is built under the Python this checkout runs, and it leaves out the run id and the counts file of a pass that runs the remake."""
     monkeypatch.setenv("VIRTUAL_ENV", "/somewhere/.venv")
     monkeypatch.setenv("UV_PYTHON", "3.0")
     monkeypatch.setenv(ct.CYCLE_RUN_ENV, "0123456789ab")
@@ -1902,7 +1902,7 @@ def test_the_accepted_build_differs_from_the_one_before_as_its_writer_says(tmp_p
     rules = {
         name: [
             line.split("\t")
-            for line in table_module.settlement_path(build).read_text().splitlines()
+            for line in table_readings.settlement_path(build).read_text().splitlines()
             if line.startswith("qsTea\tqsDay_qsUtter.full\tqsMay\t")
         ]
         for name, build in builds.items()
@@ -2707,3 +2707,29 @@ def test_what_an_accept_wrote_is_judged_by_what_the_files_hold_and_no_advice_rew
         accept.Held(new[:12], _pointer_bytes(new), less, gzip.compress(full)),
     )
     assert written.state != "all" and not written.saved_since
+
+
+@pytest.mark.parametrize(
+    "red",
+    [
+        None,
+        run_build.Red("found", "pins", "Manual-pin gate failed"),
+        run_build.Red("found", "replay", "a text settles otherwise"),
+    ],
+)
+def test_the_remake_s_build_is_a_whole_build_into_the_directory_it_names(monkeypatch, tmp_path, red):
+    """A gate's red leaves every file a snapshot takes, so it stops nothing: the commit was accepted, and what a gate reads beside the build may have changed since. A stage's red ends the command with its message."""
+    asked: list[list[str]] = []
+    monkeypatch.setattr(ams_program, "ensure_built", lambda: None)
+    monkeypatch.setattr(
+        run_build,
+        "build",
+        lambda options: asked.append(options) or run_build.Answer(red, True, red is None, (), {}, None),
+    )
+    command = ["build", "--out", str(tmp_path / "out")]
+    if red is None or red.stage in run_build.GATE_STAGES:
+        assert accept.main(command) == 0
+    else:
+        with pytest.raises(SystemExit, match="settles otherwise"):
+            accept.main(command)
+    assert asked == [[f"--directory={tmp_path / 'out'}"]]

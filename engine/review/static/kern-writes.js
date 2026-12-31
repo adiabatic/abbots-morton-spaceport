@@ -82,7 +82,7 @@ export const PAIR_REASONS = {
   contact: (named) => `The ink would touch or overlap in ${named}, so nothing was written.`,
 };
 
-// The letters of a refusal whose ink would touch across a letter between them, which a pair's own drawing cannot show, in the defect gate's words (`engine/pipeline/defects.py`): what they are and between which. Null when a pair's own ink is why, or the refusal gives no such words.
+// The letters of a refusal whose ink would touch across a letter between them, which a pair's own drawing cannot show, in the defect gate's words (`engine/build-blood/defects.blood`): what they are and between which. Null when a pair's own ink is why, or the refusal gives no such words.
 function acrossWords(model, reply) {
   const letter = (glyph) => model.doc.runes[model.runeIndex.get(glyph.split('.')[0])]?.label ?? glyph;
   const found = new Set();

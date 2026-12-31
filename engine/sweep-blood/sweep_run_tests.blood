@@ -53,7 +53,7 @@ priv fn ending_of(source: str, lifeline: Option<str>) -> str needs { std.sys.Hos
 priv fn run_watched(source: str, mut watch: StopWatch) -> str needs { std.sys.Host, Posix } fails { RunEnd } {
     let request = parse_run_request(source) catch { SweepError { message } => fail RunEnd.Failed { message } }
     let work = cut_request(request) catch { SweepError { message } => fail RunEnd.Failed { message } }
-    run_units_and_publish(request, work, mut watch)?
+    answer_line(request, work, run_and_publish(request, work, mut watch) { line => write_err(line) }?)
 }
 
 test "a run whose units answer writes its summary and gives each configuration's counts and peaks" {

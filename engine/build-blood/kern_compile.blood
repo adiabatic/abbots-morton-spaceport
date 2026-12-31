@@ -41,18 +41,15 @@ pub struct KernRequest { pub fonts: Vec<KernFont>, pub kern: KernSource }
 pub struct Recompiled { pub fonts: Vec<Written>, pub glyphs: Vec<u64>, pub features: u64, pub splice: u64 }
 
 /// The document of a kern request, or none when the text is another request's. A text that is no JSON is another's, which refuses it.
-pub fn kern_request_document(text: str) -> Option<ams_kernel.Json> fails { BuildError } { request_document_of(text, KERN_REQUEST_FORMAT)? }
-
-/// The document of a request of a format, or none when the text is another request's. A text that is no JSON is another's, which refuses it.
-pub fn request_document_of(text: str, format: str) -> Option<ams_kernel.Json> fails { BuildError } {
+pub fn kern_request_document(text: str) -> Option<ams_kernel.Json> fails { BuildError } {
     // A string can spell the format with escapes, so a text that lacks the format is another's only when it holds no escape.
-    if !text.contains(format) && !text.contains("\\") { return .None }
+    if !text.contains(KERN_REQUEST_FORMAT) && !text.contains("\\") { return .None }
     let read: Option<ams_kernel.Json> = try ams_kernel.parse_json(text)
     let .Some(doc) = read else { return .None }
     if doc.kind(doc.root) != .Object { return .None }
     let .Some(told) = doc.field(doc.root, "format") else { return .None }
-    if !ams_sweep.is_the_text(doc, told, format) { return .None }
-    .Some(parse_request_json(text, format)?)
+    if !ams_sweep.is_the_text(doc, told, KERN_REQUEST_FORMAT) { return .None }
+    .Some(parse_request_json(text, KERN_REQUEST_FORMAT)?)
 }
 
 /// Reads the request a document holds.

@@ -1,8 +1,8 @@
-"""Peak and current memory readings, shared by the pipeline, the cycle driver and the test suite so every figure is measured the same way. Every function returns bytes. The only display unit is the decimal gigabyte (1 GB = 1e9 bytes), which is what every `*_gb` field and `rss_gb=` token means.
+"""Peak memory readings, shared by the pipeline, the cycle driver and the test suite so every figure is measured the same way. Every function returns bytes. The only display unit is the decimal gigabyte (1 GB = 1e9 bytes), which is what every `*_gb` field and `rss_gb=` token means.
 
 `getrusage`'s `ru_maxrss`, and the rusage `os.wait4` returns, is in bytes on Darwin and KiB on Linux, so every raw reading passes through `maxrss_to_bytes`.
 
-`peak_rss_self_bytes` is this process's own peak. `peak_rss_children_bytes` is the largest peak among the children this process has reaped. `process_peak_rss_bytes` is the larger of the two, which is the figure a `[t]` line for a stage that fans out should carry. A peak only rises, so the difference between two peak readings says nothing about what happened between them; `reap_usage` gives a per-child figure.
+`peak_rss_self_bytes` is this process's own peak. `peak_rss_children_bytes` is the largest peak among the children this process has reaped. `process_peak_rss_bytes` is the larger of the two, which is the figure a check line of the timings journal carries. A peak only rises, so the difference between two peak readings says nothing about what happened between them; `reap_usage` gives a per-child figure.
 
 Resident set under-reads a process under memory pressure: on Darwin the pages the compressor holds and the pages swapped out count in neither the resident set nor `ru_maxrss`. `peak_footprint_bytes` reads the most a process has cost the machine instead, for any live pid this user owns. On Darwin that is `proc_pid_rusage`'s `rusage_info_v4` through `ctypes`: `ri_lifetime_max_phys_footprint`, the peak of the figure Activity Monitor and `top` report as memory. On Linux it is `/proc/<pid>/status`'s `VmHWM`, a resident peak that leaves out what was swapped out. Elsewhere it is `ru_maxrss` for this process and None for another. Another process's peak footprint is readable until it is reaped, so `reap_peaks_bytes` reads a child's between its exit and its reap and returns it beside the resident peak the reap's rusage gives.
 
@@ -86,15 +86,6 @@ def _linux_status_bytes(pid: int) -> dict[str, int]:
     return {name: int(kib) * 1024 for name, kib in _STATUS_KIB.findall(text)}
 
 
-def resident_bytes(pid: int | None = None, platform: str = sys.platform) -> int | None:
-    """Return the resident set of `pid` (this process when None) now, in bytes, or None when it cannot be read: `proc_pid_rusage`'s `ri_resident_size` on Darwin and `/proc/<pid>/status`'s `VmRSS` on Linux. It leaves out the process's compressed and swapped pages."""
-    target = os.getpid() if pid is None else pid
-    if platform == "darwin":
-        info = _darwin_rusage(target)
-        return None if info is None else int(info.ri_resident_size)
-    return _linux_status_bytes(target).get("VmRSS")
-
-
 def peak_footprint_bytes(pid: int | None = None, platform: str = sys.platform) -> int | None:
     """Return the most memory `pid` (this process when None) has cost the machine at any point in its life, in bytes, or None when it cannot be read. A process can read its own peak just before it returns, which is how a pool worker reports its peak to the parent; another process's peak is readable only while it is alive and unreaped. The module docstring names the source on each platform, and where the only source is a resident peak it under-reads a process that was swapping."""
     target = os.getpid() if pid is None else pid
@@ -129,11 +120,6 @@ def bytes_to_gb(byte_count: float) -> float:
 
 def format_gb(byte_count: float) -> str:
     return f"{bytes_to_gb(byte_count):.2f}"
-
-
-def rss_token(byte_count: float) -> str:
-    """Return the trailing peak-RSS token of a `[t]` phase line, as in `[t] build_tables_total 243.1s rss_gb=8.94`. `cycle_timings.parse_inner_timings` reads it, and engine/test_peak_rss.py checks the round trip."""
-    return f"rss_gb={format_gb(byte_count)}"
 
 
 def reap_usage(proc: subprocess.Popen) -> resource.struct_rusage | None:

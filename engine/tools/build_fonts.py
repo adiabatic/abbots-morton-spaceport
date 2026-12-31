@@ -1,16 +1,15 @@
 """Publish the six shipped fonts, Mono, Junior and Senior in Regular and Bold, into site/ under their shipped file names (`uv run python -m engine.tools.build_fonts`, which `make all` runs with `--build`). The font suite's session publishes through the same function before it collects, without `--build`.
 
-Mono and Junior come from the rune files and the non-Quikscript glyph files, one `ams compile` for both (`build_family.build_mono_and_junior`, through `compile_exec`), which need no settlement table, so they build while the tables are stale or absent. Senior is run_build's build: the command copies engine/out/build/Senior-Regular.otf and Senior-Bold.otf, and before it writes anything, and again right before the copy, it refuses with `StaleSeniorError`, naming the build command, when either is missing or no longer the build of its inputs (`senior_staleness`). `--build` runs that build first (`RUN_BUILD_COMMAND`) when the Senior is not current, as its `--kern-only` pass when that pass is enough (`kern_only_suffices`), and refuses only when the build fails. The glyph-facts sidecar the `data-expect` checker reads stays beside the build under engine/out/build (`glyph_facts.FILE_NAME`), so site/, which the deploy uploads whole, holds only what the site serves. The staleness decision reads run_build's own records:
+Mono and Junior come from the rune files and the non-Quikscript glyph files, which `ams fonts` reads and compiles (`build_mono_and_junior`) with no settlement table, so they build while the tables are stale or absent. Senior is run_build's build: the command copies engine/out/build/Senior-Regular.otf and Senior-Bold.otf, and before it writes anything, and again right before the copy, it refuses with `StaleSeniorError`, naming the build command, when either is missing or no longer the build of its inputs (`senior_staleness`). `--build` runs that build first (`RUN_BUILD_COMMAND`) when the Senior is not current, as its `--kern-only` pass when that pass is enough (`kern_only_suffices`), and refuses only when the build fails. The glyph-facts sidecar the `data-expect` checker reads stays beside the build under engine/out/build (`glyph_facts.FILE_NAME`), so site/, which the deploy uploads whole, holds only what the site serves. The staleness decision reads run_build's own records:
 
 - the run_build green record (`cycle_paths.BUILD_GREEN`) must hold every line of the run_build skip key (`skip_keys.run_build_skip_lines`) as it reads on disk, a gate-side line aside (`skip_keys.gate_side_label`), since no font reads one, and must not be marked as one whose files a later run replaced (`green_record.artifacts_replaced`);
 - the Stage A record must be present (`fingerprint.read_stage_a`), since a build deletes it before its first write under engine/out/build and writes it back only once its gates pass, so its absence means a build that wrote there stopped or failed since the green one.
-
-The module lives under engine/tools/ because it reaches the gate side, through the check of the build a kern-only pass stands on (`kern_only_base_present`), and no build-side module under engine/pipeline/ may (engine/test_build_code_closure.py).
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 import sys
 import time
@@ -18,27 +17,29 @@ from pathlib import Path
 from typing import Sequence
 
 from engine.pipeline import (
-    build_family,
+    build_exec,
     build_lock,
     compile_exec,
     fingerprint,
     glyph_facts,
     run_build,
-    run_build_gates,
-    spec_load,
+    table,
 )
 from engine.tools import ams_program, skip_keys
 from engine.tools.green_record import artifacts_replaced, read_green_record
+from engine.tools.suite_fonts import font_file_name
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SITE_DIR = REPO_ROOT / "site"
 FONTS = ("mono", "junior", "senior")
-# The build's Senior by style, as run_build writes it (`run_build.OUT_DIR`, `run_build.BOLD_FONT`).
+# The build's Senior by style, as run_build writes it (`run_build.OUT_DIR`, `cycle_paths.BUILD_FONTS`).
 BUILD_OUT = Path("engine") / "out" / "build"
 SENIOR_SOURCES = {"Regular": "Senior-Regular.otf", "Bold": "Senior-Bold.otf"}
 RUN_BUILD_MODULE = "engine.pipeline.run_build"
 RUN_BUILD_COMMAND = f"uv run python -m {RUN_BUILD_MODULE}"
 KERN_ONLY_FLAG = "--kern-only"
+# What each line of the program's warnings starts with.
+WARNING_PREFIX = "[warn] "
 
 
 class StaleSeniorError(Exception):
@@ -67,6 +68,8 @@ def senior_staleness(root: Path = REPO_ROOT) -> str | None:
     font_side = [label for label in moved if not skip_keys.gate_side_label(label)]
     if font_side:
         return f"its inputs moved since run_build's last green build: {skip_keys.capped_labels(font_side)}"
+    if not skip_keys.stage_a_current(root):
+        return "its Stage A record names other code or data than the sources on disk, so it was built from an edit that has been undone since"
     if artifacts_replaced(record):
         return "a run since run_build's last green build replaced that build's fonts"
     return None
@@ -97,8 +100,16 @@ def kern_only_suffices(root: Path = REPO_ROOT) -> bool:
 
 
 def kern_only_base_present() -> bool:
-    """Return whether engine/out/build holds the build a kern-only rebuild stands on, by the check `run_build --kern-only` refuses on (`run_build_gates.kern_only_base_refusal`). Sharing that check means a planned rebuild is never one the child refuses over the build on disk, which would otherwise be planned again on every pass until `--fresh`. It takes no root parameter, like `artifact_cycle.tables_stamped`, because the stamp is computed over the live repo."""
-    return run_build_gates.kern_only_base_refusal(run_build.OUT_DIR, run_build.tables_inputs()) is None
+    """Return whether engine/out/build holds what `run_build --kern-only` makes the font again over: the tables of the sources on disk (`run_build.serialized_tables`), the join table beside them, and the Manual-pin summary, which the pass keeps. Together with the Stage A record (`skip_keys.stage_a_current`) that is all the program asks of a build (`kern_only_build` in `engine/build-blood/build_command.blood`), so a planned rebuild is never one it refuses, which would otherwise be planned again on every pass until `--fresh`."""
+    from engine.tools import cycle_paths
+
+    out = run_build.OUT_DIR
+    try:
+        table.read_join_tsv(table.joins_path(out))
+        pins = json.loads(cycle_paths.BUILD_SUMMARY_FILES["manual_pins"].read_text())
+    except OSError, ValueError:
+        return False
+    return isinstance(pins, dict) and run_build.serialized_tables(out, run_build.tables_inputs()) is not None
 
 
 def build_stale_senior(root: Path = REPO_ROOT) -> None:
@@ -118,6 +129,25 @@ def build_stale_senior(root: Path = REPO_ROOT) -> None:
     require_current_senior(root)
 
 
+def build_mono_and_junior(
+    out_dir: Path, fonts: Sequence[str] = ("mono", "junior"), root: Path = REPO_ROOT
+) -> list[Path]:
+    """Build the fonts `fonts` names of Mono and Junior, Regular and Bold, from the checkout `root` into `out_dir` under their shipped file names, in one run of `ams fonts` (the opening comment of `engine/build-blood/family.blood` says what it reads, makes and refuses), and return the font paths, Mono's first. A font whose bytes are already on disk is left alone, and the run replaces every font it writes or none. The program's warnings go to stderr. Raises `compile_exec.FontCompileError` for what the program refuses, a checkout that does not load and a set alphabet switch among it, and `ams_program.RunError` for a program that cannot answer."""
+    if not fonts:
+        return []
+    ams_program.ensure_built()
+    finished = build_exec.invoke(["fonts", f"--root={root}", f"--out={out_dir}", f"--only={','.join(fonts)}"])
+    lines = finished.stderr.decode(errors="replace").splitlines()
+    while lines and lines[0].startswith(WARNING_PREFIX):
+        print(lines.pop(0), file=sys.stderr)
+    message = "\n".join(lines).removeprefix(build_exec.ERROR_PREFIX)
+    if finished.returncode == 1:
+        raise compile_exec.FontCompileError(message)
+    if finished.returncode != 0:
+        raise ams_program.RunError(f"the build binary exited {finished.returncode} on fonts: {message}")
+    return [Path(font["path"]) for font in compile_exec.decode_answer(finished.stdout).fonts]
+
+
 def _copy_if_changed(source: Path, path: Path) -> None:
     data = source.read_bytes()
     if not path.is_file() or path.read_bytes() != data:
@@ -131,7 +161,7 @@ def _copy_senior(out_dir: Path, root: Path) -> list[Path]:
     with build_lock.reading(root / BUILD_OUT):
         require_current_senior(root)
         for style, source in SENIOR_SOURCES.items():
-            path = out_dir / build_family.font_file_name("senior", style)
+            path = out_dir / font_file_name("senior", style)
             _copy_if_changed(root / BUILD_OUT / source, path)
             written.append(path)
     return written
@@ -142,7 +172,7 @@ def build(out_dir: Path, fonts: Sequence[str] = FONTS, root: Path = REPO_ROOT) -
     out_dir, root = Path(out_dir), Path(root)
     if "senior" in fonts:
         require_current_senior(root)
-    written = build_family.build_mono_and_junior(out_dir, [font for font in fonts if font != "senior"], root)
+    written = build_mono_and_junior(out_dir, [font for font in fonts if font != "senior"], root)
     if "senior" in fonts:
         written += _copy_senior(out_dir, root)
     return written
@@ -164,12 +194,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.build:
             build_stale_senior()
         written = build(SITE_DIR)
-    except (
-        StaleSeniorError,
-        build_family.FamilyBuildError,
-        spec_load.SpecError,
-        compile_exec.FontCompileError,
-    ) as error:
+    except (StaleSeniorError, compile_exec.FontCompileError) as error:
         print(f"build_fonts: {error}", file=sys.stderr)
         return 1
     except (ams_program.BuildError, ams_program.RunError) as error:

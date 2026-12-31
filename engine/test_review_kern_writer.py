@@ -85,7 +85,7 @@ class TestTheFile:
         text = "rune: qsNo\npolicy: {}\nkern:\n- {right: {family: qsTea}, by: -1}\n"
         prefix, block = kern_writer.split_file(text)
         assert (prefix, block) == ("rune: qsNo\npolicy: {}\n", "kern:\n- {right: {family: qsTea}, by: -1}\n")
-        assert kern_writer.splice(prefix, block, "f") == text
+        assert kern_writer.Located(prefix, "").with_block(block, "f") == text
         assert kern_writer.split_file("rune: qsNo\n  kern: nested\n") == ("rune: qsNo\n  kern: nested\n", "")
 
     def test_the_bytes_before_the_block_are_untouched_and_the_last_record_takes_the_key_with_it(
@@ -96,24 +96,29 @@ class TestTheFile:
         prefix, block = kern_writer.split_file(original)
         assert block == "" and prefix == original
         scope = kern_writer.facing_scope("qsNo[flipped]", "qsTea[half exit=x-height]")
-        first = kern_writer.splice(prefix, kern_writer.render_block([scope.record(-1, None)]), "f")
+        first = kern_writer.Located(prefix, "").with_block(
+            kern_writer.render_block([scope.record(-1, None)]), "f"
+        )
         assert first.startswith(original) and first[len(original) :].startswith("kern:\n")
         records = kern_writer.parse_block(kern_writer.split_file(first)[1], "f")
-        second = kern_writer.splice(
-            kern_writer.split_file(first)[0],
+        second = kern_writer.Located(kern_writer.split_file(first)[0], "").with_block(
             kern_writer.render_block([kern_writer.with_value(records[0], -2, "a note"), node(EVERY_FORM[0])]),
             "f",
         )
         assert second.startswith(original)
         assert (
-            kern_writer.splice(kern_writer.split_file(second)[0], kern_writer.render_block([]), "f")
+            kern_writer.Located(kern_writer.split_file(second)[0], "").with_block(
+                kern_writer.render_block([]), "f"
+            )
             == original
         )
 
     def test_a_file_that_does_not_end_on_a_newline_takes_no_block(self):
         with pytest.raises(kern_writer.BlockRefused, match="newline"):
-            kern_writer.splice("rune: qsNo", "kern:\n- {right: {family: qsTea}, by: -1}\n", "f")
-        assert kern_writer.splice("rune: qsNo", "", "f") == "rune: qsNo"
+            kern_writer.Located("rune: qsNo", "").with_block(
+                "kern:\n- {right: {family: qsTea}, by: -1}\n", "f"
+            )
+        assert kern_writer.Located("rune: qsNo", "").with_block("", "f") == "rune: qsNo"
 
     def test_reflow_leaves_a_written_block_as_it_is(self, tmp_path):
         """The writer's form is the one `tools/reflow_yaml.py` keeps: a real rune file with every record form appended is a reflow no-op."""
@@ -121,7 +126,7 @@ class TestTheFile:
         runes.mkdir()
         path = runes / "qsNo.yaml"
         source = rune_text_before_its_block("qsNo")
-        path.write_text(kern_writer.splice(source, every_form_block(), "f"), encoding="utf-8")
+        path.write_text(kern_writer.Located(source, "").with_block(every_form_block(), "f"), encoding="utf-8")
         written = path.read_bytes()
         assert reflow(path) is False
         assert path.read_bytes() == written
@@ -248,7 +253,7 @@ def _in_a_glyph_file(block: str) -> str:
 
 
 def test_what_the_writer_writes_reads_back_alike_in_both_readers():
-    """Every why the writer writes, in a new record and in an edited one, reads back as written through the spec loader's YAML reader and through PyYAML, which reads glyph_data/punctuation.yaml for the namer dot (`glyph_chain_exec.namer_dot_glyphs`), in a block and in a kern glyph's indented list: the writer quotes whatever is not plain text to both (`kern_writer._scalar`), and a block that would not read back is refused with the message the routes answer 422 with."""
+    """Every why the writer writes, in a new record and in an edited one, reads back as written through the spec loader's YAML reader and through PyYAML, which reads glyph_data/punctuation.yaml for the namer dot (`chain_runs.namer_dot_glyphs`), in a block and in a kern glyph's indented list: the writer quotes whatever is not plain text to both (`kern_writer._scalar`), and a block that would not read back is refused with the message the routes answer 422 with."""
     scope = kern_writer.letters_scope("qsNo", "qsTea")
     existing = kern_writer.parse_block("kern:\n- {right: {family: qsTea}, by: -1}\n", "f")[0]
     records = [

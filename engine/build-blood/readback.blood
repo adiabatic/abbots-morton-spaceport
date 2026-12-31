@@ -6,7 +6,7 @@
 //
 // **What it does not check.** Senior Regular and Bold are read back, and Senior Mono and Junior are not: the tests in `test/` that shape the shipped fonts hold those. A glyph that is drawn wrongly where the intent is computed from reaches the intent and the font alike, and is for the kern stage, the defect gates and the sweep to catch. An outline may be cut into contours in any way that fills its pixels. The fields that only the compile states, `OS/2`'s Unicode ranges and the font's checksums are not held to anything.
 //
-// **The request** of `ams readback <request>` is one JSON object, no object in it holding a key twice, with exactly these fields. `readback_exec.request_document` writes it.
+// **The request** of `ams readback <request>` is one JSON object, no object in it holding a key twice, with exactly these fields. The tests' `readback_runs.verify` and the read-back cases write it, and a build reads its fonts back in its own process with no request.
 // - `format`: `ams-readback/2`.
 // - `font`: the path of the compiled Regular, which the report names as it is given.
 // - `bold`: the path of the Bold beside it, or null.

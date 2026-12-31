@@ -1,4 +1,4 @@
-// `ams sweep-facts`: writes the facts file that every unit of `ams sweep sweep-font` reads for a font: the font's glyph order, advances and outline classes (`sweep_facts_font.blood`), the anchors and the names of the settled cells, minted from a build's table as the glyph chain mints them, the kern assignment the font was compiled from, and what the sweep reads of the spec's registry. It is code of the gates: nothing the build runs calls it.
+// `ams sweep-facts`: writes the facts file that every unit of `ams sweep sweep-font` reads for a font: the font's glyph order, advances and outline classes (`sweep_facts_font.blood`), the anchors and the names of the settled cells, minted from a build's table as the glyph chain mints them, the kern assignment the font was compiled from, and what the sweep reads of the spec's registry. No stage of a build calls it: gate:conform's sweep writes the same facts in its own process (`conform_gate.blood`), and the deep sweep runs the command.
 //
 // **The request** of `ams sweep-facts <spec> <request> [--timings]` is one JSON object, `ams-sweep-facts-request/2`, no object in it holding a key twice, with exactly these fields beside `format`. `sweep_facts_exec.request_document` writes it.
 // - `inputs` and `cosmetic`: the glyph chain's fields of those names.
@@ -433,18 +433,18 @@ priv fn plan_facts(rest: [str]) -> FactsPlan fails { BadUsage } {
     FactsPlan { spec: named[0].clone(), request: named[1].clone(), timings }
 }
 
-/// Writes the facts a request asks for, and answers the line for standard output.
-priv fn run_sweep_facts(plan: FactsPlan, mut clock: ams_kernel.Timings) -> str needs { ams_sweep.Posix, std.sys.Host } fails { BuildError } {
-    let since = std.sys.Clock.now()
-    let asked = read_text_at(plan.request)?
-    let request = read_facts_request(asked) catch { BuildError { message } => fail build_failure("${plan.request}: $message") }
-    check_facts_output(plan.spec, plan.request, request) catch { BuildError { message } => fail build_failure("${plan.request}: $message") }
-    let index = read_spec_index(plan.spec)?
-    clock.record("sweep_facts_read", since)
+/// What the facts written are of: how many glyphs the font has, and how many settled cells the table.
+@derive(Copy)
+pub struct FactsCounts {
+    pub glyphs: u64,
+    pub cells: u64,
+}
 
+/// Writes the facts a request asks for, over the index of the spec's dump, at the path it names, which must be none of the files it reads.
+pub fn write_sweep_facts(index: ams_kernel.Index, move request: SweepFactsRequest, mut clock: ams_kernel.Timings) -> FactsCounts needs { ams_sweep.Posix, std.sys.Host } fails { BuildError } {
+    let since = std.sys.Clock.now()
     let kern: Option<FactsKern> = .None
     if request.kern_classes is .Some(path) {
-        since = std.sys.Clock.now()
         let text = read_text_at(path)?
         kern = .Some(read_facts_kern(text) catch { BuildError { message } => fail build_failure("$path: $message") })
         clock.record("sweep_facts_kern", since)
@@ -471,19 +471,30 @@ priv fn run_sweep_facts(plan: FactsPlan, mut clock: ams_kernel.Timings) -> str n
 
     since = std.sys.Clock.now()
     let extras = (RequestExtras { cosmetic: std.mem.take(mut request.cosmetic), variation_sequences: [], namer_dots: [] }).pooled(mut pool)
-    let glyph_count = font.glyphs.len()
-    let cell_count = cells.len()
+    let counts = FactsCounts { glyphs: font.glyphs.len(), cells: cells.len() }
     let text = facts_document(index, mut pool, FactsParts { cells, extras, font, kern })?
     write_facts_file(request.output, text)?
     clock.record("sweep_facts_write", since)
+    counts
+}
+
+/// Writes the facts a request asks for, and answers the line for standard output.
+priv fn run_sweep_facts(plan: FactsPlan, mut clock: ams_kernel.Timings) -> str needs { ams_sweep.Posix, std.sys.Host } fails { BuildError } {
+    let since = std.sys.Clock.now()
+    let asked = read_text_at(plan.request)?
+    let request = read_facts_request(asked) catch { BuildError { message } => fail build_failure("${plan.request}: $message") }
+    check_facts_output(plan.spec, plan.request, request) catch { BuildError { message } => fail build_failure("${plan.request}: $message") }
+    let index = read_spec_index(plan.spec)?
+    clock.record("sweep_facts_read", since)
+    let counts = write_sweep_facts(index, move request, mut clock)?
     let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
     pen.begin_map()
     pen.key("format")
     pen.text(SWEEP_FACTS_ANSWER_FORMAT)
     pen.key("glyphs")
-    pen.count(glyph_count)
+    pen.count(counts.glyphs)
     pen.key("cells")
-    pen.count(cell_count)
+    pen.count(counts.cells)
     pen.end_map()
     let answer = pen.take()
     answer.push("\n")

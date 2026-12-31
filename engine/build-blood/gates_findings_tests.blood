@@ -15,7 +15,7 @@ pub fn GatesTrial.unfired(trial: GatesTrial, failed: str) -> str needs { std.sys
 }
 
 test "a finding of the replay is recorded, and the replay after it walks every text" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-replay")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -37,7 +37,7 @@ test "a finding of the replay is recorded, and the replay after it walks every t
 }
 
 test "a certificate that does not fire its rule is listed in the summary that the finding names" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-witness")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -51,7 +51,7 @@ test "a certificate that does not fire its rule is listed in the summary that th
 }
 
 test "a walk that finds something is recorded in its summary" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-walk")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -63,7 +63,7 @@ test "a walk that finds something is recorded in its summary" {
 }
 
 test "a table the spec settles otherwise is the set-table check's finding, told after the replay's and the witnesses' and before the walk's" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-sets")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -85,7 +85,7 @@ test "a table the spec settles otherwise is the set-table check's finding, told 
 }
 
 test "rows that did not unpack whole fail the run, whatever a kernel finds in them" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-short")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -105,7 +105,7 @@ test "rows that did not unpack whole fail the run, whatever a kernel finds in th
 }
 
 test "a settlement table that is not its head line's is refused by the first kernel that reads it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-table")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -129,7 +129,7 @@ test "a settlement table that is not its head line's is refused by the first ker
 }
 
 test "the first red in the order replay, witnesses, set table, shipped order is told, whether it is a finding or a failure" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-order")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -165,7 +165,7 @@ test "the first red in the order replay, witnesses, set table, shipped order is 
 }
 
 test "a stage whose summary cannot be written fails, and the walk beside it is told as it came out" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-unwritten")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -182,7 +182,7 @@ test "a stage whose summary cannot be written fails, and the walk beside it is t
 }
 
 test "an answer that is not of what was asked fails its stage with no summary, and leaves the ones before it and beside it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-answers")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -207,7 +207,7 @@ test "an answer that is not of what was asked fails its stage with no summary, a
 }
 
 test "a chain that made no shipped order walks nothing, and an order that is not whole fails the walk" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
         be_the_command()
         let dir = std.r#test.TempDir.with_prefix("ams-trial-shipped")?
         defer std.r#test.TempDir.close_quiet(move dir)

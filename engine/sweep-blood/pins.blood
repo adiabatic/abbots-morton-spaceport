@@ -9,7 +9,7 @@ namespace ams_sweep
 pub const PIN_PAGES: [str; 2] = ["site/index.html", "site/the-manual.html"]
 
 /// The attribute that marks a pin the engine disagrees with, its value saying why.
-priv const PENDING_ATTRIBUTE: str = "data-expect-pending"
+pub const PENDING_ATTRIBUTE: str = "data-expect-pending"
 
 priv const EXPECT_ATTRIBUTE: str = "data-expect"
 

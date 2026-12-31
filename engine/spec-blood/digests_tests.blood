@@ -1,0 +1,374 @@
+// The data files' digests: for each kind of file, which edits move which of its digests and which move none, and that no two contents share a form.
+namespace ams_spec
+
+/// An edit to a file, and the lists of `DataDigests` whose digest of the file it moves, with a space between.
+priv struct Edit {
+    what: str,
+    old: str,
+    new: str,
+    moves: str,
+}
+
+priv const RUNE_LABEL: str = "glyph_data/runes/qsPea.yaml"
+priv const LATIN_LABEL: str = "glyph_data/latin_letters.yaml"
+priv const SCHEMA_LABEL: str = "engine/schema/rune.schema.json"
+
+priv const RUNE_TEXT: str = """
+    rune: qsPea
+    codepoint: 0xE650
+    ductus:
+      sole: A deep stroke.
+    notes: Joins once.
+    stances:
+      sole:
+        bitmap: ["#", "#"]
+        surface:
+          unlocks:
+          - {feature: ss03, why: An unlock's reason.}
+    policy:
+      refuse:
+      - {exit: baseline, why: Two verticals.}
+      prefer:
+      - {stance: sole, why: Nicer to write.}
+      groups: {why: [qsBay]}
+    kern:
+    - {right: {family: qsBay}, by: -2, why: A pair's reason.}
+
+    """
+
+priv const SCRIPT_TEXT: str = """
+    heights: {baseline: 0, x-height: 5}
+    why: Kept.
+
+    """
+
+priv const PUNCTUATION_TEXT: str = """
+    glyphs:
+      period:
+        bitmap: &DOT ['#']
+        kern:
+        - {right: {family: qsPea}, by: -1, why: A mark's reason.}
+      colon: {bitmap: *DOT, y_offset: 0}
+      hyphen: {bitmap: ['##'], why: Kept.}
+    kern_groups:
+      dots:
+        glyphs: [period, colon]
+        kern:
+        - {right: {family: qsBay}, by: -3, why: A group's reason.}
+
+    """
+
+priv const LATIN_TEXT: str = """
+    metadata: {version: 17.100, units: 0x10}
+    glyphs:
+      grave: {bitmap: &GRAVE ['#']}
+      uni0300: {bitmap: *GRAVE, is_mark: true, y: -1}
+      acute: {bitmap: ['#']}
+
+    """
+
+priv const SCHEMA_TEXT: str = """
+    {
+      "$$id": "rune.schema.json",
+      "title": "Rune file",
+      "type": "object",
+      "required": ["rune", "title"],
+      "properties": {
+        "rune": {"type": "string", "description": "The name."},
+        "description": {"type": "string", "title": "A member"},
+        "stances": {"type": "array", "items": {"$$ref": "#/$$defs/stance", "title": "An item"}, "minItems": 1}
+      },
+      "anyOf": [{"required": ["rune"], "description": "A branch."}],
+      "if": {"const": {"title": "One"}, "title": "A condition"},
+      "$$defs": {"stance": {"type": "object", "title": "A definition", "enum": [{"description": "two"}]}}
+    }
+
+    """
+
+priv const ALLOW_TEXT: str = """
+    # Reviewed.
+    - signature: contact:a:b
+      why: The old font draws it.
+
+    """
+
+/// The digests of a checkout that holds these files.
+priv fn digests_of(files: [(str, str)]) -> DataDigests fails { Unexpected } {
+    provide { std.sys.MemFs } {
+        try {
+            for home in [RUNE_FILES, SCHEMA_FILES] { std.sys.Fs.make_dir_all("/checkout/$home")? }
+            for file in files { std.sys.write_text("/checkout/${file.0}", file.1)? }
+            data_digests("/checkout")?
+        } catch {
+            std.sys.IoError { .. } => fail Unexpected { what: "the checkout is not written" },
+            PyErr { message, .. } => fail Unexpected { what: message },
+        }
+    }
+}
+
+/// Every digest under its list's name and its file's label, as `data glyph_data/script.yaml`.
+priv fn DataDigests.by_name(digests: DataDigests) -> Map<str, str> {
+    let named: Map<str, str> = []
+    for file in digests.data { named.insert("data ${file.label}", file.digest.clone()) }
+    for file in digests.kern { named.insert("kern ${file.label.replace("#kern", "")}", file.digest.clone()) }
+    for file in digests.font { named.insert("font ${file.label.replace("#font", "")}", file.digest.clone()) }
+    for file in digests.documents { named.insert("documents ${file.label}", file.digest.clone()) }
+    if digests.allow is .Some(file) { named.insert("allow ${file.label}", file.digest.clone()) }
+    named
+}
+
+/// The lists of `label`'s digests that differ between two texts of the file, in a checkout that holds it and nothing else.
+priv fn moved(label: str, before: str, after: str) -> str fails { Unexpected } {
+    let first = digests_of([(label.clone(), before.clone())])?.by_name()
+    let second = digests_of([(label.clone(), after.clone())])?.by_name()
+    let lists: Vec<str> = []
+    for list in ["data", "kern", "font", "documents", "allow"] {
+        if first.lookup("$list $label") != second.lookup("$list $label") { lists.push(list.clone()) }
+    }
+    std.text.join(lists, " ")
+}
+
+/// Holds each edit of a file's text to the digests it moves. Each `old` stands once in the text.
+priv fn hold(label: str, text: str, edits: [Edit]) needs { std.test.Asserts } fails { Unexpected } {
+    for edit in edits {
+        std.test.assert_msg(text.split(edit.old).len() == 2, "${edit.what}: ${edit.old} stands once in the text")
+        let found = moved(label, text, text.replace(edit.old, edit.new))?
+        std.test.assert_msg(found == edit.moves, "${edit.what} moves '${edit.moves}', and here '$found'")
+    }
+}
+
+/// The one digest of `list` that a checkout with one file has.
+priv fn digest_in(list: str, label: str, text: str) -> str fails { Unexpected } {
+    let digests = digests_of([(label.clone(), text.clone())])?.by_name()
+    let .Some(digest) = digests.lookup("$list $label") else { fail Unexpected { what: "$label has no $list digest" } }
+    digest
+}
+
+test "a rune file's prose moves nothing, and each other part the digests that cover it" {
+    hold(RUNE_LABEL, RUNE_TEXT, [
+        Edit { what: "a comment", old: "ductus:", new: "ductus: # DRAFT", moves: "" },
+        Edit { what: "another spelling of a list", old: "[\"#\", \"#\"]", new: "[ '#',   \"#\" ]", moves: "" },
+        Edit { what: "another spelling of a number", old: "0xE650", new: "58960", moves: "" },
+        Edit { what: "a ductus text", old: "A deep stroke.", new: "A shallow stroke.", moves: "" },
+        Edit { what: "a motion's name", old: "sole: A deep", new: "pole: A deep", moves: "data documents" },
+        Edit { what: "a ductus that is no text", old: "sole: A deep stroke.", new: "sole: [A deep stroke.]", moves: "data documents" },
+        Edit { what: "the notes' text", old: "Joins once.", new: "Joins twice.", moves: "" },
+        Edit { what: "no notes", old: "notes: Joins once.\n", new: "", moves: "data documents" },
+        Edit { what: "notes of nothing", old: "notes: Joins once.", new: "notes:", moves: "data documents" },
+        Edit { what: "an unlock's reason", old: "An unlock's reason.", new: "Another.", moves: "" },
+        Edit { what: "a refusal's reason", old: "Two verticals.", new: "Another.", moves: "" },
+        Edit { what: "a preference's reason", old: "Nicer to write.", new: "Another.", moves: "" },
+        Edit { what: "no unlock's reason", old: ", why: An unlock's reason.", new: "", moves: "data documents" },
+        Edit { what: "no refusal's reason", old: ", why: Two verticals.", new: "", moves: "data documents" },
+        Edit { what: "a blank reason", old: "Nicer to write.", new: "'  '", moves: "data documents" },
+        Edit { what: "a reason of nothing", old: "Nicer to write.", new: "null", moves: "data documents" },
+        Edit { what: "a `why` that is no record's reason", old: "why: [qsBay]", new: "why: [qsTea]", moves: "data documents" },
+        Edit { what: "a drawing", old: "[\"#\", \"#\"]", new: "[\"#\", \"##\"]", moves: "data documents" },
+        Edit { what: "another order of keys", old: "rune: qsPea\ncodepoint: 0xE650\n", new: "codepoint: 0xE650\nrune: qsPea\n", moves: "data documents" },
+        Edit { what: "a number as a text", old: "0xE650", new: "'58960'", moves: "data documents" },
+        Edit { what: "a pair's reason", old: "A pair's reason.", new: "Another.", moves: "" },
+        Edit { what: "no pair's reason", old: ", why: A pair's reason.", new: "", moves: "kern documents" },
+        Edit { what: "a blank pair's reason", old: "A pair's reason.", new: "''", moves: "kern documents" },
+        Edit { what: "a pair's value", old: "by: -2", new: "by: -1", moves: "kern documents" },
+        Edit { what: "no kern block", old: "kern:\n- {right: {family: qsBay}, by: -2, why: A pair's reason.}\n", new: "", moves: "kern documents" },
+        Edit { what: "a list left open", old: "[\"#\", \"#\"]", new: "[\"#\", \"#\"", moves: "data kern documents" },
+        Edit { what: "a key twice", old: "rune: qsPea", new: "rune: qsPea\nrune: qsPea", moves: "data kern documents" },
+        Edit { what: "a leading zero", old: "by: -2", new: "by: -02", moves: "data kern documents" },
+    ])?
+    assert moved(RUNE_LABEL, RUNE_TEXT.replace("Nicer to write.", "''"), RUNE_TEXT.replace("Nicer to write.", "\"\\t \""))? == ""
+    assert moved(RUNE_LABEL, RUNE_TEXT, RUNE_TEXT.replace("\n", "\r\n"))? == ""
+}
+
+test "every kind of policy record that gives a reason has its text left out" {
+    for kind in ["prefer", "extend", "contract", "pad_left", "kern_apart", "resolve", "refuse"] {
+        let text: str = "rune: qsPea\npolicy:\n  $kind:\n  - {why: One.}\n"
+        assert moved(RUNE_LABEL, text, text.replace("One.", "Two."))? == ""
+        assert moved(RUNE_LABEL, text, text.replace("why: One.", ""))? == "data documents"
+    }
+}
+
+test "all the registry says is in its digest" {
+    hold(REGISTRY_FILE, SCRIPT_TEXT, [
+        Edit { what: "a comment", old: "heights: ", new: "# In pixels.\nheights:   ", moves: "" },
+        Edit { what: "a value", old: "x-height: 5", new: "x-height: 4", moves: "data" },
+        Edit { what: "a `why`", old: "Kept.", new: "Moved.", moves: "data" },
+        Edit { what: "another order of keys", old: "baseline: 0, x-height: 5", new: "x-height: 5, baseline: 0", moves: "data" },
+        Edit { what: "a list left open", old: "Kept.", new: "[Kept.", moves: "data" },
+    ])?
+    assert moved(REGISTRY_FILE, "# Nothing.\n", "null\n")? == "data"
+}
+
+test "a glyph file's kern records move its kern digest, its shared bitmaps its font digest, and the rest its data digest" {
+    hold(KERN_GLYPH_FILE, PUNCTUATION_TEXT, [
+        Edit { what: "a comment", old: "glyphs:\n  period:", new: "glyphs: # Drawn.\n\n  period:", moves: "" },
+        Edit { what: "a drawing's place", old: "y_offset: 0", new: "y_offset: 1", moves: "data" },
+        Edit { what: "a record's `why`", old: "Kept.", new: "Moved.", moves: "data" },
+        Edit { what: "a mark's value", old: "by: -1", new: "by: -2", moves: "kern" },
+        Edit { what: "a mark's reason", old: "A mark's reason.", new: "Another.", moves: "" },
+        Edit { what: "no mark's reason", old: ", why: A mark's reason.", new: "", moves: "kern" },
+        Edit { what: "no mark's list", old: "    kern:\n    - {right: {family: qsPea}, by: -1, why: A mark's reason.}\n", new: "", moves: "kern" },
+        Edit { what: "a group's value", old: "by: -3", new: "by: -2", moves: "kern" },
+        Edit { what: "a group's reason", old: "A group's reason.", new: "Another.", moves: "" },
+        Edit { what: "a blank group's reason", old: "A group's reason.", new: "''", moves: "kern" },
+        Edit { what: "a group's marks", old: "[period, colon]", new: "[period]", moves: "kern" },
+        Edit { what: "a group's name", old: "dots:", new: "points:", moves: "kern" },
+        Edit { what: "a bitmap written out", old: "*DOT", new: "['#']", moves: "font" },
+        Edit { what: "another bitmap shared", old: "['##']", new: "*DOT", moves: "data font" },
+        Edit { what: "a list left open", old: "['##']", new: "['##'", moves: "data kern font" },
+        Edit { what: "a key twice", old: "y_offset: 0", new: "y_offset: 0, y_offset: 0", moves: "data kern font" },
+    ])?
+    let bare = PUNCTUATION_TEXT.split("kern_groups:")[0].clone()
+    assert moved(KERN_GLYPH_FILE, PUNCTUATION_TEXT, bare)? == "kern"
+    assert moved(KERN_GLYPH_FILE, bare, "${bare}kern_groups:\n")? == "kern"
+    assert moved(KERN_GLYPH_FILE, PUNCTUATION_TEXT.replace("DOT", "SPOT"), PUNCTUATION_TEXT)? == ""
+}
+
+test "all a glyph file of the font compile's says is in its font digest, and nothing else is" {
+    hold(LATIN_LABEL, LATIN_TEXT, [
+        Edit { what: "a comment", old: "glyphs:", new: "glyphs: # Drawn.", moves: "" },
+        Edit { what: "another spelling of an integer", old: "0x10", new: "16", moves: "" },
+        Edit { what: "a version's last digit", old: "17.100", new: "17.1", moves: "font" },
+        Edit { what: "a version as a text", old: "17.100", new: "'17.100'", moves: "font" },
+        Edit { what: "a value", old: "y: -1", new: "y: -2", moves: "font" },
+        Edit { what: "a bitmap written out", old: "*GRAVE", new: "['#']", moves: "font" },
+        Edit { what: "a bitmap shared that was written out", old: "acute: {bitmap: ['#']}", new: "acute: {bitmap: *GRAVE}", moves: "font" },
+        Edit { what: "a `why`", old: "y: -1", new: "y: -1, why: Kept.", moves: "font" },
+        Edit { what: "a key twice", old: "is_mark: true", new: "is_mark: true, is_mark: true", moves: "font" },
+    ])?
+    assert moved(LATIN_LABEL, LATIN_TEXT, LATIN_TEXT.replace("GRAVE", "ACCENT"))? == ""
+    let names: str = "a: 97\nb: 0x62\n"
+    assert moved(GLYPH_NAME_MAP, names, "a: 0x61\nb: 98\n")? == ""
+    assert moved(GLYPH_NAME_MAP, names, "b: 0x62\na: 97\n")? == "font"
+}
+
+// A later document's record takes the place of an earlier one's of its name, so the font follows the later one's sharing.
+test "a font digest tells which document shares a bitmap, through any alias" {
+    let shares: str = "glyphs: {a: {bitmap: &A ['#']}, b: {bitmap: *A}}\n"
+    let written: str = shares.replace("*A", "['#']")
+    assert moved(LATIN_LABEL, "$shares---\n$written", "$written---\n$shares")? == "font"
+    assert moved(LATIN_LABEL, shares, "$shares---\n")? == "font"
+    let whole: str = "glyphs: {a: &A {bitmap: ['#']}, b: *A}\n"
+    assert moved(LATIN_LABEL, shares, whole)? == ""
+    // An alias of anything but a bitmap says nothing.
+    assert moved(LATIN_LABEL, "glyphs: {a: {k: &K [x]}, b: {k: *K}}\n", "glyphs: {a: {k: [x]}, b: {k: [x]}}\n")? == ""
+    for text in ["[1]\n", "glyphs:\n", "glyphs: [a]\n", "glyphs: {a: }\n"] { assert moved(LATIN_LABEL, text, shares)? == "font" }
+}
+
+test "a schema's annotations move nothing, and its names, keywords and values its digest" {
+    hold(SCHEMA_LABEL, SCHEMA_TEXT, [
+        Edit { what: "the root's title", old: "\"title\": \"Rune file\",\n", new: "", moves: "" },
+        Edit { what: "a property's description", old: "The name.", new: "The family name.", moves: "" },
+        Edit { what: "an item's title", old: "An item", new: "Another", moves: "" },
+        Edit { what: "a branch's description", old: "A branch.", new: "Another.", moves: "" },
+        Edit { what: "a condition's title", old: "A condition", new: "Another", moves: "" },
+        Edit { what: "a definition's title", old: ", \"title\": \"A definition\"", new: "", moves: "" },
+        Edit { what: "the title of a member named as an annotation is", old: "A member", new: "Another", moves: "" },
+        Edit { what: "the type of a member named as an annotation is", old: "\"string\", \"title\": \"A member\"", new: "\"integer\", \"title\": \"A member\"", moves: "data" },
+        Edit { what: "a constant's member", old: "\"One\"", new: "\"Two\"", moves: "data" },
+        Edit { what: "a listed value's member", old: "\"two\"", new: "\"one\"", moves: "data" },
+        Edit { what: "a required name", old: "\"rune\", \"title\"", new: "\"rune\"", moves: "data" },
+        Edit { what: "a keyword's value", old: "\"minItems\": 1", new: "\"minItems\": 2", moves: "data" },
+        Edit { what: "a keyword's type", old: "\"minItems\": 1", new: "\"minItems\": 1.0", moves: "data" },
+        Edit { what: "another keyword", old: "\"minItems\"", new: "\"maxItems\"", moves: "data" },
+        Edit { what: "a keyword no schema has", old: "\"minItems\": 1", new: "\"minItems\": 1, \"note\": \"New\"", moves: "data" },
+        Edit { what: "the identifier", old: "\"rune.schema.json\"", new: "\"other.schema.json\"", moves: "data" },
+        Edit { what: "another order of keywords", old: "\"type\": \"string\", \"description\": \"The name.\"", new: "\"pattern\": \"^qs\", \"type\": \"string\"", moves: "data" },
+        Edit { what: "an annotation that is no text", old: "\"title\": \"Rune file\"", new: "\"title\": [\"Rune file\"]", moves: "data" },
+        Edit { what: "no value", old: "\"minItems\": 1", new: "\"minItems\": ", moves: "data" },
+    ])?
+    for annotation in ["title", "description"] { assert keyword_of(annotation) == .Ignored }
+}
+
+test "a reviewed defect's reason moves nothing, and its signature its digest" {
+    hold(ALLOW_LIST, ALLOW_TEXT, [
+        Edit { what: "a comment", old: "# Reviewed.", new: "# Reviewed twice.\n", moves: "" },
+        Edit { what: "a reason", old: "The old font draws it.", new: "Another.", moves: "" },
+        Edit { what: "no reason", old: "  why: The old font draws it.\n", new: "", moves: "allow" },
+        Edit { what: "a signature", old: "contact:a:b", new: "contact:a:c", moves: "allow" },
+        Edit { what: "a list left open", old: "contact:a:b", new: "[contact:a:b", moves: "allow" },
+    ])?
+}
+
+test "a file that does not parse or decode has its bytes' digest" {
+    let refused: [(str, str, str); 9] = [
+        ("data", RUNE_LABEL, "rune: qsPea\n\t: [broken"),
+        ("kern", RUNE_LABEL, "kern: [broken"),
+        ("documents", RUNE_LABEL, "a: 1\na: 2\n"),
+        ("data", SCHEMA_LABEL, "{\"type\": \"object\","),
+        ("data", SCHEMA_LABEL, "{\"pattern\": \"[\\ud800-\\udfff]\"}"),
+        ("font", LATIN_LABEL, "glyphs: {5: {bitmap: ['#']}}\n"),
+        ("font", LATIN_LABEL, "top_mark_y: 011\n"),
+        ("font", KERN_GLYPH_FILE, "a: 1\na: 1\n"),
+        ("allow", ALLOW_LIST, "- signature: [unclosed\n"),
+    ]
+    for (list, label, text) in refused {
+        std.test.assert_msg(digest_in(list, label, text)? == ams_kernel.sha256_hex(text), "$label holds $text")
+    }
+    provide { std.sys.MemFs } {
+        let bytes: Vec<u8> = b"notes: \xff\n".to_vec()
+        std.sys.Fs.make_dir_all("/checkout/$RUNE_FILES")?
+        std.sys.Fs.write("/checkout/$RUNE_LABEL", bytes)?
+        let digests = data_digests("/checkout")?
+        for file in [digests.data[0].digest.clone(), digests.kern[0].digest.clone(), digests.documents[0].digest.clone()] { assert file == ams_kernel.sha256_hex(bytes) }
+    }
+}
+
+/// Values no two of which a reader takes for one another.
+priv const DISTINCT: [str; 20] = [
+    "'1'", "1", "1.0", "true", "'true'", "false", "null", "''", "'n'", "[]", "{}", "[1]", "[null]", "['ab', c]", "[a, bc]", "['1:a']", "[[1], 2]", "[[1, 2]]", "{a: b}", "[a, b]",
+]
+
+test "no two contents share a digest" {
+    for (list, label) in [("data", REGISTRY_FILE), ("documents", RUNE_LABEL), ("font", LATIN_LABEL)] {
+        let seen: Map<str, str> = []
+        for value in DISTINCT {
+            let digest = digest_in(list, label, "a: $value\n")?
+            std.test.assert_msg(seen.lookup(digest).is_none(), "$value reads as ${seen.lookup(digest) ?? ""} in $label")
+            seen.insert(digest, value.clone())
+        }
+    }
+    assert digest_in("data", REGISTRY_FILE, "{1: a}\n")? != digest_in("data", REGISTRY_FILE, "{'1': a}\n")?
+    assert digest_in("data", REGISTRY_FILE, "a: 1.50\n")? == digest_in("data", REGISTRY_FILE, "a: 1.5\n")?
+}
+
+/// A document whose list or mapping holds `copies` aliases of a list of a thousand items.
+priv fn copied(form: str, copies: u64) -> str {
+    let aliases: str = ""
+    for at in 0..copies { aliases.push(if form == "list" { "*K, " } else { "k$at: *K, " }) }
+    let all = if form == "list" { "[$aliases]" } else { "{$aliases}" }
+    "one: &K [${repeated("1, ", 1000)}]\nall: $all\n"
+}
+
+// The nodes are counted over the whole document, through lists and mappings alike: each item here is far below the limit, and too many of them together are refused. Another document of the text has a count of its own.
+test "a glyph file that expands past the limit has its bytes' digest" {
+    for form in ["list", "mapping"] {
+        let fits = copied(form, 150)
+        for text in [fits.clone(), "$fits---\n$fits"] { assert digest_in("font", LATIN_LABEL, text)? != ams_kernel.sha256_hex(text) }
+        let past = copied(form, 250)
+        assert digest_in("font", LATIN_LABEL, past)? == ams_kernel.sha256_hex(past)
+    }
+}
+
+test "each file has its digests in its lists, and one that is not there has none" {
+    let none = digests_of([])?
+    assert none.by_name().len() == 0
+    let all = digests_of([
+        (RUNE_LABEL, RUNE_TEXT), ("glyph_data/runes/qsBay.yaml", "rune: qsBay\n"), ("glyph_data/runes/notes.txt", "Not a rune.\n"), (REGISTRY_FILE, SCRIPT_TEXT), (KERN_GLYPH_FILE, PUNCTUATION_TEXT),
+        (LATIN_LABEL, LATIN_TEXT), (GLYPH_NAME_MAP, "a: 97\n"), (SCHEMA_LABEL, SCHEMA_TEXT), (ALLOW_LIST, ALLOW_TEXT), ("glyph_data/readme.md", "Not a glyph file.\n"),
+    ])?
+    assert labels(all.data) == [SCHEMA_LABEL, KERN_GLYPH_FILE, "glyph_data/runes/qsBay.yaml", RUNE_LABEL, REGISTRY_FILE]
+    assert labels(all.kern) == ["$KERN_GLYPH_FILE#kern", "glyph_data/runes/qsBay.yaml#kern", "$RUNE_LABEL#kern"]
+    assert labels(all.font) == ["$LATIN_LABEL#font", "$KERN_GLYPH_FILE#font", "$GLYPH_NAME_MAP#font"]
+    assert labels(all.documents) == ["glyph_data/runes/qsBay.yaml", RUNE_LABEL]
+    let document = std.json.Value.parse(all.document())?
+    assert document.get("format")?.as_str() == .Some(DIGESTS_FORMAT.clone())
+    for (list, count) in [("data", 5u64), ("kern", 3), ("font", 3), ("documents", 2), ("allow", 1)] { assert document.get(list)?.len() == count }
+    assert document.get("data")?.get(RUNE_LABEL)?.as_str() == .Some(all.data[3].digest.clone())
+    assert document.get("allow")?.get(ALLOW_LIST)?.as_str() == .Some(digest_in("allow", ALLOW_LIST, ALLOW_TEXT)?)
+}
+
+priv fn labels(digests: [FileDigest]) -> Vec<str> {
+    let out: Vec<str> = []
+    for file in digests { out.push(file.label.clone()) }
+    out
+}

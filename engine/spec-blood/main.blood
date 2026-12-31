@@ -1,4 +1,4 @@
-// The command line of the spec loader, `ams spec`, which `engine/pipeline/spec_load.py` runs for every load. Four subcommands load a rune store, each input named on the command line, and write what the forms in `dump.blood` hold:
+// The command line of the spec loader, `ams spec`, which `engine/pipeline/spec_load.py` runs for every load of the Python's. A build loads its checkout in its own process (`engine/build-blood/build_inputs.blood`). Four subcommands load a rune store, each input named on the command line, and write what the forms in `dump.blood` hold:
 //
 // ```text
 // ams spec <subcommand> <runes-dir> <registry> <schema-dir> --glyphs=<path> (--omissions=<path> | --no-omissions) --root=<path> [--runes=a,b,…]
@@ -11,14 +11,17 @@
 //
 // `--glyphs=` is the glyph file the registry's kern glyphs are drawn in, which a registry that lists no kern glyph never opens. `--omissions=` is the ligature-omission ledger the store is held to, and a store with one has to hold a rune file for every family of the registry; `--no-omissions` asks for neither check, for a store other than the checkout's own. `--root=` is the directory file labels are relative to, and a file outside it is labeled by its path. `--runes=` narrows the loaded spec to the named runes: blanks around a name are dropped, and an empty list names no runes. The issues quote the paths as the command line gives them. The program reads no environment variable, so the alphabet switch, `AMS_RUNES`, narrows a load only through `--runes=`.
 //
-// `read-yaml` and `read-glyph-files` take no argument, read a JSON array of texts on stdin and write one document that answers each text (`readers.blood`).
+// `digests <root>` writes the `ams-spec-digests/1` document, the content digest of each data file of the checkout at `root` (`digests.blood`).
 //
-// stdout carries the answer and nothing else. For `dump`, `kern` and `extras`, each warning goes to stderr as a `warning: <message>` line, in the load's order, and a store that does not load exits 1 with the loader's message on stderr: a `SpecError`'s issues one per line, or a file error's text. `load` writes its document whether or not the store loads, writes nothing to stderr, and exits 1 for a store that does not load. `read-yaml` and `read-glyph-files` exit 0 whatever the texts hold. A usage mistake exits 2.
+// `read-yaml` takes no argument, reads a JSON array of texts on stdin and writes one document that answers each text (`readers.blood`).
+//
+// stdout carries the answer and nothing else. For `dump`, `kern` and `extras`, each warning goes to stderr as a `warning: <message>` line, in the load's order, and a store that does not load exits 1 with the loader's message on stderr: a `SpecError`'s issues one per line, or a file error's text. `load` writes its document whether or not the store loads, writes nothing to stderr, and exits 1 for a store that does not load. `digests` exits 1 with the operating system's error on stderr for a file that is there and does not open. `read-yaml` exits 0 whatever the texts hold. A usage mistake exits 2.
 namespace ams_spec
 
 priv const USAGE: str = """
     usage: ams spec dump|kern|extras|load <runes-dir> <registry> <schema-dir> --glyphs=<path> (--omissions=<path> | --no-omissions) --root=<path> [--runes=a,b]
-           ams spec read-yaml|read-glyph-files < <JSON array of texts>
+           ams spec digests <root>
+           ams spec read-yaml < <JSON array of texts>
     """
 
 pub fn usage(problem: str) -> u8 needs { std.sys.Stdio } {
@@ -39,22 +42,33 @@ priv fn texts_of(move input: str) -> Option<Vec<str>> {
     .Some(texts)
 }
 
-/// `read-yaml` and `read-glyph-files`: the texts on stdin, a JSON array of strings, answered in one document.
-priv fn read_stdin(command: str, extra: u64) -> u8 needs { std.sys.Stdio } {
-    if extra > 0 { return usage("$command takes no arguments") }
+/// `read-yaml`: the texts on stdin, a JSON array of strings, answered in one document.
+priv fn run_read_yaml(extra: u64) -> u8 needs { std.sys.Stdio } {
+    if extra > 0 { return usage("read-yaml takes no arguments") }
     let input = std.bytes.Bytes.new()
     let text = try {
         while std.sys.Stdio.read_in(mut input)? > 0 {}
         input.to_str()?
     } catch {
-        std.sys.IoError { .. } => return usage("$command reads UTF-8 text on its standard input"),
-        std.Malformed { .. } => return usage("$command reads UTF-8 text on its standard input"),
+        std.sys.IoError { .. } => return usage("read-yaml reads UTF-8 text on its standard input"),
+        std.Malformed { .. } => return usage("read-yaml reads UTF-8 text on its standard input"),
     }
     let .Some(texts) = texts_of(move text) else {
-        return usage("$command reads a JSON array of strings on its standard input")
+        return usage("read-yaml reads a JSON array of strings on its standard input")
     }
-    let answer = if command == "read-yaml" { read_texts(texts) } else { read_glyph_files(texts) }
-    write_answer(answer)
+    write_answer(read_texts(texts))
+}
+
+/// `digests`: the content digests of the data files under a root.
+priv fn run_digests(arguments: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if arguments.len() != 1 { return usage("digests takes the root of a checkout") }
+    let digests = data_digests(arguments[0]) catch {
+        PyErr { message, .. } => {
+            std.sys.Stdio.eprintln(message)
+            return 1
+        }
+    }
+    write_answer(digests.document())
 }
 
 /// A loading subcommand's inputs, and the narrowing it asks for.
@@ -180,7 +194,8 @@ pub fn run(arguments: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let command: view str = arguments[0]
     match command {
         "dump" | "kern" | "extras" | "load" => run_load(command, arguments[1..]),
-        "read-yaml" | "read-glyph-files" => read_stdin(command, arguments.len() - 1),
+        "digests" => run_digests(arguments[1..]),
+        "read-yaml" => run_read_yaml(arguments.len() - 1),
         _ => usage("unknown subcommand ${ams_kernel.debug_str(command)}"),
     }
 }

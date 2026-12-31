@@ -1,0 +1,241 @@
+// The tests of the conformance gate: the configurations and the trigger groups it asks for, how it counts what it asked for, and whole runs over the font, the tables and the spec of the sweep facts' fixture, whose units are a stand-in's.
+namespace ams_build
+
+/// The fixture's build, stamped `emit-cli`, in the folder `build` of `at`, and its checkout loaded: ·Pea, ·Tea with ss02, ss03 and ss05, ·It with ss04, and three boundary tokens.
+priv fn conform_checkout(at: str) -> BuildInputs needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, BuildError } {
+    std.sys.Fs.make_dir_all("$at/build")?
+    write_chain_table("$at/build", whole_text("$FACTS_JOIN_TABLE/head-every-set.txt"), whole_text("$FACTS_JOIN_TABLE/joins-every-set.tsv"), "emit-cli")?
+    std.sys.Fs.write_atomic("$at/build/Senior-Regular.otf", std.sys.Fs.read(package_file("$CASES/letters/font.otf"))?)?
+    put_text("$at/build/kern-classes.json", whole_text("$FACTS_CASES/kern-classes.json"))?
+    let inputs = gate_inputs(at, "$at/build", [])
+    inputs.dump = whole_text("$FACTS_CASES/spec.json")
+    let request = read_facts_request(whole_text("$FACTS_CASES/request.json"))?
+    inputs.extras.cosmetic = request.cosmetic.clone()
+    inputs
+}
+
+/// A unit that answers what a real one counts in a sweep of texts up to two symbols of the six: by its last symbol, the overlay, a cosmetic set, or one or two trigger groups. It fails where its spec or its facts are not there, and lists its arguments.
+priv const COUNTER: str = "config=; n=; groups=0\nfor a; do case \"$$a\" in --config=*) config=\"$${a#--config=}\";; --last=*) n=7;; --triggers=*) groups=$$((groups + 1));; esac; done\n[ -s \"$$2\" ] && [ -s \"$$3\" ] || { echo \"no spec or no facts\" >&2; exit 1; }\ncase \"$$config\" in ss10) n=42;; *ss06*) n=258;; esac\n[ -n \"$$n\" ] || case \"$$groups\" in 1) n=12;; 2) n=2;; esac\necho \"$$*\" >> \"$${0%/*}/asked\"\nprintf '{\"config\":\"%s\",\"sequences\":%s,\"shaping_runs\":%s,\"divergences_by_kind\":{},\"first_seen\":{},\"exemplars\":[],\"modes\":[]}' \"$$config\" \"$$n\" \"$$n\"\n"
+
+/// Writes the program each unit runs, a shell script, and asks for texts up to two symbols with it.
+priv fn ask_with(at: str, body: str) -> ConformAsk needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, std.os.Errno } {
+    put_text("$at/unit", "#!/bin/sh\n$body")?
+    ams_sweep.set_mode("$at/unit", 0o755)?
+    std.sys.Fs.make_dir_all("$at/temp")?
+    ConformAsk { max_length: 2, jobs: 3, relink_lock: "$at/relink.lock", unit_program: .Some("$at/unit") }
+}
+
+/// How a sweep of the fixture ends, in words, with the lines it wrote before that. Its scratch directory goes under `temp` in `at`. `lifeline` is the caller's, if it has one.
+priv fn conform_told(at: str, inputs: BuildInputs, stamp: str, ask: ConformAsk, lifeline: Option<str>) -> (str, str) needs { std.sys.Host, ams_sweep.Posix } fails { std.Malformed, ams_sweep.SweepError } {
+    let variables = std.sys.Env.snapshot().set("TMPDIR", "$at/temp")?
+    let watch = ams_sweep.StopWatch.open(lifeline)?
+    let ran = provide { std.sys.Env.Fixed(move variables) } { errors_into("$at/lines") { => try run_conformance(inputs, stamp, ask, mut watch) } }
+    watch.close()
+    let told = match ran {
+        .Ok(summary) => conform_text(summary),
+        .Err(.Refused { message }) => "refused: $message",
+        .Err(.Failed { message }) => "failed: $message",
+        .Err(.Stopped { cause }) => if cause == .Lifeline { "stopped by the lifeline" } else { "stopped by a signal" },
+    }
+    (told, whole_text("$at/lines"))
+}
+
+/// Whether the sweeps in `at` left nothing behind but the build: no scratch directory, and no summary.
+priv fn left_nothing(at: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.list("$at/temp")?.is_empty() && !std.sys.Fs.exists("$at/build/$CONFORM_SUMMARY")? }
+
+test "a sweep whose units answer leaves its summary, tells its progress and removes its scratch directory" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-conform-gate")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        let (told, lines) = conform_told(at, conform_checkout(at)?, "emit-cli", ask_with(at, COUNTER)?, .None)?
+        assert told == "{\n  \"sequences\": 42,\n  \"shaping_runs\": 1130,\n  \"divergences\": 0,\n  \"pass\": true,\n  \"notes\": []\n}"
+        assert std.sys.Fs.read_text("$at/build/$CONFORM_SUMMARY")? == "{\n  \"font\": \"$at/build/Senior-Regular.otf\",\n  \"sequences\": 42,\n  \"shaping_runs\": 1130,\n  \"divergences\": 0,\n  \"divergences_by_kind\": {},\n  \"pass\": true,\n  \"notes\": []\n}\n"
+        assert std.sys.Fs.list("$at/temp")?.is_empty()
+        let told_lines = lines.lines()
+        assert told_lines.len() == 52 && told_lines[0].starts_with("[t] load_tables 0.") && told_lines[0].ends_with("s")
+        for at in 1..52 { assert told_lines[at] == "[progress] $at/51 units" }
+        let asked = std.sys.Fs.read_text("$at/asked")?
+        assert asked.contains("/Senior-Regular.otf --max-length=2 --config=ss02+ss03+ss04+ss05 --features=ss02,ss03,ss04,ss05 --settle-features=ss02,ss03,ss04,ss05 --triggers=U+E652 --triggers=U+E670 --progress --lifeline=")
+        assert asked.contains(" --max-length=3 --config=ss02+ss03+ss04+ss05+ss06 --features=ss02,ss03,ss04,ss05,ss06 --settle-features=ss02,ss03,ss04,ss05 --progress ")
+    }
+}
+
+test "a build that cannot be swept and facts that are refused end the sweep before a unit starts" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-conform-gate")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        let inputs = conform_checkout(at)?
+        let ask = ask_with(at, COUNTER)?
+        let kern = "$at/build/kern-classes.json"
+        let (stale, _) = conform_told(at, inputs, "another", ask, .None)?
+        assert stale == "refused: the stamped window enumerations under $at/build are missing, unreadable, or were built from other sources than the ones on disk — run `uv run python -m engine.pipeline.run_build` (or a cycle pass) first; the sweep reads the tables a build left and builds none itself"
+        put_text(kern, "{}")?
+        assert conform_told(at, inputs, "emit-cli", ask, .None)?.0 == "refused: the sweep's facts were refused: $kern: not a ams-kern-classes/2 document"
+        std.sys.Fs.remove(kern)?
+        assert conform_told(at, inputs, "emit-cli", ask, .None)?.0 == "refused: $kern is missing or does not read ([Errno 2] No such file or directory: '$kern') — the sweep checks every shaped break against the kern assignment the font was compiled from, which a finished build writes beside it; run `uv run python -m engine.pipeline.run_build` (or a cycle pass) first"
+        put_text(kern, whole_text("$FACTS_CASES/kern-classes.json"))?
+        ask.max_length = 0
+        assert conform_told(at, inputs, "emit-cli", ask, .None)?.0 == "failed: the conformance sweep failed: texts.max_length is not a count of at least one"
+        // A temporary directory that is not there takes no scratch directory.
+        ask.max_length = 2
+        std.sys.Fs.remove_tree("$at/temp")?
+        assert conform_told(at, inputs, "emit-cli", ask, .None)?.0.starts_with("refused: the sweep's facts were refused: $at/temp/ams-conform-")
+        std.sys.Fs.make_dir_all("$at/temp")?
+        assert left_nothing(at)? && !std.sys.Fs.exists("$at/asked")?
+    }
+}
+
+test "a unit that fails or counts too few texts fails the sweep, with its scratch directory gone" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-conform-gate")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        let inputs = conform_checkout(at)?
+        assert conform_told(at, inputs, "emit-cli", ask_with(at, "case \"$$*\" in *--config=ss10*) echo boom >&2; exit 4;; esac\nexec sleep 60\n")?, .None)?.0 == "failed: the conformance sweep failed: unit 1 of 51 (ss10, swept whole): the sweep binary exited 4 on sweep-font: boom"
+        assert left_nothing(at)?
+        assert conform_told(at, inputs, "emit-cli", ask_with(at, COUNTER.replace("n=258", "n=257"))?, .None)?.0 == "failed: the conformance sweep failed: conformance sweep[ss06]: its units shaped 257 texts, not the 258 of every length it sweeps"
+        assert left_nothing(at)?
+    }
+}
+
+test "a stop ends the sweep with its units, before any starts and while they run" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-conform-gate")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let at = dir.path().clone()
+        let inputs = conform_checkout(at)?
+        let body = "echo $$$$ >> \"$${0%/*}/pids\"\ncase \"$$*\" in *--config=ss10*) while [ \"$$(wc -l < \"$${0%/*}/pids\")\" -lt 3 ]; do sleep 0.01; done; kill -TERM $$PPID;; esac\nexec sleep 60\n"
+        // The null device reads as a lifeline that has closed.
+        assert conform_told(at, inputs, "emit-cli", ask_with(at, body)?, .Some("/dev/null"))?.0 == "stopped by the lifeline"
+        assert left_nothing(at)? && !std.sys.Fs.exists("$at/pids")?
+        // Facts that are refused because of a stop yield to it.
+        put_text("$at/build/kern-classes.json", "{}")?
+        assert conform_told(at, inputs, "emit-cli", ask_with(at, body)?, .Some("/dev/null"))?.0 == "stopped by the lifeline"
+        put_text("$at/build/kern-classes.json", whole_text("$FACTS_CASES/kern-classes.json"))?
+        assert conform_told(at, inputs, "emit-cli", ask_with(at, body)?, .None)?.0 == "stopped by a signal"
+        let pids = std.sys.Fs.read_text("$at/pids")?.lines()
+        assert pids.len() == 3 && left_nothing(at)?
+        for pid in pids { assert ams_sweep.Posix.kill(std.num.parse_i64(pid)?.to_i32(), 0) != 0 }
+    }
+}
+
+/// The index of a fixture's dump, with ·May's policy, where `gate` gives one, a single record of this kind gated on ss04 whose slot, the left or the right, names these families. No set renames ·May, and ss04 renames ·It alone.
+priv fn gated_index(path: str, gate: Option<(ams_kernel.RecordKind, bool, Vec<str>)>) -> ams_kernel.Index needs { std.sys.Fs } fails { ams_kernel.IngestError } {
+    let spec = ams_kernel.parse_spec(whole_text(path))?
+    if gate is .Some(asked) {
+        let set = spec.symbols.intern("ss04")
+        let family: Vec<ams_kernel.Sym> = []
+        for name in asked.2 { family.push(spec.symbols.intern(name)) }
+        for entry in mut spec.root.runes {
+            if spec.symbols.resolve(entry.0) != "qsMay" { continue }
+            let record = entry.1.policy.refuse[0].clone()
+            let slot = record.when.right ?? { assert false }
+            slot.family = family.clone()
+            record.when = ams_kernel.When { left: if asked.1 { .Some(slot.clone()) } else { .None }, right: if asked.1 { .None } else { .Some(slot.clone()) }, self_entry: .None, self_exit: .None, word: .None, feature: .Some(set) }
+            entry.1.policy = ams_kernel.Policy { refuse: [], prefer: [], extend: [], contract: [], resolve: [], ..entry.1.policy.clone() }
+            match asked.0 {
+                .Refuse => entry.1.policy.refuse.push(record),
+                .Prefer => entry.1.policy.prefer.push(record),
+                .Extend => entry.1.policy.extend.push(record),
+                .Contract => entry.1.policy.contract.push(record),
+                .Resolve => entry.1.policy.resolve.push(record),
+            }
+        }
+    }
+    ams_kernel.Index.build(move spec, [])
+}
+
+/// The letters of the groups that ss03 and ss04 give together, in words.
+priv fn groups_told(index: ams_kernel.Index) -> str {
+    let told: Vec<str> = []
+    for group in combined_groups(index, ["ss03", "ss04"]) { told.push(std.text.join(ams_kernel.texts_of(index, group), " ")) }
+    std.text.join(told, ", ")
+}
+
+test "a right slot of renamed letters confines every record but a prefer, and a left slot confines none" {
+    provide { std.sys.Host } {
+        let spec = "fixtures/mini-spec.json"
+        assert groups_told(gated_index(spec, .None)?) == "qsTea, qsIt"
+        for kind in ams_kernel.RECORD_KINDS {
+            assert groups_told(gated_index(spec, .Some((kind, false, ["qsIt"])))?) == (if kind == .Prefer { "qsTea" } else { "qsTea, qsIt" })
+            assert groups_told(gated_index(spec, .Some((kind, false, ["qsIt", "qsTea"])))?) == "qsTea"
+            assert groups_told(gated_index(spec, .Some((kind, false, [])))?) == "qsTea"
+            assert groups_told(gated_index(spec, .Some((kind, true, ["qsIt"])))?) == "qsTea"
+        }
+    }
+}
+
+test "the sweep covers the acceptance configurations, the cosmetic sets beside every other and each combination no other names" {
+    provide { std.sys.Host } {
+        let index = gated_index("$FACTS_CASES/spec.json", .None)?
+        let configs = swept_configs(index)
+        let told: Vec<str> = []
+        for config in configs {
+            let roster = match config.roster { .Settlement => "settlement", .Overlay => "overlay", .Cosmetic => "cosmetic", .Combined => "combined" }
+            told.push("${config.name} $roster ${std.text.join(config.features, ",")}>${std.text.join(config.settle_features, ",")} ${config.cosmetic} ${config.overlay}")
+        }
+        assert told[..10] == [
+            "default settlement > false false", "ss03 settlement ss03>ss03 false false", "ss04 settlement ss04>ss04 false false", "ss05 settlement ss05>ss05 false false", "ss03+ss05 settlement ss03,ss05>ss03,ss05 false false",
+            "ss07 settlement ss07>ss07 false false", "ss10 overlay ss10>ss10 false true", "ss06 cosmetic ss06> true false", "ss06+ss07 cosmetic ss06,ss07>ss07 true false", "ss02+ss03+ss04+ss05+ss06 cosmetic ss02,ss03,ss04,ss05,ss06>ss02,ss03,ss04,ss05 true false",
+        ]
+        let combined: Vec<str> = []
+        for config in configs { if config.roster == .Combined { combined.push(config.name.clone()) } }
+        assert combined == ["ss02", "ss02+ss03", "ss02+ss04", "ss02+ss05", "ss03+ss04", "ss04+ss05", "ss02+ss03+ss04", "ss02+ss03+ss05", "ss02+ss04+ss05", "ss03+ss04+ss05", "ss02+ss03+ss04+ss05"]
+        let triggers = combined_triggers(index, configs)
+        assert triggers.len() == 11 && triggers[0].config == 10 && triggers[0].groups == [[0xE652]]
+        assert triggers[1].groups == [[0xE652]] && triggers[2].groups == [[0xE652], [0xE670]] && triggers[10].groups == [[0xE652], [0xE670]]
+        // A ligature is spelled by its letters.
+        let mini = gated_index("fixtures/mini-spec.json", .None)?
+        let .Some(ligature) = mini.sym_of("qsDay_qsUtter") else { assert false }
+        assert trigger_letters(mini, [ligature]) == [0xE653, 0xE67A]
+    }
+}
+
+test "the texts asked for are counted as the driver counts them" {
+    let alphabet: Vec<u32> = [97, 98, 99, 100, 101]
+    let every: Vec<Vec<Vec<u32>>> = [[], [[97]], [[97, 98], [98]], [[97], [98], [99, 100]], [[97], [97]]]
+    for groups in every {
+        for length in 1u64..6 { assert ams_sweep.texts_holding(alphabet, groups, .None, length, length) == .Some(texts_holding_each(alphabet, groups, length)) }
+    }
+}
+
+test "a run of other configurations, texts or units than were asked for is no pass" {
+    provide { std.sys.Host } {
+        let index = gated_index("$FACTS_CASES/spec.json", .None)?
+        let ask = ConformAsk { max_length: 2, jobs: 1, relink_lock: "lock", unit_program: .None }
+        let request = conform_request(index, Checkout.at("/c", .None), ask, "spec.json", "facts.json")
+        assert request.font == "/c/engine/out/build/Senior-Regular.otf" && request.summary == "/c/engine/out/build/conform_summary.json"
+        let results: Vec<ams_sweep.ConfigResult> = []
+        for config in request.configs {
+            let result = ams_sweep.ConfigResult.new(config.name)
+            result.sequences = match config.roster { .Settlement | .Overlay => 42, .Cosmetic => 258, .Combined => if config.features.contains("ss04") { 2 } else { 12 } }
+            results.push(result)
+        }
+        hold_to_asked(index, request, 2, results, 51)?
+        assert held_apart(index, request, results, 50) == "it counted the units as 50, not the 51 asked for"
+        results[0].sequences = 41
+        let counted = held_apart(index, request, results, 51)
+        assert counted.starts_with("it counted the texts shaped as [('default', 41), ('ss03', 42), ") && counted.contains(")], not the [('default', 42), ('ss03', 42), ") && counted.ends_with("('ss02+ss03+ss04+ss05', 2)] asked for")
+        results.truncate(2)
+        assert held_apart(index, request, results, 51).starts_with("it answered results for ['default', 'ss03'], not the ['default', 'ss03', 'ss04', ")
+    }
+}
+
+/// Why these results are not the ones asked for.
+priv fn held_apart(index: ams_kernel.Index, request: ams_sweep.RunRequest, results: [ams_sweep.ConfigResult], units: u64) -> str {
+    let held = try hold_to_asked(index, request, 2, results, units)
+    let .Err(.Failed { message }) = held else { return "they are" }
+    let head = "the conformance sweep failed: sweep-run answered a run other than the one asked for: "
+    assert message.starts_with(head)
+    message[head.len()..].clone()
+}
+
+test "a summary with a divergence fails the gate and prints the kept ones" {
+    let summary = ams_sweep.SweepSummary { font: "f.otf", sequences: 3, shaping_runs: 9, by_kind: [], divergences: 0, exemplar_lines: [], notes: ["mode"] }
+    assert conform_text(summary) == "{\n  \"sequences\": 3,\n  \"shaping_runs\": 9,\n  \"divergences\": 0,\n  \"pass\": true,\n  \"notes\": [\n    \"mode\"\n  ]\n}"
+    summary.divergences = 2
+    summary.exemplar_lines.push("default E650 position 0")
+    assert conform_text(summary).ends_with("  \"pass\": false,\n  \"notes\": [\n    \"mode\"\n  ],\n  \"divergence_exemplars\": [\n    \"default E650 position 0\"\n  ]\n}")
+}
