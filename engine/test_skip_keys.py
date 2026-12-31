@@ -351,6 +351,17 @@ def test_recipe_probe_is_blind_to_the_callers_overrides(tmp_path, monkeypatch):
     assert make_test_key.make_test_closure_fingerprint(root) == plain
 
 
+@pytest.mark.parametrize("level", ["1", "2"])
+def test_recipe_probe_is_blind_to_how_deep_its_caller_runs(tmp_path, monkeypatch, level):
+    """`make draft-release` and `make test` take the key one make deep, and the cycle's gate:make-test two. A sub-make names its level and its directory in lines around the recipe, so a key that held them would match no key taken at another depth, and the release would refuse a tree whose suite the cycle has just passed."""
+    root = _git_repo(tmp_path)
+    monkeypatch.delenv("MAKELEVEL", raising=False)
+    plain = make_test_key.make_test_closure_fingerprint(root)
+    assert plain is not None
+    monkeypatch.setenv("MAKELEVEL", level)
+    assert make_test_key.make_test_closure_fingerprint(root) == plain
+
+
 def test_recipe_pins_cover_the_repos_own_executed_rules(monkeypatch):
     """`MAKE_TEST_RECIPE_PINS` must pin every variable the repository's real `test` rule reads, not only the one the fake Makefile uses. The test runs the probe on the live Makefile with FORCE=1 in the environment and expects the same probe line as without it."""
     monkeypatch.delenv("FORCE", raising=False)

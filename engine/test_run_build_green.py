@@ -1,4 +1,4 @@
-"""Tests for the green records and check lines run_build writes, plus its exit handling and the conformance sweep's units. An interactive run_build, `--kern-only` and `--conform-only` record the same green files the artifact cycle skips on, so a fix verified by hand is not verified again by the next cycle, and each records its result as a check line in the timings journal. The results come from artifact_cycle's evaluators (`evaluate_run_build_gate`, `evaluate_conform_gate`)."""
+"""Tests for the green records and check lines run_build writes, plus its exit handling and the conformance sweep's units. An interactive run_build, `--kern-only` and `--conform-only` record the same green files the artifact cycle skips on, so a fix verified by hand is not verified again by the next cycle, and each records its result as a check line in the timings journal. The results come from run_build_gates' evaluators (`evaluate_run_build_gate`, `evaluate_conform_gate`)."""
 
 import contextlib
 import dataclasses
