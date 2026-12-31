@@ -180,7 +180,8 @@ test "a sweep stops with its caller, and one whose program is built again fails"
         let end = bench.ended(pid)
         assert end.status == ams_sweep.LIFELINE_EXIT && end.answer == "" && !bench.has(CONFORM_SUMMARY)
         let _ = bench.ended(caller.pid)
-        bench.hook("sweep-font", "if mkdir \"$$here/again\" 2>/dev/null; then cp -p \"$$here/kernel.sh\" \"$$here/again/k\" && mv \"$$here/again/k\" \"$$here/kernel.sh\"; fi\n")?
+        // One unit of those that start at once does it, by a file that only one can make. Ubuntu 26.04's `mkdir` lets two make one folder.
+        bench.hook("sweep-font", "if (set -C; : >\"$$here/again\") 2>/dev/null; then cp -p \"$$here/kernel.sh\" \"$$here/next\" && mv \"$$here/next\" \"$$here/kernel.sh\"; fi\n")?
         let again = bench.run("conform", ["--max-length=1"])?
         assert again.answer == "" && again.red_line() == "1 font conformance failed: the program was built again while the sweep ran, so its units may have run other code; run it again"
         assert bench.kept(CONFORM_GREEN) == "" && bench.journal() == ["conform FAILED 1"]
@@ -189,7 +190,7 @@ test "a sweep stops with its caller, and one whose program is built again fails"
         bench.edit("glyph_data/runes/qsPea.yaml", SMALL_KERN, "by: 2}")?
         assert bench.run("build", ["--kern-only"])?.red() == "-"
         std.sys.write_text("${bench.out}/kern-classes.json", classes)?
-        std.sys.Fs.remove_tree("${bench.home}/program/again")?
+        std.sys.Fs.remove("${bench.home}/program/again")?
         assert bench.run("conform", ["--max-length=1"])?.red_line().contains(" font-vs-settle divergence(s); see conform_summary.json") && std.sys.Fs.exists("${bench.home}/program/again")?
     }
 }

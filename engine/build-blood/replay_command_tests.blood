@@ -127,7 +127,7 @@ test "a green walk is no green once its program was built again, and restores no
         defer std.r#test.TempDir.close_quiet(move dir)
         let bench = BuildBench.new(dir.path())?
         let _ = bench.pass([])?
-        bench.hook("replay-strings", "if mkdir \"$$here/again\" 2>/dev/null; then cp -p \"$$here/kernel.sh\" \"$$here/again/k\" && mv \"$$here/again/k\" \"$$here/kernel.sh\"; fi\n")?
+        bench.hook("replay-strings", "if (set -C; : >\"$$here/again\") 2>/dev/null; then cp -p \"$$here/kernel.sh\" \"$$here/next\" && mv \"$$here/next\" \"$$here/kernel.sh\"; fi\n")?
         assert bench.run("replay", ["--threads=1"])?.walk_red() == "1 ams: the program was built again while the replay ran, so its units may have run another kernel; run it again"
         assert bench.kept(DEEP_REPLAY_GREEN) == "" && bench.journal() == ["replay-deep FAILED 1"]
         bench.hook("replay-strings", "")?
