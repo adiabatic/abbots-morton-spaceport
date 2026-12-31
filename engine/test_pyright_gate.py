@@ -9,8 +9,7 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 
-from engine.tools import artifact_cycle as ac
-from engine.tools import cycle_paths
+from engine.tools import cycle_paths, green_record
 from engine.tools import pyright_gate as pg
 from engine.tools import sweep_binary
 
@@ -100,7 +99,7 @@ def test_the_closure_follows_pyproject_and_git_rather_than_a_hand_list(tmp_path)
 
 def test_an_unrequested_check_neither_spawns_nor_consults_the_record(monkeypatch):
     _spawn_stub(monkeypatch, None)
-    ac.record_green(cycle_paths.PYRIGHT_GREEN, "p-1")
+    green_record.record_green(cycle_paths.PYRIGHT_GREEN, "p-1")
     _fingerprints(monkeypatch, [])
     assert pg.begin({}, ROOT) is None
     assert pg.begin({pg.PYRIGHT_ENV: "0"}, ROOT) is None
@@ -113,14 +112,14 @@ def test_a_green_check_records_the_closure_it_was_spawned_over(monkeypatch, caps
     assert check is not None
     assert spawned == [(pg.ARGV, {"PATH": "/bin"})]
     assert check.wait() == 0
-    record = ac.read_green_record(cycle_paths.PYRIGHT_GREEN)
+    record = green_record.read_green_record(cycle_paths.PYRIGHT_GREEN)
     assert record is not None
     assert record["fingerprint"] == "p-1"
     assert "pyright: green — closure fingerprint recorded in" in capsys.readouterr().out
 
 
 def test_a_matching_record_answers_before_anything_spawns(monkeypatch, capsys):
-    ac.record_green(cycle_paths.PYRIGHT_GREEN, "p-1")
+    green_record.record_green(cycle_paths.PYRIGHT_GREEN, "p-1")
     _fingerprints(monkeypatch, ["p-1"])
     _spawn_stub(monkeypatch, None)
     check = pg.begin({pg.PYRIGHT_ENV: "1"}, ROOT)
@@ -134,7 +133,7 @@ def test_a_matching_record_answers_before_anything_spawns(monkeypatch, capsys):
 
 
 def test_force_spawns_over_a_matching_record(monkeypatch):
-    ac.record_green(cycle_paths.PYRIGHT_GREEN, "p-1")
+    green_record.record_green(cycle_paths.PYRIGHT_GREEN, "p-1")
     _fingerprints(monkeypatch, ["p-1", "p-1"])
     spawned = _spawn_stub(monkeypatch, 0)
     check = pg.begin({pg.PYRIGHT_ENV: pg.FORCE}, ROOT)
@@ -144,18 +143,18 @@ def test_force_spawns_over_a_matching_record(monkeypatch):
 
 def test_a_red_check_over_its_recorded_closure_deletes_the_record(monkeypatch, capsys):
     """A forced red run over the recorded closure contradicts the record, so the record is deleted. The caller fails the run on the exit code."""
-    ac.record_green(cycle_paths.PYRIGHT_GREEN, "p-1")
+    green_record.record_green(cycle_paths.PYRIGHT_GREEN, "p-1")
     _fingerprints(monkeypatch, ["p-1"])
     _spawn_stub(monkeypatch, 1)
     check = pg.begin({pg.PYRIGHT_ENV: pg.FORCE}, ROOT)
     assert check is not None and check.wait() == 1
-    assert ac.read_green_record(cycle_paths.PYRIGHT_GREEN) is None
+    assert green_record.read_green_record(cycle_paths.PYRIGHT_GREEN) is None
     assert "pyright: FAILED (exit 1)" in capsys.readouterr().out
 
 
 def test_an_abandoned_check_is_ended_and_evaluates_nothing(monkeypatch, capsys):
     """An interrupted run terminates and joins the process, keeps the green record despite the nonzero exit, and prints that the check was abandoned instead of failed."""
-    ac.record_green(cycle_paths.PYRIGHT_GREEN, "p-1")
+    green_record.record_green(cycle_paths.PYRIGHT_GREEN, "p-1")
     _fingerprints(monkeypatch, ["p-1"])
     spawned = _spawn_stub(monkeypatch, 130)
     check = pg.begin({pg.PYRIGHT_ENV: pg.FORCE}, ROOT)
@@ -163,7 +162,7 @@ def test_an_abandoned_check_is_ended_and_evaluates_nothing(monkeypatch, capsys):
     check.abandon()
     assert check.process.terminated
     assert len(spawned) == 1
-    record = ac.read_green_record(cycle_paths.PYRIGHT_GREEN)
+    record = green_record.read_green_record(cycle_paths.PYRIGHT_GREEN)
     assert record is not None and record["fingerprint"] == "p-1"
     out = capsys.readouterr().out
     assert "pyright: abandoned" in out and "FAILED" not in out
@@ -176,18 +175,18 @@ def test_a_closure_that_moved_during_the_check_records_nothing(monkeypatch, caps
     _spawn_stub(monkeypatch, 0)
     check = pg.begin({pg.PYRIGHT_ENV: "1"}, ROOT)
     assert check is not None and check.wait() == 0
-    assert ac.read_green_record(cycle_paths.PYRIGHT_GREEN) is None
+    assert green_record.read_green_record(cycle_paths.PYRIGHT_GREEN) is None
     assert "green not recorded" in capsys.readouterr().out
 
 
 def test_without_git_the_check_runs_and_records_nothing(monkeypatch, capsys):
-    ac.record_green(cycle_paths.PYRIGHT_GREEN, "p-1")
+    green_record.record_green(cycle_paths.PYRIGHT_GREEN, "p-1")
     _fingerprints(monkeypatch, [None])
     spawned = _spawn_stub(monkeypatch, 0)
     check = pg.begin({pg.PYRIGHT_ENV: "1"}, ROOT)
     assert check is not None and check.wait() == 0
     assert len(spawned) == 1
-    record = ac.read_green_record(cycle_paths.PYRIGHT_GREEN)
+    record = green_record.read_green_record(cycle_paths.PYRIGHT_GREEN)
     assert record is not None and record["fingerprint"] == "p-1"
     assert "not recorded" in capsys.readouterr().out
 
@@ -250,7 +249,7 @@ def test_a_green_is_recorded_when_the_process_exits_not_when_the_caller_joins(he
     assert first is not None and first._watcher is not None
     release.touch()
     first._watcher.join(timeout=60)
-    record = ac.read_green_record(cycle_paths.PYRIGHT_GREEN)
+    record = green_record.read_green_record(cycle_paths.PYRIGHT_GREEN)
     assert record is not None and record["fingerprint"] == "p-1"
     second = pg.begin({pg.PYRIGHT_ENV: "1"}, ROOT, env=_code(0))
     assert second is not None and second.process is None and second._waiter is None
@@ -281,7 +280,7 @@ def test_a_closure_that_moved_during_the_first_check_makes_the_second_run_its_ow
     assert "green not recorded" in capsys.readouterr().out
     assert second.wait() == 0
     assert _count(runs) == 2
-    record = ac.read_green_record(cycle_paths.PYRIGHT_GREEN)
+    record = green_record.read_green_record(cycle_paths.PYRIGHT_GREEN)
     assert record is not None and record["fingerprint"] == "p-2"
 
 
@@ -325,7 +324,7 @@ def test_abandoning_a_check_the_waiter_spawned_kills_it_records_nothing_and_ends
     assert not second._waiter.is_alive()
     assert second.process.returncode != 0
     assert "pyright: abandoned" in capsys.readouterr().out
-    assert ac.read_green_record(cycle_paths.PYRIGHT_GREEN) is None
+    assert green_record.read_green_record(cycle_paths.PYRIGHT_GREEN) is None
     third = pg.begin({pg.PYRIGHT_ENV: "1"}, ROOT, env=_code(0))
     assert third is not None and third._waiter is None
     assert third.wait() == 0
@@ -364,7 +363,7 @@ def test_abandoning_a_check_whose_green_was_recorded_reports_the_green_and_keeps
     first._watcher.join(timeout=60)
     first.abandon()
     assert "pyright: green — closure fingerprint recorded in" in capsys.readouterr().out
-    record = ac.read_green_record(cycle_paths.PYRIGHT_GREEN)
+    record = green_record.read_green_record(cycle_paths.PYRIGHT_GREEN)
     assert record is not None and record["fingerprint"] == "p-1"
 
 
@@ -380,7 +379,7 @@ def test_a_lock_file_that_cannot_be_opened_leaves_the_check_to_run_without_it(
     assert check is not None and check.process is not None
     assert "deciding without the type check's lock" in capsys.readouterr().out
     assert check.wait() == 0
-    record = ac.read_green_record(cycle_paths.PYRIGHT_GREEN)
+    record = green_record.read_green_record(cycle_paths.PYRIGHT_GREEN)
     assert record is not None and record["fingerprint"] == "p-1"
     assert _count(runs) == 1
 

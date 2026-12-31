@@ -19,11 +19,13 @@ import pytest
 from engine.pipeline import build_exec, fingerprint, fixtures, kernel_exec, run_build, spec_exec
 from engine.review import landing
 from engine.tools import (
-    artifact_cycle,
     blood_build,
     blood_harfbuzz,
     build_record,
+    contracts_closure,
     cycle_timings,
+    make_test_key,
+    skip_keys,
     sweep_binary,
 )
 
@@ -146,10 +148,10 @@ def table_driver_answer() -> tuple[str, ...]:
     return tuple(path.relative_to(REPO_ROOT / blood_build.WORKSPACE).as_posix() for path in reached)
 
 
-# The questions the keys ask the compiler about what definitions reach (`blood_build.reached_sources`): the table driver's (`run_build.table_build_code_digest`) and the sweeps' (`artifact_cycle.deep_sweep_skip_lines`).
+# The questions the keys ask the compiler about what definitions reach (`blood_build.reached_sources`): the table driver's (`run_build.table_build_code_digest`) and the sweeps' (`skip_keys.deep_sweep_skip_lines`).
 REACH_QUESTIONS = (
     (run_build.TABLE_DRIVER_ENTRIES, run_build.TABLE_DRIVER_HOMES),
-    (artifact_cycle.SWEEP_BLOOD_ENTRIES, artifact_cycle.SWEEP_BLOOD_HOMES),
+    (skip_keys.SWEEP_BLOOD_ENTRIES, skip_keys.SWEEP_BLOOD_HOMES),
 )
 
 
@@ -169,8 +171,8 @@ def keys(root: Path = REPO_ROOT) -> dict[str, Any]:
     """Every key, stamp and record's lines that cover the programs' sources."""
     spec = fixtures.mini_spec()
     return {
-        "deep sweep": artifact_cycle.deep_sweep_skip_lines(root),
-        "deep replay": artifact_cycle.deep_replay_structure_stamp(root, spec),
+        "deep sweep": skip_keys.deep_sweep_skip_lines(root),
+        "deep replay": skip_keys.deep_replay_structure_stamp(root, spec),
         "locality": run_build.locality_lines(spec, root),
         "memo": run_build.memo_structure_stamp(spec, root),
         "tables' stamp": run_build.tables_inputs(),
@@ -178,9 +180,9 @@ def keys(root: Path = REPO_ROOT) -> dict[str, Any]:
         "stage_a": fingerprint.stage_a(root)["pipeline_code"],
         "review_code": fingerprint.review_code_value(root),
         "table build": run_build.table_build_code_digest(root),
-        "run_build": artifact_cycle.run_build_skip_lines(root),
-        "font suite": artifact_cycle.make_test_font_lines(root),
-        "contracts": artifact_cycle.contracts_closure(root),
+        "run_build": skip_keys.run_build_skip_lines(root),
+        "font suite": make_test_key.make_test_font_lines(root),
+        "contracts": contracts_closure.contracts_closure(root),
         "land": landing.code_digest(root / "engine" / "review"),
     }
 
@@ -188,7 +190,7 @@ def keys(root: Path = REPO_ROOT) -> dict[str, Any]:
 def classes(directory: Path) -> Path:
     """A sidecar of behavior classes, without which the sweeps have no key."""
     sidecar = directory / "behavior_classes.json"
-    sidecar.write_text(json.dumps({"format": artifact_cycle.BEHAVIOR_CLASSES_FORMAT, "classes": ["a"]}))
+    sidecar.write_text(json.dumps({"format": skip_keys.BEHAVIOR_CLASSES_FORMAT, "classes": ["a"]}))
     return sidecar
 
 
@@ -212,11 +214,12 @@ def test_a_key_moves_with_the_sources_the_compiler_and_the_harfbuzz_pin(tmp_path
 
 def test_every_key_covers_the_programs(monkeypatch, tmp_path):
     """Each carries the compiler-version line that `key_lines` and `reach_lines` both give, so none passes for current after a change of compiler; `fingerprint.hash_code` adds `key_lines` to each digest it makes over code."""
-    monkeypatch.setattr(artifact_cycle, "_sha256_path", lambda path: f"digest of {path.name}")
+    monkeypatch.setattr(make_test_key, "_sha256_path", lambda path: f"digest of {path.name}")
+    monkeypatch.setattr(contracts_closure, "_sha256_path", lambda path: f"digest of {path.name}")
     monkeypatch.setattr("engine.tools.build_fonts.senior_staleness", lambda _root: None)
     monkeypatch.setattr("engine.tools.build_fonts.BUILD_OUT", Path("engine/no-build"))
     monkeypatch.setattr(
-        artifact_cycle, "BEHAVIOR_CLASSES", REPO_ROOT / os.path.relpath(classes(tmp_path), REPO_ROOT)
+        skip_keys, "BEHAVIOR_CLASSES", REPO_ROOT / os.path.relpath(classes(tmp_path), REPO_ROOT)
     )
     before = keys()
     version = blood_build.pinned_version(REPO_ROOT)
@@ -234,14 +237,14 @@ def test_a_change_of_compiler_reruns_the_whole_build(monkeypatch):
     """The last green build is then neither a plain skip nor a font-only rebuild, and does not count as gate-side."""
 
     def lines() -> list[str]:
-        return artifact_cycle.run_build_skip_lines(REPO_ROOT)
+        return skip_keys.run_build_skip_lines(REPO_ROOT)
 
     record = {"fingerprint": "green", "files": dict(line.split("\t", 1) for line in lines())}
     monkeypatch.setattr(blood_build, "compiler_version", lambda _root: "another")
     current = dict(line.split("\t", 1) for line in lines())
-    assert artifact_cycle.moved_input_labels(record, current) == [blood_build.VERSION_LABEL]
-    assert artifact_cycle.kern_only_rebuild(record, current) is None
-    assert not artifact_cycle.only_gate_side_moved(record, current)
+    assert skip_keys.moved_input_labels(record, current) == [blood_build.VERSION_LABEL]
+    assert skip_keys.kern_only_rebuild(record, current) is None
+    assert not skip_keys.only_gate_side_moved(record, current)
 
 
 SOURCE = """// What the file is for.
@@ -430,9 +433,9 @@ def test_the_engine_suites_closure_holds_a_package_source_whole(checkout):
     """A test can read a comment."""
     write_kernel_source(checkout, SOURCE)
     subprocess.run(["git", "init", "-q", str(checkout)], check=True)
-    key, labels = artifact_cycle.contracts_closure(checkout)
+    key, labels = contracts_closure.contracts_closure(checkout)
     write_kernel_source(checkout, SOURCE.replace("A pair", "Two numbers"))
-    moved_key, moved = artifact_cycle.contracts_closure(checkout)
+    moved_key, moved = contracts_closure.contracts_closure(checkout)
     assert labels is not None and moved is not None
     assert moved_key != key
     assert {name for name in labels if labels[name] != moved[name]} == {"engine/kernel-blood/main.blood"}

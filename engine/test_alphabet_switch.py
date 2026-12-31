@@ -20,7 +20,7 @@ from engine.pipeline import (
     spec_load,
 )
 from engine.review import build, landing
-from engine.tools import artifact_cycle, blood_build, cycle_timings, fault_kit, sweep_binary
+from engine.tools import artifact_cycle, blood_build, cycle_timings, fault_kit, skip_keys, sweep_binary
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SMALL = "qsTea, qsUtter,qsDay_qsUtter,qsDay"
@@ -102,8 +102,8 @@ def _stamps(root: Path, record_dir: str) -> dict:
     fingerprint.write_stage_a(records, fingerprint.stage_a(root))
     return {
         "tables": run_build.tables_inputs(),
-        "skip": artifact_cycle.run_build_skip_lines(root),
-        "skip_value": artifact_cycle.run_build_skip_fingerprint(root),
+        "skip": skip_keys.run_build_skip_lines(root),
+        "skip_value": skip_keys.run_build_skip_fingerprint(root),
         "stage_a": (records / fingerprint.STAGE_A_FILENAME).read_text(),
         "records": records,
     }

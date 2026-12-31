@@ -44,7 +44,7 @@ from engine.pipeline.model import (
     KernFollower,
     KernRecord,
 )
-from engine.tools import gsub_rules
+from engine.tools import cycle_stop, gsub_rules
 
 # The settlement configurations the mini font's units sweep.
 CONFIGS = ("default", "ss03")
@@ -489,7 +489,7 @@ def test_the_constants_the_programs_and_the_python_both_spell_are_equal():
     from engine.pipeline import model, output_sink
     from engine.pipeline.labels import BOUNDARY_GLYPH_NAMES as LABELS
     from engine.tools import sweep_facts_exec, sweep_run_exec
-    from engine.tools.artifact_cycle import BEHAVIOR_CLASSES_FORMAT
+    from engine.tools.skip_keys import BEHAVIOR_CLASSES_FORMAT
 
     spelled = {what: _strings(path, name) for what, (path, name) in SPELLED.items()}
     assert spelled.pop("facts written") == spelled.pop("facts read") != []
@@ -1113,9 +1113,9 @@ def test_a_failing_unit_raises_the_drivers_error_naming_the_unit(mini_facts, tmp
 
 @pytest.mark.usefixtures("one_driver")
 def test_a_stop_signal_to_the_binary_raises_cycle_stopped_and_leaves_no_unit(mini_facts, tmp_path):
-    """SIGTERM sent to the binary while its units run kills every unit's process and ends the run with 128 plus the signal's number, which the exec raises as `artifact_cycle.CycleStopped`, as `deep_sweep.main` catches it."""
+    """SIGTERM sent to the binary while its units run kills every unit's process and ends the run with 128 plus the signal's number, which the exec raises as `cycle_stop.CycleStopped`, as `deep_sweep.main` catches it."""
     from engine.tools import sweep_run_exec
-    from engine.tools.artifact_cycle import CycleStopped
+    from engine.tools.cycle_stop import CycleStopped
 
     parents = tmp_path / "parents"
     program = _stand_in(tmp_path, f'echo "$PPID" >> "{parents}"\nexec sleep 30')
@@ -1275,7 +1275,7 @@ import json, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 from engine.tools import sweep_run_exec
-from engine.tools.artifact_cycle import CycleStopped, stop_signals
+from engine.tools.cycle_stop import CycleStopped, stop_signals
 
 request = json.loads(Path(sys.argv[2]).read_text())
 with stop_signals():
@@ -1290,7 +1290,7 @@ sys.exit(0)
 
 @pytest.mark.usefixtures("one_driver")
 def test_a_stop_that_reaches_this_process_is_forwarded_to_the_driver_and_leaves_no_unit(mini_facts, tmp_path):
-    """A stop signal that reaches the Python process alone, as `kill` on the deep sweep or a launchd job's stop sends one, raises `CycleStopped` there (`artifact_cycle.stop_signals`), and the exec forwards the stop by closing the driver's lifeline: the driver kills every unit, waits for their pipes to close and exits, and the process exits with 128 plus the signal's number, leaving neither the driver nor any unit running."""
+    """A stop signal that reaches the Python process alone, as `kill` on the deep sweep or a launchd job's stop sends one, raises `CycleStopped` there (`cycle_stop.stop_signals`), and the exec forwards the stop by closing the driver's lifeline: the driver kills every unit, waits for their pipes to close and exits, and the process exits with 128 plus the signal's number, leaving neither the driver nor any unit running."""
     from engine.tools import sweep_binary
 
     pids = tmp_path / "pids"
@@ -1377,3 +1377,24 @@ def test_the_drivers_progress_and_report_reach_the_caller_as_console_lines(mini_
     others = [line for line in said if not line.startswith(console.PROGRESS)]
     assert others and all(line.startswith("deep sweep[") for line in others), others
     assert all(console.parse_line(line) is None for line in others)
+
+
+def test_stop_signals_raises_once_leaves_an_ignored_signal_alone_and_restores_the_handlers(
+    stop_dispositions,
+):
+    """The handler raises for the first signal and ignores the rest, because a group signal reaches the driver twice (directly and forwarded by its `uv run` wrapper) and the second must not interrupt the cleanup the first started. A signal ignored on entry stays ignored, as `nohup` leaves SIGHUP, and every replaced handler is restored on exit. The test calls the handler directly, so the test process receives no signal."""
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    with cycle_stop.stop_signals():
+        assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
+        stop = signal.getsignal(signal.SIGTERM)
+        assert callable(stop)
+        assert signal.getsignal(signal.SIGINT) is stop
+        with pytest.raises(cycle_stop.CycleStopped) as caught:
+            stop(signal.SIGTERM, None)
+        assert caught.value.signum == signal.SIGTERM
+        assert isinstance(caught.value, KeyboardInterrupt)
+        assert stop(signal.SIGINT, None) is None
+        assert stop(signal.SIGTERM, None) is None
+    assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
+    assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler

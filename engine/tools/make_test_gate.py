@@ -21,15 +21,14 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from engine.tools import cycle_paths, write_meter
-from engine.tools.artifact_cycle import (
-    WHOLE_SUITE_ENV,
-    gate_lock,
+from engine.tools.artifact_cycle import WHOLE_SUITE_ENV, gate_lock
+from engine.tools.cycle_timings import CYCLE_RUN_ENV, CheckResult, record_check
+from engine.tools.make_test_key import (
     make_test_closure_fingerprint,
     make_test_skippable,
     read_make_test_green,
     record_make_test_green,
 )
-from engine.tools.cycle_timings import CYCLE_RUN_ENV, CheckResult, record_check
 
 PYTEST_ARGV = ["uv", "run", "pytest", "test/", "site/", "-n", "auto", "--dist", "worksteal"]
 CHECK = "make-test"

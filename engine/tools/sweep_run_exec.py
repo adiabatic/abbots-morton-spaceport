@@ -2,13 +2,13 @@
 
 `facts_written` writes the facts file every unit reads into a scratch directory it removes when its block ends, through the build binary (`sweep_facts_exec.sweep_facts`, over the table a build left and the kern assignment beside its font). `request_document` writes the request over those facts, `plan` asks the binary for the units it would run (`--plan`), and `run` runs it and returns its answer, which `Answer.of` reads and refuses unless every field the driver writes is there and its counts agree with one another. `conform_sweep` is gate:conform's whole sweep: the facts, the request and the run.
 
-`run` passes the binary a lifeline (`--lifeline`), the read end of a pipe whose write end this process holds until the binary is reaped and passes to no other child, so however this process ends the binary stops and kills its units, and each unit stops through a lifeline of its own if the binary itself is killed outright. Each line the binary writes to stderr that is not its error, the `[progress]` lines and the deep sweep's report, goes to `say` as it arrives, `console.say` by default, so the lines reach this process's stdout as the run makes them. An exception that ends the wait, a stop signal's `KeyboardInterrupt` among them (`artifact_cycle.CycleStopped`, which `artifact_cycle.stop_signals` raises), forwards the stop to the binary by closing the lifeline and then the request's standard input, so a binary still reading its request meets the end of it, and gives the binary `STOP_GRACE_SECONDS` to kill its units, wait for their pipes to close and exit before it is killed, and the exception then propagates.
+`run` passes the binary a lifeline (`--lifeline`), the read end of a pipe whose write end this process holds until the binary is reaped and passes to no other child, so however this process ends the binary stops and kills its units, and each unit stops through a lifeline of its own if the binary itself is killed outright. Each line the binary writes to stderr that is not its error, the `[progress]` lines and the deep sweep's report, goes to `say` as it arrives, `console.say` by default, so the lines reach this process's stdout as the run makes them. An exception that ends the wait, a stop signal's `KeyboardInterrupt` among them (`cycle_stop.CycleStopped`, which `cycle_stop.stop_signals` raises), forwards the stop to the binary by closing the lifeline and then the request's standard input, so a binary still reading its request meets the end of it, and gives the binary `STOP_GRACE_SECONDS` to kill its units, wait for their pipes to close and exit before it is killed, and the exception then propagates.
 
 What was asked holds the answer: `expected_texts` counts here, apart from the driver, the texts each configuration's units shape between them, `plan_texts` reads a plan's counts and refuses one for other configurations, `expected_units` the units gate:conform's sweep cuts, and `Answer.held_to` refuses an answer for other configurations, other counts of texts, another count of units or, in the targeted mode, other counts of rules, guards or texts than were planned, so a driver that swept something other than what it was asked to gives no green whatever its summary says.
 
-The binary's exit decides what is raised: 1, a unit that failed, a count that did not add up or a request it refused, raises `sweep_binary.SweepRunError` with the binary's message; 128 plus SIGINT's, SIGTERM's or SIGHUP's number, a stop signal that reached the binary, raises `artifact_cycle.CycleStopped` with that signal, as `deep_sweep.main` catches it; and anything else, the lifeline's 3 among them, or exit 0 beside an error line (`ams-sweep: `) on stderr, raises `SweepRunError` naming the status and the binary's lines. A binary that does not build or start raises `SweepRunError` too, so a caller handles one error for every way the sweep ends without an answer. Exit 0 says only that the run finished: a run whose units diverged exits 0 too, and only the answer's `summary["pass"]` says whether the font passed, so every caller reads `pass`.
+The binary's exit decides what is raised: 1, a unit that failed, a count that did not add up or a request it refused, raises `sweep_binary.SweepRunError` with the binary's message; 128 plus SIGINT's, SIGTERM's or SIGHUP's number, a stop signal that reached the binary, raises `cycle_stop.CycleStopped` with that signal, as `deep_sweep.main` catches it; and anything else, the lifeline's 3 among them, or exit 0 beside an error line (`ams-sweep: `) on stderr, raises `SweepRunError` naming the status and the binary's lines. A binary that does not build or start raises `SweepRunError` too, so a caller handles one error for every way the sweep ends without an answer. Exit 0 says only that the run finished: a run whose units diverged exits 0 too, and only the answer's `summary["pass"]` says whether the font passed, so every caller reads `pass`.
 
-The module lives under `engine/tools` and is gate-side code (`fingerprint.GATE_SIDE_CODE_MODULES`): it is in the run_build skip key and the sweeps' keys (`artifact_cycle.SWEEP_CODE_FILES`), and out of the tables' stamp.
+The module lives under `engine/tools` and is gate-side code (`fingerprint.GATE_SIDE_CODE_MODULES`): it is in the run_build skip key and the sweeps' keys (`skip_keys.SWEEP_CODE_FILES`), and out of the tables' stamp.
 """
 
 from __future__ import annotations
@@ -36,6 +36,7 @@ from engine.pipeline.model import (
     settlement_features,
 )
 from engine.tools import console, sweep_binary, sweep_facts_exec
+from engine.tools.cycle_stop import CycleStopped
 
 REQUEST_FORMAT = "ams-sweep-run-request/3"
 ANSWER_FORMAT = "ams-sweep-run/1"
@@ -303,8 +304,6 @@ def run(request: Mapping, *, say: Callable[[str], None] | None = console.say, pl
     if returncode == 1:
         raise sweep_binary.SweepRunError("\n".join(errors) or "sweep-run failed")
     if returncode in STOP_EXITS:
-        from engine.tools.artifact_cycle import CycleStopped
-
         raise CycleStopped(STOP_EXITS[returncode])
     raise sweep_binary.SweepRunError(
         f"the sweep binary exited {returncode} on sweep-run: {chr(10).join([*lines, *errors])}"

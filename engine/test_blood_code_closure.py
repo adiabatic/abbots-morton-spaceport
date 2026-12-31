@@ -19,7 +19,7 @@ import pytest
 import yaml
 
 from engine.pipeline import kernel_exec, run_build
-from engine.tools import artifact_cycle, blood_build, fault_kit
+from engine.tools import artifact_cycle, blood_build, fault_kit, skip_keys
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PARTS: dict[str, dict[str, list[str]]] = yaml.safe_load(fault_kit.MANIFEST.read_text(encoding="utf-8"))[
@@ -198,9 +198,9 @@ def test_the_table_drivers_homes_name_nothing_outside_its_line_but_code_that_wri
 
 
 def _sweep_files() -> set[str]:
-    """What `blood_build.reached_sources` answers for the sweeps' keys (`artifact_cycle.SWEEP_BLOOD_ENTRIES` and `SWEEP_BLOOD_HOMES`), as paths under the workspace."""
+    """What `blood_build.reached_sources` answers for the sweeps' keys (`skip_keys.SWEEP_BLOOD_ENTRIES` and `SWEEP_BLOOD_HOMES`), as paths under the workspace."""
     answer = blood_build.reached_sources(
-        REPO_ROOT, artifact_cycle.SWEEP_BLOOD_ENTRIES, artifact_cycle.SWEEP_BLOOD_HOMES
+        REPO_ROOT, skip_keys.SWEEP_BLOOD_ENTRIES, skip_keys.SWEEP_BLOOD_HOMES
     )
     assert answer is not None
     return {path.relative_to(REPO_ROOT / blood_build.WORKSPACE).as_posix() for path in answer}
@@ -209,8 +209,8 @@ def _sweep_files() -> set[str]:
 def test_the_sweeps_keys_cover_the_parts_that_make_and_sweep_the_font_and_not_the_review(
     listed, definitions, reached
 ):
-    """The sweeps' keys hash what the compiler says `artifact_cycle.SWEEP_BLOOD_ENTRIES` reach, read as this module reads it, and the files of `SWEEP_BLOOD_HOMES`. That covers every file of the parts that make the tables and the font, read it back and sweep it, so an edit to one makes both sweeps due. The review's code, the kern recompile, `explain`, `probe` and `check-sets` are outside it."""
-    entries, homes = artifact_cycle.SWEEP_BLOOD_ENTRIES, artifact_cycle.SWEEP_BLOOD_HOMES
+    """The sweeps' keys hash what the compiler says `skip_keys.SWEEP_BLOOD_ENTRIES` reach, read as this module reads it, and the files of `SWEEP_BLOOD_HOMES`. That covers every file of the parts that make the tables and the font, read it back and sweep it, so an edit to one makes both sweeps due. The review's code, the kern recompile, `explain`, `probe` and `check-sets` are outside it."""
+    entries, homes = skip_keys.SWEEP_BLOOD_ENTRIES, skip_keys.SWEEP_BLOOD_HOMES
     files = _sweep_files()
     defined = {definitions[name] for name in reached(*entries)} | {definitions[name] for name in homes}
     impls = {found["file"] for found in listed if found["kind"] == "impl"}
@@ -230,7 +230,7 @@ def test_the_sweeps_keys_cover_the_parts_that_make_and_sweep_the_font_and_not_th
     assert outside <= set(definitions.values()) and files.isdisjoint(outside)
 
 
-# What the homes of the sweeps' keys (`artifact_cycle.SWEEP_BLOOD_HOMES`) name directly in files the keys do not hash: what runs commands of `ams-build` and `ams-sweep` that the sweeps do not run, the accept's sweep among them.
+# What the homes of the sweeps' keys (`skip_keys.SWEEP_BLOOD_HOMES`) name directly in files the keys do not hash: what runs commands of `ams-build` and `ams-sweep` that the sweeps do not run, the accept's sweep among them.
 SWEEP_HOME_NAMES_OUTSIDE = {
     "ams_build.check_sets_command",
     "ams_build.explain_command",
@@ -246,7 +246,7 @@ SWEEP_HOME_NAMES_OUTSIDE = {
     "ams_sweep.snapshot_load",
     "ams_sweep.snapshot_take",
 }
-# What the homes of the sweeps' keys name directly in files the keys hash that `artifact_cycle.SWEEP_BLOOD_ENTRIES` do not reach: what runs commands of `ams-build` and `ams-sweep` that the sweeps do not run, and the programs' usage texts.
+# What the homes of the sweeps' keys name directly in files the keys hash that `skip_keys.SWEEP_BLOOD_ENTRIES` do not reach: what runs commands of `ams-build` and `ams-sweep` that the sweeps do not run, and the programs' usage texts.
 SWEEP_HOME_NAMES_HASHED = {
     "ams_build.USAGE",
     "ams_build.build_tables_command",
@@ -267,7 +267,7 @@ SWEEP_HOME_NAMES_HASHED = {
 
 def test_the_sweeps_homes_name_nothing_their_keys_miss_but_other_commands(definitions, reached):
     """The sweeps' keys hash a home's own file and not what the home reaches, so a definition a home names could change what a sweep does with no key moving, unless the entries reach it. What the homes name directly, by `blood show --callers --kind all`, is a home, a definition the entries reach, or one of `SWEEP_HOME_NAMES_OUTSIDE` and `SWEEP_HOME_NAMES_HASHED`, which sit where they say, so a home that names anything else fails here until it is judged. What the definitions of those two sets reach in turn is not held, and neither is what a hashed file's definitions that are neither homes nor reached by the entries name."""
-    entries, homes = artifact_cycle.SWEEP_BLOOD_ENTRIES, set(artifact_cycle.SWEEP_BLOOD_HOMES)
+    entries, homes = skip_keys.SWEEP_BLOOD_ENTRIES, set(skip_keys.SWEEP_BLOOD_HOMES)
     workspace = REPO_ROOT / blood_build.WORKSPACE
     kernel = blood_build._sources_of(REPO_ROOT, blood_build.PROGRAMS[kernel_exec.PACKAGE].packages)
     hashed = _sweep_files() | {path.relative_to(workspace).as_posix() for path in kernel}

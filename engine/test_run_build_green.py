@@ -31,7 +31,7 @@ from engine.pipeline import (
     table_build_exec,
 )
 from engine.tools import artifact_cycle as ac
-from engine.tools import build_fonts
+from engine.tools import build_fonts, skip_keys
 from engine.tools import console
 from engine.tools import cycle_paths, green_record, sweep_binary, sweep_facts_exec, sweep_run_exec
 from engine.tools import cycle_timings as ct
@@ -136,27 +136,27 @@ def test_cli_leaves_unexpected_exceptions_to_the_interpreter(monkeypatch):
 
 def test_records_when_the_key_holds_across_the_run(green_store):
     run_build_gates._settle_green(green_store, "fp-1", True, _keys(["fp-1"]), "run_build")
-    record = ac.read_green_record(green_store)
+    record = green_record.read_green_record(green_store)
     assert record is not None
     assert record["fingerprint"] == "fp-1"
 
 
 def test_records_nothing_when_the_inputs_moved_mid_run(green_store, capsys):
     run_build_gates._settle_green(green_store, "fp-1", True, _keys(["fp-2"]), "run_build")
-    assert ac.read_green_record(green_store) is None
+    assert green_record.read_green_record(green_store) is None
     assert "changed while it ran" in capsys.readouterr().out
 
 
 def test_red_deletes_a_contradicted_record(green_store):
-    ac.record_green(green_store, "fp-1")
+    green_record.record_green(green_store, "fp-1")
     run_build_gates._settle_green(green_store, "fp-1", False, _keys([]), "run_build")
-    assert ac.read_green_record(green_store) is None
+    assert green_record.read_green_record(green_store) is None
 
 
 def test_red_leaves_a_record_for_other_content_alone(green_store):
-    ac.record_green(green_store, "fp-other")
+    green_record.record_green(green_store, "fp-other")
     run_build_gates._settle_green(green_store, "fp-1", False, _keys([]), "run_build")
-    record = ac.read_green_record(green_store)
+    record = green_record.read_green_record(green_store)
     assert record is not None
     assert record["fingerprint"] == "fp-other"
 
@@ -202,7 +202,7 @@ def _stub_full_run(monkeypatch, out_dir, *, defect_errors=(), pins=True, pins_in
     monkeypatch.setattr(run_build, "load_default_spec", lambda: object())
     monkeypatch.setattr(run_build, "run_request", lambda *_args, **_rest: REQUEST)
     monkeypatch.setattr(table_build_exec, "ensure_built", lambda: None)
-    monkeypatch.setattr(ac, "run_build_skip_files", lambda root=None: {})
+    monkeypatch.setattr(skip_keys, "run_build_skip_files", lambda root=None: {})
     if answer is None:
         answer = _answered(summary={"defect_errors": list(defect_errors), "notes": []})
     monkeypatch.setattr(run_build_exec, "run", lambda request, *, lock: answer)
@@ -223,7 +223,7 @@ def test_main_runs_the_build_then_the_gates_that_stay_its_own(monkeypatch, tmp_p
     """A bare run builds both binaries before the run starts, and over a run that passed replays the Manual pins and then checks the inventory. Each phase it opens on the console closes with a timing line. The fingerprint is taken before the build, so the green records the key the run started under."""
     store = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     _stub_full_run(monkeypatch, tmp_path)
     events = []
     monkeypatch.setattr(table_build_exec, "ensure_built", lambda: events.append("built"))
@@ -244,7 +244,7 @@ def test_main_runs_the_build_then_the_gates_that_stay_its_own(monkeypatch, tmp_p
     opened, closed = _phases(capsys.readouterr().out)
     assert opened == ["spec_load", "run_total", "run_manual_pin_gate", "kern_inventory_check"]
     assert opened == closed
-    record = ac.read_green_record(store)
+    record = green_record.read_green_record(store)
     assert record is not None
     assert record["fingerprint"] == "fp-live"
 
@@ -276,7 +276,7 @@ def test_each_flag_reaches_its_own_field_of_the_request(monkeypatch, tmp_path, a
     monkeypatch.setattr(kernel_exec, "kernel_threads_default", lambda: 3)
     monkeypatch.setattr(kernel_exec, "replay_threads_default", lambda **_terms: 4)
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", tmp_path / "build-green.json")
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     run_build_gates.main(argv)
     (request,) = asked
     derived = {"kernel": 3, "replay": 4, "force": False}
@@ -290,30 +290,30 @@ def test_each_flag_reaches_its_own_field_of_the_request(monkeypatch, tmp_path, a
 def test_a_passing_run_records_a_green_and_exits_zero(monkeypatch, tmp_path):
     store = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     _stub_full_run(monkeypatch, tmp_path)
     run_build_gates.main([])
-    record = ac.read_green_record(store)
+    record = green_record.read_green_record(store)
     assert record is not None
     assert record["fingerprint"] == "fp-live"
 
 
 def test_a_green_vouches_for_the_fonts_on_disk_as_it_is_recorded(monkeypatch, tmp_path):
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     _stub_full_run(monkeypatch, tmp_path)
     for font in cycle_paths.BUILD_FONTS:
         font.write_bytes(b"built")
     run_build_gates.main([])
-    assert not green_record.artifacts_replaced(ac.read_green_record(cycle_paths.BUILD_GREEN))
+    assert not green_record.artifacts_replaced(green_record.read_green_record(cycle_paths.BUILD_GREEN))
     for font in cycle_paths.BUILD_FONTS:
         font.write_bytes(b"edited")
-        assert green_record.artifacts_replaced(ac.read_green_record(cycle_paths.BUILD_GREEN))
+        assert green_record.artifacts_replaced(green_record.read_green_record(cycle_paths.BUILD_GREEN))
         font.write_bytes(b"built")
 
 
 def test_an_interactive_run_files_the_gates_result(monkeypatch, tmp_path):
     """The check line records the gate's green. It has no `run` field because no cycle started this run."""
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     _stub_full_run(monkeypatch, tmp_path)
     run_build_gates.main([])
     checks = _checks()
@@ -328,7 +328,7 @@ def test_an_interactive_run_files_its_builds_phases_and_a_run_that_builds_nothin
     monkeypatch, tmp_path, red
 ):
     """A standalone run's check line carries the lines its build answered for it as `inner`, red or green. An invocation that builds nothing carries none, even in the process that ran the earlier build."""
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     lines = ("[t] enumerate[default] 0.1s", "[t] kernel_build_tables 1.5s structure=5 runes=12")
     _stub_full_run(monkeypatch, tmp_path, answer=_answered(red, lines=lines))
     with contextlib.suppress(SystemExit):
@@ -342,8 +342,8 @@ def test_an_interactive_run_files_its_builds_phases_and_a_run_that_builds_nothin
 
 
 def test_a_run_that_never_reached_its_evaluator_files_the_gate_that_stopped_it(monkeypatch, tmp_path):
-    """A defect gate that stops the build leaves nothing for the evaluator to read, so the red check line carries the defect gate's failure, the text the cycle files for it (`artifact_cycle._defect_gate_failure`), and no failed ids. Only the exit message adds where to look."""
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    """A defect gate that stops the build leaves nothing for the evaluator to read, so the red check line carries the defect gate's failure, the text the cycle files for it (`run_build_gates._defect_gate_failure`), and no failed ids. Only the exit message adds where to look."""
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     _stub_full_run(monkeypatch, tmp_path, defect_errors=["qsAh: contact"])
     with pytest.raises(SystemExit) as error:
         run_build_gates.main([])
@@ -363,10 +363,10 @@ def test_a_cycle_spawned_run_publishes_no_checks_or_greens(monkeypatch, tmp_path
     store = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
     if prior_key is not None:
-        ac.record_green(store, prior_key)
-    before = ac.read_green_record(store)
+        green_record.record_green(store, prior_key)
+    before = green_record.read_green_record(store)
     monkeypatch.setenv(ct.CYCLE_RUN_ENV, "cafef00d1234")
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     _stub_full_run(monkeypatch, tmp_path, pins=pins)
     if pins:
         run_build_gates.main([])
@@ -374,7 +374,7 @@ def test_a_cycle_spawned_run_publishes_no_checks_or_greens(monkeypatch, tmp_path
         with pytest.raises(SystemExit):
             run_build_gates.main([])
     marked = None if before is None else {**before, "fingerprint": "", "replaced": prior_key}
-    assert ac.read_green_record(store) == marked
+    assert green_record.read_green_record(store) == marked
     assert _checks() == []
 
 
@@ -388,14 +388,14 @@ class _Sources:
 
     def __init__(self, monkeypatch, **lines):
         self.lines = dict(lines)
-        monkeypatch.setattr(ac, "run_build_skip_files", lambda root=None: dict(self.lines))
-        monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: self.key())
+        monkeypatch.setattr(skip_keys, "run_build_skip_files", lambda root=None: dict(self.lines))
+        monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: self.key())
 
     def key(self):
         return json.dumps(self.lines, sort_keys=True)
 
     def record(self, store):
-        ac.record_green(store, self.key(), files=dict(self.lines))
+        green_record.record_green(store, self.key(), files=dict(self.lines))
 
 
 def _settles(monkeypatch):
@@ -422,7 +422,7 @@ def test_an_edit_saved_as_a_full_build_loads_the_runes_records_no_green(monkeypa
     store, sources = _full_run_over(monkeypatch, tmp_path, {KERN: "k1"})
     monkeypatch.setattr(run_build, "load_default_spec", lambda: sources.lines.update({KERN: "k2"}))
     run_build_gates.main([])
-    record = ac.read_green_record(store)
+    record = green_record.read_green_record(store)
     assert record is not None and record["fingerprint"] == ""
 
 
@@ -439,9 +439,9 @@ def test_a_font_edit_put_back_after_a_full_build_read_it_leaves_the_old_green_un
     monkeypatch.setattr(run_build_exec, "run", run)
     run_build_gates.main([])
     assert fingerprint.read_stage_a(tmp_path) == STAGE_A
-    record = ac.read_green_record(store)
+    record = green_record.read_green_record(store)
     assert record is not None and record["fingerprint"] != sources.key()
-    assert ac.kern_only_rebuild(record, dict(sources.lines)) == []
+    assert skip_keys.kern_only_rebuild(record, dict(sources.lines)) == []
 
 
 @pytest.mark.parametrize("cycle", [False, True])
@@ -470,7 +470,7 @@ def test_a_build_that_outlives_the_green_of_another_leaves_nothing_that_skips_on
             other.setattr(run_build_gates, "run_manual_pin_gate", passing)
             build_lock.lock_path(tmp_path).unlink()
             run_build_gates.main([])
-        left = ac.read_green_record(store)
+        left = green_record.read_green_record(store)
         assert left is not None and left["fingerprint"] == sources.key()
         # B runs in this process, where A's own note of what it is writing would have outlived it.
         run_build_gates._writing_under = tmp_path
@@ -491,7 +491,7 @@ def test_a_build_that_outlives_the_green_of_another_leaves_nothing_that_skips_on
     assert font.read_text() == "edit"
     # A cycle settles its passing child's green itself (`_do_run_build`).
     if not (cycle and pins):
-        left = ac.read_green_record(store)
+        left = green_record.read_green_record(store)
         assert left is not None and left["fingerprint"] != sources.key()
     if moved == RUNE or not pins:
         assert fingerprint.read_stage_a(tmp_path) is None
@@ -585,7 +585,7 @@ def test_a_build_killed_partway_beside_another_leaves_no_green_over_its_files(mo
     runs.start(first)
     runs.join()
     assert isinstance(runs.ended["the killed one"], _Killed) and runs.ended["the green one"] is None
-    record = ac.read_green_record(store)
+    record = green_record.read_green_record(store)
     assert record is not None
     if first == "the green one":
         assert runs.on_disk() == ["the killed one", "the green one"]
@@ -610,7 +610,7 @@ def test_two_builds_whose_writes_would_interleave_run_one_after_the_other(monkey
     runs.join()
     assert runs.ended == {"first": None, "second": None}
     assert runs.log == [(name, file) for name in ("first", "second") for file in runs.FILES]
-    record = ac.read_green_record(store)
+    record = green_record.read_green_record(store)
     assert record is not None and record["fingerprint"] == sources.key() and record["files"] == {RUNE: "r2"}
     (said,) = runs.said
     assert said.startswith(f"waiting for a full build (process {os.getpid()}, started at ")
@@ -629,7 +629,9 @@ def test_a_run_takes_the_lock_before_it_looks_at_the_sources_and_keeps_it_to_the
             except BlockingIOError:
                 held.append((what, True))
 
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: look("key") or sources.key())
+    monkeypatch.setattr(
+        skip_keys, "run_build_skip_fingerprint", lambda root=None: look("key") or sources.key()
+    )
     record = run_build_gates._record_cli_check
     monkeypatch.setattr(run_build_gates, "_record_cli_check", lambda *args: look("check") or record(*args))
     monkeypatch.setattr(run_build_exec, "run", lambda request, *, lock: _answered())
@@ -643,15 +645,15 @@ def test_a_full_build_marks_the_green_before_its_first_write(monkeypatch, tmp_pa
     sources.lines[ALLOW] = "a2"
 
     def killed(*args, **named):
-        record = ac.read_green_record(store)
+        record = green_record.read_green_record(store)
         assert green_record.artifacts_replaced(record)
-        assert not ac.only_gate_side_moved(record, dict(sources.lines))
+        assert not skip_keys.only_gate_side_moved(record, dict(sources.lines))
         raise KeyboardInterrupt
 
     monkeypatch.setattr(run_build_exec, "run", killed)
     with pytest.raises(KeyboardInterrupt):
         run_build_gates.main([])
-    assert green_record.artifacts_replaced(ac.read_green_record(store))
+    assert green_record.artifacts_replaced(green_record.read_green_record(store))
 
 
 @pytest.mark.parametrize("cycle", [False, True])
@@ -666,16 +668,16 @@ def test_a_red_full_build_leaves_the_green_usable_only_over_its_own_build_side_i
     settled = _settles(monkeypatch)
     if cycle:
         monkeypatch.setenv(ct.CYCLE_RUN_ENV, "cafef00d1234")
-    green = ac.read_green_record(store)
+    green = green_record.read_green_record(store)
     sources.lines[moved] = "edited"
     with pytest.raises(SystemExit):
         run_build_gates.main([])
-    record = ac.read_green_record(store)
+    record = green_record.read_green_record(store)
     assert (record == green) is stands
     assert green_record.artifacts_replaced(record) is not stands
     assert settled == ([(tmp_path, {"spec": "dump"}, {"files": {}})] if stands else [])
     sources.lines.update({ALLOW: "fixed", KERN: "k1"})
-    assert ac.only_gate_side_moved(record, dict(sources.lines)) is stands
+    assert skip_keys.only_gate_side_moved(record, dict(sources.lines)) is stands
 
 
 def test_a_red_full_build_that_may_have_read_an_edit_leaves_the_green_marked(monkeypatch, tmp_path):
@@ -694,7 +696,7 @@ def test_a_red_full_build_that_may_have_read_an_edit_leaves_the_green_marked(mon
     monkeypatch.setattr(run_build_exec, "run", run)
     with pytest.raises(SystemExit):
         run_build_gates.main([])
-    assert green_record.artifacts_replaced(ac.read_green_record(store))
+    assert green_record.artifacts_replaced(green_record.read_green_record(store))
     assert settled == []
 
 
@@ -714,7 +716,7 @@ def test_a_red_full_build_whose_inputs_moved_leaves_the_green_over_the_sources_i
     monkeypatch.setattr(run_build, "load_default_spec", load_default_spec)
     with pytest.raises(ValueError if raised else SystemExit):
         run_build_gates.main([])
-    record = ac.read_green_record(store)
+    record = green_record.read_green_record(store)
     assert record is not None and record[("fingerprint" if raised else green_record.REPLACED_KEY)] == key
 
 
@@ -739,32 +741,32 @@ def test_a_run_that_raises_after_its_edit_is_put_back_leaves_the_green_over_the_
 def test_a_defect_gate_failure_clears_the_record(monkeypatch, tmp_path):
     store = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
-    ac.record_green(store, "fp-live")
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    green_record.record_green(store, "fp-live")
     _stub_full_run(monkeypatch, tmp_path, defect_errors=["qsAh: contact"])
     with pytest.raises(SystemExit):
         run_build_gates.main([])
-    assert ac.read_green_record(store) is None
+    assert green_record.read_green_record(store) is None
 
 
 def test_a_failed_manual_pin_gate_clears_the_record(monkeypatch, tmp_path):
     store = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
-    ac.record_green(store, "fp-live")
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    green_record.record_green(store, "fp-live")
     _stub_full_run(monkeypatch, tmp_path, pins=False)
     with pytest.raises(SystemExit):
         run_build_gates.main([])
-    assert ac.read_green_record(store) is None
+    assert green_record.read_green_record(store) is None
 
 
 def test_a_kern_inventory_that_fails_its_check_is_the_builds_red(monkeypatch, tmp_path):
     """The kern inventory's position check runs after the Manual-pin gate over what the build wrote (`run_build_gates.kern_inventory_check_failure`, handed the build's directory, its tables' stamp and the spec), and its failure ends the run with the check's own words on the `build` check line, no traceback, the green cleared and no Stage A record written."""
     store = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     monkeypatch.setattr(run_build, "tables_inputs", lambda: "fp-tables")
-    ac.record_green(store, "fp-live")
+    green_record.record_green(store, "fp-live")
     _stub_full_run(monkeypatch, tmp_path)
     failure = (
         "1 kern inventory text(s) disagree with HarfBuzz on Senior-Regular.otf with kern off: texts[0] ·Pea"
@@ -780,7 +782,7 @@ def test_a_kern_inventory_that_fails_its_check_is_the_builds_red(monkeypatch, tm
     assert str(error.value) == failure
     assert asked == [(tmp_path, "fp-tables")]
     assert [(check["outcome"], check["failures"]) for check in _checks()] == [("red", [failure])]
-    assert ac.read_green_record(store) is None
+    assert green_record.read_green_record(store) is None
     assert fingerprint.read_stage_a(tmp_path) is None
 
 
@@ -809,8 +811,8 @@ def test_what_the_run_finds_is_a_red_build_with_its_message(monkeypatch, tmp_pat
     """A finding of any stage is an error of the sources: the run records it red on the `build` check line with its message and exits with it, with no traceback, and clears a green over the same content. A cycle's child reports the same words for the cycle to file (`artifact_cycle._reported_red`)."""
     store = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
-    ac.record_green(store, "fp-live")
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    green_record.record_green(store, "fp-live")
     if cycle:
         monkeypatch.setenv(ct.CYCLE_RUN_ENV, "cafef00d1234")
     _stub_full_run(monkeypatch, tmp_path, answer=_answered(red))
@@ -820,10 +822,10 @@ def test_what_the_run_finds_is_a_red_build_with_its_message(monkeypatch, tmp_pat
     if cycle:
         reported = ac._reported_red(capsys.readouterr().out, "build")
         assert reported is not None and reported.failures == [said]
-        assert ac.read_green_record(store) is not None
+        assert green_record.read_green_record(store) is not None
     else:
         assert [(check["outcome"], check["failures"]) for check in _checks()] == [("red", [said])]
-        assert ac.read_green_record(store) is None
+        assert green_record.read_green_record(store) is None
 
 
 def _vouched(monkeypatch, tmp_path, **stubs):
@@ -854,10 +856,10 @@ def test_a_run_that_changed_nothing_puts_back_what_vouches_for_the_build(
         monkeypatch.setenv(ct.CYCLE_RUN_ENV, "cafef00d1234")
     if marked:
         green_record.mark_artifacts_replaced(store)
-    before = ac.read_green_record(store), stage_a.read_bytes()
+    before = green_record.read_green_record(store), stage_a.read_bytes()
     with pytest.raises(run_build_exec.RunBuildError if name is None else SystemExit):
         run_build_gates.main([])
-    assert (ac.read_green_record(store), stage_a.read_bytes()) == before
+    assert (green_record.read_green_record(store), stage_a.read_bytes()) == before
 
 
 def test_a_record_that_cannot_be_put_back_hides_no_finding(monkeypatch, tmp_path, capsys):
@@ -871,7 +873,7 @@ def test_a_record_that_cannot_be_put_back_hides_no_finding(monkeypatch, tmp_path
     with pytest.raises(SystemExit, match="it is dropped"):
         run_build_gates.main([])
     assert "could not be put back" in capsys.readouterr().out
-    assert green_record.artifacts_replaced(ac.read_green_record(store))
+    assert green_record.artifacts_replaced(green_record.read_green_record(store))
 
 
 @pytest.mark.parametrize(
@@ -888,7 +890,7 @@ def test_a_red_stage_leaves_nothing_that_vouches_for_the_build(monkeypatch, tmp_
     monkeypatch.setattr(table_build_exec, "settle", lambda *_args: pytest.fail("a red run was settled"))
     with pytest.raises(SystemExit if red.finding else run_build_exec.RunBuildError):
         run_build_gates.main([])
-    assert green_record.artifacts_replaced(ac.read_green_record(store))
+    assert green_record.artifacts_replaced(green_record.read_green_record(store))
     assert not stage_a.exists()
     assert [check["outcome"] for check in _checks()] == ["red"]
 
@@ -914,7 +916,7 @@ def test_a_run_with_no_answer_propagates_and_leaves_nothing_that_vouches(monkeyp
     monkeypatch.setattr(table_build_exec, "settle", lambda *_args: pytest.fail("an unanswered run settled"))
     with pytest.raises(type(error)):
         run_build_gates.main([])
-    assert green_record.artifacts_replaced(ac.read_green_record(store))
+    assert green_record.artifacts_replaced(green_record.read_green_record(store))
     assert not stage_a.exists()
     filed = [] if cycle or isinstance(error, KeyboardInterrupt) else [[f"RunBuildError: {error}"]]
     assert [check["failures"] for check in _checks()] == filed
@@ -933,7 +935,7 @@ def test_a_red_of_the_callers_own_gates_takes_the_mark_back_and_writes_no_stage_
         monkeypatch.setattr(run_build_gates, "kern_inventory_check_failure", lambda *_args: "a text differs")
     with pytest.raises(SystemExit):
         run_build_gates.main([])
-    assert not green_record.artifacts_replaced(ac.read_green_record(store))
+    assert not green_record.artifacts_replaced(green_record.read_green_record(store))
     assert settled == [(tmp_path, {"spec": "dump"}, {"files": {}})]
     assert not stage_a.exists()
 
@@ -945,7 +947,7 @@ def test_a_green_run_has_its_table_reuse_record_settled_under_the_key_as_it_is_n
     """The settle gets what the run answered and the key computed again, but for the dump's line, which is the run's own. One that fails warns and leaves the run green."""
     store = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     _stub_full_run(monkeypatch, tmp_path, answer=_answered(pending={"files": {}}))
     monkeypatch.setattr(run_build, "memo_structure_stamp", lambda spec: "now")
     monkeypatch.setattr(
@@ -964,7 +966,7 @@ def test_a_green_run_has_its_table_reuse_record_settled_under_the_key_as_it_is_n
     run_build_gates.main([])
     assert settled == [(tmp_path, {"spec": "dump", "structure": "now"}, {"files": {}})]
     assert ("table-reuse record was not written: no room" in capsys.readouterr().out) is failed
-    record = ac.read_green_record(store)
+    record = green_record.read_green_record(store)
     assert record is not None and record["fingerprint"] == "fp-live"
 
 
@@ -989,13 +991,13 @@ def test_a_manual_pin_gate_with_nothing_in_scope_clears_the_record(monkeypatch, 
     """`pass` is `not disagreements`, so a gate that replayed no pin reports a pass. run_build also requires pins in scope, so an empty replay fails the build."""
     store = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
-    ac.record_green(store, "fp-live")
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    green_record.record_green(store, "fp-live")
     _stub_full_run(monkeypatch, tmp_path, pins_in_scope=0)
     with pytest.raises(SystemExit) as error:
         run_build_gates.main([])
     assert "no pins in scope" in str(error.value)
-    assert ac.read_green_record(store) is None
+    assert green_record.read_green_record(store) is None
 
 
 def test_a_bare_run_that_raises_before_its_handlers_files_the_exception_and_clears_a_matching_green(
@@ -1004,8 +1006,8 @@ def test_a_bare_run_that_raises_before_its_handlers_files_the_exception_and_clea
     """A rune that does not load stops a bare run before `run_build.full_run` enters its handlers, since it loads the spec ahead of them. `main` still records the exception as a FAILED red naming it and clears the green over the same content before the exception propagates (`run_build_gates._recording_failure`)."""
     store = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
-    ac.record_green(store, "fp-live")
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    green_record.record_green(store, "fp-live")
     _stub_full_run(monkeypatch, tmp_path)
 
     def load_default_spec():
@@ -1017,7 +1019,7 @@ def test_a_bare_run_that_raises_before_its_handlers_files_the_exception_and_clea
     assert [(check["outcome"], check["status"], check["failures"]) for check in _checks()] == [
         ("red", "FAILED", ["KeyError: 'stance'"])
     ]
-    assert ac.read_green_record(store) is None
+    assert green_record.read_green_record(store) is None
 
 
 def test_a_bare_run_over_an_allow_list_that_does_not_read_files_the_exception_and_clears_a_matching_green(
@@ -1026,8 +1028,8 @@ def test_a_bare_run_over_an_allow_list_that_does_not_read_files_the_exception_an
     """A contact allow-list entry with no signature raises KeyError as the build's request is written (`run_build.run_request`), before the build binary runs, and `run_build.full_run` handles no such error. `main` records it as a FAILED red naming it on the `build` check line and clears the green over the same content before it propagates with its traceback."""
     store = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
-    ac.record_green(store, "fp-live")
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    green_record.record_green(store, "fp-live")
     request = run_build.run_request
     _stub_full_run(monkeypatch, tmp_path)
     allow = tmp_path / "contact-allow.yaml"
@@ -1045,14 +1047,14 @@ def test_a_bare_run_over_an_allow_list_that_does_not_read_files_the_exception_an
     assert [
         (check["check"], check["outcome"], check["status"], check["failures"]) for check in _checks()
     ] == [("build", "red", "FAILED", ["KeyError: 'signature'"])]
-    assert ac.read_green_record(store) is None
+    assert green_record.read_green_record(store) is None
 
 
 @pytest.mark.parametrize("stop", [None, SystemExit, ValueError])
 def test_a_full_run_writes_the_stage_a_record_only_once_its_gates_pass(monkeypatch, tmp_path, stop):
     """A full run deletes the Stage A record immediately before its first write under engine/out/build, and writes it back after the Manual-pin gate, once the build gate passes. A run that stops at a red gate (here the Manual-pin gate) or on an exception from that gate may already have rewritten the tables and Senior-Regular.otf, so it leaves no record: a record from before it would match the sources again once an edit is reverted, and a corpus built by hand or the next cycle's skip would take that run's font for the one the record describes."""
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", tmp_path / "build-green.json")
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     _stub_full_run(monkeypatch, tmp_path)
     (tmp_path / fingerprint.STAGE_A_FILENAME).write_text(
         json.dumps({"format": fingerprint.FORMAT, **{name: "before" for name in STAGE_A}})
@@ -1083,7 +1085,7 @@ def test_an_edit_saved_while_the_runes_load_or_the_binary_compiles_is_not_record
     request_of = run_build.run_request
     _stub_full_run(monkeypatch, tmp_path)
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", tmp_path / "build-green.json")
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     monkeypatch.setattr(run_build, "run_request", request_of)
     on_disk = {"rune": "r1", "driver": "d1"}
     monkeypatch.setattr(run_build, "table_build_code_digest", lambda *_args: on_disk["driver"])
@@ -1149,7 +1151,7 @@ def test_the_stage_a_record_is_gone_before_the_run_starts(monkeypatch, tmp_path)
 def test_a_failure_before_any_write_leaves_the_stage_a_record_byte_identical(monkeypatch, tmp_path):
     """A full run that fails before its first write, here on a rune that does not load, leaves every artifact the Stage A record vouches for as it found them, so it leaves the record as it found it too. Deleting it would make the next cycle run the build and rebuild the corpus once the edit is fixed or reverted, though no artifact changed."""
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", tmp_path / "build-green.json")
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     _stub_full_run(monkeypatch, tmp_path)
 
     def load_default_spec():
@@ -1167,8 +1169,8 @@ def test_a_failure_before_any_write_leaves_the_stage_a_record_byte_identical(mon
 def test_conform_only_records_its_own_green(monkeypatch, tmp_path):
     store = tmp_path / "conform-green.json"
     monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", store)
-    monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
-    monkeypatch.setattr(ac, "conform_skip_files", lambda root=None, max_length=4: {})
+    monkeypatch.setattr(skip_keys, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
+    monkeypatch.setattr(skip_keys, "conform_skip_files", lambda root=None, max_length=4: {})
     held: list[bool] = []
 
     def writes_now() -> bool:
@@ -1186,7 +1188,7 @@ def test_conform_only_records_its_own_green(monkeypatch, tmp_path):
 
     monkeypatch.setattr(run_build_gates, "run_font_conformance", swept)
     run_build_gates.main(["--conform-only"])
-    record = ac.read_green_record(store)
+    record = green_record.read_green_record(store)
     assert record is not None
     assert record["fingerprint"] == "fp-conform"
     assert held == [True] and writes_now()
@@ -1194,11 +1196,11 @@ def test_conform_only_records_its_own_green(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("passed", [True, False])
 def test_a_conform_only_run_without_a_key_records_no_green(monkeypatch, tmp_path, capsys, passed):
-    """A hand `--conform-only` over a build whose behavior-class sidecar does not read has no key to record a green under (`artifact_cycle.conform_skip_fingerprint` returns None, before the sweep and after it), so a passing sweep files its check line and records no green, saying why, and a failing one clears the green that is there."""
+    """A hand `--conform-only` over a build whose behavior-class sidecar does not read has no key to record a green under (`skip_keys.conform_skip_fingerprint` returns None, before the sweep and after it), so a passing sweep files its check line and records no green, saying why, and a failing one clears the green that is there."""
     store = tmp_path / "conform-green.json"
     monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", store)
-    monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=4: None)
-    monkeypatch.setattr(ac, "conform_skip_files", lambda root=None, max_length=4: None)
+    monkeypatch.setattr(skip_keys, "conform_skip_fingerprint", lambda root=None, max_length=4: None)
+    monkeypatch.setattr(skip_keys, "conform_skip_files", lambda root=None, max_length=4: None)
     summary = {"pass": passed, "divergences": 0 if passed else 3}
     monkeypatch.setattr(run_build_gates, "run_font_conformance", lambda max_length, jobs: summary)
     if passed:
@@ -1207,7 +1209,7 @@ def test_a_conform_only_run_without_a_key_records_no_green(monkeypatch, tmp_path
         captured = capsys.readouterr()
         assert "behavior_classes.json is missing or does not read" in captured.out + captured.err
     else:
-        ac.record_green(store, "fp-conform")
+        green_record.record_green(store, "fp-conform")
         with pytest.raises(SystemExit, match="font conformance failed"):
             run_build_gates.main(["--conform-only"])
         assert not store.exists()
@@ -1218,8 +1220,8 @@ def test_a_conform_only_run_without_a_key_records_no_green(monkeypatch, tmp_path
 def test_conform_only_divergences_fail_and_clear_a_matching_green(monkeypatch, tmp_path, reported_pass):
     store = tmp_path / "conform-green.json"
     monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", store)
-    monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
-    ac.record_green(store, "fp-conform")
+    monkeypatch.setattr(skip_keys, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
+    green_record.record_green(store, "fp-conform")
     monkeypatch.setattr(
         run_build_gates,
         "run_font_conformance",
@@ -1227,7 +1229,7 @@ def test_conform_only_divergences_fail_and_clear_a_matching_green(monkeypatch, t
     )
     with pytest.raises(SystemExit):
         run_build_gates.main(["--conform-only"])
-    assert ac.read_green_record(store) is None
+    assert green_record.read_green_record(store) is None
 
 
 @pytest.mark.parametrize("cycle", [False, True])
@@ -1237,8 +1239,8 @@ def test_a_conform_only_refusal_files_why_and_clears_a_matching_green_unless_a_c
     """A sweep over tables stamped from other sources than the ones on disk refuses before it sweeps anything. Run by hand, it records the refusal as a `REFUSED` check line and clears the conform green over the same content. A cycle's child prints that line instead, and gate:conform files it in place of the missing summary's reason."""
     store = tmp_path / "conform-green.json"
     monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", store)
-    monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
-    ac.record_green(store, "fp-conform")
+    monkeypatch.setattr(skip_keys, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
+    green_record.record_green(store, "fp-conform")
     green = store.read_bytes()
     monkeypatch.setattr(run_build, "tables_inputs", lambda: "fp")
     monkeypatch.setattr(run_build_gates, "load_default_spec", lambda: object())
@@ -1252,7 +1254,7 @@ def test_a_conform_only_refusal_files_why_and_clears_a_matching_green_unless_a_c
         assert [(check["check"], check["status"], check["failures"]) for check in _checks()] == [
             ("conform", ct.REFUSED_STATUS, [reason])
         ]
-        assert ac.read_green_record(store) is None
+        assert green_record.read_green_record(store) is None
         return
     assert _checks() == []
     assert store.read_bytes() == green
@@ -1261,7 +1263,7 @@ def test_a_conform_only_refusal_files_why_and_clears_a_matching_green_unless_a_c
         False,
         None,
         lambda name, argv, **kwargs: ac._StepResult(name, 1, out, reason, 0.0),
-        ac._Emitter(),
+        console.CycleConsole(),
         ac._ChildRegistry(),
         [],
     )
@@ -1275,8 +1277,8 @@ def test_an_error_outside_the_conform_sweep_is_filed_and_clears_a_matching_green
     """A rune that does not load stops `--conform-only` before its sweep. The exception propagates with its traceback once it is recorded as a FAILED red on the `conform` check line, with the conform green over the same content cleared; a cycle's child prints the line for the cycle to file and leaves the green."""
     store = tmp_path / "conform-green.json"
     monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", store)
-    monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
-    ac.record_green(store, "fp-conform")
+    monkeypatch.setattr(skip_keys, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
+    green_record.record_green(store, "fp-conform")
     green = store.read_bytes()
     monkeypatch.setattr(run_build, "tables_inputs", lambda: "fp")
 
@@ -1293,7 +1295,7 @@ def test_an_error_outside_the_conform_sweep_is_filed_and_clears_a_matching_green
         assert [(check["check"], check["status"], check["failures"]) for check in _checks()] == [
             ("conform", "FAILED", [reason])
         ]
-        assert ac.read_green_record(store) is None
+        assert green_record.read_green_record(store) is None
         return
     assert _checks() == []
     assert store.read_bytes() == green
@@ -1306,10 +1308,10 @@ def test_an_error_outside_the_conform_sweep_is_filed_and_clears_a_matching_green
 def test_a_cycle_conform_child_publishes_no_checks_or_greens(monkeypatch, tmp_path, passed, prior_key):
     store = tmp_path / "conform-green.json"
     monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", store)
-    monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
-    monkeypatch.setattr(ac, "conform_skip_files", lambda root=None, max_length=4: {})
+    monkeypatch.setattr(skip_keys, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
+    monkeypatch.setattr(skip_keys, "conform_skip_files", lambda root=None, max_length=4: {})
     if prior_key is not None:
-        ac.record_green(store, prior_key)
+        green_record.record_green(store, prior_key)
     before = store.read_bytes() if store.exists() else None
     monkeypatch.setenv(ct.CYCLE_RUN_ENV, "cafef00d1234")
     monkeypatch.setattr(
@@ -1328,8 +1330,8 @@ def test_a_cycle_conform_child_publishes_no_checks_or_greens(monkeypatch, tmp_pa
 
 def test_conform_only_files_its_own_check(monkeypatch):
     """The sweep records its own check line, named `conform` as the cycle names gate:conform, with the status `evaluate_conform_gate` returns. A divergence records `FAILED`, the status the cycle summary prints."""
-    monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
-    monkeypatch.setattr(ac, "conform_skip_files", lambda root=None, max_length=4: {})
+    monkeypatch.setattr(skip_keys, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
+    monkeypatch.setattr(skip_keys, "conform_skip_files", lambda root=None, max_length=4: {})
     monkeypatch.setattr(
         run_build_gates, "run_font_conformance", lambda max_length, jobs: {"pass": True, "divergences": 0}
     )
@@ -1349,8 +1351,8 @@ def test_the_conform_max_length_default_matches_the_cycle_driver(monkeypatch, tm
     store = tmp_path / "conform-green.json"
     swept = []
     monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", store)
-    monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
-    monkeypatch.setattr(ac, "conform_skip_files", lambda root=None, max_length=4: {})
+    monkeypatch.setattr(skip_keys, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
+    monkeypatch.setattr(skip_keys, "conform_skip_files", lambda root=None, max_length=4: {})
 
     def fake_sweep(max_length, jobs):
         swept.append(max_length)
@@ -1358,7 +1360,7 @@ def test_the_conform_max_length_default_matches_the_cycle_driver(monkeypatch, tm
 
     monkeypatch.setattr(run_build_gates, "run_font_conformance", fake_sweep)
     run_build_gates.main(["--conform-only"])
-    assert swept == [ac.CONFORM_MAX_LENGTH_DEFAULT]
+    assert swept == [skip_keys.CONFORM_MAX_LENGTH_DEFAULT]
 
 
 def test_a_hand_conform_only_run_defaults_to_the_conform_sweeps_budget(monkeypatch, tmp_path):
@@ -1367,8 +1369,8 @@ def test_a_hand_conform_only_run_defaults_to_the_conform_sweeps_budget(monkeypat
     handed = []
     conform_jobs = ac.conform_job_budget(skip_gates=True, skip_corpus=True)
     monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", store)
-    monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
-    monkeypatch.setattr(ac, "conform_skip_files", lambda root=None, max_length=4: {})
+    monkeypatch.setattr(skip_keys, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
+    monkeypatch.setattr(skip_keys, "conform_skip_files", lambda root=None, max_length=4: {})
 
     def fake_sweep(max_length, jobs):
         handed.append(jobs)
@@ -1467,8 +1469,10 @@ class TestTheConformanceSweep:
         """A refusal of the facts records a refused red and a failed driver run (a unit that failed, a count that did not add up) a failed one, each a check line named `conform` carrying the binary's message, clearing a conform green over the same content, and each stops with that message as a `SystemExit`, as a refusal does, not a traceback."""
         store = tmp_path / "conform-green.json"
         monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", store)
-        monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
-        ac.record_green(store, "fp-conform")
+        monkeypatch.setattr(
+            skip_keys, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform"
+        )
+        green_record.record_green(store, "fp-conform")
         build = tmp_path / "build"
         build.mkdir()
         monkeypatch.setattr(run_build, "OUT_DIR", build)
@@ -1483,7 +1487,7 @@ class TestTheConformanceSweep:
         assert [(check["check"], check["status"], check["failures"]) for check in _checks()] == [
             ("conform", status, [message])
         ]
-        assert ac.read_green_record(store) is None
+        assert green_record.read_green_record(store) is None
 
     @pytest.mark.parametrize(
         ("fails", "status", "message"),
@@ -1516,8 +1520,10 @@ class TestTheConformanceSweep:
 
         store = tmp_path / "conform-green.json"
         monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", store)
-        monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
-        ac.record_green(store, "fp-conform")
+        monkeypatch.setattr(
+            skip_keys, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform"
+        )
+        green_record.record_green(store, "fp-conform")
         monkeypatch.setattr(run_build, "tables_inputs", lambda: "stamp")
         monkeypatch.setattr(run_build_gates, "load_default_spec", fixtures.mini_spec)
         monkeypatch.setattr(run_build, "serialized_tables", lambda out_dir, inputs: "decision")
@@ -1568,7 +1574,7 @@ class TestTheConformanceSweep:
         assert [(check["check"], check["status"], check["failures"]) for check in _checks()] == [
             ("conform", status, [message])
         ]
-        assert ac.read_green_record(store) is None
+        assert green_record.read_green_record(store) is None
 
     @pytest.mark.parametrize("passes", [True, False])
     def test_an_output_pipe_closed_once_the_sweep_has_run_is_a_recorded_red(
@@ -1577,9 +1583,11 @@ class TestTheConformanceSweep:
         """The result is printed, evaluated and settled inside the recording scope, so a print that fails after the sweep leaves a red `conform` check line and clears the green over the same content, whatever the sweep found."""
         store = tmp_path / "conform-green.json"
         monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", store)
-        monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
-        monkeypatch.setattr(ac, "conform_skip_files", lambda root=None, max_length=4: {})
-        ac.record_green(store, "fp-conform")
+        monkeypatch.setattr(
+            skip_keys, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform"
+        )
+        monkeypatch.setattr(skip_keys, "conform_skip_files", lambda root=None, max_length=4: {})
+        green_record.record_green(store, "fp-conform")
         build = tmp_path / "build"
         build.mkdir()
         monkeypatch.setattr(
@@ -1600,12 +1608,14 @@ class TestTheConformanceSweep:
         assert [(check["check"], check["status"], check["failures"]) for check in _checks()] == [
             ("conform", "FAILED", ["BrokenPipeError: [Errno 32] Broken pipe"])
         ]
-        assert ac.read_green_record(store) is None
+        assert green_record.read_green_record(store) is None
 
     def test_a_run_that_ends_cleanly_with_pass_false_is_red(self, monkeypatch, tmp_path):
         """The driver exits 0 for a run whose units diverged, so the gate reads the summary's `pass`, never the exit: a summary that says `pass` false is red even when it counts no divergence."""
-        monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform")
-        monkeypatch.setattr(ac, "conform_skip_files", lambda root=None, max_length=4: {})
+        monkeypatch.setattr(
+            skip_keys, "conform_skip_fingerprint", lambda root=None, max_length=4: "fp-conform"
+        )
+        monkeypatch.setattr(skip_keys, "conform_skip_files", lambda root=None, max_length=4: {})
         build = tmp_path / "build"
         build.mkdir()
         monkeypatch.setattr(
@@ -1661,12 +1671,12 @@ def test_the_cycle_plans_a_kern_only_rebuild_over_exactly_the_builds_the_pass_ac
         summary.write_text("[]")
     elif missing == "joins":
         joins.unlink()
-    assert ac.kern_only_base_present() is (missing is None)
+    assert build_fonts.kern_only_base_present() is (missing is None)
     if missing is None:
         return
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", tmp_path / "build-green.json")
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-now")
-    monkeypatch.setattr(ac, "run_build_skip_files", lambda root=None: {})
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-now")
+    monkeypatch.setattr(skip_keys, "run_build_skip_files", lambda root=None: {})
     monkeypatch.setattr(run_build.fingerprint, "stage_a", lambda root: dict(STAGE_A))
     fingerprint.write_stage_a(tmp_path, STAGE_A)
     monkeypatch.setattr(run_build, "_run_glyph_chain", lambda *_args, **_named: pytest.fail("ran the chain"))
@@ -1709,11 +1719,11 @@ class TestKernOnly:
         monkeypatch.setattr(run_build.build_exec, "ensure_built", lambda: None)
         store = tmp_path / "build-green.json"
         monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
-        monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-now")
+        monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-now")
         monkeypatch.setattr(
-            ac, "run_build_skip_files", lambda root=None: {"glyph_data/runes/qsNo.yaml#kern": "k2"}
+            skip_keys, "run_build_skip_files", lambda root=None: {"glyph_data/runes/qsNo.yaml#kern": "k2"}
         )
-        ac.record_green(store, "fp-prior", files={"glyph_data/runes/qsNo.yaml#kern": "k1"})
+        green_record.record_green(store, "fp-prior", files={"glyph_data/runes/qsNo.yaml#kern": "k1"})
         return out, files, store
 
     def _chain(self, monkeypatch, ran, *, error=None):
@@ -1764,7 +1774,7 @@ class TestKernOnly:
             run_build.kern_only_run(started=time.perf_counter())
         assert ran == []
         assert self._snapshot(out) == before
-        record = ac.read_green_record(store)
+        record = green_record.read_green_record(store)
         assert record is not None and record["fingerprint"] == "fp-prior"
 
     @pytest.mark.parametrize(
@@ -1811,7 +1821,7 @@ class TestKernOnly:
         assert ran == [run_build.kern_only_staging()]
         assert self._snapshot(out) == before
         assert fingerprint.read_stage_a(out) == STAGE_A
-        record = ac.read_green_record(store)
+        record = green_record.read_green_record(store)
         assert record is not None and record["fingerprint"] == "fp-prior"
 
     def test_a_binary_failure_in_the_chain_propagates_and_changes_nothing_under_the_build(
@@ -1830,7 +1840,7 @@ class TestKernOnly:
         assert ran == [run_build.kern_only_staging()]
         assert self._snapshot(out) == before
         assert fingerprint.read_stage_a(out) == STAGE_A
-        record = ac.read_green_record(store)
+        record = green_record.read_green_record(store)
         assert record is not None and record["fingerprint"] == "fp-prior"
 
     def test_a_passing_chain_replaces_the_build_s_files_and_carries_the_record_forward(
@@ -1857,7 +1867,7 @@ class TestKernOnly:
         assert report == self._report(out / "Senior-Regular.otf")
         assert (out / fingerprint.STAGE_A_FILENAME).read_bytes() == record_bytes
         assert not run_build.kern_only_staging().exists()
-        record = ac.read_green_record(store)
+        record = green_record.read_green_record(store)
         assert record is not None and record["fingerprint"] == "fp-now"
 
     @pytest.mark.parametrize("rewritten", [False, True])
@@ -1904,7 +1914,7 @@ class TestKernOnly:
         assert asked == [(run_build.kern_only_staging(), "fp")]
         assert self._snapshot(out) == before
         assert [check["status"] for check in _checks()] == ["FAILED"]
-        record = ac.read_green_record(store)
+        record = green_record.read_green_record(store)
         assert record is not None and record["fingerprint"] == "fp-prior"
 
     def test_a_stage_a_input_edited_while_it_ran_publishes_nothing(self, monkeypatch, tmp_path):
@@ -1912,7 +1922,7 @@ class TestKernOnly:
         ran: list = []
         self._chain(monkeypatch, ran)
         keys = iter(["fp-now", "fp-edited"])
-        monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: next(keys))
+        monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: next(keys))
         before = self._snapshot(out)
         with pytest.raises(SystemExit, match="changed while --kern-only ran"):
             run_build.kern_only_run(started=time.perf_counter())
@@ -1950,7 +1960,7 @@ class TestKernOnly:
         with pytest.raises(SystemExit, match="changed while --kern-only ran"):
             run_build.kern_only_run(started=time.perf_counter())
         assert (self._snapshot(out), store.read_bytes()) == before
-        record = ac.read_green_record(store)
+        record = green_record.read_green_record(store)
         assert record is not None and record["fingerprint"] == sources.key()
 
     def test_a_kern_edit_put_back_after_the_publish_leaves_no_green_over_its_font(
@@ -1968,9 +1978,9 @@ class TestKernOnly:
         monkeypatch.setattr(run_build, "_publish_kern_only", published)
         run_build.kern_only_run(started=time.perf_counter())
         assert (out / "Senior-Regular.otf").read_bytes() == b"new font"
-        record = ac.read_green_record(store)
+        record = green_record.read_green_record(store)
         assert record is not None and record["fingerprint"] != sources.key()
-        assert ac.kern_only_rebuild(record, dict(sources.lines)) == []
+        assert skip_keys.kern_only_rebuild(record, dict(sources.lines)) == []
 
     @pytest.mark.parametrize("killed", [False, True])
     def test_a_pass_that_replaces_files_has_no_stage_a_record_until_it_is_done(
@@ -2027,15 +2037,15 @@ class TestKernOnly:
         assert (out / "Senior-Regular.otf").read_bytes() == b"new font"
         assert json.loads(files["pipeline"].read_text())["defect_errors"] == CONTACT_ERROR["defect_errors"]
         assert fingerprint.read_stage_a(out) == STAGE_A
-        record = ac.read_green_record(store)
-        assert ac.kern_only_rebuild(record, dict(sources.lines)) == [KERN]
+        record = green_record.read_green_record(store)
+        assert skip_keys.kern_only_rebuild(record, dict(sources.lines)) == [KERN]
         sources.lines[KERN] = "k1"
         assert record is not None and record["fingerprint"] != sources.key()
-        assert ac.kern_only_rebuild(record, dict(sources.lines)) == []
+        assert skip_keys.kern_only_rebuild(record, dict(sources.lines)) == []
         monkeypatch.delenv(ct.CYCLE_RUN_ENV, raising=False)
         monkeypatch.setattr(run_build, "_run_glyph_chain", passing)
         run_build.kern_only_run(started=time.perf_counter())
-        record = ac.read_green_record(store)
+        record = green_record.read_green_record(store)
         assert record is not None and record["fingerprint"] == sources.key()
 
     def test_a_pass_that_changes_no_file_leaves_the_green_as_it_was(self, monkeypatch, tmp_path):
@@ -2051,7 +2061,7 @@ class TestKernOnly:
         )
         run_build.kern_only_run(started=time.perf_counter())
         assert store.read_bytes() == green
-        record = ac.read_green_record(store)
+        record = green_record.read_green_record(store)
         assert record is not None and record["fingerprint"] == sources.key()
 
     @pytest.mark.parametrize("why", ["edited", "overtaken"])
@@ -2075,7 +2085,10 @@ class TestKernOnly:
         assert store.read_bytes() == marked
         assert [check["status"] for check in _checks()] == [ct.OVERTAKEN_STATUS]
         expected = [KERN] if why == "edited" else []
-        assert ac.kern_only_rebuild(ac.read_green_record(store), dict(sources.lines)) == expected
+        assert (
+            skip_keys.kern_only_rebuild(green_record.read_green_record(store), dict(sources.lines))
+            == expected
+        )
 
     def test_the_green_is_marked_before_the_first_file_is_replaced(self, monkeypatch, tmp_path):
         """A pass killed between two of its files leaves a green that no longer matches, whichever file it had reached."""
@@ -2088,7 +2101,7 @@ class TestKernOnly:
         monkeypatch.setattr(run_build.output_sink, "replace_output", killed)
         with pytest.raises(KeyboardInterrupt):
             run_build.kern_only_run(started=time.perf_counter())
-        assert green_record.artifacts_replaced(ac.read_green_record(store))
+        assert green_record.artifacts_replaced(green_record.read_green_record(store))
 
     def test_a_pass_whose_only_change_is_the_summary_marks_the_green(self, monkeypatch, tmp_path):
         """The skip evaluates the gate from the summary on disk, so a green over the same font with another summary is not the one that build earned."""
@@ -2102,7 +2115,7 @@ class TestKernOnly:
         with pytest.raises(SystemExit, match="E-CONTACT"):
             run_build.kern_only_run(started=time.perf_counter())
         assert (out / "Senior-Regular.otf").stat().st_ino == font
-        record = ac.read_green_record(store)
+        record = green_record.read_green_record(store)
         assert record is not None and record.get(green_record.REPLACED_KEY) == green
 
     @pytest.mark.parametrize("contended", [False, True])
@@ -2132,7 +2145,7 @@ class TestKernOnly:
         out, _files, _store, sources = self._edited(monkeypatch, tmp_path)
         self._chain(monkeypatch, [])
         _stub_full_run(monkeypatch, out)
-        monkeypatch.setattr(ac, "run_build_skip_files", lambda root=None: dict(sources.lines))
+        monkeypatch.setattr(skip_keys, "run_build_skip_files", lambda root=None: dict(sources.lines))
         monkeypatch.setattr(build_fonts, "BUILD_OUT", out.name)
         monkeypatch.setattr(build_fonts, "require_current_senior", lambda root: None)
         (out / run_build.BOLD_FONT).write_bytes(b"old bold")
@@ -2206,7 +2219,9 @@ class TestKernOnly:
         seen: list[tuple[str, bool]] = []
         publish, settle = run_build._publish_kern_only, run_build_gates._settle_green
         monkeypatch.setattr(
-            ac, "run_build_skip_fingerprint", lambda root=None: seen.append(("key", held())) or sources.key()
+            skip_keys,
+            "run_build_skip_fingerprint",
+            lambda root=None: seen.append(("key", held())) or sources.key(),
         )
         monkeypatch.setattr(
             run_build, "_publish_kern_only", lambda *args: seen.append(("publish", held())) or publish(*args)
@@ -2232,3 +2247,98 @@ class TestKernOnly:
         with pytest.raises(SystemExit, match="another run_build has written there"):
             run_build.kern_only_run(started=time.perf_counter())
         assert (out / "Senior-Regular.otf").read_bytes() == b"old font"
+
+
+def _pass_summaries():
+    return {
+        "pipeline": {"defect_errors": []},
+        "manual_pins": {"pass": True, "disagreements": [], "pins_in_scope": 143, "replayed": 143},
+    }
+
+
+def test_gate_passes_on_clean_summaries():
+    s = _pass_summaries()
+    result = run_build_gates.evaluate_run_build_gate(s["pipeline"], s["manual_pins"])
+    assert result.check == "build"
+    assert result.outcome == "green"
+    assert result.status == "green"
+    assert result.ok
+    assert result.failures == []
+    assert result.failed_ids == []
+
+
+def test_gate_fails_on_defect_errors():
+    s = _pass_summaries()
+    s["pipeline"]["defect_errors"] = ["E-ANCHOR convention:foo: bad"]
+    result = run_build_gates.evaluate_run_build_gate(s["pipeline"], s["manual_pins"])
+    assert not result.ok
+    assert result.outcome == "red"
+    assert result.status == "FAILED"
+    assert any("defect" in reason for reason in result.failures)
+
+
+def test_gate_fails_on_a_manual_pin_gate_with_nothing_in_scope():
+    """A Manual-pin summary with nothing in scope has `pass` true, because `pass` is `not disagreements`. The gate uses run_build_gates's `manual_pin_gate_failure`, which also checks the scope, so the gate fails."""
+    s = _pass_summaries()
+    s["manual_pins"] = {"pass": True, "disagreements": [], "pins_in_scope": 0, "replayed": 0}
+    result = run_build_gates.evaluate_run_build_gate(s["pipeline"], s["manual_pins"])
+    assert not result.ok
+    assert any("no pins in scope" in reason for reason in result.failures)
+
+
+def test_gate_fails_on_manual_pins():
+    s = _pass_summaries()
+    s["manual_pins"] = {"pass": False, "disagreements": ["one", "two"]}
+    result = run_build_gates.evaluate_run_build_gate(s["pipeline"], s["manual_pins"])
+    assert not result.ok
+    assert any("Manual-pin" in reason for reason in result.failures)
+
+
+def test_conform_gate_passes_on_clean_summary():
+    result = run_build_gates.evaluate_conform_gate({"divergences": 0, "pass": True})
+    assert result.check == "conform"
+    assert result.outcome == "green"
+    assert result.status == "green"
+    assert result.failures == []
+
+
+def test_conform_gate_fails_on_divergences():
+    result = run_build_gates.evaluate_conform_gate({"divergences": 3, "pass": False})
+    assert result.outcome == "red"
+    assert result.status == "FAILED"
+    assert result.failures == ["conform gate: 3 font-vs-settle divergence(s)"]
+
+
+def test_conform_gate_fails_on_missing_summary():
+    result = run_build_gates.evaluate_conform_gate(None)
+    assert result.outcome == "red"
+    assert result.status == "FAILED (no conform_summary.json)"
+    assert result.failures == ["conform gate: run_build --conform-only wrote no summary"]
+
+
+def test_conform_gate_names_no_failed_ids():
+    """A divergence names a window, not a test, so the result lists no failed ids. The summary's exemplars name the first of the windows."""
+    assert run_build_gates.evaluate_conform_gate({"divergences": 3, "pass": False}).failed_ids == []
+    assert run_build_gates.evaluate_conform_gate(None).failed_ids == []
+
+
+def test_conform_gate_fails_on_bare_false_pass():
+    result = run_build_gates.evaluate_conform_gate({"pass": False})
+    assert result.status == "FAILED"
+    assert result.failures == ["conform gate: pass is false"]
+
+
+def test_conform_gate_fails_on_a_pass_that_counts_no_divergences():
+    """A summary passes only when it says so with `pass` true and counts no divergence: one that leaves the count out, or gives `pass` another value than true, says less than a run that swept everything does."""
+    for summary in (
+        {"pass": True},
+        {"pass": True, "divergences": None},
+        {"pass": True, "divergences": False},
+    ):
+        result = run_build_gates.evaluate_conform_gate(summary)
+        assert (result.outcome, result.failures) == (
+            "red",
+            ["conform gate: the summary counts no divergences"],
+        )
+    result = run_build_gates.evaluate_conform_gate({"pass": 1, "divergences": 0})
+    assert (result.outcome, result.failures) == ("red", ["conform gate: pass is false"])

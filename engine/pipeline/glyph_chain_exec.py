@@ -130,7 +130,7 @@ class Ran:
 
 
 def namer_dot_glyphs() -> dict[CellId, GlyphRecord]:
-    """The namer dot's two drawings, from `PUNCTUATION_YAML`, which the request carries (`namer_dots`) and which both Seniors draw. They are made here, and not where a run is asked for, because this module is in the conformance sweeps' key (`artifact_cycle.COMPILE_CODE_FILES`) and an edit here can change the font's bytes."""
+    """The namer dot's two drawings, from `PUNCTUATION_YAML`, which the request carries (`namer_dots`) and which both Seniors draw. They are made here, and not where a run is asked for, because this module is in the conformance sweeps' key (`skip_keys.COMPILE_CODE_FILES`) and an edit here can change the font's bytes."""
     raw = yaml.safe_load(PUNCTUATION_YAML.read_text())["glyphs"]
     records: dict[CellId, GlyphRecord] = {}
     for name in NAMER_DOTS:

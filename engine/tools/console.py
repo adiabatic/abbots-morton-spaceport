@@ -374,7 +374,7 @@ class CycleConsole:
 
     It takes the plan's step names (for the step column's width), the run's log directory (None for no filesystem access), an alias map that reports a spawn under the plan row for it, and three test hooks: the output stream, the clock, and the heartbeat window. Step banners take consecutive numbers under the output lock, and the logs and the closing table use those numbers; skipped and unstarted steps are unnumbered. The driver uses it as a context manager around everything after the dry-run return, so the tee and the heartbeat thread are installed and removed in one place.
 
-    `emit` and `emit_block` are lock-serialized writers. `artifact_cycle._Emitter` is an alias of this class. Every constructor argument is optional, so `CycleConsole()` is a serialized stdout writer with no plan and no directory, which the driver's tests pass to its stage functions.
+    `emit` and `emit_block` are lock-serialized writers. Every constructor argument is optional, so `CycleConsole()` is a serialized stdout writer with no plan and no directory, which the driver's tests pass to its stage functions.
     """
 
     def __init__(

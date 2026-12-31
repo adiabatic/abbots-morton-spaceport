@@ -519,7 +519,7 @@ def _redirect_cycle_writes(monkeypatch, tmp_path):
 
 @pytest.fixture
 def stop_dispositions():
-    """Set SIGINT, SIGTERM and SIGHUP to the dispositions a process started from a terminal inherits, and restore the ones they had afterwards. A suite run inside a detached pass is under `nohup` and inherits SIGHUP ignored, and one in the background of a shell without job control inherits SIGINT ignored. The code that catches these signals (`artifact_cycle.stop_signals`, `kernel_exec._stop_signals_interrupt`) leaves an ignored one alone, so a test that stops this process with one of them, or asks what they are set to, takes this fixture."""
+    """Set SIGINT, SIGTERM and SIGHUP to the dispositions a process started from a terminal inherits, and restore the ones they had afterwards. A suite run inside a detached pass is under `nohup` and inherits SIGHUP ignored, and one in the background of a shell without job control inherits SIGINT ignored. The code that catches these signals (`cycle_stop.stop_signals`, `kernel_exec._stop_signals_interrupt`) leaves an ignored one alone, so a test that stops this process with one of them, or asks what they are set to, takes this fixture."""
     stops = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
     before = {signum: signal.getsignal(signum) for signum in stops}
     signal.signal(signal.SIGINT, signal.default_int_handler)

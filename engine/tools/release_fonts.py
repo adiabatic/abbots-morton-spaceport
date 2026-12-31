@@ -230,9 +230,9 @@ def fonts_staleness(root: Path = REPO_ROOT) -> str | None:
 
 
 def suites_unproven(root: Path = REPO_ROOT) -> dict[str, str]:
-    """Each suite's command that has not passed over the tree on disk, `make test` or `make test-engine`, with what its green record says instead. A suite has passed when its command would skip (`artifact_cycle.make_test_skippable`, `contracts_closure.prepare_run`), so an edit to a file neither suite reads, as FONTLOG.md is, asks for no new run."""
+    """Each suite's command that has not passed over the tree on disk, `make test` or `make test-engine`, with what its green record says instead. A suite has passed when its command would skip (`make_test_key.make_test_skippable`, `contracts_closure.prepare_run`), so an edit to a file neither suite reads, as FONTLOG.md is, asks for no new run."""
     from engine.tools import contracts_closure
-    from engine.tools.artifact_cycle import (
+    from engine.tools.make_test_key import (
         make_test_closure_fingerprint,
         make_test_skippable,
         read_make_test_green,

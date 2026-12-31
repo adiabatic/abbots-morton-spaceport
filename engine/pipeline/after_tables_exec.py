@@ -38,7 +38,7 @@ REGULAR_FONT = "Senior-Regular.otf"
 BOLD_FONT = "Senior-Bold.otf"
 # A file nothing writes or reads beside Senior: a kept GDEF and GSUB's key, which a build directory of a checkout may still hold and the run removes once it has compiled the fonts, so no reader takes it for one that describes them.
 LAYOUT_BASE_LEFTOVER = "Senior-Regular.layout-base.json"
-# The behavior-class record the emission writes beside the font, which `artifact_cycle.BEHAVIOR_CLASSES` reads.
+# The behavior-class record the emission writes beside the font, which `skip_keys.BEHAVIOR_CLASSES` reads.
 BEHAVIOR_CLASSES_JSON = "behavior_classes.json"
 READBACK_SUMMARY = "readback_summary.json"
 PIPELINE_SUMMARY = "pipeline_summary.json"

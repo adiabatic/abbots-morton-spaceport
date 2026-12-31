@@ -1,6 +1,6 @@
 """The driver's gate half, the code the table build and the font compile never run: the gates that check the tables and the Senior-Regular.otf a build has written under engine/out/build, and the command line `uv run python -m engine.pipeline.run_build` hands to `main`.
 
-It holds the Manual-pin gate (`run_manual_pin_gate`), the conformance sweep (`run_font_conformance`, whose facts the build binary writes and whose units the sweep binary's driver runs, through `engine/tools/sweep_run_exec.py`), the check line and green settlement each invocation leaves when it finishes, stops at a gate, refuses or raises (`_record_cli_check`, `_settle_green`, `_settle_build_red` for run_build's red, `_exit_red` for a refusal or a stop before the build gate is evaluated, and `_recording_failure` for an exception raised past a run's own handlers; a child of the artifact cycle prints its check line for the cycle instead), and the Stage A record a build deletes immediately before its first write under engine/out/build and writes back only once its gates pass (`_retract_stage_a`, `_settle_stage_a`). `main` parses the command line and runs `--conform-only` here (`run_conform_only`). A bare run goes to `run_build.full_run`, which builds the tables and the font and then calls these gates.
+It holds the Manual-pin gate (`run_manual_pin_gate`), the conformance sweep (`run_font_conformance`, whose facts the build binary writes and whose units the sweep binary's driver runs, through `engine/tools/sweep_run_exec.py`), the check line and green settlement each invocation leaves when it finishes, stops at a gate, refuses or raises (`_record_cli_check`, `_settle_green`, `_settle_build_red` for run_build's red, `_exit_red` for a refusal or a stop before the build gate is evaluated, and `_recording_failure` for an exception raised past a run's own handlers; a child of the artifact cycle prints its check line for the cycle instead), the Stage A record a build deletes immediately before its first write under engine/out/build and writes back only once its gates pass (`_retract_stage_a`, `_settle_stage_a`), and the verdicts a build's and a sweep's summary JSONs give, which run_build and the artifact cycle both read (`evaluate_run_build_gate`, `evaluate_conform_gate`). `main` parses the command line and runs `--conform-only` here (`run_conform_only`). A bare run goes to `run_build.full_run`, which builds the tables and the font and then calls these gates.
 
 `fingerprint.GATE_SIDE_CODE_MODULES` names this module, so it is in `pipeline_code_paths` and the run_build skip key but not in the tables' stamp (`fingerprint.table_code_paths`): a build after an edit here reuses the tables on disk, and engine/test_build_code_closure.py checks that the build never reaches it. It reaches the build's own helpers through the `run_build` module object at call time rather than importing their names, so a test that patches one on `run_build` patches what this module calls. The `out_dir` defaults and `load_default_spec` are bound when this module is imported, so a test patches those on this module or passes `out_dir`. `run_build.full_run` loads the spec through `run_build.load_default_spec`, so a test that drives the full run patches that binding instead.
 """
@@ -29,7 +29,8 @@ from engine.pipeline import (
 from engine.pipeline import table as table_module
 from engine.pipeline.model import ResolvedSpec
 from engine.pipeline.spec_load import load_default_spec
-from engine.tools import console, sweep_binary, sweep_facts_exec, sweep_run_exec
+from engine.tools import console, skip_keys, sweep_binary, sweep_facts_exec, sweep_run_exec
+from engine.tools.cores import usable_cores
 from engine.tools.cycle_timings import (
     CYCLE_RUN_ENV,
     OVERTAKEN_STATUS,
@@ -145,11 +146,9 @@ def _failed_check(check: str, message: str, status: str = "FAILED") -> CheckResu
 
 def _record_red(message: str, started: float, *, status: str, key: str | None) -> None:
     """Settle run_build's green red over `key`, the key the run took before it read anything the key covers (`_settle_build_red`), then record the red check line (`_failed_check` with `message` and `status`), timed from `started`. So a hand run settles its red as the cycle settles a red run_build child (`artifact_cycle._do_run_build`), and no later `--kern-only` pass can stand on a green over the content this run refused or failed on. A `key` of None is a stop that found nothing against any content, a `--kern-only` pass overtaken before it published (`OVERTAKEN_STATUS`), and settles nothing."""
-    from engine.tools.artifact_cycle import run_build_skip_fingerprint
-
     _withdraw_overwritten_green()
     if key is not None:
-        _settle_build_red(key, lambda: run_build_skip_fingerprint(run_build.REPO_ROOT))
+        _settle_build_red(key, lambda: skip_keys.run_build_skip_fingerprint(run_build.REPO_ROOT))
     _record_cli_check(_failed_check("build", message, status), started)
 
 
@@ -171,14 +170,12 @@ def _recording_failure(record: Callable[[str], None]) -> Iterator[None]:
 
 def _build_red(started: float) -> Callable[[str], None]:
     """What `_recording_failure` records a run_build failure with: `_record_red`, timed from `started`, over the key as it stands here, before the run reads anything. Under `CYCLE_RUN_ENV` the cycle settles the green, so no key is taken."""
-    from engine.tools.artifact_cycle import run_build_skip_fingerprint
-
-    key = None if CYCLE_RUN_ENV in os.environ else run_build_skip_fingerprint(run_build.REPO_ROOT)
+    key = None if CYCLE_RUN_ENV in os.environ else skip_keys.run_build_skip_fingerprint(run_build.REPO_ROOT)
     return lambda message: _record_red(message, started, status="FAILED", key=key)
 
 
 def kern_only_base_refusal(out_dir: Path, inputs: str) -> str | None:
-    """Return why a `--kern-only` pass cannot stand on the build under `out_dir`, or None when it can. The pass needs the table head stamped with `inputs` (`run_build.serialized_tables`, through its head file) and the join table, which its glyph chain reads, and a finished build beside them: Senior-Regular.otf, the glyph-facts sidecar (`glyph_facts.FILE_NAME`) and a pipeline_summary.json that parses to an object, which a build writes only after the compile and the read-back. The pass exits with the returned reason, and the artifact cycle plans it only when there is none (`artifact_cycle.kern_only_base_present`)."""
+    """Return why a `--kern-only` pass cannot stand on the build under `out_dir`, or None when it can. The pass needs the table head stamped with `inputs` (`run_build.serialized_tables`, through its head file) and the join table, which its glyph chain reads, and a finished build beside them: Senior-Regular.otf, the glyph-facts sidecar (`glyph_facts.FILE_NAME`) and a pipeline_summary.json that parses to an object, which a build writes only after the compile and the read-back. The pass exits with the returned reason, and the artifact cycle plans it only when there is none (`build_fonts.kern_only_base_present`)."""
     if run_build.serialized_tables(out_dir, inputs) is None:
         return f"the stamped window enumerations under {out_dir} are missing, unreadable, or were built from other sources than the ones on disk"
     for name in ("Senior-Regular.otf", glyph_facts.FILE_NAME):
@@ -239,7 +236,7 @@ _writing_under: Path | None = None
 
 
 def _retract_stage_a(out_dir: Path) -> None:
-    """Delete the Stage A record under `out_dir`. A build captures the record's values (`fingerprint.stage_a`) before it reads an input, and calls this immediately before its first write under `out_dir`, the build binary's run (`run_build_exec.run`), which writes the tables, Senior-Regular.otf and the summaries. The artifact cycle trusts a matching record beside the summaries and Senior-Regular.otf (`artifact_cycle.stage_a_current`). So a run that writes under `out_dir` and then stops, fails a gate or raises before `_settle_stage_a` leaves no record to vouch for what it left: a corpus built over it carries null Stage A values, which `make verdict-ready` refuses, and the next cycle skips neither run_build nor the corpus build. A run that a check refuses, or that fails, before its first write (a rune that does not load, say) has changed nothing the record vouches for, so it leaves the record as well: deleting it would keep the next cycle from skipping run_build and the corpus build once the edit is fixed or reverted, though no artifact changed. A `--kern-only` pass does not call this: it runs only over a record that matches the sources, deletes it itself while it replaces files and then puts it back (`run_build._publish_kern_only`), and replaces nothing the record vouches for but the font's `kern` lookup, which the corpus does not read (`run_build.kern_only_run`)."""
+    """Delete the Stage A record under `out_dir`. A build captures the record's values (`fingerprint.stage_a`) before it reads an input, and calls this immediately before its first write under `out_dir`, the build binary's run (`run_build_exec.run`), which writes the tables, Senior-Regular.otf and the summaries. The artifact cycle trusts a matching record beside the summaries and Senior-Regular.otf (`skip_keys.stage_a_current`). So a run that writes under `out_dir` and then stops, fails a gate or raises before `_settle_stage_a` leaves no record to vouch for what it left: a corpus built over it carries null Stage A values, which `make verdict-ready` refuses, and the next cycle skips neither run_build nor the corpus build. A run that a check refuses, or that fails, before its first write (a rune that does not load, say) has changed nothing the record vouches for, so it leaves the record as well: deleting it would keep the next cycle from skipping run_build and the corpus build once the edit is fixed or reverted, though no artifact changed. A `--kern-only` pass does not call this: it runs only over a record that matches the sources, deletes it itself while it replaces files and then puts it back (`run_build._publish_kern_only`), and replaces nothing the record vouches for but the font's `kern` lookup, which the corpus does not read (`run_build.kern_only_run`)."""
     global _writing_under
     _writing_under = Path(out_dir)
     (_writing_under / fingerprint.STAGE_A_FILENAME).unlink(missing_ok=True)
@@ -288,7 +285,7 @@ def _settle_green(
     label: str,
     files_of: Callable[[], dict[str, str] | None] | None = None,
 ) -> None:
-    """Finalize a standalone green through `green_record.settle_green` and report publication or input drift. `CYCLE_RUN_ENV` gives the cycle ownership of recording and clearing a green, so here a child leaves its records untouched; the mark a build or a kern-only pass puts on run_build's record before it replaces the files (`green_record.mark_artifacts_replaced`) is about those files, not the outcome, so a child writes it too. `files_of` supplies the per-file digest lines behind the key, so a later skip miss can name the input that changed. A `key` of None is a run no key could be computed for, gate:conform's over a build whose behavior-class sidecar does not read (`artifact_cycle.conform_skip_fingerprint`), so its green is not recorded, and its red clears whatever green is there.
+    """Finalize a standalone green through `green_record.settle_green` and report publication or input drift. `CYCLE_RUN_ENV` gives the cycle ownership of recording and clearing a green, so here a child leaves its records untouched; the mark a build or a kern-only pass puts on run_build's record before it replaces the files (`green_record.mark_artifacts_replaced`) is about those files, not the outcome, so a child writes it too. `files_of` supplies the per-file digest lines behind the key, so a later skip miss can name the input that changed. A `key` of None is a run no key could be computed for, gate:conform's over a build whose behavior-class sidecar does not read (`skip_keys.conform_skip_fingerprint`), so its green is not recorded, and its red clears whatever green is there.
 
     When run_build's green is declined because an input moved, its record is marked again. The lock on the build directory keeps every other run out until this one has settled (engine/pipeline/build_lock.py), but its file can be deleted while a run holds it. A second run that began after the edit was put back may then have gone green and recorded it while this one, begun over the edit, was still writing the font.
     """
@@ -319,17 +316,12 @@ def _settle_green(
 
 def run_conform_only(max_length: int, jobs: int, started: float) -> None:
     """Run `--conform-only`: gate:conform's sweep at `max_length`, `jobs` units at a time (`run_font_conformance`), over the font and tables on disk, then its check line, timed from `started`, and its green. A refusal, a sweep that failed and an exception raised past both, such as a rune that does not load or an output pipe closed before the result is printed, each clear a green over the same content and leave a red `conform` check line; the exception then propagates with its traceback (`_recording_failure`)."""
-    from engine.tools.artifact_cycle import (
-        conform_skip_files,
-        conform_skip_fingerprint,
-        evaluate_conform_gate,
-    )
     from engine.tools.cycle_paths import CONFORM_GREEN
 
     before: str | None = None
 
     def conform_key() -> str | None:
-        return conform_skip_fingerprint(run_build.REPO_ROOT, max_length)
+        return skip_keys.conform_skip_fingerprint(run_build.REPO_ROOT, max_length)
 
     def record_red(message: str, status: str = "FAILED") -> None:
         _settle_green(CONFORM_GREEN, before, False, conform_key, "gate:conform")
@@ -364,7 +356,7 @@ def run_conform_only(max_length: int, jobs: int, started: float) -> None:
             result.ok,
             conform_key,
             "gate:conform",
-            files_of=lambda: conform_skip_files(run_build.REPO_ROOT, max_length),
+            files_of=lambda: skip_keys.conform_skip_files(run_build.REPO_ROOT, max_length),
         )
         _record_cli_check(result, started)
     if not result.ok:
@@ -373,9 +365,7 @@ def run_conform_only(max_length: int, jobs: int, started: float) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     global _writing_under
-    from engine.tools.artifact_cycle import conform_job_budget
-
-    conform_jobs = conform_job_budget(skip_gates=True, skip_corpus=True)
+    conform_jobs = usable_cores()
     parser = argparse.ArgumentParser(description="Run the integration pipeline and its Phase-2 gates.")
     parser.add_argument(
         "--jobs",
@@ -469,3 +459,58 @@ def _run_cli() -> None:
             status = 1
         _hard_exit(status)
     _hard_exit(0)
+
+
+def _defect_gate_failure(pipeline: dict) -> str | None:
+    """Return the defect gate's failure from pipeline_summary.json's contents, or None when it passed."""
+    defect_errors = pipeline.get("defect_errors") or []
+    if not defect_errors:
+        return None
+    return f"{len(defect_errors)} defect-gate error(s): {defect_errors[0]}"
+
+
+def evaluate_run_build_gate(pipeline: dict, manual_pins: dict) -> CheckResult:
+    """Decide whether the build passed from its two summary JSONs: defect_errors and the Manual-pin gate. The pin gate is run_build_gates's own (`manual_pin_gate_failure`), including its scope, so a gate that replayed nothing cannot pass here either."""
+    failures: list[str] = []
+
+    defect_failure = _defect_gate_failure(pipeline)
+    if defect_failure is not None:
+        failures.append(defect_failure)
+
+    pin_failure = manual_pin_gate_failure(manual_pins)
+    if pin_failure is not None:
+        failures.append(pin_failure)
+
+    return CheckResult(
+        check="build",
+        outcome="red" if failures else "green",
+        status="FAILED" if failures else "green",
+        failures=failures,
+        failed_ids=[],
+    )
+
+
+def evaluate_conform_gate(summary: dict | None) -> CheckResult:
+    """Evaluate gate:conform from conform_summary.json's contents (None when the subprocess wrote none). `pass` is the outcome, and the conformance sweep fails in only one way: a font-versus-settlement divergence, which is a compiler defect. Whether the font holds every rule the build planned is checked by read-back inside run_build on every build, and dead generated rules by the build's witness stage (`engine/build-blood/table_gates.blood`, over the certificates the kernel writes beside the rules); neither reaches this summary. A summary that says `pass` and holds no count of divergences is red too, since it does not say what was found. The sweep reports a count of divergences, not named cases, so there are no failed ids: a divergence names a window, and the summary's exemplars list the first of them."""
+    if summary is None:
+        return CheckResult(
+            check="conform",
+            outcome="red",
+            status="FAILED (no conform_summary.json)",
+            failures=["conform gate: run_build --conform-only wrote no summary"],
+            failed_ids=[],
+        )
+    failures: list[str] = []
+    if summary.get("divergences"):
+        failures.append(f"conform gate: {summary['divergences']} font-vs-settle divergence(s)")
+    elif summary.get("pass") is not True:
+        failures.append("conform gate: pass is false")
+    elif type(summary.get("divergences")) is not int:
+        failures.append("conform gate: the summary counts no divergences")
+    return CheckResult(
+        check="conform",
+        outcome="red" if failures else "green",
+        status="FAILED" if failures else "green",
+        failures=failures,
+        failed_ids=[],
+    )

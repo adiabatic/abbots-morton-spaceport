@@ -1,6 +1,6 @@
 """Which files under glyph_data/ the full font compile reads beside the runes, and which one there it does not. The compile's requests take their glyph files from here (`compile_exec.font_data`), and the run_build key its font-data lines (`fingerprint.font_data_lines`).
 
-The module holds nothing else, because the conformance sweeps' keys hash it with the rest of the compile's code (`artifact_cycle.COMPILE_CODE_FILES`): an edit that drops a file from the list drops its glyphs from the font, so it makes both sweeps due, while an edit to engine/pipeline/fingerprint.py, which reads the list, does not.
+The module holds nothing else, because the conformance sweeps' keys hash it with the rest of the compile's code (`skip_keys.COMPILE_CODE_FILES`): an edit that drops a file from the list drops its glyphs from the font, so it makes both sweeps due, while an edit to engine/pipeline/fingerprint.py, which reads the list, does not.
 """
 
 from __future__ import annotations

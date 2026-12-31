@@ -10,7 +10,7 @@ import pytest
 
 from engine.test_blood_scratch import _Mac
 from engine.tools import artifact_cycle as ac
-from engine.tools import blood_scratch, cycle_paths
+from engine.tools import blood_scratch, contracts_closure, cycle_paths, green_record
 from engine.tools import cycle_timings as ct
 from engine.tools import engine_gate as rg
 from engine.tools import write_meter
@@ -39,7 +39,7 @@ def _fingerprints(monkeypatch, values):
         key = next(calls)
         return key, (None if key is None else {"key": key})
 
-    monkeypatch.setattr(ac, "contracts_closure", closure)
+    monkeypatch.setattr(contracts_closure, "contracts_closure", closure)
 
 
 def _suite_stub(monkeypatch, outcome):
@@ -60,7 +60,7 @@ def test_the_suite_uses_the_contracts_check_name():
 
 
 def test_the_lane_skips_without_spawning_when_its_record_matches(green_store, monkeypatch, capsys):
-    ac.record_green(green_store, "fp-contracts")
+    green_record.record_green(green_store, "fp-contracts")
     _fingerprints(monkeypatch, ["fp-contracts"])
     spawned = _suite_stub(monkeypatch, None)
     assert rg.main([]) == 0
@@ -69,7 +69,7 @@ def test_the_lane_skips_without_spawning_when_its_record_matches(green_store, mo
 
 
 def test_force_runs_the_lane_despite_a_matching_record(green_store, monkeypatch):
-    ac.record_green(green_store, "fp-contracts")
+    green_record.record_green(green_store, "fp-contracts")
     _fingerprints(monkeypatch, ["fp-contracts"] * 2)
     spawned = _suite_stub(monkeypatch, (0, ""))
     assert rg.main(["--force"]) == 0
@@ -81,7 +81,7 @@ def test_a_clean_run_records_a_green(green_store, monkeypatch):
     spawned = _suite_stub(monkeypatch, (0, ""))
     assert rg.main([]) == 0
     assert len(spawned) == 1
-    record = ac.read_green_record(green_store)
+    record = green_record.read_green_record(green_store)
     assert record is not None
     assert record["fingerprint"] == "c-1"
 
@@ -90,24 +90,24 @@ def test_a_hard_failure_records_nothing_and_names_the_test(green_store, monkeypa
     _fingerprints(monkeypatch, ["c-1"])
     _suite_stub(monkeypatch, (3, HARD_STDOUT))
     assert rg.main([]) == 3
-    assert ac.read_green_record(green_store) is None
+    assert green_record.read_green_record(green_store) is None
     assert "hard engine-suite failure (contracts): engine/test_settle.py::test_x" in capsys.readouterr().out
 
 
 def test_a_forced_hard_failure_deletes_the_contradicted_record(green_store, monkeypatch):
-    ac.record_green(green_store, "c-1")
+    green_record.record_green(green_store, "c-1")
     _fingerprints(monkeypatch, ["c-1"])
     _suite_stub(monkeypatch, (1, HARD_STDOUT))
     assert rg.main(["--force"]) == 1
-    assert ac.read_green_record(green_store) is None
+    assert green_record.read_green_record(green_store) is None
 
 
 def test_a_hard_failure_keeps_a_record_for_a_different_closure(green_store, monkeypatch):
-    ac.record_green(green_store, "c-1")
+    green_record.record_green(green_store, "c-1")
     _fingerprints(monkeypatch, ["c-2"])
     _suite_stub(monkeypatch, (1, HARD_STDOUT))
     assert rg.main([]) == 1
-    record = ac.read_green_record(green_store)
+    record = green_record.read_green_record(green_store)
     assert record is not None
     assert record["fingerprint"] == "c-1"
 
@@ -116,14 +116,14 @@ def test_nonzero_exit_with_no_parsed_lines_is_red(green_store, monkeypatch):
     _fingerprints(monkeypatch, ["c-1"])
     _suite_stub(monkeypatch, (2, ""))
     assert rg.main([]) == 2
-    assert ac.read_green_record(green_store) is None
+    assert green_record.read_green_record(green_store) is None
 
 
 def test_a_green_run_whose_closure_drifted_records_nothing(green_store, monkeypatch, capsys):
     _fingerprints(monkeypatch, ["c-1", "c-2"])
     _suite_stub(monkeypatch, (0, ""))
     assert rg.main([]) == 0
-    assert ac.read_green_record(green_store) is None
+    assert green_record.read_green_record(green_store) is None
     assert "changed while the suite ran" in capsys.readouterr().out
 
 
@@ -132,7 +132,7 @@ def test_the_lane_runs_unconditionally_without_git(green_store, monkeypatch):
     spawned = _suite_stub(monkeypatch, (0, ""))
     assert rg.main([]) == 0
     assert len(spawned) == 1
-    assert ac.read_green_record(green_store) is None
+    assert green_record.read_green_record(green_store) is None
 
 
 def test_a_stale_record_format_never_matches(green_store, monkeypatch):
@@ -141,7 +141,7 @@ def test_a_stale_record_format_never_matches(green_store, monkeypatch):
     spawned = _suite_stub(monkeypatch, (0, ""))
     assert rg.main([]) == 0
     assert len(spawned) == 1
-    record = ac.read_green_record(green_store)
+    record = green_record.read_green_record(green_store)
     assert record is not None
     assert record["fingerprint"] == "c-1"
 
@@ -206,7 +206,7 @@ def test_a_run_files_what_the_suite_wrote_by_a_tally_around_the_spawn(green_stor
 
 def test_a_skipped_lane_files_a_skipped_check_with_no_timing(green_store, monkeypatch):
     """A skip is written to the journal so it is counted, but with no argv and no seconds. Nothing ran, and a zero would appear in the timing rows as a suite that finished instantly."""
-    ac.record_green(green_store, "fp-contracts")
+    green_record.record_green(green_store, "fp-contracts")
     _fingerprints(monkeypatch, ["fp-contracts"])
     _suite_stub(monkeypatch, None)
     assert rg.main([]) == 0

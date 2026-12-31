@@ -1,4 +1,4 @@
-"""The contracts lane's per-test input closures, and the selection that skips a test whose closure the diff does not reach. `engine/conftest.py` records the closures while the tests run.
+"""The contracts lane's key over its input closure (`contracts_closure`, over `engine_gate_closure_files`), its per-test input closures, and the selection that skips a test whose closure the diff does not reach. `engine/conftest.py` records the closures while the tests run.
 
 A test's closure is the union of these:
 
@@ -12,17 +12,18 @@ Selection runs a test whenever skipping it cannot be shown safe. A test with no 
 
 The record is stored beside the roster key in the contracts green record. `prepare_run`, `start_run`, and `finish_run` own the selection snapshot, its recorder files, and publication for both `engine_gate` and the artifact cycle. `files` is the per-label digest map the selection diffs against: the lane's roster plus any path a test read outside it. `closures` holds `format` (`CLOSURES_FORMAT`), `static` (module file to its import closure), `module_reads` (module file to what its body reads when imported), `entries` (the distinct test entries, each a test's reads, its dynamically imported modules, the programs it spawned, and whether its inputs are untraced), and `index` (test id to the index of its entry in `entries`, `closure_record.pack_tests`). A `closures` without that `format` counts as no closures, so the whole lane runs once and its green records closures of this shape. The record holds no `tests` key, so code that predates this shape and reads `closures["tests"]` finds no tests: it skips none, names no extra path, and keeps no previous entry, and the whole lane runs. The sidecar stores the same table under `entries` and the index map under `tests`; its `SIDECAR_FORMAT` makes older readers refuse it. A narrowed run merges its sidecar into the previous record: tests that ran replace their entries, tests the selection skipped keep theirs, and ids the run did not collect are dropped.
 
-The recorder's helpers (read normalization, the two spawn checks, and the selection and sidecar files) are defined in `engine.tools.closure_record` and re-exported here. The conftests import that leaf module, not this one, because the selection functions here import the cycle driver; `engine.tools.cycle_paths` says why a conftest may import only leaf modules, and `TestTheConftestsStayLeaves` in engine/test_contracts_closure.py checks it.
+The recorder's helpers (read normalization, the two spawn checks, and the selection and sidecar files) are defined in `engine.tools.closure_record` and re-exported here. The conftests import that leaf module, not this one, because the suite's key here reaches engine/pipeline/ (`_closure_digest`, and `engine.tools.skip_keys`, which the selection compares records with); `engine.tools.cycle_paths` says why a conftest may import only leaf modules, and `TestTheConftestsStayLeaves` in engine/test_contracts_closure.py checks it.
 """
 
 from __future__ import annotations
 
 import ast
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, TypeGuard
 
-from engine.tools import blood_build
+from engine.tools import blood_build, cycle_paths
 from engine.tools.closure_record import (
     CLOSURES_FORMAT,
     PROGRAMS,
@@ -40,6 +41,14 @@ from engine.tools.closure_record import (
     write_selection,
     write_sidecar,
 )
+from engine.tools.green_record import (
+    _digest_lines,
+    _sha256_path,
+    clear_contradicted_green,
+    read_green_record,
+    record_green,
+)
+from engine.tools.skip_keys import capped_labels, moved_input_labels
 
 CONFTEST_PATHS = ("conftest.py", "engine/conftest.py")
 GLOBAL_LABELS = frozenset((*CONFTEST_PATHS, "pyproject.toml", "uv.lock", ".python-version"))
@@ -198,8 +207,6 @@ class Selection:
     reason: str = ""
 
     def describe(self) -> str:
-        from engine.tools.artifact_cycle import capped_labels
-
         if self.reason:
             return f"every test runs ({self.reason})"
         running = self.known - len(self.skip)
@@ -209,8 +216,6 @@ class Selection:
 
 def select(record: dict | None, current: dict[str, str]) -> Selection:
     """Return the tests the diff between a green record's `files` and `current` cannot affect. The selection is empty, with a reason, when there is no record or it has no closures of `CLOSURES_FORMAT`, when an input was added or removed, or when a global label moved."""
-    from engine.tools.artifact_cycle import capped_labels, moved_input_labels
-
     if (
         record is None
         or not current_closures(record.get("closures"))
@@ -306,8 +311,6 @@ def extra_paths(closures: dict | None, roster: dict[str, str]) -> list[str]:
 
 def current_files(root: Path, roster: dict[str, str], record: dict | None) -> dict[str, str]:
     """Return the roster digests plus each extra path a previous record names, through either its closures or its file projection. Keeping the latter preserves known extra inputs when a passing run left no sidecar. A record written with closures stores only the paths they name beyond its roster (`record_payload`), so for such a record the file projection adds only paths that have left the roster since."""
-    from engine.tools.artifact_cycle import _closure_digest
-
     closures = record.get("closures") if isinstance(record, dict) else None
     files = dict(roster)
     recorded_files = record.get("files", {}) if isinstance(record, dict) else {}
@@ -330,8 +333,6 @@ def record_payload(
     root: Path, before: dict[str, str], after_roster: dict[str, str], previous: dict | None, sidecar: Path
 ) -> RecordPayload:
     """Return what a green contracts run writes beside its key. `before` is the digest map the selection was taken over, and `after_roster` is the lane's roster now. Every label in `before` must still have the same digest; `moved` names any that changed, because the run tested content no longer on disk and the caller should not record a green. Paths the run read for the first time outside the roster are digested here, since the sidecar is the first place they appear. With merged closures, the stored `files` is the roster plus every path the closures name, and a label of `before` outside the roster that no closure names is checked for `moved` but not stored: the closures hold an entry for every test the lane runs and every test its selection skipped (`merge_closures`), so they name every extra input the audit hook saw the lane read, and a path no recorded closure names keys nothing. Without closures, every label of `before` is stored, because nothing else records the extra inputs the previous record knew."""
-    from engine.tools.artifact_cycle import _closure_digest
-
     closures = merge_closures(
         root, previous.get("closures") if isinstance(previous, dict) else None, read_sidecar(sidecar)
     )
@@ -355,9 +356,6 @@ class ContractsRun:
 
 def prepare_run(root: Path, force: bool = False) -> ContractsRun:
     """Read the contracts record and input digests, and decide whether the suite or any recorded tests can be skipped. This writes nothing, so the cycle can use the same preparation for a dry-run plan. A matching roster key skips the suite only when its recorded extra paths also retain their bytes."""
-    from engine.tools.artifact_cycle import contracts_closure, contracts_green, moved_input_labels
-    from engine.tools.green_record import read_green_record
-
     record = contracts_green()
     key, roster = contracts_closure(root)
     previous = read_green_record(record)
@@ -393,9 +391,6 @@ class FinishOutcome:
 
 def finish_run(root: Path, run: ContractsRun, green: bool) -> FinishOutcome:
     """Finish one contracts invocation. A failure clears only a green for the tested roster key; a pass records only when that key and every pre-run projected path still match. The closure merge uses the record captured by preparation, including on a forced run, and a missing sidecar records no per-test closures. A recorded green holds what the sidecar held, so the sidecar is deleted once the green is written."""
-    from engine.tools.artifact_cycle import contracts_closure
-    from engine.tools.green_record import clear_contradicted_green, record_green
-
     if not green:
         clear_contradicted_green(run.record_path, run.key)
         return FinishOutcome("failed")
@@ -410,3 +405,97 @@ def finish_run(root: Path, run: ContractsRun, green: bool) -> FinishOutcome:
     record_green(run.record_path, run.key, files=payload.files, closures=payload.closures)
     sidecar_path(run.record_path).unlink(missing_ok=True)
     return FinishOutcome("recorded", payload)
+
+
+def contracts_green() -> Path:
+    """Return the contracts green-record path from `cycle_paths` at call time, so the engine conftest's synthetic-root redirect reaches both callers."""
+    return cycle_paths.ENGINE_CONTRACTS_GREEN
+
+
+ENGINE_GATE_HARNESS_PATHS = (
+    ".claude/hooks/bare_python.py",
+    ".claude/hooks/scratch_paths.py",
+    ".claude/settings.json",
+    ".github/workflows/deploy.yml",
+    ".python-version",
+    "README.md",
+    "doc/glyph-names.md",
+    "postscript_glyph_names.yaml",
+    "reference/DepartureMono-Regular.otf",
+    "site/index.html",
+    "site/the-manual.html",
+    "tools/reflow_yaml.py",
+)
+
+
+def _closure_digest(root: Path, rel: str) -> str:
+    """Return one file's digest for the engine suite's closure. Rune YAMLs get prose-insensitive hashes (`fingerprint.rune_document_digest`, which keeps the `kern` block's records), so a documentation edit does not re-run the gate. uv.lock is hashed by its dependency pins (`fingerprint.lock_digest`), so a changed pin re-runs the lane and the lock's copy of the project version does not; no test reads the project's own block, and the pinned packages decide the environment the lane runs in. A version bump still re-runs the whole lane, because it rewrites pyproject.toml, a global label (`contracts_closure.GLOBAL_LABELS`) hashed raw. Leaving the prose out is safe because of what the tests read from those files. The contracts tests that load the live runes check structure, settlement outcomes and round-trip identity, never the text of a `why`."""
+    from engine.pipeline import fingerprint
+
+    prose_insensitive = {
+        "uv.lock": fingerprint.lock_digest,
+    }
+    digest = prose_insensitive.get(rel)
+    if digest is None and rel.startswith("glyph_data/runes/") and rel.endswith(".yaml"):
+        digest = fingerprint.rune_document_digest
+    if digest is None:
+        return _sha256_path(root / rel)
+    try:
+        return digest(root / rel)
+    except OSError:
+        return "absent"
+
+
+def engine_gate_closure_files(root: Path) -> list[str] | None:
+    """Return every tracked or untracked-unignored repo file on disk that the engine pytest suite can read, the base of the suite's input closure; a tracked file deleted in the working tree has nothing to read, so it is left out. That is engine/ and glyph_data/ (without Markdown and the paths in `cycle_paths.ENGINE_GATE_EXEMPT_PREFIXES`: the JS-only jstests and the contact allow-list), the root conftest.py, pyproject.toml and uv.lock, and the harness list ENGINE_GATE_HARNESS_PATHS. The harness list is what the suite, or uv for it, reads outside those trees, and it is why the Markdown filter has an exception: the filter drops prose no test opens, but engine/test_review_enrich.py checks the corpus's letter table against doc/glyph-names.md.
+
+    The harness list comes from an audit of every file the suite opens over a green run, not from the tree, and every entry has a named reader. engine/test_fault_kit.py reads the two pin pages to collect their pins through the pin checker, and engine/tools/pins_exec.py reads postscript_glyph_names.yaml at the repo root for the glyph-name map (`pins_exec.glyph_characters`), which engine/test_pins_exec.py checks. Its one tools/ entry is the runes' reflow, which engine/test_review_kern_writer.py imports to hold the kern editor's form to it; the font compile is the build binary's (engine/build-blood/compile.blood), which the tree covers, and its boundary is under engine/pipeline/ (`compile_exec`). The Mono builds in engine/test_build_family.py read reference/DepartureMono-Regular.otf, whose glyphs and layout tables the font compile takes into Mono (engine/build-blood/departure.blood). engine/test_review_build.py checks the review corpus's feature descriptions against README.md's stylistic-set list, and engine/test_release_fonts.py holds .github/workflows/deploy.yml's calls of the release upload tool (`engine/tools/release_fonts.py`) to the names the tool uses. engine/test_bare_python_hook.py loads .claude/hooks/bare_python.py, the Claude Code hook that refuses a bare `python`, and engine/test_scratch_paths_hook.py loads .claude/hooks/scratch_paths.py, the hook that refuses a scratch path into the checkout, which imports the first; each reads .claude/settings.json for the line that runs it, as engine/test_repo_lint.py reads it for the hooks that run after an edit and engine/test_pyright_hook.py for the one that runs when a turn ends. uv reads .python-version, for the Python every test runs on.
+
+    The allow-list is exempt because no test reads the live file (only a fake repo writes one), so a bless would re-run the whole suite for nothing. None when git is unavailable, in which case the caller must run the gate.
+    """
+    try:
+        result = subprocess.run(
+            [
+                "git",
+                "ls-files",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "-z",
+                "--",
+                "engine/",
+                "glyph_data/",
+                "conftest.py",
+                "pyproject.toml",
+                "uv.lock",
+                *ENGINE_GATE_HARNESS_PATHS,
+            ],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+    except OSError, subprocess.SubprocessError:
+        return None
+    paths = {entry for entry in result.stdout.split("\0") if entry}
+    harness = set(ENGINE_GATE_HARNESS_PATHS)
+    return sorted(
+        path
+        for path in paths
+        if (path in harness or not path.endswith(".md"))
+        and not any(path.startswith(prefix) for prefix in cycle_paths.ENGINE_GATE_EXEMPT_PREFIXES)
+        and (Path(root) / path).exists()
+    )
+
+
+def contracts_closure(root: Path) -> tuple[str | None, dict[str, str] | None]:
+    """Return the engine suite's input closure as the key and the per-label digest map the key is computed from. One pass over the files produces both, and because the map is the key's only source, every input that can change the key is a label the per-test selection can see change. The closure covers the repo files from `engine_gate_closure_files`, which has already dropped the exempt paths, so a contact-signature bless changes nothing here. The closure contains no build artifact (the audit guard in engine/conftest.py keeps every test off the site fonts too), so an artifact-only cycle re-runs nothing here, and a rebuild, which writes only under engine/out, cannot change the key during a pass. A version bump re-runs the whole lane through pyproject.toml, which is hashed raw. The harness list is included because the suite reads those files outside engine/ and glyph_data/. The rune files get prose-insensitive hashes, because the tests that load the live spec read structure, not prose. The programs' lines follow (`blood_build.key_lines`), and a package's source among the files keeps the digest of its bytes, because a test can read a comment. The verdict store is not in the closure (the suite uses it only through fixtures), so a verdict leaves the suite's key as it was. None when git is unavailable, in which case the caller must run the suite."""
+
+    files = engine_gate_closure_files(root)
+    if files is None:
+        return None, None
+    labels = {rel: _closure_digest(root, rel) for rel in files}
+    for line in blood_build.key_lines(root):
+        label, digest = line.split("\t", 1)
+        labels.setdefault(label, digest)
+    return _digest_lines([f"{label}\t{digest}" for label, digest in labels.items()]), labels

@@ -6,7 +6,7 @@ The reverse also holds: every entry on the list must be a module the driver reac
 
 The font compile is the build binary's (`engine/build-blood/compile.blood`) and its boundary a package module under engine/pipeline (`compile_exec`), which `pipeline_code_paths` and `table_code_paths` hash whole, so no roster names them. What would escape both is a module the build imports by bare name from a directory those trees leave out, so a check holds the build's Python (`pipeline_code_paths`) to importing no tools/ or test/ module by bare name, and another holds the review corpus build's Python (`fingerprint.review_code_paths` and the modules the build reaches under engine/pipeline) to the same, since engine/test_review_code_closure.py follows only package imports. Neither check covers the engine/tools modules the pipeline imports, which `pipeline_code_paths` does not hash, but for the gate-side ones (`fingerprint.GATE_SIDE_TOOLS_MODULES`), which it hashes.
 
-The last pair holds the sweeps' keys to the Python that plans the sweeps and compiles the font (`artifact_cycle.SWEEP_CODE_FILES`, `artifact_cycle.COMPILE_CODE_FILES`).
+The last pair holds the sweeps' keys to the Python that plans the sweeps and compiles the font (`skip_keys.SWEEP_CODE_FILES`, `skip_keys.COMPILE_CODE_FILES`).
 """
 
 from __future__ import annotations
@@ -18,8 +18,9 @@ from pathlib import Path
 
 
 from engine.pipeline import compile_exec, fingerprint, font_sources, glyph_chain_exec
-from engine.tools.artifact_cycle import COMPILE_CODE_FILES, SWEEP_CODE_FILES
+from engine.tools.skip_keys import COMPILE_CODE_FILES, SWEEP_CODE_FILES
 from engine.test_review_code_closure import BUILD_ENTRY_MODULES as CORPUS_ENTRY_MODULES
+from engine.tools import skip_keys
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PIPELINE = REPO_ROOT / "engine" / "pipeline"
@@ -278,14 +279,13 @@ def test_every_roster_entry_is_reached_from_the_driver():
 
 def test_the_kern_inventory_s_position_check_is_gate_side():
     """The build's gates run the kern inventory's position check (`run_build_gates.kern_inventory_check_failure`) through engine/tools/check_inventory_exec.py in the sweep binary's `check-inventory`, so that module is gate-side as the pin checker's runner is: in the run_build key's code and out of the tables' stamp, so the build after an edit to it reuses the tables and runs the check again, and no build-side module reaches the runner."""
-    from engine.tools import artifact_cycle
 
     code = set(fingerprint.pipeline_code_paths(REPO_ROOT))
     table_code = set(fingerprint.table_code_paths(REPO_ROOT))
     label = "engine/tools/check_inventory_exec.py"
     assert REPO_ROOT / label in code
     assert REPO_ROOT / label not in table_code
-    assert artifact_cycle.gate_side_label(label)
+    assert skip_keys.gate_side_label(label)
     assert "engine.tools.check_inventory_exec" in reachable_modules(("engine.pipeline.run_build_gates",))
 
 
@@ -348,15 +348,13 @@ def test_the_choice_of_the_compile_s_glyph_files_is_in_the_compile_key_and_finge
 
 
 def test_an_edit_to_the_sweeps_own_code_makes_both_sweeps_due_and_leaves_the_tables_stamp(tmp_path):
-    """Over a tree holding a behavior-class sidecar, every file of the sweep keys and the pipeline code, a code edit to either module that runs the facts or the driver, or to the Python that plans the sweeps and reads their answers (`conform.py`, `deep_sweep.py`) moves the per-edit sweep's key and the deep sweep's, so neither skips on a green its own code has outgrown. An edit to the two runners moves the run_build key through gate-side labels alone (`artifact_cycle.gate_side_label`) and leaves the tables' stamp where it was, so the font on disk stays current. An edit to `deep_sweep.py`, which no build or gate runs, moves no run_build label and leaves the tables' stamp where it was; one to `conform.py`, which the table build reads too, moves it as a build-side label."""
+    """Over a tree holding a behavior-class sidecar, every file of the sweep keys and the pipeline code, a code edit to either module that runs the facts or the driver, or to the Python that plans the sweeps and reads their answers (`conform.py`, `deep_sweep.py`) moves the per-edit sweep's key and the deep sweep's, so neither skips on a green its own code has outgrown. An edit to the two runners moves the run_build key through gate-side labels alone (`skip_keys.gate_side_label`) and leaves the tables' stamp where it was, so the font on disk stays current. An edit to `deep_sweep.py`, which no build or gate runs, moves no run_build label and leaves the tables' stamp where it was; one to `conform.py`, which the table build reads too, moves it as a build-side label."""
     import shutil
-
-    from engine.tools import artifact_cycle
 
     sidecar = tmp_path / "engine" / "out" / "build" / "behavior_classes.json"
     sidecar.parent.mkdir(parents=True)
     sidecar.write_text(
-        json.dumps({"format": artifact_cycle.BEHAVIOR_CLASSES_FORMAT, "classes": ["settle:bk0-la2"]})
+        json.dumps({"format": skip_keys.BEHAVIOR_CLASSES_FORMAT, "classes": ["settle:bk0-la2"]})
     )
     copied = (
         {
@@ -373,8 +371,8 @@ def test_an_edit_to_the_sweeps_own_code_makes_both_sweeps_due_and_leaves_the_tab
 
     def keys() -> tuple[str | None, str | None, str, dict[str, str]]:
         return (
-            artifact_cycle.conform_skip_fingerprint(tmp_path),
-            artifact_cycle.deep_sweep_skip_fingerprint(tmp_path),
+            skip_keys.conform_skip_fingerprint(tmp_path),
+            skip_keys.deep_sweep_skip_fingerprint(tmp_path),
             fingerprint.hash_paths(tmp_path, fingerprint.table_code_paths(tmp_path)),
             dict(
                 line.split("\t", 1)
@@ -401,14 +399,10 @@ def test_an_edit_to_the_sweeps_own_code_makes_both_sweeps_due_and_leaves_the_tab
             if pipeline.get(label) != moved_pipeline.get(label)
         ]
         if relative == "engine/pipeline/conform.py":
-            assert (
-                moved_tables != tables
-                and labels == [relative]
-                and not artifact_cycle.gate_side_label(relative)
-            )
+            assert moved_tables != tables and labels == [relative] and not skip_keys.gate_side_label(relative)
         elif relative == "engine/tools/deep_sweep.py":
             assert moved_tables == tables and labels == []
         else:
             assert moved_tables == tables, relative
-            assert labels == [relative] and artifact_cycle.gate_side_label(relative)
+            assert labels == [relative] and skip_keys.gate_side_label(relative)
         path.write_text(original)

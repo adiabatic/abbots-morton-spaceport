@@ -56,7 +56,7 @@ def test_the_owed_gates_follow_the_changed_paths():
         "reference/DepartureMono-Regular.otf",
     ):
         assert owed_gates.owed([path]) == [("make blood-check", [path])]
-    # The gate's pytest step: its modules, the fixtures they read, the conftest files and the guards and the pyright starter the root one runs, the modules that build and start the programs, the four that the sweep runs take expectations from and write their session builds through, and the modules that owed modules import at module level (deep_sweep.py's artifact_cycle.py among them), but not the rest of engine/pipeline/ or another test module.
+    # The gate's pytest step: its modules, the fixtures they read, the conftest files and the guards and the pyright starter the root one runs, the modules that build and start the programs, the four that the sweep runs take expectations from and write their session builds through, and the modules that owed modules import at module level (deep_sweep.py's skip_keys.py among them), but not the rest of engine/pipeline/ or another test module.
     started = [
         "engine/fixtures/compile/full.json",
         "engine/test_program_runs_compile.py",
@@ -74,7 +74,7 @@ def test_the_owed_gates_follow_the_changed_paths():
         "engine/pipeline/readback.py",
         "engine/tools/write_meter.py",
         "engine/tools/cycle_paths.py",
-        "engine/tools/artifact_cycle.py",
+        "engine/tools/skip_keys.py",
         "engine/pipeline/witness.py",
     ]
     assert owed_gates.owed(

@@ -13,7 +13,7 @@ import pytest
 
 from engine.pipeline import build_exec, kernel_exec, spec_exec, spec_load
 from engine.tools import artifact_cycle as ac
-from engine.tools import blood_build, closure_record
+from engine.tools import blood_build, closure_record, console, green_record
 from engine.tools import contracts_closure as cc
 from engine.tools import cycle_paths
 from engine.tools import engine_gate as rg
@@ -386,7 +386,7 @@ class TestSelection:
 
     def test_the_lane_keys_every_global_label(self):
         """A label the roster leaves out never shows as moved, so a new Python in .python-version, say, would run no test."""
-        roster = ac.engine_gate_closure_files(REPO_ROOT)
+        roster = cc.engine_gate_closure_files(REPO_ROOT)
         assert roster is not None
         assert cc.GLOBAL_LABELS <= set(roster)
         assert ".python-version" in cc.GLOBAL_LABELS
@@ -516,7 +516,7 @@ def contracts_tree(tmp_path, monkeypatch):
 
 
 def _save_contracts_record(root: Path) -> dict:
-    key, roster = ac.contracts_closure(root)
+    key, roster = cc.contracts_closure(root)
     assert key is not None and roster is not None
     tests = {
         "engine/test_t.py::reads_extra": {"reads": ["extra.txt"], "modules": [], "untraced_inputs": False},
@@ -524,7 +524,7 @@ def _save_contracts_record(root: Path) -> dict:
     }
     previous = _record(roster, tests)
     files = cc.current_files(root, roster, previous)
-    ac.record_green(ac.contracts_green(), key, files=files, closures=previous["closures"])
+    green_record.record_green(cc.contracts_green(), key, files=files, closures=previous["closures"])
     previous["files"] = files
     return previous
 
@@ -532,7 +532,7 @@ def _save_contracts_record(root: Path) -> dict:
 class TestContractsLifecycle:
     def test_preparation_leaves_recorder_files_untouched(self, contracts_tree):
         _save_contracts_record(contracts_tree)
-        sidecar = cc.sidecar_path(ac.contracts_green())
+        sidecar = cc.sidecar_path(cc.contracts_green())
         sidecar.write_text("stale sidecar")
         run = cc.prepare_run(contracts_tree)
         assert run.skippable
@@ -541,7 +541,7 @@ class TestContractsLifecycle:
 
     def test_an_extra_edit_prevents_a_roster_match_from_skipping(self, contracts_tree):
         _save_contracts_record(contracts_tree)
-        original_key = ac.contracts_closure(contracts_tree)[0]
+        original_key = cc.contracts_closure(contracts_tree)[0]
         _write(contracts_tree, "extra.txt", "two")
         run = cc.prepare_run(contracts_tree)
         assert run.key == original_key
@@ -559,7 +559,7 @@ class TestContractsLifecycle:
         finished = cc.finish_run(contracts_tree, run, True)
         assert finished.status == "drifted"
         assert finished.payload is not None and finished.payload.moved == ("extra.txt",)
-        record = ac.read_green_record(run.record_path)
+        record = green_record.read_green_record(run.record_path)
         assert record is not None and record["files"] == previous["files"]
 
     def test_a_missing_sidecar_drops_closures_and_keeps_known_extra_inputs(self, contracts_tree):
@@ -570,7 +570,7 @@ class TestContractsLifecycle:
         assert not cc.sidecar_path(run.record_path).exists()
         assert cc.read_selection(cc.selection_path(run.record_path)) == frozenset()
         assert cc.finish_run(contracts_tree, run, True).status == "recorded"
-        record = ac.read_green_record(run.record_path)
+        record = green_record.read_green_record(run.record_path)
         assert record is not None and "closures" not in record
         assert "extra.txt" in record["files"]
         assert cc.prepare_run(contracts_tree).skippable
@@ -582,25 +582,33 @@ class TestContractsLifecycle:
     ):
         _save_contracts_record(contracts_tree)
         _write(contracts_tree, "unread.txt", "one")
-        stored = ac.read_green_record(ac.contracts_green())
+        stored = green_record.read_green_record(cc.contracts_green())
         assert stored is not None
-        files = {**stored["files"], "unread.txt": ac._closure_digest(contracts_tree, "unread.txt")}
-        ac.record_green(ac.contracts_green(), stored["fingerprint"], files=files, closures=stored["closures"])
+        files = {
+            **stored["files"],
+            "unread.txt": cc._closure_digest(contracts_tree, "unread.txt"),
+        }
+        green_record.record_green(
+            cc.contracts_green(),
+            stored["fingerprint"],
+            files=files,
+            closures=stored["closures"],
+        )
         run = cc.prepare_run(contracts_tree, True)
         cc.start_run(run)
         tests = cc.entries_by_test(stored["closures"])
         cc.write_sidecar(cc.sidecar_path(run.record_path), list(tests), tests)
         assert cc.finish_run(contracts_tree, run, True).status == "recorded"
-        record = ac.read_green_record(run.record_path)
+        record = green_record.read_green_record(run.record_path)
         assert record is not None
         assert "extra.txt" in record["files"] and "unread.txt" not in record["files"]
         _write(contracts_tree, "unread.txt", "two")
         assert cc.prepare_run(contracts_tree).skippable
 
     def test_a_key_only_record_can_skip_on_its_roster(self, contracts_tree):
-        key = ac.contracts_closure(contracts_tree)[0]
+        key = cc.contracts_closure(contracts_tree)[0]
         assert key is not None
-        ac.record_green(ac.contracts_green(), key)
+        green_record.record_green(cc.contracts_green(), key)
         assert cc.prepare_run(contracts_tree).skippable
 
     def test_completion_merges_the_record_captured_by_preparation(self, contracts_tree):
@@ -614,9 +622,9 @@ class TestContractsLifecycle:
             collected,
             {collected[0]: cc.entries_by_test(previous["closures"])[collected[0]]},
         )
-        ac.record_green(run.record_path, "unrelated", files={}, closures={"tests": {}})
+        green_record.record_green(run.record_path, "unrelated", files={}, closures={"tests": {}})
         assert cc.finish_run(contracts_tree, run, True).status == "recorded"
-        recorded = ac.read_green_record(run.record_path)
+        recorded = green_record.read_green_record(run.record_path)
         assert recorded is not None
         assert cc.entries_by_test(recorded["closures"])[collected[1]] == cc.entries_by_test(
             previous["closures"]
@@ -641,21 +649,21 @@ class TestContractsLifecycle:
         _save_contracts_record(contracts_tree)
         run = cc.prepare_run(contracts_tree, True)
         if not matching:
-            ac.record_green(run.record_path, "unrelated")
+            green_record.record_green(run.record_path, "unrelated")
         assert cc.finish_run(contracts_tree, run, False).status == "failed"
-        record = ac.read_green_record(run.record_path)
+        record = green_record.read_green_record(run.record_path)
         if matching:
             assert record is None
         else:
             assert record is not None and record["fingerprint"] == "unrelated"
 
     def test_no_git_runs_every_test_without_publication(self, contracts_tree, monkeypatch):
-        monkeypatch.setattr(ac, "contracts_closure", lambda root: (None, None))
+        monkeypatch.setattr(cc, "contracts_closure", lambda root: (None, None))
         run = cc.prepare_run(contracts_tree)
         assert not run.skippable and not run.selection.skip
         cc.start_run(run)
         assert cc.finish_run(contracts_tree, run, True).status == "unavailable"
-        assert ac.read_green_record(run.record_path) is None
+        assert green_record.read_green_record(run.record_path) is None
 
 
 @pytest.mark.parametrize("caller", ["wrapper", "cycle"])
@@ -676,7 +684,7 @@ def test_both_contracts_callers_make_the_same_lifecycle_decisions(contracts_tree
     previous = _save_contracts_record(contracts_tree)
     monkeypatch.setattr(ac, "ROOT", contracts_tree)
     monkeypatch.setattr(rg, "ROOT", contracts_tree)
-    record_path = ac.contracts_green()
+    record_path = cc.contracts_green()
     original = record_path.read_bytes()
     cc.write_sidecar(cc.sidecar_path(record_path), ["stale"], {"stale": {}})
     force = case in {"forced-extra-drift", "failure", "missing-sidecar"}
@@ -686,7 +694,7 @@ def test_both_contracts_callers_make_the_same_lifecycle_decisions(contracts_tree
         _write(contracts_tree, "conftest.py", "VALUE = 1\n")
     elif case == "no-git":
         record_path.unlink()
-        monkeypatch.setattr(ac, "contracts_closure", lambda root: (None, None))
+        monkeypatch.setattr(cc, "contracts_closure", lambda root: (None, None))
     spawned = []
 
     def execute(argv):
@@ -716,11 +724,19 @@ def test_both_contracts_callers_make_the_same_lifecycle_decisions(contracts_tree
             return ac._StepResult(name, returncode, stdout, "", 0.1)
 
         gate = ac._gate_contracts_task(
-            False, None, None, spawn, ac._Emitter(), ac._ChildRegistry(), ac.contracts_argv(), force, True
+            False,
+            None,
+            None,
+            spawn,
+            console.CycleConsole(),
+            ac._ChildRegistry(),
+            ac.contracts_argv(),
+            force,
+            True,
         )
         result_ok = gate.outcome in {"green", "skipped"}
     assert result_ok == (case != "failure")
-    record = ac.read_green_record(record_path)
+    record = green_record.read_green_record(record_path)
     if case == "unchanged":
         assert not spawned
         assert record_path.read_bytes() == original
@@ -760,15 +776,23 @@ def test_queued_contracts_refreshes_selection_after_waiting(contracts_tree, monk
     selected = []
 
     def spawn(name, argv, **kwargs):
-        selected.append(cc.read_selection(cc.selection_path(ac.contracts_green())))
+        selected.append(cc.read_selection(cc.selection_path(cc.contracts_green())))
         return ac._StepResult(name, 0, "", "", 0.1)
 
     gate = ac._gate_contracts_task(
-        True, None, finished, spawn, ac._Emitter(), ac._ChildRegistry(), ac.contracts_argv(), False, True
+        True,
+        None,
+        finished,
+        spawn,
+        console.CycleConsole(),
+        ac._ChildRegistry(),
+        ac.contracts_argv(),
+        False,
+        True,
     )
     assert gate.ok and selected == [frozenset()]
-    record = ac.read_green_record(ac.contracts_green())
-    assert record is not None and record["fingerprint"] == ac.contracts_closure(contracts_tree)[0]
+    record = green_record.read_green_record(cc.contracts_green())
+    assert record is not None and record["fingerprint"] == cc.contracts_closure(contracts_tree)[0]
 
 
 @pytest.mark.parametrize("caller", ["wrapper", "cycle"])
@@ -790,32 +814,32 @@ def test_spawn_exception_clears_the_matching_record_and_propagates(contracts_tre
                 None,
                 None,
                 failed,
-                ac._Emitter(),
+                console.CycleConsole(),
                 ac._ChildRegistry(),
                 ac.contracts_argv(),
                 True,
                 True,
             )
-    assert ac.read_green_record(ac.contracts_green()) is None
+    assert green_record.read_green_record(cc.contracts_green()) is None
 
 
 def test_an_unpublished_cycle_run_leaves_the_green_record_alone(contracts_tree, monkeypatch):
     _save_contracts_record(contracts_tree)
     monkeypatch.setattr(ac, "ROOT", contracts_tree)
-    original = ac.contracts_green().read_bytes()
+    original = cc.contracts_green().read_bytes()
     gate = ac._gate_contracts_task(
         False,
         None,
         None,
         lambda name, argv, **kwargs: ac._StepResult(name, 1, "", "", 0.1),
-        ac._Emitter(),
+        console.CycleConsole(),
         ac._ChildRegistry(),
         ac.contracts_argv(),
         True,
         False,
     )
     assert not gate.ok
-    assert ac.contracts_green().read_bytes() == original
+    assert cc.contracts_green().read_bytes() == original
 
 
 class TestMerge:
@@ -899,7 +923,7 @@ class TestRecordPayload:
         assert payload.moved == ()
         assert payload.closures is not None
         assert set(payload.files) == {"engine/test_t.py", "extra.txt", *cc.CONFTEST_PATHS}
-        assert payload.files["extra.txt"] == ac._sha256_path(synthetic_tree / "extra.txt")
+        assert payload.files["extra.txt"] == green_record._sha256_path(synthetic_tree / "extra.txt")
 
         widened = cc.current_files(synthetic_tree, roster, {"closures": payload.closures})
         assert widened == payload.files
@@ -919,7 +943,7 @@ class TestRecordPayload:
         )
         roster = {"engine/test_t.py": "t"}
         named = cc.record_payload(synthetic_tree, dict(roster), roster, None, sidecar).files
-        before = {**named, "unread.txt": ac._closure_digest(synthetic_tree, "unread.txt")}
+        before = {**named, "unread.txt": cc._closure_digest(synthetic_tree, "unread.txt")}
         payload = cc.record_payload(synthetic_tree, before, roster, None, sidecar)
         assert payload.moved == ()
         assert payload.files == named
@@ -941,16 +965,16 @@ class TestTheGateNarrows:
 
         def closure(root):
             files = next(calls)
-            return ac._digest_lines([f"{k}\t{v}" for k, v in files.items()]), files
+            return green_record._digest_lines([f"{k}\t{v}" for k, v in files.items()]), files
 
-        monkeypatch.setattr(ac, "contracts_closure", closure)
+        monkeypatch.setattr(cc, "contracts_closure", closure)
 
     def test_a_narrowed_run_keeps_off_what_the_record_checked_and_records_the_merge(
         self, contracts_store, monkeypatch, capsys
     ):
         before = {**BASE_FILES, "a.yaml": "9"}
         stale = _record(BASE_FILES, TESTS, dict(STATIC))
-        ac.record_green(contracts_store, "old", files=stale["files"], closures=stale["closures"])
+        green_record.record_green(contracts_store, "old", files=stale["files"], closures=stale["closures"])
         self._closures(monkeypatch, before, dict(before))
         spawned = []
 
@@ -975,7 +999,7 @@ class TestTheGateNarrows:
         out = capsys.readouterr().out
         assert "2 of 4 recorded tests run" in out
         assert "per-test closures recorded" in out
-        record = ac.read_green_record(contracts_store)
+        record = green_record.read_green_record(contracts_store)
         assert record is not None
         assert record["files"]["a.yaml"] == "9"
         assert record["files"]["c.yaml"] == "absent"
@@ -986,7 +1010,7 @@ class TestTheGateNarrows:
 
     def test_force_runs_the_whole_lane(self, contracts_store, monkeypatch, capsys):
         stale = _record(BASE_FILES, TESTS, dict(STATIC))
-        ac.record_green(contracts_store, "old", files=stale["files"], closures=stale["closures"])
+        green_record.record_green(contracts_store, "old", files=stale["files"], closures=stale["closures"])
         self._closures(monkeypatch, dict(BASE_FILES), dict(BASE_FILES))
 
         def fake_run(argv, env):
@@ -1002,7 +1026,7 @@ class TestTheGateNarrows:
         self._closures(monkeypatch, dict(BASE_FILES), dict(BASE_FILES))
         monkeypatch.setattr(rg, "_run_suite", lambda argv, env: (0, ""))
         assert rg.main([]) == 0
-        record = ac.read_green_record(contracts_store)
+        record = green_record.read_green_record(contracts_store)
         assert record is not None
         assert "closures" not in record
         assert record["files"] == BASE_FILES
@@ -1012,7 +1036,7 @@ class TestTheGateNarrows:
         self, contracts_store, monkeypatch, capsys
     ):
         stale = _record(BASE_FILES, TESTS, dict(STATIC))
-        ac.record_green(contracts_store, "old", files=stale["files"], closures=stale["closures"])
+        green_record.record_green(contracts_store, "old", files=stale["files"], closures=stale["closures"])
         self._closures(monkeypatch, {**BASE_FILES, "a.yaml": "9"}, {**BASE_FILES, "a.yaml": "9"})
         monkeypatch.setattr(
             cc, "record_payload", lambda *args: cc.RecordPayload(files={}, closures=None, moved=("a.yaml",))
@@ -1020,7 +1044,7 @@ class TestTheGateNarrows:
         monkeypatch.setattr(rg, "_run_suite", lambda argv, env: (0, ""))
         assert rg.main([]) == 0
         assert "changed while the suite ran" in capsys.readouterr().out
-        record = ac.read_green_record(contracts_store)
+        record = green_record.read_green_record(contracts_store)
         assert record is not None
         assert record["fingerprint"] == "old"
 
@@ -1038,9 +1062,9 @@ def test_the_lane_key_is_the_digest_of_its_labels(tmp_path):
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     _write(tmp_path, "engine/test_x.py", "")
     _write(tmp_path, "glyph_data/runes/qsX.yaml", "rune: qsX\n")
-    key, labels = ac.contracts_closure(tmp_path)
+    key, labels = cc.contracts_closure(tmp_path)
     assert key is not None and labels is not None
-    assert key == ac._digest_lines([f"{label}\t{digest}" for label, digest in labels.items()])
+    assert key == green_record._digest_lines([f"{label}\t{digest}" for label, digest in labels.items()])
     assert {"engine/test_x.py", "glyph_data/runes/qsX.yaml"} <= labels.keys()
 
 
@@ -1048,16 +1072,16 @@ def test_the_cycle_plan_names_the_narrowing(tmp_path, monkeypatch):
     store = tmp_path / "engine-contracts-green.json"
     monkeypatch.setattr(cycle_paths, "ENGINE_CONTRACTS_GREEN", store)
     stale = _record(BASE_FILES, TESTS, dict(STATIC))
-    ac.record_green(store, "old", files=stale["files"], closures=stale["closures"])
+    green_record.record_green(store, "old", files=stale["files"], closures=stale["closures"])
     before = {**BASE_FILES, "a.yaml": "9"}
-    monkeypatch.setattr(ac, "contracts_closure", lambda root: ("new", dict(before)))
+    monkeypatch.setattr(cc, "contracts_closure", lambda root: ("new", dict(before)))
     monkeypatch.setattr(cc, "current_files", lambda root, roster, record: dict(roster))
     plan = ac.build_plan(
         skip_gates=False,
         first_run=False,
         short_id="abc",
         contracts_run=cc.prepare_run(ac.ROOT),
-        contracts_note=cc.select(ac.read_green_record(store), before).describe(),
+        contracts_note=cc.select(green_record.read_green_record(store), before).describe(),
     )
     assert plan.contracts_run is not None
     assert sorted(plan.contracts_run.selection.skip) == [

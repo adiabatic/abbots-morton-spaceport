@@ -57,7 +57,7 @@ from engine.pipeline.model import (
 )
 from engine.pipeline.spec_load import load_default_spec
 from engine.pipeline.table import DecisionTable
-from engine.tools import blood_build, console
+from engine.tools import blood_build, console, skip_keys
 from engine.tools.peak_rss import process_peak_rss_bytes, rss_token
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -279,7 +279,7 @@ def serialized_tables(out_dir: Path, inputs: str) -> DecisionTable | None:
 def tables_inputs() -> str:
     """Return the stamp serialized windows carry: `fingerprint.tables_value`, then, while the alphabet switch is set, `alphabet=` and its token (`spec_load.alphabet_token`). The switch changes the alphabet without changing any hashed source, so without the token an enumeration over a small alphabet would look current to a process over the whole one, and the reverse, and the sweep would replay tables the kernel does not produce from that alphabet.
 
-    The stamp covers what the fixpoint reads. The contact allow-list, which is in no fingerprint component, is the defect gate's input, read against tables that are already built, so editing it leaves every enumeration on disk as current as it was. The same holds for the gate-side code (`fingerprint.gate_side_paths`): the stamp's code half is `fingerprint.table_code_paths`, the pipeline code without it, and engine/test_build_code_closure.py checks that the build never reaches it. These edits are still checked: every one of those labels is in the artifact cycle's run_build key (`artifact_cycle.run_build_skip_lines`), so the green record no longer matches and the next pass builds, reusing the tables, and runs the gates they feed, the defect gate included.
+    The stamp covers what the fixpoint reads. The contact allow-list, which is in no fingerprint component, is the defect gate's input, read against tables that are already built, so editing it leaves every enumeration on disk as current as it was. The same holds for the gate-side code (`fingerprint.gate_side_paths`): the stamp's code half is `fingerprint.table_code_paths`, the pipeline code without it, and engine/test_build_code_closure.py checks that the build never reaches it. These edits are still checked: every one of those labels is in the artifact cycle's run_build key (`skip_keys.run_build_skip_lines`), so the green record no longer matches and the next pass builds, reusing the tables, and runs the gates they feed, the defect gate included.
     """
     inputs = fingerprint.tables_value(REPO_ROOT)
     alphabet = spec_load.alphabet_token()
@@ -355,28 +355,23 @@ def full_run(
     2. The spec, both binaries (`table_build_exec.ensure_built`, so a compile after an edit to a program runs beside no process of the build and fails before anything is touched), and the request, whose table-reuse key and record are written here. `fresh_tables` (`--fresh-tables`) asks for the kernel whatever the table-reuse record says.
     3. The mark on the green record and the deletion of the Stage A record (`_take_back`), before the binary starts, in a cycle's child too. A run may be killed outright once it has begun to replace files, and then nothing else says so.
     4. The run, which is handed the lock's descriptor, so that a run this process did not live to stop keeps every other away until it ends. One that answers that it changed nothing, a red of the outgoing check, has both put back (`_put_back`). One that gives no answer, an exit other than 0, leaves both as they are, and its `RunBuildError` propagates with its traceback for `run_build_gates.main` to record, as does a stage that failed without finding anything. Any other red is recorded with its message and exits with it.
-    5. Over a run that passed, the gates that stay here: the defect gate over its summary, the Manual-pin gate and the kern inventory's position check (`run_build_gates.kern_inventory_check_failure`), then the build gate (`artifact_cycle.evaluate_run_build_gate`).
+    5. Over a run that passed, the gates that stay here: the defect gate over its summary, the Manual-pin gate and the kern inventory's position check (`run_build_gates.kern_inventory_check_failure`), then the build gate (`run_build_gates.evaluate_run_build_gate`).
     6. Once they pass, the Stage A record (`run_build_gates._settle_stage_a`), the table-reuse record (`_settle_table_reuse`), unless the key has moved, the green record and the check line, timed from `started`.
 
-    A red of the gates here, over inputs that differ from an unmarked green's only on the gate side (`artifact_cycle.only_gate_side_moved`) and that have not moved since the run took its key, takes the mark back and settles the table-reuse record: every stage of the run passed and the build is deterministic, so the files on disk are that green's again, and the build after the fix reuses its tables. A red of the run's own does neither, since a run that does not pass has removed summaries, and perhaps `kern-classes.json`, that the green's build left. Any other red writes no table-reuse record, so the run after it, a fix's or a revert's, runs the kernel. The gates it calls are in engine/pipeline/run_build_gates.py, outside the tables' stamp, but this function stays here, inside it, so an edit to it counts as one to the build.
+    A red of the gates here, over inputs that differ from an unmarked green's only on the gate side (`skip_keys.only_gate_side_moved`) and that have not moved since the run took its key, takes the mark back and settles the table-reuse record: every stage of the run passed and the build is deterministic, so the files on disk are that green's again, and the build after the fix reuses its tables. A red of the run's own does neither, since a run that does not pass has removed summaries, and perhaps `kern-classes.json`, that the green's build left. Any other red writes no table-reuse record, so the run after it, a fix's or a revert's, runs the kernel. The gates it calls are in engine/pipeline/run_build_gates.py, outside the tables' stamp, but this function stays here, inside it, so an edit to it counts as one to the build.
     """
     from engine.pipeline import run_build_gates
-    from engine.tools.artifact_cycle import (
-        _defect_gate_failure,
-        evaluate_run_build_gate,
-        only_gate_side_moved,
-        read_green_record,
-        run_build_skip_files,
-        run_build_skip_fingerprint,
-    )
+    from engine.pipeline.run_build_gates import _defect_gate_failure, evaluate_run_build_gate
     from engine.tools.cycle_paths import BUILD_GREEN
-    from engine.tools.green_record import restore_artifacts
+    from engine.tools.green_record import read_green_record, restore_artifacts
 
     def run_build_key() -> str:
-        return run_build_skip_fingerprint(REPO_ROOT)
+        return skip_keys.run_build_skip_fingerprint(REPO_ROOT)
 
     before = run_build_key()
-    rebuilds_green = only_gate_side_moved(read_green_record(BUILD_GREEN), run_build_skip_files(REPO_ROOT))
+    rebuilds_green = skip_keys.only_gate_side_moved(
+        read_green_record(BUILD_GREEN), skip_keys.run_build_skip_files(REPO_ROOT)
+    )
 
     def stop_red(failure: str, see: str = "") -> NoReturn:
         run_build_gates._settle_build_red(before, run_build_key)
@@ -458,7 +453,7 @@ def full_run(
         True,
         run_build_key,
         "build",
-        files_of=lambda: run_build_skip_files(REPO_ROOT),
+        files_of=lambda: skip_keys.run_build_skip_files(REPO_ROOT),
     )
     run_build_gates._record_cli_check(gate, started)
 
@@ -583,32 +578,24 @@ def _publish_kern_only(staging: Path, summary: dict) -> dict:
 
 
 def kern_only_run(*, started: float) -> None:
-    """Run `python -m engine.pipeline.run_build --kern-only`: recompile the font over the tables on disk after an edit that moved only runes' `kern` blocks or the font's non-Quikscript data (`artifact_cycle.kern_only_rebuild`, `fingerprint.font_data_lines`). A kern block reaches no table (the spec dump leaves it out), no settlement and no review unit, and the font data reaches only the glyphs and features no Quikscript text reaches, so this runs the glyph chain alone (`_run_glyph_chain`): the kern stage, the defect gates at the kerned offsets, the emission, the compile and read-back, which give `kern.tsv`, `kern-classes.json`, the glyph-facts sidecar (`glyph_facts.FILE_NAME`), `behavior_classes.json`, Senior-Regular.otf, Senior-Bold.otf and `pipeline_summary.json`, and the kern inventory after them. The inventory depends on no `kern` block, so the run keeps the build's, which is copied beside the staged files first, unless the glyph-name map or a Manual page has moved since it was written or it does not hold what the run resolved (`kern_inventory`), and then writes it anew. The inventory's position check then runs over the staged font and inventory (`run_build_gates.kern_inventory_check_failure`). The string replay, the witness stage, the shipped-order walk and the Manual-pin gate do not run: their summaries stand beside the new font. Once the refusals below have passed, the build binary is built (`build_exec.ensure_built`) before the chain starts.
+    """Run `python -m engine.pipeline.run_build --kern-only`: recompile the font over the tables on disk after an edit that moved only runes' `kern` blocks or the font's non-Quikscript data (`skip_keys.kern_only_rebuild`, `fingerprint.font_data_lines`). A kern block reaches no table (the spec dump leaves it out), no settlement and no review unit, and the font data reaches only the glyphs and features no Quikscript text reaches, so this runs the glyph chain alone (`_run_glyph_chain`): the kern stage, the defect gates at the kerned offsets, the emission, the compile and read-back, which give `kern.tsv`, `kern-classes.json`, the glyph-facts sidecar (`glyph_facts.FILE_NAME`), `behavior_classes.json`, Senior-Regular.otf, Senior-Bold.otf and `pipeline_summary.json`, and the kern inventory after them. The inventory depends on no `kern` block, so the run keeps the build's, which is copied beside the staged files first, unless the glyph-name map or a Manual page has moved since it was written or it does not hold what the run resolved (`kern_inventory`), and then writes it anew. The inventory's position check then runs over the staged font and inventory (`run_build_gates.kern_inventory_check_failure`). The string replay, the witness stage, the shipped-order walk and the Manual-pin gate do not run: their summaries stand beside the new font. Once the refusals below have passed, the build binary is built (`build_exec.ensure_built`) before the chain starts.
 
-    It stands on the Stage A record, which it carries forward: it deletes it while it replaces files and then puts it back as it was. It refuses unless the record under `OUT_DIR` matches the sources on disk before it reads anything else (`artifact_cycle.stage_a_current`): a run writes that record only once its gates pass, and every full build deletes it before it rewrites the gate summaries, so a matching record shows that the Manual-pin summary beside it is a passing run's over these Stage A inputs. Without it that summary may be a red build's, and only a full build can say. It also refuses a build on disk it cannot stand on (`run_build_gates.kern_only_base_refusal`), and refuses when the Manual-pin summary does not read. The chain compiles the font whole, its layout among it, as a build's does.
+    It stands on the Stage A record, which it carries forward: it deletes it while it replaces files and then puts it back as it was. It refuses unless the record under `OUT_DIR` matches the sources on disk before it reads anything else (`skip_keys.stage_a_current`): a run writes that record only once its gates pass, and every full build deletes it before it rewrites the gate summaries, so a matching record shows that the Manual-pin summary beside it is a passing run's over these Stage A inputs. Without it that summary may be a red build's, and only a full build can say. It also refuses a build on disk it cannot stand on (`run_build_gates.kern_only_base_refusal`), and refuses when the Manual-pin summary does not read. The chain compiles the font whole, its layout among it, as a build's does.
 
     The glyph chain runs into `kern_only_staging()`, a directory of this pass's own, and its files replace the build's only once read-back and the kern inventory's position check have passed (`_publish_kern_only`). So a kern error, an emission or compile error, a read-back divergence, a sidecar that does not cover the font, or any other refusal of the build binary's (`after_tables_exec.REFUSED`), or an inventory the position check refuses, is recorded red, with a message and no traceback, and leaves `OUT_DIR` as it was: the prior font beside the summaries that describe it, and the Stage A record still matching, so the next cycle plans a kern-only rebuild again once the edit is fixed. Nothing the record vouches for changes: the font's `kern` lookup is outside Stage A, and the rest of the font comes from the same tables, runes and code. The run_build key is taken before the pass reads anything it covers and again under the lock the pass publishes under (`build_lock.writing`, which it holds until its green is settled), and when it has moved, the staged font may be of neither state of the sources, so the pass publishes nothing and stops red, naming what moved; it does the same when the Stage A record no longer stands, as when a full build has begun meanwhile. Neither stop says anything against a green, so its red is recorded as `OVERTAKEN_STATUS` and leaves the record, the marked one the pass was restoring included: after a moved kern line the next pass is a kern-only rebuild again. An input edited and put back between the two looks is not seen.
 
-    The defect gates' findings do not hold the publish back: a kern edit that makes two letters overlap or touch, or carries one's stroke past the other's, is published with its red, as a full build leaves the font its gates reject, so whoever is kerning can look at it. The publish marks the green record first, so no later pass takes the rejected font for the last green build's: with the edit reverted the next cycle plans a kern-only rebuild, which puts that build's font back. Once published, the gate is evaluated over the new summary and the standing Manual-pin summary; run_build's green is recorded only when no input but kern lines and font-data lines moved since the last green, or none did and the pass replaced files (`artifact_cycle.kern_only_rebuild`), and otherwise the pass says which input kept it from recording one. It lives here, inside the tables' stamp like `full_run`, because it writes build artifacts.
+    The defect gates' findings do not hold the publish back: a kern edit that makes two letters overlap or touch, or carries one's stroke past the other's, is published with its red, as a full build leaves the font its gates reject, so whoever is kerning can look at it. The publish marks the green record first, so no later pass takes the rejected font for the last green build's: with the edit reverted the next cycle plans a kern-only rebuild, which puts that build's font back. Once published, the gate is evaluated over the new summary and the standing Manual-pin summary; run_build's green is recorded only when no input but kern lines and font-data lines moved since the last green, or none did and the pass replaced files (`skip_keys.kern_only_rebuild`), and otherwise the pass says which input kept it from recording one. It lives here, inside the tables' stamp like `full_run`, because it writes build artifacts.
     """
     from engine.pipeline import run_build_gates
-    from engine.tools.artifact_cycle import (
-        capped_labels,
-        evaluate_run_build_gate,
-        font_only_label,
-        kern_only_rebuild,
-        moved_input_labels,
-        read_green_record,
-        run_build_skip_files,
-        run_build_skip_fingerprint,
-    )
+    from engine.pipeline.run_build_gates import evaluate_run_build_gate
     from engine.tools.cycle_paths import BUILD_SUMMARY_FILES, BUILD_GREEN
+    from engine.tools.green_record import read_green_record
 
     def run_build_key() -> str:
-        return run_build_skip_fingerprint(REPO_ROOT)
+        return skip_keys.run_build_skip_fingerprint(REPO_ROOT)
 
     before = run_build_key()
-    current = run_build_skip_files(REPO_ROOT)
+    current = skip_keys.run_build_skip_files(REPO_ROOT)
     stage = fingerprint.stage_a(REPO_ROOT)
     if fingerprint.read_stage_a(OUT_DIR) != stage:
         run_build_gates._exit_red(
@@ -674,9 +661,12 @@ def kern_only_run(*, started: float) -> None:
         )
     with build_lock.writing(OUT_DIR, "a --kern-only pass"):
         if run_build_key() != before:
-            moved = moved_input_labels({"files": current}, run_build_skip_files(REPO_ROOT)) or []
+            moved = (
+                skip_keys.moved_input_labels({"files": current}, skip_keys.run_build_skip_files(REPO_ROOT))
+                or []
+            )
             run_build_gates._exit_red(
-                f"an input changed while --kern-only ran{f' ({capped_labels(moved)})' if moved else ''}, so the font under {staging} may not be the sources'; nothing under {OUT_DIR} changed; run it again",
+                f"an input changed while --kern-only ran{f' ({skip_keys.capped_labels(moved)})' if moved else ''}, so the font under {staging} may not be the sources'; nothing under {OUT_DIR} changed; run it again",
                 started,
                 status=run_build_gates.OVERTAKEN_STATUS,
                 key=None,
@@ -698,18 +688,18 @@ def kern_only_run(*, started: float) -> None:
             raise SystemExit("; ".join(gate.failures) + "; see pipeline_summary.json")
         # Read after the publish, so a record the publish marked counts as one to stand on even when no input moved.
         record = read_green_record(BUILD_GREEN)
-        if kern_only_rebuild(record, current) is not None:
+        if skip_keys.kern_only_rebuild(record, current) is not None:
             run_build_gates._settle_green(
                 BUILD_GREEN,
                 before,
                 True,
                 run_build_key,
                 "build",
-                files_of=lambda: run_build_skip_files(REPO_ROOT),
+                files_of=lambda: skip_keys.run_build_skip_files(REPO_ROOT),
             )
             return
-    labels = moved_input_labels(record, current) or []
-    offenders = [label for label in labels if not font_only_label(label)]
+    labels = skip_keys.moved_input_labels(record, current) or []
+    offenders = [label for label in labels if not skip_keys.font_only_label(label)]
     if offenders:
         why = f"these inputs other than kern blocks and font data moved since the last green build, so only a full build can record a green over them: {', '.join(offenders)}"
     elif record is None:

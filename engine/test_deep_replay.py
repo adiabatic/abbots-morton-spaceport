@@ -8,8 +8,7 @@ import pytest
 
 from engine.pipeline import conform, spec_load
 from engine.pipeline.model import ResolvedSpec
-from engine.tools import artifact_cycle as ac
-from engine.tools import cycle_paths
+from engine.tools import cycle_paths, green_record, skip_keys
 from engine.tools import deep_replay, deep_sweep, write_meter
 
 RUNES = {"qsPea": "p1", "qsTea": "t1", "qsIt": "i1"}
@@ -53,7 +52,9 @@ def bench(tmp_path, monkeypatch):
     monkeypatch.setattr(
         deep_replay, "deep_replay_structure_stamp", lambda root=None, spec=None: STRUCTURE["stamp"]
     )
-    monkeypatch.setattr(ac, "deep_replay_structure_stamp", lambda root=None, spec=None: STRUCTURE["stamp"])
+    monkeypatch.setattr(
+        skip_keys, "deep_replay_structure_stamp", lambda root=None, spec=None: STRUCTURE["stamp"]
+    )
     JOURNAL.clear()
     monkeypatch.setattr(
         deep_replay, "record_check", lambda result, **kw: JOURNAL.append((result.outcome, kw.get("argv")))
@@ -111,7 +112,7 @@ def _stub_walk(
 def test_a_max_length_at_or_below_the_builds_own_is_refused(bench, monkeypatch):
     _stub_walk(monkeypatch)
     with pytest.raises(SystemExit, match="no deeper than the build's own replay"):
-        deep_replay.main(["--max-length", str(ac.CONFORM_MAX_LENGTH_DEFAULT)])
+        deep_replay.main(["--max-length", str(skip_keys.CONFORM_MAX_LENGTH_DEFAULT)])
 
 
 @pytest.mark.parametrize("answers", [(False,), (True, False)])
@@ -130,45 +131,53 @@ def test_without_a_record_a_bare_walk_walks_every_text_and_records_every_rune(be
     """With no record there is no last walk to cut a delta against, so the never-run note names the bare walk, and a bare walk says why it covers every text and records every rune at its depth, as `--all` does."""
     walked: list = []
     _stub_walk(monkeypatch, walked)
-    status, note = ac.deep_replay_status(bench)
+    status, note = skip_keys.deep_replay_status(bench)
     assert status == "never-run"
     assert note.endswith("run `make replay-deep`, which walks every text")
-    assert "ARGS='--max-length 6'" in ac.deep_replay_status(bench, 6)[1]
+    assert "ARGS='--max-length 6'" in skip_keys.deep_replay_status(bench, 6)[1]
     assert deep_replay.main(["--threads", "2"]) == 0
-    assert walked == [(ac.DEEP_REPLAY_MAX_LENGTH_DEFAULT, None)]
+    assert walked == [(skip_keys.DEEP_REPLAY_MAX_LENGTH_DEFAULT, None)]
     assert (
         "there is no record to cut a delta against, so this walk covers every text" in capsys.readouterr().out
     )
-    record = ac.read_green_record(bench / "engine" / "out" / "deep-replay-green.json")
+    record = green_record.read_green_record(bench / "engine" / "out" / "deep-replay-green.json")
     assert record is not None
     assert record["files"] == RUNES
-    assert record["max_length"] == ac.DEEP_REPLAY_MAX_LENGTH_DEFAULT
-    assert ac.deep_replay_status(bench) == ("current", f"maximum length {ac.DEEP_REPLAY_MAX_LENGTH_DEFAULT}")
+    assert record["max_length"] == skip_keys.DEEP_REPLAY_MAX_LENGTH_DEFAULT
+    assert skip_keys.deep_replay_status(bench) == (
+        "current",
+        f"maximum length {skip_keys.DEEP_REPLAY_MAX_LENGTH_DEFAULT}",
+    )
 
 
 def test_without_a_record_a_family_walk_records_only_its_runes(bench, monkeypatch):
     walked: list = []
     _stub_walk(monkeypatch, walked)
     assert deep_replay.main(["--families", "qsTea", "--threads", "2"]) == 0
-    assert walked == [(ac.DEEP_REPLAY_MAX_LENGTH_DEFAULT, ["qsTea"])]
-    record = ac.read_green_record(bench / "engine" / "out" / "deep-replay-green.json")
+    assert walked == [(skip_keys.DEEP_REPLAY_MAX_LENGTH_DEFAULT, ["qsTea"])]
+    record = green_record.read_green_record(bench / "engine" / "out" / "deep-replay-green.json")
     assert record is not None
     assert record["files"] == {"qsTea": "t1"}
-    assert record["max_length"] == ac.DEEP_REPLAY_MAX_LENGTH_DEFAULT
+    assert record["max_length"] == skip_keys.DEEP_REPLAY_MAX_LENGTH_DEFAULT
     assert record["structure"] == "structure-1"
-    assert ac.deep_replay_status(bench)[0] == "due"
-    assert "qsIt" in ac.deep_replay_status(bench)[1] and "qsPea" in ac.deep_replay_status(bench)[1]
+    assert skip_keys.deep_replay_status(bench)[0] == "due"
+    assert (
+        "qsIt" in skip_keys.deep_replay_status(bench)[1] and "qsPea" in skip_keys.deep_replay_status(bench)[1]
+    )
 
 
 def test_all_walks_every_text_and_records_every_rune(bench, monkeypatch, capsys):
     walked: list = []
     _stub_walk(monkeypatch, walked)
     assert deep_replay.main(["--all", "--threads", "1"]) == 0
-    assert walked == [(ac.DEEP_REPLAY_MAX_LENGTH_DEFAULT, None)]
+    assert walked == [(skip_keys.DEEP_REPLAY_MAX_LENGTH_DEFAULT, None)]
     assert JOURNAL == [("green", ["--all", "--threads", "1"])]
-    record = ac.read_green_record(bench / "engine" / "out" / "deep-replay-green.json")
+    record = green_record.read_green_record(bench / "engine" / "out" / "deep-replay-green.json")
     assert record is not None and record["files"] == RUNES
-    assert ac.deep_replay_status(bench) == ("current", f"maximum length {ac.DEEP_REPLAY_MAX_LENGTH_DEFAULT}")
+    assert skip_keys.deep_replay_status(bench) == (
+        "current",
+        f"maximum length {skip_keys.DEEP_REPLAY_MAX_LENGTH_DEFAULT}",
+    )
     assert deep_replay.main(["--status"]) == 0
     assert "current" in capsys.readouterr().out
 
@@ -177,7 +186,7 @@ def test_a_rune_edit_walks_the_moved_runes_and_their_readers(bench, monkeypatch)
     """The record holds every rune's digest. After an edit the walk covers the runes whose digest changed plus the runes whose records read them, and the new record holds the new digests beside the unchanged ones."""
     walked: list = []
     _stub_walk(monkeypatch, walked)
-    ac.record_deep_replay_green(
+    skip_keys.record_deep_replay_green(
         dict(RUNES),
         5,
         "structure-1",
@@ -196,13 +205,13 @@ def test_a_rune_edit_walks_the_moved_runes_and_their_readers(bench, monkeypatch)
             "qsIt": frozenset({"qsIt"}),
         },
     )
-    assert ac.deep_replay_status(bench)[0] == "due"
-    assert "qsPea" in ac.deep_replay_status(bench)[1]
+    assert skip_keys.deep_replay_status(bench)[0] == "due"
+    assert "qsPea" in skip_keys.deep_replay_status(bench)[1]
     assert deep_replay.main(["--threads", "3"]) == 0
     assert walked == [(5, ["qsPea", "qsTea"])]
-    record = ac.read_green_record(bench / "engine" / "out" / "deep-replay-green.json")
+    record = green_record.read_green_record(bench / "engine" / "out" / "deep-replay-green.json")
     assert record is not None and record["files"] == moved
-    assert ac.deep_replay_status(bench)[0] == "current"
+    assert skip_keys.deep_replay_status(bench)[0] == "current"
 
 
 def test_a_family_walk_covers_the_readers_of_the_runes_it_names(bench, monkeypatch):
@@ -210,13 +219,13 @@ def test_a_family_walk_covers_the_readers_of_the_runes_it_names(bench, monkeypat
     walked: list = []
     _stub_walk(monkeypatch, walked)
     record = bench / "engine" / "out" / "deep-replay-green.json"
-    ac.record_deep_replay_green(dict(RUNES), 5, "structure-1", path=record)
+    skip_keys.record_deep_replay_green(dict(RUNES), 5, "structure-1", path=record)
     monkeypatch.setattr(deep_replay.fingerprint, "rune_digests", lambda root: {**RUNES, "qsPea": "p2"})
     closure = {name: frozenset({name}) for name in RUNES} | {"qsTea": frozenset({"qsTea", "qsPea"})}
     monkeypatch.setattr(deep_replay.spec_load, "rune_closure", lambda spec: closure)
     assert deep_replay.main(["--families", "qsPea", "--threads", "1"]) == 0
     assert walked == [(5, ["qsPea", "qsTea"])]
-    assert ac.deep_replay_status(bench)[0] == "current"
+    assert skip_keys.deep_replay_status(bench)[0] == "current"
 
 
 def test_a_disagreement_records_nothing(bench, monkeypatch, capsys):
@@ -225,7 +234,7 @@ def test_a_disagreement_records_nothing(bench, monkeypatch, capsys):
         disagree="(qsBay, qsUtter.mono.ex-y5.ex-ext-1, qsGay, qsIt, qsPea, #EDGE) at position 1 of qsUtter qsBay qsGay qsIt qsPea: settlement says qsBay.sole.en-y5.ex-y0, rules say qsBay.sole.en-y5",
     )
     assert deep_replay.main(["--families", "qsPea", "--threads", "1"]) == 1
-    assert ac.read_green_record(bench / "engine" / "out" / "deep-replay-green.json") is None
+    assert green_record.read_green_record(bench / "engine" / "out" / "deep-replay-green.json") is None
     assert JOURNAL == [("red", ["--families", "qsPea", "--threads", "1"])]
     assert "qsUtter qsBay qsGay qsIt qsPea" in capsys.readouterr().err
 
@@ -233,30 +242,30 @@ def test_a_disagreement_records_nothing(bench, monkeypatch, capsys):
 def test_a_disagreement_withdraws_the_walked_runes_from_a_green_record(bench, monkeypatch):
     """A red walk over runes the record holds green at their current digests withdraws those runes, so the status reports them due and a bare walk covers them again, while the record keeps the runes the walk did not cover. A red `--all` walk deletes the record."""
     path = bench / "engine" / "out" / "deep-replay-green.json"
-    ac.record_deep_replay_green(dict(RUNES), 5, "structure-1", path=path)
+    skip_keys.record_deep_replay_green(dict(RUNES), 5, "structure-1", path=path)
     _stub_walk(monkeypatch, disagree="replay disagreement at position 1 of qsPea qsIt")
     assert deep_replay.main(["--families", "qsPea", "--threads", "1"]) == 1
-    record = ac.read_green_record(path)
+    record = green_record.read_green_record(path)
     assert record is not None
     assert record["files"] == {"qsTea": "t1", "qsIt": "i1"}
     assert record["max_length"] == 5 and record["structure"] == "structure-1"
-    status, note = ac.deep_replay_status(bench)
+    status, note = skip_keys.deep_replay_status(bench)
     assert status == "due" and "qsPea" in note and "qsTea" not in note
     walked: list = []
     _stub_walk(monkeypatch, walked)
     assert deep_replay.main(["--threads", "1"]) == 0
     assert walked == [(5, ["qsPea"])]
-    assert ac.deep_replay_status(bench)[0] == "current"
+    assert skip_keys.deep_replay_status(bench)[0] == "current"
     _stub_walk(monkeypatch, disagree="replay disagreement at position 1 of qsTea qsIt")
     assert deep_replay.main(["--all", "--threads", "1"]) == 1
-    assert ac.read_green_record(path) is None
-    assert ac.deep_replay_status(bench)[0] == "never-run"
+    assert green_record.read_green_record(path) is None
+    assert skip_keys.deep_replay_status(bench)[0] == "never-run"
 
 
 def test_a_disagreeing_bare_walk_withdraws_the_moved_runes_and_their_readers(bench, monkeypatch):
     """A red walk whose runes come from the record withdraws every rune it walked, including a reader whose own digest has not changed, and keeps the rest of the record, so the status names the reader due instead of reporting "nothing moved"."""
     path = bench / "engine" / "out" / "deep-replay-green.json"
-    ac.record_deep_replay_green(dict(RUNES), 5, "structure-1", path=path)
+    skip_keys.record_deep_replay_green(dict(RUNES), 5, "structure-1", path=path)
     moved = {**RUNES, "qsPea": "p2"}
     monkeypatch.setattr(deep_replay.fingerprint, "rune_digests", lambda root: dict(moved))
     monkeypatch.setattr(
@@ -272,11 +281,11 @@ def test_a_disagreeing_bare_walk_withdraws_the_moved_runes_and_their_readers(ben
     _stub_walk(monkeypatch, walked, disagree="replay disagreement at position 1 of qsTea qsPea")
     assert deep_replay.main(["--threads", "1"]) == 1
     assert walked == [(5, ["qsPea", "qsTea"])]
-    record = ac.read_green_record(path)
+    record = green_record.read_green_record(path)
     assert record is not None
     assert record["files"] == {"qsIt": "i1"}
     assert record["max_length"] == 5 and record["structure"] == "structure-1"
-    status, note = ac.deep_replay_status(bench)
+    status, note = skip_keys.deep_replay_status(bench)
     assert status == "due" and "qsTea" in note
 
 
@@ -350,7 +359,7 @@ def test_a_rune_edited_mid_walk_under_a_held_head_records_the_walk_at_the_digest
     _heads(monkeypatch, HEAD, dict(HEAD))
     _edit_mid_walk(monkeypatch, dict(RUNES))
     assert deep_replay.main(["--all", "--threads", "1"]) == 0
-    record = ac.read_green_record(bench / "engine" / "out" / "deep-replay-green.json")
+    record = green_record.read_green_record(bench / "engine" / "out" / "deep-replay-green.json")
     assert record is not None and record["files"] == RUNES
     assert "green at maximum length" in capsys.readouterr().out
     assert deep_replay.main(["--status"]) == 1
@@ -372,7 +381,7 @@ def test_a_head_rewritten_or_unread_after_the_walk_records_nothing(bench, monkey
     _stub_walk(monkeypatch)
     _heads(monkeypatch, HEAD, after)
     assert deep_replay.main(["--all", "--threads", "1"]) == 0
-    assert ac.read_green_record(bench / "engine" / "out" / "deep-replay-green.json") is None
+    assert green_record.read_green_record(bench / "engine" / "out" / "deep-replay-green.json") is None
     assert "changed or did not read while it ran — green not recorded" in capsys.readouterr().out
 
 
@@ -382,7 +391,7 @@ def test_a_head_that_does_not_read_before_the_walk_records_nothing(bench, monkey
     _stub_walk(monkeypatch)
     _heads(monkeypatch, OSError("no windows head"), after)
     assert deep_replay.main(["--all", "--threads", "1"]) == 0
-    assert ac.read_green_record(bench / "engine" / "out" / "deep-replay-green.json") is None
+    assert green_record.read_green_record(bench / "engine" / "out" / "deep-replay-green.json") is None
     assert "green not recorded" in capsys.readouterr().out
 
 
@@ -391,51 +400,51 @@ def test_a_family_walk_deeper_than_the_record_stays_at_the_depth_its_carried_run
 ):
     """A family walk deeper than the record carries the runes it did not walk at the depth they were walked to, so the record stays at that depth, the status at the walk's depth is due and names the bare walk at that depth, which walks every text, and the green line says where the record stays. An `--all` walk at that depth raises it too."""
     path = bench / "engine" / "out" / "deep-replay-green.json"
-    ac.record_deep_replay_green(dict(RUNES), 5, "structure-1", path=path)
+    skip_keys.record_deep_replay_green(dict(RUNES), 5, "structure-1", path=path)
     _stub_walk(monkeypatch)
     assert deep_replay.main(["--families", "qsTea", "--max-length", "6", "--threads", "1"]) == 0
-    record = ac.read_green_record(path)
+    record = green_record.read_green_record(path)
     assert record is not None and record["files"] == RUNES and record["max_length"] == 5
-    status, note = ac.deep_replay_status(bench, 6)
+    status, note = skip_keys.deep_replay_status(bench, 6)
     assert status == "due" and note.endswith("run `make replay-deep ARGS='--max-length 6'`")
     assert (
         "green at maximum length 6 — deep-replay-green.json stays at maximum length 5"
         in capsys.readouterr().out
     )
     assert deep_replay.main(["--all", "--max-length", "6", "--threads", "1"]) == 0
-    assert ac.deep_replay_status(bench, 6) == ("current", "maximum length 6")
+    assert skip_keys.deep_replay_status(bench, 6) == ("current", "maximum length 6")
 
 
 def test_a_bare_walk_deeper_than_the_record_walks_every_text_and_raises_it(bench, monkeypatch, capsys):
     """A bare walk deeper than the record walks every text although nothing moved, says why, and records every rune at its depth, after which a bare walk at or below that depth finds nothing moved. A red one deletes the record, as a red `--all` walk does."""
     path = bench / "engine" / "out" / "deep-replay-green.json"
-    ac.record_deep_replay_green(dict(RUNES), 5, "structure-1", path=path)
+    skip_keys.record_deep_replay_green(dict(RUNES), 5, "structure-1", path=path)
     walked: list = []
     _stub_walk(monkeypatch, walked)
     assert deep_replay.main(["--max-length", "6", "--threads", "1"]) == 0
     assert walked == [(6, None)]
     assert "the record holds maximum length 5, so raising it to 6 walks every text" in capsys.readouterr().out
-    assert ac.deep_replay_status(bench, 6) == ("current", "maximum length 6")
+    assert skip_keys.deep_replay_status(bench, 6) == ("current", "maximum length 6")
     assert deep_replay.main(["--max-length", "6", "--threads", "1"]) == 0
     assert deep_replay.main(["--threads", "1"]) == 0
     assert walked == [(6, None)]
     _stub_walk(monkeypatch, walked, disagree="replay disagreement at position 1 of qsPea qsIt")
     assert deep_replay.main(["--max-length", "7", "--threads", "1"]) == 1
     assert walked == [(6, None), (7, None)]
-    assert ac.read_green_record(path) is None
+    assert green_record.read_green_record(path) is None
 
 
 def test_a_bare_walk_deeper_than_the_record_walks_every_text_when_runes_moved(bench, monkeypatch, capsys):
     """With a rune moved, a bare walk deeper than the record walks every text rather than the moved runes' texts, and records every rune at its depth. A record without a maximum length counts as shallower than any walk."""
     path = bench / "engine" / "out" / "deep-replay-green.json"
-    ac.record_deep_replay_green(dict(RUNES), 5, "structure-1", path=path)
+    skip_keys.record_deep_replay_green(dict(RUNES), 5, "structure-1", path=path)
     moved = {**RUNES, "qsPea": "p2"}
     monkeypatch.setattr(deep_replay.fingerprint, "rune_digests", lambda root: dict(moved))
     walked: list = []
     _stub_walk(monkeypatch, walked)
     assert deep_replay.main(["--max-length", "6", "--threads", "1"]) == 0
     assert walked == [(6, None)]
-    record = ac.read_green_record(path)
+    record = green_record.read_green_record(path)
     assert record is not None and record["files"] == moved and record["max_length"] == 6
     path.write_text(json.dumps({"fingerprint": "f", "structure": "structure-1", "files": moved}))
     assert deep_replay.main(["--threads", "1"]) == 0
@@ -448,37 +457,39 @@ def test_a_bare_walk_deeper_than_the_record_walks_every_text_when_runes_moved(be
 def test_a_shallower_walk_or_sweep_over_unchanged_runes_keeps_a_deeper_record(bench, monkeypatch, capsys):
     """A walk or a deep sweep's refresh shallower than the record keeps the recorded depth when every rune it covers has the digest the record holds, under the record's structure stamp, and the green line says so. A changed rune records the shallower depth, since the deeper walk never settled what changed, and a moved structure stamp leaves the record no claim, so the walk records its own depth."""
     path = bench / "engine" / "out" / "deep-replay-green.json"
-    ac.record_deep_replay_green(dict(RUNES), 6, "structure-1", path=path)
+    skip_keys.record_deep_replay_green(dict(RUNES), 6, "structure-1", path=path)
     _stub_walk(monkeypatch)
     assert deep_replay.main(["--all", "--threads", "1"]) == 0
-    assert ac.deep_replay_status(bench, 6) == ("current", "maximum length 6")
+    assert skip_keys.deep_replay_status(bench, 6) == ("current", "maximum length 6")
     assert (
         "green at maximum length 5 — deep-replay-green.json keeps maximum length 6" in capsys.readouterr().out
     )
-    assert deep_sweep.refresh_deep_replay(5, 5, dict(RUNES), "structure-1") == ac.ReplayDepths(6)
-    assert deep_sweep.refresh_deep_replay(5, 5, {**RUNES, "qsIt": "i2"}, "structure-1") == ac.ReplayDepths(5)
-    ac.record_deep_replay_green(dict(RUNES), 6, "structure-1", path=path)
+    assert deep_sweep.refresh_deep_replay(5, 5, dict(RUNES), "structure-1") == skip_keys.ReplayDepths(6)
+    assert deep_sweep.refresh_deep_replay(
+        5, 5, {**RUNES, "qsIt": "i2"}, "structure-1"
+    ) == skip_keys.ReplayDepths(5)
+    skip_keys.record_deep_replay_green(dict(RUNES), 6, "structure-1", path=path)
     STRUCTURE["stamp"] = "structure-2"
     assert deep_replay.main(["--all", "--threads", "1"]) == 0
-    assert ac.deep_replay_status(bench, 6)[0] == "due"
+    assert skip_keys.deep_replay_status(bench, 6)[0] == "due"
 
 
 def test_a_deeper_record_is_current_and_a_shallower_one_is_due(bench, monkeypatch):
     """A record at or past the depth asked about is current. A due status names the bare walk at the depth asked about, which clears it whether or not the record reaches that depth, since a bare walk past the record's depth walks every text."""
-    ac.record_deep_replay_green(
+    skip_keys.record_deep_replay_green(
         dict(RUNES),
         6,
         "structure-1",
         path=bench / "engine" / "out" / "deep-replay-green.json",
     )
     monkeypatch.setattr("engine.pipeline.fingerprint.rune_digests", lambda root: dict(RUNES))
-    assert ac.deep_replay_status(bench, 5) == ("current", "maximum length 6")
-    status, note = ac.deep_replay_status(bench, 7)
+    assert skip_keys.deep_replay_status(bench, 5) == ("current", "maximum length 6")
+    status, note = skip_keys.deep_replay_status(bench, 7)
     assert status == "due" and note.endswith("run `make replay-deep ARGS='--max-length 7'`")
     monkeypatch.setattr("engine.pipeline.fingerprint.rune_digests", lambda root: {**RUNES, "qsPea": "p2"})
-    assert ac.deep_replay_status(bench, 5)[1].endswith("run `make replay-deep`")
-    assert ac.deep_replay_status(bench, 6)[1].endswith("run `make replay-deep ARGS='--max-length 6'`")
-    assert ac.deep_replay_status(bench, 7)[1].endswith("run `make replay-deep ARGS='--max-length 7'`")
+    assert skip_keys.deep_replay_status(bench, 5)[1].endswith("run `make replay-deep`")
+    assert skip_keys.deep_replay_status(bench, 6)[1].endswith("run `make replay-deep ARGS='--max-length 6'`")
+    assert skip_keys.deep_replay_status(bench, 7)[1].endswith("run `make replay-deep ARGS='--max-length 7'`")
 
 
 def test_a_moved_structure_stamp_makes_the_replay_due_and_walks_every_text(bench, monkeypatch, capsys):
@@ -486,18 +497,18 @@ def test_a_moved_structure_stamp_makes_the_replay_due_and_walks_every_text(bench
     walked: list = []
     _stub_walk(monkeypatch, walked)
     path = bench / "engine" / "out" / "deep-replay-green.json"
-    ac.record_deep_replay_green(dict(RUNES), 6, "structure-1", path=path)
-    assert ac.deep_replay_status(bench, 5) == ("current", "maximum length 6")
+    skip_keys.record_deep_replay_green(dict(RUNES), 6, "structure-1", path=path)
+    assert skip_keys.deep_replay_status(bench, 5) == ("current", "maximum length 6")
     STRUCTURE["stamp"] = "structure-2"
-    status, note = ac.deep_replay_status(bench, 5)
+    status, note = skip_keys.deep_replay_status(bench, 5)
     assert status == "due" and "the kernel" in note and note.endswith("which walks every text")
     assert deep_replay.main(["--status"]) == 1
     assert "deep replay: due — the kernel" in capsys.readouterr().out
     assert deep_replay.main(["--families", "qsTea", "--threads", "1"]) == 0
-    record = ac.read_green_record(path)
+    record = green_record.read_green_record(path)
     assert record is not None and record["files"] == {"qsTea": "t1"}
     assert record["structure"] == "structure-2" and record["max_length"] == 5
-    ac.record_deep_replay_green(dict(RUNES), 6, "structure-1", path=path)
+    skip_keys.record_deep_replay_green(dict(RUNES), 6, "structure-1", path=path)
     capsys.readouterr()
     assert deep_replay.main(["--threads", "1"]) == 0
     assert walked[-1] == (5, None)
@@ -505,10 +516,10 @@ def test_a_moved_structure_stamp_makes_the_replay_due_and_walks_every_text(bench
         "capability features moved since the last walk, so this walk covers every text"
         in capsys.readouterr().out
     )
-    record = ac.read_green_record(path)
+    record = green_record.read_green_record(path)
     assert record is not None and record["files"] == RUNES
     assert record["structure"] == "structure-2" and record["max_length"] == 5
-    assert ac.deep_replay_status(bench, 5) == ("current", "maximum length 5")
+    assert skip_keys.deep_replay_status(bench, 5) == ("current", "maximum length 5")
 
 
 def test_the_structure_stamp_hashes_the_kernel_the_structure_and_the_capabilities(tmp_path, monkeypatch):
@@ -530,10 +541,10 @@ def test_the_structure_stamp_hashes_the_kernel_the_structure_and_the_capabilitie
         "engine.pipeline.spec_load.capability_features", lambda spec: list(inputs["capabilities"])
     )
     spec = cast(ResolvedSpec, Spec())
-    base = ac.deep_replay_structure_stamp(tmp_path, spec)
+    base = skip_keys.deep_replay_structure_stamp(tmp_path, spec)
     compiler.write_text("RULES = 2\n")
     engine.write_text("// settles one window\nfn settle() -> u8 {\n    1\n}\n")
-    assert ac.deep_replay_structure_stamp(tmp_path, spec) == base
+    assert skip_keys.deep_replay_structure_stamp(tmp_path, spec) == base
     for edit in (
         lambda: engine.write_text("fn settle() -> u8 {\n    2\n}\n"),
         lambda: lock.write_text("Lock { deps: [] }\n"),
@@ -541,9 +552,9 @@ def test_the_structure_stamp_hashes_the_kernel_the_structure_and_the_capabilitie
         lambda: inputs.update(structure="s2"),
         lambda: inputs.update(capabilities=["ss03", "ss05"]),
     ):
-        before = ac.deep_replay_structure_stamp(tmp_path, spec)
+        before = skip_keys.deep_replay_structure_stamp(tmp_path, spec)
         edit()
-        assert ac.deep_replay_structure_stamp(tmp_path, spec) != before
+        assert skip_keys.deep_replay_structure_stamp(tmp_path, spec) != before
 
 
 def test_the_width_is_the_cores_or_the_stated_knob(monkeypatch):
@@ -628,12 +639,12 @@ def test_a_combination_of_few_texts_is_one_unit_and_reports_under_its_name(bench
     assert f"deep replay[default]: {every_text(5)} texts" in out
     assert f"deep replay[ss03+ss04]: {FEW} texts" in out
     path = bench / "engine" / "out" / "deep-replay-green.json"
-    assert (ac.read_green_record(path) or {})["files"] == RUNES
+    assert (green_record.read_green_record(path) or {})["files"] == RUNES
     path.unlink()
     taken["ss03+ss04"] = FEW - 1
     with pytest.raises(RuntimeError, match=f"ss03.ss04.* not every one of the {FEW} texts it takes"):
         deep_replay.main(["--all", "--threads", "1"])
-    assert ac.read_green_record(path) is None
+    assert green_record.read_green_record(path) is None
 
 
 def test_a_combination_with_a_set_that_renames_no_letter_of_the_alphabet_is_not_walked():
@@ -656,7 +667,7 @@ def test_units_that_miss_a_text_record_nothing(bench, monkeypatch):
     with pytest.raises(RuntimeError, match=f"not every one of the {every_text(5)} texts"):
         deep_replay.main(["--all", "--threads", "2"])
     assert JOURNAL == []
-    assert ac.read_green_record(bench / "engine" / "out" / "deep-replay-green.json") is None
+    assert green_record.read_green_record(bench / "engine" / "out" / "deep-replay-green.json") is None
 
 
 def test_a_disagreeing_unit_stops_the_units_not_yet_started(bench, monkeypatch, capsys):
@@ -681,7 +692,7 @@ def test_a_green_deep_sweep_refreshes_the_replays_record(tmp_path, monkeypatch):
         cycle_paths, "DEEP_REPLAY_GREEN", tmp_path / "engine" / "out" / "deep-replay-green.json"
     )
     deep_sweep.refresh_deep_replay(6, 6, dict(RUNES), "structure-1")
-    record = ac.read_green_record(tmp_path / "engine" / "out" / "deep-replay-green.json")
+    record = green_record.read_green_record(tmp_path / "engine" / "out" / "deep-replay-green.json")
     assert record is not None and record["files"] == RUNES and record["max_length"] == 6
     assert record["structure"] == "structure-1"
     assert "imports" not in record
@@ -695,12 +706,12 @@ def test_a_bare_walk_past_a_deep_sweeps_record_takes_only_the_combinations_the_s
     _stub_combined_walk(monkeypatch, calls, {"ss03+ss04": FEW})
     path = bench / "engine" / "out" / "deep-replay-green.json"
     refreshed = deep_sweep.refresh_deep_replay(6, conform.COMBINED_MAX_LENGTH, dict(RUNES), "structure-1")
-    assert refreshed == ac.ReplayDepths(5, dict.fromkeys(conform.SETTLEMENT_CONFIGS, 6))
-    record = ac.read_green_record(path)
+    assert refreshed == skip_keys.ReplayDepths(5, dict.fromkeys(conform.SETTLEMENT_CONFIGS, 6))
+    record = green_record.read_green_record(path)
     assert record is not None and record["max_length"] == 5
     assert record["walk_max_lengths"] == dict.fromkeys(sorted(conform.SETTLEMENT_CONFIGS), 6)
     assert deep_replay.main(["--status"]) == 0
-    status, note = ac.deep_replay_status(bench, 6)
+    status, note = skip_keys.deep_replay_status(bench, 6)
     assert status == "due" and "shorter than 6 in every combination but default, ss03" in note
     assert note.endswith("run `make replay-deep ARGS='--max-length 6'`")
 
@@ -709,11 +720,11 @@ def test_a_bare_walk_past_a_deep_sweeps_record_takes_only_the_combinations_the_s
 
     monkeypatch.setattr(deep_replay.kernel_exec, "replay_strings", disagree)
     assert deep_replay.main(["--max-length", "6", "--threads", "1"]) == 1
-    record = ac.read_green_record(path)
+    record = green_record.read_green_record(path)
     assert record is not None and record["files"] == RUNES
-    assert ac.ReplayDepths.of_record(record).of("default") == 6
-    assert ac.ReplayDepths.of_record(record).of("ss03+ss04") is None
-    assert ac.deep_replay_status(bench)[0] == "due"
+    assert skip_keys.ReplayDepths.of_record(record).of("default") == 6
+    assert skip_keys.ReplayDepths.of_record(record).of("ss03+ss04") is None
+    assert skip_keys.deep_replay_status(bench)[0] == "due"
 
     _stub_combined_walk(monkeypatch, calls, {"ss03+ss04": FEW})
     capsys.readouterr()
@@ -723,10 +734,10 @@ def test_a_bare_walk_past_a_deep_sweeps_record_takes_only_the_combinations_the_s
     assert "so raising ss03+ss04 to 6 walks every text of those" in out
     assert "over every text of ss03+ss04, in 1 units" in out
     assert "green at maximum length 6 — recorded in deep-replay-green.json" in out
-    record = ac.read_green_record(path)
+    record = green_record.read_green_record(path)
     assert record is not None and record["max_length"] == 6 and "walk_max_lengths" not in record
     assert deep_replay.main(["--status", "--max-length", "6"]) == 0
-    assert ac.deep_replay_status(bench, 6) == ("current", "maximum length 6")
+    assert skip_keys.deep_replay_status(bench, 6) == ("current", "maximum length 6")
 
 
 def test_a_bare_walk_with_a_rune_moved_takes_the_shallower_combinations_whole_and_the_rest_over_the_moved_families(
@@ -747,19 +758,19 @@ def test_a_bare_walk_with_a_rune_moved_takes_the_shallower_combinations_whole_an
     }
     assert calls[-1] == ("ss03+ss04", None) and len(calls) == len(ALPHABET) + 1
     assert "over every text of ss03+ss04 and 1 families (qsPea) in the others" in capsys.readouterr().out
-    record = ac.read_green_record(path)
+    record = green_record.read_green_record(path)
     assert record is not None and record["files"] == moved
-    assert ac.ReplayDepths.of_record(record) == ac.ReplayDepths(6)
+    assert skip_keys.ReplayDepths.of_record(record) == skip_keys.ReplayDepths(6)
 
 
 def test_a_record_holds_each_walk_at_the_least_depth_over_its_runes():
     """`ReplayDepths` reads a record without per-walk depths as every walk at its one maximum length, names the walks a record holds at another depth, and says which walks fall short of a depth."""
-    old = ac.ReplayDepths.of_record({"max_length": 6})
+    old = skip_keys.ReplayDepths.of_record({"max_length": 6})
     assert old.of("ss03+ss04") == 6 and old.reaches(6) and old.describe() == "maximum length 6"
-    mixed = ac.ReplayDepths(5, {"default": 6, "ss03": 6, "ss03+ss04": None})
+    mixed = skip_keys.ReplayDepths(5, {"default": 6, "ss03": 6, "ss03+ss04": None})
     assert mixed.short_of(["default", "ss03+ss04", "ss04+ss05"], 6) == ["ss03+ss04", "ss04+ss05"]
     assert not mixed.reaches(5) and mixed.claims()
     assert mixed.describe() == "maximum length 5; none in ss03+ss04; 6 in default, ss03"
     assert mixed.shortfall(6) == "every combination but default, ss03"
-    assert ac.ReplayDepths(6, {"ss03+ss04": 5}).shortfall(6) == "ss03+ss04"
-    assert not ac.ReplayDepths(None, {"ss03": None}).claims()
+    assert skip_keys.ReplayDepths(6, {"ss03+ss04": 5}).shortfall(6) == "ss03+ss04"
+    assert not skip_keys.ReplayDepths(None, {"ss03": None}).claims()

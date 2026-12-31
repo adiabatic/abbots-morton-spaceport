@@ -17,7 +17,7 @@ import pytest
 from engine.pipeline import kernel_exec
 from engine.test_blood_build import checkout_answers, classes, dependencies
 from engine.test_blood_build import keys as every_key
-from engine.tools import artifact_cycle, blood_build, blood_harfbuzz
+from engine.tools import artifact_cycle, blood_build, blood_harfbuzz, skip_keys
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 # The keys over the kernel's code alone: the structure stamp a build reuses tables by, whose key has the code of the table driver in its driver line, and the deep replay's.
@@ -164,7 +164,7 @@ def moved(tree, standing) -> Iterator[Callable[..., set[str]]]:
 
 @pytest.mark.parametrize("package", blood_build.PACKAGES)
 def test_an_edit_to_a_package_moves_every_key_over_the_programs_code(package, standing, moved):
-    """The font, the review data, the other gates' greens and the review server that the old code made or ran under are all taken for old after an edit to a package, the tables after an edit to code the table driver reaches, and the sweeps' greens after an edit to a source their keys hash, which every package's `main.blood` is (`artifact_cycle.deep_sweep_skip_lines`). An edit outside the packages of `ams-kernel` leaves the stamps over the kernel alone."""
+    """The font, the review data, the other gates' greens and the review server that the old code made or ran under are all taken for old after an edit to a package, the tables after an edit to code the table driver reaches, and the sweeps' greens after an edit to a source their keys hash, which every package's `main.blood` is (`skip_keys.deep_sweep_skip_lines`). An edit outside the packages of `ams-kernel` leaves the stamps over the kernel alone."""
     kernel = package in blood_build.PROGRAMS["ams-kernel"].packages
     assert KERNEL_ALONE | {TABLE_DRIVER} < set(standing)
     expected = set(standing) if kernel else set(standing) - KERNEL_ALONE
@@ -209,14 +209,14 @@ def test_an_edit_no_program_is_compiled_from_moves_the_engine_suites_key_alone(h
 
 def test_after_an_edit_to_a_package_the_tables_are_built_again():
     """No label of the packages belongs to the gates or to the font alone, so a build that is due because one of them moved is a full one. A font-only rebuild would keep the tables on disk."""
-    files = artifact_cycle.run_build_skip_files(REPO_ROOT)
+    files = skip_keys.run_build_skip_files(REPO_ROOT)
     labels = list(_lines(REPO_ROOT))
     assert labels and set(labels) <= set(files)
     for label in labels:
         record = {"fingerprint": "green", "files": {**files, label: "another digest"}}
-        assert artifact_cycle.moved_input_labels(record, files) == [label]
-        assert artifact_cycle.kern_only_rebuild(record, files) is None, label
-        assert not artifact_cycle.gate_side_label(label), label
+        assert skip_keys.moved_input_labels(record, files) == [label]
+        assert skip_keys.kern_only_rebuild(record, files) is None, label
+        assert not skip_keys.gate_side_label(label), label
 
 
 # The fields a manifest may write. The rest of what Blood takes there needs a rule in the keys first: `src` and `batches` choose which files a build compiles, a batch being able to compile a `*_tests.blood` file into a program, and `frameworks` and `ld_flags` link what no key names. `lib_dirs` may name the HarfBuzz library's folder alone, which the keys name by the HarfBuzz line (`blood_build._harfbuzz_line`).

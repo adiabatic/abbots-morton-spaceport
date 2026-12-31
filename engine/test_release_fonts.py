@@ -18,8 +18,7 @@ from fontTools.pens.ttGlyphPen import TTGlyphPen
 
 from engine.pipeline import build_family, fingerprint, spec_exec
 from engine.test_build_fonts import _fake_build
-from engine.tools import artifact_cycle as ac
-from engine.tools import build_fonts, release_fonts
+from engine.tools import build_fonts, contracts_closure, green_record, make_test_key, release_fonts
 from engine.tools.release_fonts import Completed, FontFile
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -793,21 +792,21 @@ class TestTheSuitesCheck:
     @pytest.fixture
     def inputs(self, monkeypatch) -> dict[str, str | None]:
         inputs: dict[str, str | None] = {"make test": "f1", "make test-engine": "e1"}
-        monkeypatch.setattr(ac, "make_test_closure_fingerprint", lambda root: inputs["make test"])
+        monkeypatch.setattr(make_test_key, "make_test_closure_fingerprint", lambda root: inputs["make test"])
 
         def closure(root):
             key = inputs["make test-engine"]
             return key, None if key is None else {}
 
-        monkeypatch.setattr(ac, "contracts_closure", closure)
+        monkeypatch.setattr(contracts_closure, "contracts_closure", closure)
         return inputs
 
     def test_a_suite_has_passed_only_while_its_command_would_skip(self, tmp_path, inputs):
         none = "it has no green run on record"
         assert release_fonts.suites_unproven(tmp_path) == {"make test": none, "make test-engine": none}
-        ac.record_make_test_green("f1")
+        make_test_key.record_make_test_green("f1")
         assert release_fonts.suites_unproven(tmp_path) == {"make test-engine": none}
-        ac.record_green(ac.contracts_green(), "e1", files={})
+        green_record.record_green(contracts_closure.contracts_green(), "e1", files={})
         assert release_fonts.suites_unproven(tmp_path) == {}
         for command in ("make test", "make test-engine"):
             before = inputs[command]

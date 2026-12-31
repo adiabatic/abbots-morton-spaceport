@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from engine.tools import artifact_cycle as ac
-from engine.tools import cycle_paths
+from engine.tools import contracts_closure, cycle_paths, green_record, make_test_key
 from engine.tools import engine_gate as rg
 from engine.tools import make_test_gate as mtg
 
@@ -153,7 +153,7 @@ def test_make_test_runs_its_suite_under_the_lock(monkeypatch):
 def test_make_test_skips_after_waiting_when_the_gate_it_waited_for_recorded_its_green(monkeypatch, capsys):
     monkeypatch.setattr(mtg, "make_test_closure_fingerprint", lambda root: "fp-1")
     monkeypatch.setattr(
-        mtg, "gate_lock", lambda gate: _waited_while(lambda: ac.record_make_test_green("fp-1"))
+        mtg, "gate_lock", lambda gate: _waited_while(lambda: make_test_key.record_make_test_green("fp-1"))
     )
     monkeypatch.setattr(mtg.subprocess, "run", lambda *args, **kwargs: pytest.fail("the suite ran"))
     assert mtg.main([]) == 0
@@ -161,14 +161,14 @@ def test_make_test_skips_after_waiting_when_the_gate_it_waited_for_recorded_its_
 
 
 def test_a_skipping_make_test_takes_no_lock(monkeypatch):
-    ac.record_make_test_green("fp-1")
+    make_test_key.record_make_test_green("fp-1")
     monkeypatch.setattr(mtg, "make_test_closure_fingerprint", lambda root: "fp-1")
     monkeypatch.setattr(mtg, "gate_lock", lambda gate: pytest.fail("a skip took the lock"))
     assert mtg.main([]) == 0
 
 
 def test_make_test_engine_runs_its_suite_under_the_lock(monkeypatch):
-    monkeypatch.setattr(ac, "contracts_closure", lambda root: ("c-1", {"key": "c-1"}))
+    monkeypatch.setattr(contracts_closure, "contracts_closure", lambda root: ("c-1", {"key": "c-1"}))
     held: list[bool] = []
 
     def run_suite(argv, env):
@@ -183,11 +183,13 @@ def test_make_test_engine_runs_its_suite_under_the_lock(monkeypatch):
 def test_make_test_engine_skips_after_waiting_when_the_gate_it_waited_for_recorded_its_green(
     monkeypatch, capsys
 ):
-    monkeypatch.setattr(ac, "contracts_closure", lambda root: ("c-1", {"key": "c-1"}))
+    monkeypatch.setattr(contracts_closure, "contracts_closure", lambda root: ("c-1", {"key": "c-1"}))
     monkeypatch.setattr(
         rg,
         "gate_lock",
-        lambda gate: _waited_while(lambda: ac.record_green(cycle_paths.ENGINE_CONTRACTS_GREEN, "c-1")),
+        lambda gate: _waited_while(
+            lambda: green_record.record_green(cycle_paths.ENGINE_CONTRACTS_GREEN, "c-1")
+        ),
     )
     monkeypatch.setattr(rg, "_run_suite", lambda argv, env: pytest.fail("the suite ran"))
     assert rg.main([]) == 0

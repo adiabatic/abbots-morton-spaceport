@@ -256,7 +256,7 @@ def code_digest(root: Path, name: str) -> str:
 
 
 def key_lines(root: Path, *names: str) -> list[str]:
-    """The `label\\tdigest` lines that a key, stamp or green record over the whole of the programs' code carries: the compiler version the workspace's lock pins (`compiler_version`), the workspace's own files, each source of the packages the programs `names` are built from, without its whole-line comments (`_code_lines`), and the HarfBuzz line (`_harfbuzz_line`). Without `names` they cover every program, which most keys take: that costs a run after an edit to a program the key does not cover, and leaves no list to go stale. A key over part of the code carries `reach_lines` instead, as the table build's code digest (`run_build.table_build_code_digest`) and the sweeps' keys (`artifact_cycle.deep_sweep_skip_lines`) do."""
+    """The `label\\tdigest` lines that a key, stamp or green record over the whole of the programs' code carries: the compiler version the workspace's lock pins (`compiler_version`), the workspace's own files, each source of the packages the programs `names` are built from, without its whole-line comments (`_code_lines`), and the HarfBuzz line (`_harfbuzz_line`). Without `names` they cover every program, which most keys take: that costs a run after an edit to a program the key does not cover, and leaves no list to go stale. A key over part of the code carries `reach_lines` instead, as the table build's code digest (`run_build.table_build_code_digest`) and the sweeps' keys (`skip_keys.deep_sweep_skip_lines`) do."""
     root = Path(root)
     packages = sorted({package for name in names for package in PROGRAMS[name].packages}) or PACKAGES
     return [

@@ -12,8 +12,15 @@ import pytest
 from engine.pipeline import conform, fixtures, model, row_delta, spec_load, table
 from engine.pipeline.model import ResolvedSpec
 from engine.test_sweep_boundary import build_mini_spec, driver_answer
-from engine.tools import artifact_cycle as ac
-from engine.tools import cycle_paths, deep_sweep, sweep_run_exec, write_meter
+from engine.tools import (
+    cycle_paths,
+    cycle_stop,
+    deep_sweep,
+    green_record,
+    skip_keys,
+    sweep_run_exec,
+    write_meter,
+)
 
 # The deep replay's refresh as it stands, which the bench stubs and a test that reads the refreshed record restores.
 REFRESH_DEEP_REPLAY = deep_sweep.refresh_deep_replay
@@ -30,9 +37,9 @@ def bench(tmp_path, monkeypatch):
     build_out = tmp_path / "engine" / "out" / "build"
     build_out.mkdir(parents=True)
     (build_out / "behavior_classes.json").write_text(
-        json.dumps({"format": ac.BEHAVIOR_CLASSES_FORMAT, "classes": ["namer-dot", "settle:bk0-la2"]})
+        json.dumps({"format": skip_keys.BEHAVIOR_CLASSES_FORMAT, "classes": ["namer-dot", "settle:bk0-la2"]})
     )
-    for rel in ac.COMPILE_CODE_FILES:
+    for rel in skip_keys.COMPILE_CODE_FILES:
         path = tmp_path / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"# {rel}\n")
@@ -46,7 +53,7 @@ def bench(tmp_path, monkeypatch):
     monkeypatch.setattr(
         deep_sweep,
         "refresh_deep_replay",
-        lambda max_length, combined_max_length, runes, structure: ac.ReplayDepths(max_length),
+        lambda max_length, combined_max_length, runes, structure: skip_keys.ReplayDepths(max_length),
     )
     monkeypatch.setattr(deep_sweep, "deep_replay_structure_stamp", lambda root=None, spec=None: "structure-1")
     monkeypatch.delenv(deep_sweep.JOBS_ENV, raising=False)
@@ -156,7 +163,7 @@ def test_a_max_length_below_the_per_edit_sweep_is_refused(bench, monkeypatch):
     swept: list = []
     _stub_sweep(monkeypatch, {"pass": True, "divergences": 0}, swept)
     with pytest.raises(SystemExit, match="shorter than the per-edit sweep"):
-        deep_sweep.main(["--max-length", str(ac.CONFORM_MAX_LENGTH_DEFAULT - 1)])
+        deep_sweep.main(["--max-length", str(skip_keys.CONFORM_MAX_LENGTH_DEFAULT - 1)])
     assert swept == []
 
 
@@ -165,29 +172,31 @@ def test_a_green_run_records_its_max_length_and_hands_the_per_edit_sweep_its_gre
     _stub_sweep(monkeypatch, {"pass": True, "divergences": 0}, swept)
     assert deep_sweep.main(["--max-length", "6", "--jobs", "3"]) == 0
     assert swept == [(6, 3, deep_sweep.REPORT_SECONDS_DEFAULT)]
-    record = ac.read_green_record(bench / "deep-sweep-green.json")
+    record = green_record.read_green_record(bench / "deep-sweep-green.json")
     assert record is not None
     assert record["max_length"] == 6
-    assert record["fingerprint"] == ac.deep_sweep_skip_fingerprint(bench)
+    assert record["fingerprint"] == skip_keys.deep_sweep_skip_fingerprint(bench)
     assert "class:namer-dot" in record["files"]
-    per_edit = ac.read_green_record(bench / "conform-green.json")
+    per_edit = green_record.read_green_record(bench / "conform-green.json")
     assert per_edit is not None
-    assert per_edit["fingerprint"] == ac.conform_skip_fingerprint(bench, ac.CONFORM_MAX_LENGTH_DEFAULT)
+    assert per_edit["fingerprint"] == skip_keys.conform_skip_fingerprint(
+        bench, skip_keys.CONFORM_MAX_LENGTH_DEFAULT
+    )
 
 
 def test_a_red_run_records_nothing_and_clears_a_contradicted_green(bench, monkeypatch):
-    fingerprint = ac.deep_sweep_skip_fingerprint(bench)
+    fingerprint = skip_keys.deep_sweep_skip_fingerprint(bench)
     assert fingerprint is not None
-    ac.record_deep_sweep_green(fingerprint, 5, path=bench / "deep-sweep-green.json")
+    skip_keys.record_deep_sweep_green(fingerprint, 5, path=bench / "deep-sweep-green.json")
     _stub_sweep(monkeypatch, {"pass": False, "divergences": 2})
     assert deep_sweep.main([]) == 1
-    assert ac.read_green_record(bench / "deep-sweep-green.json") is None
-    assert ac.read_green_record(bench / "conform-green.json") is None
+    assert green_record.read_green_record(bench / "deep-sweep-green.json") is None
+    assert green_record.read_green_record(bench / "conform-green.json") is None
 
 
 def test_a_build_finishing_mid_sweep_records_nothing(bench, monkeypatch, capsys):
     _stub_sweep(monkeypatch, {"pass": True, "divergences": 0})
-    real = ac.deep_sweep_skip_fingerprint
+    real = skip_keys.deep_sweep_skip_fingerprint
     calls = [0]
 
     def moving(root=bench):
@@ -196,7 +205,7 @@ def test_a_build_finishing_mid_sweep_records_nothing(bench, monkeypatch, capsys)
 
     monkeypatch.setattr(deep_sweep, "deep_sweep_skip_fingerprint", moving)
     assert deep_sweep.main([]) == 0
-    assert ac.read_green_record(bench / "deep-sweep-green.json") is None
+    assert green_record.read_green_record(bench / "deep-sweep-green.json") is None
     assert "inputs changed while it ran" in capsys.readouterr().out
 
 
@@ -229,7 +238,7 @@ def _stub_runes_and_sweep(monkeypatch, edit_mid_sweep, replay_kept=None, unconfi
 
     def refresh(max_length, combined_max_length, runes, structure):
         refreshed.append((max_length, runes, structure))
-        return ac.ReplayDepths(replay_kept or max_length)
+        return skip_keys.ReplayDepths(replay_kept or max_length)
 
     monkeypatch.setattr(deep_sweep, "refresh_deep_replay", refresh)
     return refreshed
@@ -240,8 +249,8 @@ def test_a_green_sweep_at_the_replay_max_length_refreshes_the_deep_replay_with_w
 ):
     """The refresh records the rune digests and the deep replay's structure stamp read before `main`'s second check that the table was built from the sources on disk, even when the stamp moves during that check, so the stamp it records is the one read between two passing checks."""
     refreshed = _stub_runes_and_sweep(monkeypatch, edit_mid_sweep=False)
-    assert deep_sweep.main(["--max-length", str(ac.DEEP_REPLAY_MAX_LENGTH_DEFAULT)]) == 0
-    assert refreshed == [(ac.DEEP_REPLAY_MAX_LENGTH_DEFAULT, {"qsPea": "p1"}, "structure-1")]
+    assert deep_sweep.main(["--max-length", str(skip_keys.DEEP_REPLAY_MAX_LENGTH_DEFAULT)]) == 0
+    assert refreshed == [(skip_keys.DEEP_REPLAY_MAX_LENGTH_DEFAULT, {"qsPea": "p1"}, "structure-1")]
     assert "deep replay: green too" in capsys.readouterr().out
 
 
@@ -281,14 +290,14 @@ def test_a_rune_edited_mid_sweep_under_a_held_build_refreshes_the_deep_replay_at
     _stub_runes_and_sweep(monkeypatch, edit_mid_sweep=True)
     monkeypatch.setattr(deep_sweep, "refresh_deep_replay", REFRESH_DEEP_REPLAY)
     monkeypatch.setattr(cycle_paths, "DEEP_REPLAY_GREEN", bench / "engine" / "out" / "deep-replay-green.json")
-    monkeypatch.setattr(ac, "deep_replay_structure_stamp", lambda root=None, spec=None: "structure-1")
-    assert deep_sweep.main(["--max-length", str(ac.DEEP_REPLAY_MAX_LENGTH_DEFAULT)]) == 0
+    monkeypatch.setattr(skip_keys, "deep_replay_structure_stamp", lambda root=None, spec=None: "structure-1")
+    assert deep_sweep.main(["--max-length", str(skip_keys.DEEP_REPLAY_MAX_LENGTH_DEFAULT)]) == 0
     assert "deep replay: green too" in capsys.readouterr().out
-    record = ac.read_green_record(bench / "engine" / "out" / "deep-replay-green.json")
+    record = green_record.read_green_record(bench / "engine" / "out" / "deep-replay-green.json")
     assert record is not None and record["files"] == {"qsPea": "p1"}
-    status, note = ac.deep_replay_status(bench)
+    status, note = skip_keys.deep_replay_status(bench)
     assert status == "due" and note.startswith("qsPea moved since the last walk")
-    assert ac.read_green_record(bench / "deep-sweep-green.json") is not None
+    assert green_record.read_green_record(bench / "deep-sweep-green.json") is not None
 
 
 @pytest.mark.parametrize(
@@ -319,10 +328,10 @@ def test_a_build_rewritten_or_unread_during_the_sweep_leaves_the_deep_replay_unr
         return sweep(*args, **kwargs)
 
     monkeypatch.setattr(deep_sweep, "run_sweep", rebuilding)
-    assert deep_sweep.main(["--max-length", str(ac.DEEP_REPLAY_MAX_LENGTH_DEFAULT)]) == 0
+    assert deep_sweep.main(["--max-length", str(skip_keys.DEEP_REPLAY_MAX_LENGTH_DEFAULT)]) == 0
     assert refreshed == []
     assert "changed or did not read while the sweep ran" in capsys.readouterr().out
-    assert ac.read_green_record(bench / "deep-sweep-green.json") is not None
+    assert green_record.read_green_record(bench / "deep-sweep-green.json") is not None
 
 
 @pytest.mark.parametrize("after", [HEAD, OSError("no windows head")], ids=["read-after", "unread-after"])
@@ -332,17 +341,17 @@ def test_a_head_that_does_not_read_before_the_sweep_leaves_the_deep_replay_unrec
     """A head that does not read before the sweep refreshes nothing, whether or not it reads once the sweep ends, so two head reads that both fail do not match each other."""
     _swept_build(monkeypatch, bench, OSError("no windows head"), after)
     refreshed = _stub_runes_and_sweep(monkeypatch, edit_mid_sweep=False)
-    assert deep_sweep.main(["--max-length", str(ac.DEEP_REPLAY_MAX_LENGTH_DEFAULT)]) == 0
+    assert deep_sweep.main(["--max-length", str(skip_keys.DEEP_REPLAY_MAX_LENGTH_DEFAULT)]) == 0
     assert refreshed == []
     assert "changed or did not read while the sweep ran" in capsys.readouterr().out
 
 
 def test_a_shallower_green_names_the_deeper_length_each_record_keeps(bench, monkeypatch, capsys):
     """A green run shallower than the recorded green under the same key, whose deep replay refresh also finds that record deeper over the same runes, names the maximum length each record keeps instead of claiming its own was recorded."""
-    fingerprint = ac.deep_sweep_skip_fingerprint(bench)
+    fingerprint = skip_keys.deep_sweep_skip_fingerprint(bench)
     assert fingerprint is not None
-    ac.record_deep_sweep_green(
-        fingerprint, 6, files=ac.deep_sweep_skip_files(bench), path=bench / "deep-sweep-green.json"
+    skip_keys.record_deep_sweep_green(
+        fingerprint, 6, files=skip_keys.deep_sweep_skip_files(bench), path=bench / "deep-sweep-green.json"
     )
     _stub_runes_and_sweep(monkeypatch, edit_mid_sweep=False, replay_kept=6)
     assert deep_sweep.main(["--max-length", "5"]) == 0
@@ -357,10 +366,10 @@ def test_a_failed_plan_time_check_refreshes_neither_record(bench, monkeypatch, c
     refreshed = _stub_runes_and_sweep(
         monkeypatch, edit_mid_sweep=False, unconfined={"ss03": ("qsFee.yaml:policy.extend[0]",)}
     )
-    assert deep_sweep.main(["--max-length", str(ac.DEEP_REPLAY_MAX_LENGTH_DEFAULT)]) == 0
+    assert deep_sweep.main(["--max-length", str(skip_keys.DEEP_REPLAY_MAX_LENGTH_DEFAULT)]) == 0
     assert refreshed == []
-    assert ac.read_green_record(bench / "deep-sweep-green.json") is not None
-    assert ac.read_green_record(bench / "conform-green.json") is None
+    assert green_record.read_green_record(bench / "deep-sweep-green.json") is not None
+    assert green_record.read_green_record(bench / "conform-green.json") is None
     out = capsys.readouterr().out
     assert "deep replay: not recorded — ss03 failed the plan-time check" in out
     assert "gate:conform: not refreshed — ss03 failed the plan-time check" in out
@@ -475,7 +484,7 @@ def test_the_deep_sweep_takes_each_combination_as_one_settlement_priced_unit_no_
     assert "every text up to length 6 was settled here under the settlement configurations" in out
     assert f"and under the other combinations up to length {conform.COMBINED_MAX_LENGTH};" in out
     assert "deep replay: green too" in out
-    record = ac.read_green_record(bench / "deep-replay-green.json")
+    record = green_record.read_green_record(bench / "deep-replay-green.json")
     assert record is not None and record["max_length"] == conform.COMBINED_MAX_LENGTH
     assert record["walk_max_lengths"] == dict.fromkeys(sorted(conform.SETTLEMENT_CONFIGS), 6)
 
@@ -667,8 +676,8 @@ def test_a_rune_edit_makes_the_targeted_mode_due_only_when_it_changes_a_bk1_la4_
     assert "targeted green — recorded in targeted-sweep-green.json" in capsys.readouterr().out
     assert [outcome for outcome, _ in CHECKS] == ["green"]
     assert isinstance(CHECKS[0][1]["written"], write_meter.WriteFigure)
-    assert ac.read_green_record(bench / "deep-sweep-green.json") is None
-    assert ac.read_green_record(bench / "conform-green.json") is None
+    assert green_record.read_green_record(bench / "deep-sweep-green.json") is None
+    assert green_record.read_green_record(bench / "conform-green.json") is None
     assert deep_sweep.main(["--targeted", "--status"]) == 0
     toy = toy_table()
     first, _second, third = toy.rules
@@ -681,7 +690,7 @@ def test_a_rune_edit_makes_the_targeted_mode_due_only_when_it_changes_a_bk1_la4_
     _write_head(bench, toy_table())
     _stub_targeted(monkeypatch, {"pass": False, "divergences": 1})
     assert deep_sweep.main(["--targeted"]) == 1
-    assert ac.read_green_record(bench / "targeted-sweep-green.json") is None
+    assert green_record.read_green_record(bench / "targeted-sweep-green.json") is None
     with pytest.raises(SystemExit, match="drop --max-length"):
         deep_sweep.main(["--targeted", "--max-length", "6"])
 
@@ -737,12 +746,12 @@ def test_a_targeted_plan_carries_the_stated_window_ceiling(bench, monkeypatch, c
 
 def test_a_run_that_ends_cleanly_with_pass_false_is_red(bench, monkeypatch):
     """The driver exits 0 for a run whose units diverged, so the sweep reads the summary's `pass`, never the exit: a summary that says `pass` false is red, records no green and clears a contradicted one, even when it counts no divergence."""
-    fingerprint = ac.deep_sweep_skip_fingerprint(bench)
+    fingerprint = skip_keys.deep_sweep_skip_fingerprint(bench)
     assert fingerprint is not None
-    ac.record_deep_sweep_green(fingerprint, 5, path=bench / "deep-sweep-green.json")
+    skip_keys.record_deep_sweep_green(fingerprint, 5, path=bench / "deep-sweep-green.json")
     _stub_sweep(monkeypatch, {"pass": False, "divergences": 0})
     assert deep_sweep.main([]) == 1
-    assert ac.read_green_record(bench / "deep-sweep-green.json") is None
+    assert green_record.read_green_record(bench / "deep-sweep-green.json") is None
     assert [outcome for outcome, _ in CHECKS] == ["red"]
 
 
@@ -755,7 +764,7 @@ def test_a_targeted_run_that_ends_cleanly_with_pass_false_is_red(bench, monkeypa
     deep_sweep.record_green(targeted_green, deep_sweep._digest_lines(lines))
     _stub_targeted(monkeypatch, {"pass": False, "divergences": 0})
     assert deep_sweep.main(["--targeted"]) == 1
-    assert ac.read_green_record(targeted_green) is None
+    assert green_record.read_green_record(targeted_green) is None
     assert [outcome for outcome, _ in CHECKS] == ["red"]
 
 
@@ -864,8 +873,8 @@ def test_a_plan_or_an_answer_to_another_sweep_stops_it_and_records_nothing(
     with pytest.raises(SystemExit, match=message):
         deep_sweep.main([])
     assert CHECKS == []
-    assert ac.read_green_record(bench / "deep-sweep-green.json") is None
-    assert ac.read_green_record(bench / "conform-green.json") is None
+    assert green_record.read_green_record(bench / "deep-sweep-green.json") is None
+    assert green_record.read_green_record(bench / "conform-green.json") is None
     assert len(ran) == (0 if run is None else 1)
 
 
@@ -878,7 +887,7 @@ def test_a_sweep_held_to_its_plan_records_its_green(bench, monkeypatch):
     assert deep_sweep.main([]) == 0
     assert [outcome for outcome, _ in CHECKS] == ["green"]
     assert isinstance(CHECKS[0][1]["written"], write_meter.WriteFigure)
-    assert ac.read_green_record(bench / "deep-sweep-green.json") is not None
+    assert green_record.read_green_record(bench / "deep-sweep-green.json") is not None
 
 
 TOY_RULES = dict.fromkeys(conform.SETTLEMENT_CONFIGS, 1)
@@ -946,11 +955,11 @@ def test_a_targeted_plan_or_answer_to_another_sweep_stops_it_and_records_nothing
     with pytest.raises(SystemExit, match=message):
         deep_sweep.main(["--targeted"])
     assert CHECKS == []
-    assert ac.read_green_record(bench / "targeted-sweep-green.json") is None
+    assert green_record.read_green_record(bench / "targeted-sweep-green.json") is None
     assert len(ran) == (0 if run is None else 1)
     _driver_stubs(monkeypatch, toy_spec(), _targeted_planned, _targeted_ran)
     assert deep_sweep.main(["--targeted"]) == 0
-    assert ac.read_green_record(bench / "targeted-sweep-green.json") is not None
+    assert green_record.read_green_record(bench / "targeted-sweep-green.json") is not None
 
 
 @pytest.mark.parametrize("targeted", [False, True], ids=["exhaustive", "targeted"])
@@ -982,7 +991,7 @@ def test_a_failed_driver_stops_with_its_message_and_records_nothing(bench, monke
     ):
         deep_sweep.main([])
     assert CHECKS == []
-    assert ac.read_green_record(bench / "deep-sweep-green.json") is None
+    assert green_record.read_green_record(bench / "deep-sweep-green.json") is None
 
 
 def _unbuilt(error):
@@ -1018,12 +1027,12 @@ def test_a_binary_that_does_not_build_stops_the_sweep_with_its_message_and_recor
     with pytest.raises(SystemExit, match="deep sweep: the plan failed: the sweep binary did not build"):
         deep_sweep.main(argv)
     assert CHECKS == []
-    assert ac.read_green_record(bench / "deep-sweep-green.json") is None
-    assert ac.read_green_record(bench / "targeted-sweep-green.json") is None
+    assert green_record.read_green_record(bench / "deep-sweep-green.json") is None
+    assert green_record.read_green_record(bench / "targeted-sweep-green.json") is None
 
 
 def test_a_sidecar_lost_while_the_sweep_ran_hands_gate_conform_no_green(bench, monkeypatch, capsys):
-    """The refresh of gate:conform's green needs the per-edit sweep's key from before the sweep and the same key after it: a build whose behavior-class sidecar does not read has none (`artifact_cycle.conform_skip_fingerprint` returns None), and two missing keys are no match, so nothing is recorded for gate:conform."""
+    """The refresh of gate:conform's green needs the per-edit sweep's key from before the sweep and the same key after it: a build whose behavior-class sidecar does not read has none (`skip_keys.conform_skip_fingerprint` returns None), and two missing keys are no match, so nothing is recorded for gate:conform."""
     _stub_sweep(monkeypatch, {"pass": True, "divergences": 0})
     monkeypatch.setattr(deep_sweep, "conform_skip_fingerprint", lambda root, max_length: None)
     assert deep_sweep.main([]) == 0
@@ -1032,13 +1041,13 @@ def test_a_sidecar_lost_while_the_sweep_ran_hands_gate_conform_no_green(bench, m
 
 
 def test_a_stop_that_reaches_the_driver_ends_the_sweep_with_its_signal(bench, monkeypatch, capsys):
-    """A stop signal that ended the driver's run (`artifact_cycle.CycleStopped`, which `sweep_run_exec.run` raises for the driver's 128 plus the signal, and the stop handler raises for one that reaches this process) ends the sweep with 128 plus the signal's number, saying so, and records nothing."""
+    """A stop signal that ended the driver's run (`cycle_stop.CycleStopped`, which `sweep_run_exec.run` raises for the driver's 128 plus the signal, and the stop handler raises for one that reaches this process) ends the sweep with 128 plus the signal's number, saying so, and records nothing."""
     import signal
 
     _stub_plan(monkeypatch)
 
     def stopped(inputs, plan, max_length, jobs, report_every):
-        raise ac.CycleStopped(signal.SIGTERM)
+        raise cycle_stop.CycleStopped(signal.SIGTERM)
 
     monkeypatch.setattr(deep_sweep, "run_sweep", stopped)
     assert deep_sweep.main([]) == 128 + signal.SIGTERM

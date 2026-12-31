@@ -9,8 +9,8 @@ from types import SimpleNamespace
 import pytest
 
 from engine.pipeline import build_family, build_lock, fingerprint, glyph_facts, run_build, spec_exec
-from engine.tools import build_fonts, cycle_paths, suite_fonts
-from engine.tools.artifact_cycle import run_build_skip_files, run_build_skip_fingerprint
+from engine.tools import build_fonts, cycle_paths, skip_keys, suite_fonts
+from engine.tools.skip_keys import run_build_skip_files, run_build_skip_fingerprint
 from engine.tools.build_fonts import StaleSeniorError
 from engine.tools.green_record import mark_artifacts_replaced, record_green
 
@@ -78,7 +78,6 @@ class TestTheSenior:
 
     def test_build_recompiles_the_font_alone_when_only_a_kern_block_moved(self, tmp_path, monkeypatch):
         """After a kern edit over a build the kern-only pass stands on, `--build` runs that pass, as a cycle plans it, and not the whole build. An edit to anything else a table reads, or a build on disk the pass would refuse, takes the whole build."""
-        from engine.tools import artifact_cycle
 
         root = tmp_path / "root"
         _fake_build(root)
@@ -90,8 +89,8 @@ class TestTheSenior:
         )
         standing = {"base": True, "stage_a": True}
         monkeypatch.setattr(build_fonts, "REPO_ROOT", root)
-        monkeypatch.setattr(artifact_cycle, "kern_only_base_present", lambda: standing["base"])
-        monkeypatch.setattr(artifact_cycle, "stage_a_current", lambda at: standing["stage_a"])
+        monkeypatch.setattr(build_fonts, "kern_only_base_present", lambda: standing["base"])
+        monkeypatch.setattr(skip_keys, "stage_a_current", lambda at: standing["stage_a"])
         assert not build_fonts.kern_only_suffices(root)
         rune.write_text(rune.read_text().replace("by: -2", "by: -1"))
         assert build_fonts.kern_only_suffices(root)

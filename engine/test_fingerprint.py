@@ -17,7 +17,7 @@ import pytest
 import yaml
 
 from engine.pipeline import fingerprint, row_delta, spec_exec, spec_load
-from engine.tools import artifact_cycle
+from engine.tools import contracts_closure, green_record, make_test_key, skip_keys
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -176,7 +176,7 @@ def test_the_read_whole_sweep_sees_a_wrapped_read(tmp_path):
 
 
 def test_no_engine_module_hashes_a_file_it_read_whole():
-    closure = artifact_cycle.engine_gate_closure_files(REPO_ROOT)
+    closure = contracts_closure.engine_gate_closure_files(REPO_ROOT)
     assert (
         closure is not None
     ), "the engine suite's closure needs git, and without it there is nothing to sweep"
@@ -201,7 +201,7 @@ def test_the_inline_streamed_reads_answer_what_the_helper_does(tmp_path):
     sample = tmp_path / "sample.otf"
     sample.write_bytes(bytes(range(256)) * 4096)
     expected = fingerprint.file_sha256(sample)
-    assert artifact_cycle._sha256_path(sample) == expected
+    assert green_record._sha256_path(sample) == expected
     assert row_delta.file_sha256(sample) == expected
 
 
@@ -328,7 +328,7 @@ def _allow_after(root, text):
     return (
         fingerprint.data_value(root),
         fingerprint.tables_value(root),
-        artifact_cycle.run_build_skip_fingerprint(root),
+        skip_keys.run_build_skip_fingerprint(root),
     )
 
 
@@ -396,7 +396,7 @@ KERNED_RUNE = textwrap.dedent("""\
 
 
 def test_a_kern_edit_moves_only_the_rune_s_kern_line_and_the_suite_closure(tmp_path):
-    """A rune's `kern:` block reaches no table or settlement, so `rune_file_digest` leaves it out and every key built from it stays put: the tables' stamp, the `data` component and Stage A. It reaches the run_build skip key through the rune's kern line alone (`kern_lines`), which is the one label that moves, so the cycle reads the edit as a kern-only rebuild (`artifact_cycle.kern_only_rebuild`). The engine suite's closure hashes the whole document (`rune_document_digest`). Rewording a kern record's `why` moves nothing."""
+    """A rune's `kern:` block reaches no table or settlement, so `rune_file_digest` leaves it out and every key built from it stays put: the tables' stamp, the `data` component and Stage A. It reaches the run_build skip key through the rune's kern line alone (`kern_lines`), which is the one label that moves, so the cycle reads the edit as a kern-only rebuild (`skip_keys.kern_only_rebuild`). The engine suite's closure hashes the whole document (`rune_document_digest`). Rewording a kern record's `why` moves nothing."""
     root = _fake_repo(tmp_path)
     rune = root / "glyph_data" / "runes" / "qsPea.yaml"
     rune.write_text(KERNED_RUNE)
@@ -406,35 +406,27 @@ def test_a_kern_edit_moves_only_the_rune_s_kern_line_and_the_suite_closure(tmp_p
             fingerprint.tables_value(root),
             fingerprint.data_value(root),
             fingerprint.rune_file_digest(rune),
-            artifact_cycle.run_build_skip_fingerprint(root),
+            skip_keys.run_build_skip_fingerprint(root),
             fingerprint.rune_kern_digest(rune),
             fingerprint.rune_document_digest(rune),
         )
 
     before = keys()
-    lines_before = artifact_cycle.run_build_skip_files(root)
+    lines_before = skip_keys.run_build_skip_files(root)
     rune.write_text(KERNED_RUNE.replace("by: -2", "by: -1, why: A rationale"))
     edited = keys()
     assert edited[:3] == before[:3]
     assert all(edited[index] != before[index] for index in (3, 4, 5))
-    moved = artifact_cycle.moved_input_labels(
-        {"files": lines_before}, artifact_cycle.run_build_skip_files(root)
-    )
+    moved = skip_keys.moved_input_labels({"files": lines_before}, skip_keys.run_build_skip_files(root))
     assert moved == ["glyph_data/runes/qsPea.yaml#kern"]
-    assert (
-        artifact_cycle.kern_only_rebuild({"files": lines_before}, artifact_cycle.run_build_skip_files(root))
-        == moved
-    )
+    assert skip_keys.kern_only_rebuild({"files": lines_before}, skip_keys.run_build_skip_files(root)) == moved
     rune.write_text(KERNED_RUNE.replace("by: -2", "by: -1, why: Another rationale"))
     assert keys() == edited
     rune.write_text(KERNED_RUNE.replace("kern:\n- {right: {family: qsBay}, by: -2}\n", ""))
     assert fingerprint.tables_value(root) == before[0] and fingerprint.data_value(root) == before[1]
     rune.write_text(KERNED_RUNE.replace("stances: {}", "stances: {edited: {}}"))
     assert fingerprint.tables_value(root) != before[0]
-    assert (
-        artifact_cycle.kern_only_rebuild({"files": lines_before}, artifact_cycle.run_build_skip_files(root))
-        is None
-    )
+    assert skip_keys.kern_only_rebuild({"files": lines_before}, skip_keys.run_build_skip_files(root)) is None
 
 
 def test_a_file_is_parsed_once_for_each_content_and_no_projection_changes_the_parse(tmp_path, monkeypatch):
@@ -512,7 +504,7 @@ def test_a_font_data_edit_moves_only_its_font_line(tmp_path):
         return (
             fingerprint.tables_value(root),
             fingerprint.stage_a(root),
-            artifact_cycle.run_build_skip_files(root),
+            skip_keys.run_build_skip_files(root),
         )
 
     before = keys()
@@ -531,9 +523,9 @@ def test_a_font_data_edit_moves_only_its_font_line(tmp_path):
     latin.write_text("glyphs:\n  a: {bitmap: ['##']}\n")
     edited = keys()
     assert edited[:2] == before[:2]
-    moved = artifact_cycle.moved_input_labels({"files": before[2]}, edited[2])
+    moved = skip_keys.moved_input_labels({"files": before[2]}, edited[2])
     assert moved == ["glyph_data/latin_letters.yaml#font"]
-    assert artifact_cycle.kern_only_rebuild({"files": before[2]}, edited[2]) == moved
+    assert skip_keys.kern_only_rebuild({"files": before[2]}, edited[2]) == moved
 
 
 ALIASED_ACCENT = """glyphs:
@@ -558,7 +550,7 @@ def test_writing_an_aliased_bitmap_out_moves_only_its_font_line(tmp_path, name):
         return (
             fingerprint.tables_value(root),
             fingerprint.stage_a(root),
-            artifact_cycle.run_build_skip_files(root),
+            skip_keys.run_build_skip_files(root),
             fingerprint.font_inputs_value(root),
         )
 
@@ -566,9 +558,9 @@ def test_writing_an_aliased_bitmap_out_moves_only_its_font_line(tmp_path, name):
     written_out = keys(ALIASED_ACCENT.replace("*GRAVE", "['#']"))
     assert written_out[:2] == before[:2]
     assert written_out[3] != before[3]
-    moved = artifact_cycle.moved_input_labels({"files": before[2]}, written_out[2])
+    moved = skip_keys.moved_input_labels({"files": before[2]}, written_out[2])
     assert moved == [f"glyph_data/{name}#font"]
-    assert artifact_cycle.kern_only_rebuild({"files": before[2]}, written_out[2]) == moved
+    assert skip_keys.kern_only_rebuild({"files": before[2]}, written_out[2]) == moved
     assert keys(ALIASED_ACCENT.replace("GRAVE", "ACCENT")) == before
     assert keys("# A comment.\n" + ALIASED_ACCENT.replace('\n      - "#"', " ['#']")) == before
 
@@ -579,10 +571,10 @@ def test_a_font_line_tells_which_document_shares_a_bitmap(tmp_path):
     path = root / "glyph_data" / "numbers.yaml"
     written_out = ALIASED_ACCENT.replace("*GRAVE", "['#']")
     path.write_text(f"{ALIASED_ACCENT}---\n{written_out}")
-    before = artifact_cycle.run_build_skip_files(root)
+    before = skip_keys.run_build_skip_files(root)
     path.write_text(f"{written_out}---\n{ALIASED_ACCENT}")
-    after = artifact_cycle.run_build_skip_files(root)
-    assert artifact_cycle.moved_input_labels({"files": before}, after) == ["glyph_data/numbers.yaml#font"]
+    after = skip_keys.run_build_skip_files(root)
+    assert skip_keys.moved_input_labels({"files": before}, after) == ["glyph_data/numbers.yaml#font"]
 
 
 def test_punctuations_font_line_holds_only_the_shared_bitmaps(tmp_path):
@@ -590,10 +582,10 @@ def test_punctuations_font_line_holds_only_the_shared_bitmaps(tmp_path):
     root = _fake_repo(tmp_path)
     path = root / "glyph_data" / "punctuation.yaml"
     path.write_text(ALIASED_ACCENT)
-    before = artifact_cycle.run_build_skip_files(root)
+    before = skip_keys.run_build_skip_files(root)
     path.write_text(ALIASED_ACCENT.replace("U: -1", "U: -2"))
-    after = artifact_cycle.run_build_skip_files(root)
-    assert artifact_cycle.moved_input_labels({"files": before}, after) == ["glyph_data/punctuation.yaml"]
+    after = skip_keys.run_build_skip_files(root)
+    assert skip_keys.moved_input_labels({"files": before}, after) == ["glyph_data/punctuation.yaml"]
 
 
 @pytest.mark.parametrize(
@@ -615,7 +607,7 @@ def test_font_data_is_read_as_the_font_compile_reads_it(tmp_path, name, built, e
 
     def line(text):
         path.write_text(text)
-        return artifact_cycle.run_build_skip_files(root)[f"{name}#font"]
+        return skip_keys.run_build_skip_files(root)[f"{name}#font"]
 
     assert yaml.safe_load(built) == yaml.safe_load(edited)
     held = line(built)
@@ -691,7 +683,7 @@ def test_a_font_compile_edit_moves_the_run_key_and_the_tables_stamp(tmp_path):
     root = _fake_repo(tmp_path)
     before = _components(root)
     before_tables = fingerprint.tables_value(root)
-    before_run = artifact_cycle.run_build_skip_fingerprint(root)
+    before_run = skip_keys.run_build_skip_fingerprint(root)
     for path, text, moved in (
         (
             root / "engine" / "build-blood" / "assembly.blood",
@@ -703,7 +695,7 @@ def test_a_font_compile_edit_moves_the_run_key_and_the_tables_stamp(tmp_path):
         path.write_text(text)
         after = _components(root)
         after_tables = fingerprint.tables_value(root)
-        after_run = artifact_cycle.run_build_skip_fingerprint(root)
+        after_run = skip_keys.run_build_skip_fingerprint(root)
         assert all(after[key] != before[key] for key in moved)
         assert {key: after[key] for key in COMPONENTS if key not in moved} == {
             key: before[key] for key in COMPONENTS if key not in moved
@@ -825,7 +817,7 @@ def test_a_schema_annotation_or_a_data_file_comment_moves_no_data_key(tmp_path):
     before = (
         fingerprint.data_value(root),
         fingerprint.tables_value(root),
-        artifact_cycle.run_build_skip_fingerprint(root),
+        skip_keys.run_build_skip_fingerprint(root),
     )
     _write_data(
         root,
@@ -842,7 +834,7 @@ def test_a_schema_annotation_or_a_data_file_comment_moves_no_data_key(tmp_path):
     assert (
         fingerprint.data_value(root),
         fingerprint.tables_value(root),
-        artifact_cycle.run_build_skip_fingerprint(root),
+        skip_keys.run_build_skip_fingerprint(root),
     ) == before
 
 
@@ -932,13 +924,13 @@ def test_an_evaluated_schema_keyword_moves_every_behavioral_data_key(tmp_path, s
     before = (
         fingerprint.data_value(root),
         fingerprint.tables_value(root),
-        artifact_cycle.run_build_skip_fingerprint(root),
+        skip_keys.run_build_skip_fingerprint(root),
     )
     path.write_text(json.dumps(edited))
     after = (
         fingerprint.data_value(root),
         fingerprint.tables_value(root),
-        artifact_cycle.run_build_skip_fingerprint(root),
+        skip_keys.run_build_skip_fingerprint(root),
     )
     assert all(new != old for old, new in zip(before, after, strict=True))
 
@@ -1070,7 +1062,7 @@ def _code_keyed(root):
     return (
         _components(root)["pipeline_code"],
         fingerprint.tables_value(root),
-        artifact_cycle.run_build_skip_fingerprint(root),
+        skip_keys.run_build_skip_fingerprint(root),
     )
 
 
@@ -1105,15 +1097,15 @@ def test_the_gate_closures_stay_raw_through_a_docstring_edit(tmp_path):
     table.write_text('"""The table."""\n\nTABLE = 1\n')
     reflow.write_text('"""The reflow."""\n\nREFLOW = 1\n')
     subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
-    contracts = artifact_cycle.contracts_closure(root)[0]
-    make_test = artifact_cycle.make_test_closure_fingerprint(root)
+    contracts = contracts_closure.contracts_closure(root)[0]
+    make_test = make_test_key.make_test_closure_fingerprint(root)
     assert contracts is not None and make_test is not None
     components = _components(root)
     table.write_text('"""The table, reworded."""\n\nTABLE = 1\n')
     reflow.write_text('"""The reflow, reworded."""\n\nREFLOW = 1\n')
     assert _components(root) == components
-    assert artifact_cycle.contracts_closure(root)[0] != contracts
-    assert artifact_cycle.make_test_closure_fingerprint(root) != make_test
+    assert contracts_closure.contracts_closure(root)[0] != contracts
+    assert make_test_key.make_test_closure_fingerprint(root) != make_test
 
 
 def test_the_projection_is_memoized_and_reprojects_when_the_file_moves(tmp_path, monkeypatch):
@@ -1375,7 +1367,7 @@ def test_the_font_content_digest_is_memoized_on_the_bytes_and_recomputed_when_th
 
 
 def _version_bump_keys(root, font):
-    return (fingerprint.font_content_digest(font), artifact_cycle.run_build_skip_files(root)["uv.lock"])
+    return (fingerprint.font_content_digest(font), skip_keys.run_build_skip_files(root)["uv.lock"])
 
 
 def test_a_version_bump_moves_no_key_while_a_glyph_an_anchor_and_a_pin_move_each(tmp_path):

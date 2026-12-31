@@ -620,10 +620,10 @@ def test_a_refresh_a_stop_cuts_short_keeps_the_record_of_the_paths_it_did_not_re
 
 
 def test_the_defect_gate_covers_the_module_that_words_its_message():
-    """Row 37's required text comes from `artifact_cycle._defect_gate_failure`, which run_build imports late, inside a function, so the gate names the module among its files and a change to it selects the row."""
+    """Row 37's required text comes from `run_build_gates._defect_gate_failure`, which run_build imports late, inside a function, so the gate names the module among its files and a change to it selects the row."""
     graph = ImportGraph(REPO_ROOT)
-    assert "engine/tools/artifact_cycle.py" in fault_kit.gate_paths(MANIFEST.gates["defects"], graph)
-    chosen = fault_kit.select(MANIFEST, "auto", frozenset({"engine/tools/artifact_cycle.py"}), REPO_ROOT)
+    assert "engine/pipeline/run_build_gates.py" in fault_kit.gate_paths(MANIFEST.gates["defects"], graph)
+    chosen = fault_kit.select(MANIFEST, "auto", frozenset({"engine/pipeline/run_build_gates.py"}), REPO_ROOT)
     assert "37" in [row.id for row in chosen.rows]
 
 

@@ -23,9 +23,12 @@ from engine.conftest import is_live_artifact_path
 from engine.pipeline import build_lock
 from engine.review import landing
 from engine.test_blood_scratch import _Mac
+from engine.test_run_build_green import _pass_summaries
+from engine.test_skip_keys import _fake_run_build_root
 from engine.tools import artifact_cycle as ac
 from engine.tools import blood_build, blood_scratch, console
-from engine.tools import build_record, cycle_paths, green_record
+from engine.tools import build_fonts, build_record, contracts_closure, cycle_paths, cycle_stop, green_record
+from engine.tools import make_test_key, skip_keys
 from engine.tools import cycle_timings as ct
 from engine.tools import make_test_gate as mtg
 from engine.tools import sweep_binary, write_meter
@@ -84,14 +87,14 @@ def _current_capabilities(*, code=None, root=None):
 def _redirect_contracts_lane_reads(monkeypatch, tmp_path):
     """Make this module see the live review corpus and build artifacts as absent. The conftest's `_redirect_cycle_writes` redirects writes only, but the cycle also resolves its read paths from the live repo at call time, so a test driving `_run_cycle` over mocked stages would otherwise read whatever corpus and behavior-class sidecar sit in engine/out. Every test here is in the contracts lane, so no live read needs to be kept, and the lane's audit guard fails any read this misses.
 
-    `REVIEW_OUT`, `AUTOSAVE` and the deep replay's green record are constants and are redirected directly. The land, the build-lane step that needs a real store beside it, is stubbed as the other build-lane stages are in each test; a test of it sets the real function back (`REAL_DO_LAND`). The review server's /capabilities answers as a server from this checkout on the working tree's code does (`_current_capabilities`), so no test asks the server on the live port what it is, a listening server keeps running through every pass, and starting a server fails the test; a test that checks the probe patches `capabilities` itself. The behavior-class sidecar is not: `deep_sweep_skip_lines` re-roots `BEHAVIOR_CLASSES` against the root it is given, so redirecting the constant outside ROOT would break the tests that pass their own root, and the function is patched for the default root only. The gates' `*_skip_lines(ROOT)` also read through the per-file digest `_sha256_path`, which returns "absent" for a live path. Each patch changes the result only for the live root or a live path, so a test that passes its own root runs the real function.
+    `REVIEW_OUT`, `AUTOSAVE` and the deep replay's green record are constants and are redirected directly. The land, the build-lane step that needs a real store beside it, is stubbed as the other build-lane stages are in each test; a test of it sets the real function back (`REAL_DO_LAND`). The review server's /capabilities answers as a server from this checkout on the working tree's code does (`_current_capabilities`), so no test asks the server on the live port what it is, a listening server keeps running through every pass, and starting a server fails the test; a test that checks the probe patches `capabilities` itself. The behavior-class sidecar is not: `deep_sweep_skip_lines` re-roots `BEHAVIOR_CLASSES` against the root it is given, so redirecting the constant outside ROOT would break the tests that pass their own root, and the function is patched for the default root only. The gates' keys over the live root (`make_test_key`'s and `contracts_closure`'s) also read through the per-file digest `_sha256_path`, which returns "absent" for a live path. Each patch changes the result only for the live root or a live path, so a test that passes its own root runs the real function.
     """
 
-    real_sweep_lines = ac.deep_sweep_skip_lines
-    real_sha = ac._sha256_path
-    real_contracts_closure = ac.contracts_closure
+    real_sweep_lines = skip_keys.deep_sweep_skip_lines
+    real_sha = green_record._sha256_path
+    real_contracts_closure = contracts_closure.contracts_closure
     monkeypatch.setattr(
-        ac,
+        contracts_closure,
         "contracts_closure",
         lambda root: (
             ("contracts-fixture", {"fixture": "contracts-fixture"})
@@ -105,15 +108,16 @@ def _redirect_contracts_lane_reads(monkeypatch, tmp_path):
     monkeypatch.setattr(ac, "start_review_server", lambda: pytest.fail("started a review server"))
     monkeypatch.setattr(ac, "_do_land", _land_ok)
     monkeypatch.setattr(cycle_paths, "DEEP_REPLAY_GREEN", tmp_path / "deep-replay-green.json")
+    for module in (make_test_key, contracts_closure):
+        monkeypatch.setattr(
+            module,
+            "_sha256_path",
+            lambda path: "absent" if is_live_artifact_path(path) else real_sha(path),
+        )
     monkeypatch.setattr(
-        ac,
-        "_sha256_path",
-        lambda path: "absent" if is_live_artifact_path(path) else real_sha(path),
-    )
-    monkeypatch.setattr(
-        ac,
+        skip_keys,
         "deep_sweep_skip_lines",
-        lambda root=ac.ROOT: None if root == ac.ROOT else real_sweep_lines(root),
+        lambda root=skip_keys.ROOT: None if root == skip_keys.ROOT else real_sweep_lines(root),
     )
 
 
@@ -137,104 +141,9 @@ def _step_lines(text: str, name: str) -> str:
     return ""
 
 
-def _pass_summaries():
-    return {
-        "pipeline": {"defect_errors": []},
-        "manual_pins": {"pass": True, "disagreements": [], "pins_in_scope": 143, "replayed": 143},
-    }
-
-
 def _write_pass_summaries(files):
     for name, summary in _pass_summaries().items():
         files[name].write_text(json.dumps(summary))
-
-
-def test_gate_passes_on_clean_summaries():
-    s = _pass_summaries()
-    result = ac.evaluate_run_build_gate(s["pipeline"], s["manual_pins"])
-    assert result.check == "build"
-    assert result.outcome == "green"
-    assert result.status == "green"
-    assert result.ok
-    assert result.failures == []
-    assert result.failed_ids == []
-
-
-def test_gate_fails_on_defect_errors():
-    s = _pass_summaries()
-    s["pipeline"]["defect_errors"] = ["E-ANCHOR convention:foo: bad"]
-    result = ac.evaluate_run_build_gate(s["pipeline"], s["manual_pins"])
-    assert not result.ok
-    assert result.outcome == "red"
-    assert result.status == "FAILED"
-    assert any("defect" in reason for reason in result.failures)
-
-
-def test_gate_fails_on_a_manual_pin_gate_with_nothing_in_scope():
-    """A Manual-pin summary with nothing in scope has `pass` true, because `pass` is `not disagreements`. The gate uses run_build_gates's `manual_pin_gate_failure`, which also checks the scope, so the gate fails."""
-    s = _pass_summaries()
-    s["manual_pins"] = {"pass": True, "disagreements": [], "pins_in_scope": 0, "replayed": 0}
-    result = ac.evaluate_run_build_gate(s["pipeline"], s["manual_pins"])
-    assert not result.ok
-    assert any("no pins in scope" in reason for reason in result.failures)
-
-
-def test_gate_fails_on_manual_pins():
-    s = _pass_summaries()
-    s["manual_pins"] = {"pass": False, "disagreements": ["one", "two"]}
-    result = ac.evaluate_run_build_gate(s["pipeline"], s["manual_pins"])
-    assert not result.ok
-    assert any("Manual-pin" in reason for reason in result.failures)
-
-
-def test_conform_gate_passes_on_clean_summary():
-    result = ac.evaluate_conform_gate({"divergences": 0, "pass": True})
-    assert result.check == "conform"
-    assert result.outcome == "green"
-    assert result.status == "green"
-    assert result.failures == []
-
-
-def test_conform_gate_fails_on_divergences():
-    result = ac.evaluate_conform_gate({"divergences": 3, "pass": False})
-    assert result.outcome == "red"
-    assert result.status == "FAILED"
-    assert result.failures == ["conform gate: 3 font-vs-settle divergence(s)"]
-
-
-def test_conform_gate_fails_on_missing_summary():
-    result = ac.evaluate_conform_gate(None)
-    assert result.outcome == "red"
-    assert result.status == "FAILED (no conform_summary.json)"
-    assert result.failures == ["conform gate: run_build --conform-only wrote no summary"]
-
-
-def test_conform_gate_names_no_failed_ids():
-    """A divergence names a window, not a test, so the result lists no failed ids. The summary's exemplars name the first of the windows."""
-    assert ac.evaluate_conform_gate({"divergences": 3, "pass": False}).failed_ids == []
-    assert ac.evaluate_conform_gate(None).failed_ids == []
-
-
-def test_conform_gate_fails_on_bare_false_pass():
-    result = ac.evaluate_conform_gate({"pass": False})
-    assert result.status == "FAILED"
-    assert result.failures == ["conform gate: pass is false"]
-
-
-def test_conform_gate_fails_on_a_pass_that_counts_no_divergences():
-    """A summary passes only when it says so with `pass` true and counts no divergence: one that leaves the count out, or gives `pass` another value than true, says less than a run that swept everything does."""
-    for summary in (
-        {"pass": True},
-        {"pass": True, "divergences": None},
-        {"pass": True, "divergences": False},
-    ):
-        result = ac.evaluate_conform_gate(summary)
-        assert (result.outcome, result.failures) == (
-            "red",
-            ["conform gate: the summary counts no divergences"],
-        )
-    result = ac.evaluate_conform_gate({"pass": 1, "divergences": 0})
-    assert (result.outcome, result.failures) == ("red", ["conform gate: pass is false"])
 
 
 def test_classify_review_module_failures_are_hard():
@@ -305,7 +214,7 @@ def test_dry_run_plan_default():
         "1",
     ]
     assert [step.name for step in plan.steps][:3] == ["build", "corpus-build", "land"]
-    contracts_record = ac.contracts_green()
+    contracts_record = contracts_closure.contracts_green()
     assert by_name["gate:engine-contracts"].argv == [
         "uv",
         "run",
@@ -410,7 +319,7 @@ def test_dry_run_plan_conform_max_length():
     default = _plan()
     default_by_name = {step.name: step for step in default.steps}
     assert "--conform-max-length" not in _argv(default_by_name["gate:conform"])
-    assert default.conform_max_length == ac.CONFORM_MAX_LENGTH_DEFAULT
+    assert default.conform_max_length == skip_keys.CONFORM_MAX_LENGTH_DEFAULT
 
 
 def test_dry_run_plan_skip_conform():
@@ -573,7 +482,7 @@ def _do_corpus_build_with(corpus, spawn):
     ok = ac._do_corpus_build(
         report,
         spawn=spawn,
-        emit=ac._Emitter(),
+        emit=console.CycleConsole(),
         registry=ac._ChildRegistry(),
         corpus_dir=corpus,
         argv=["uv", "run", "python", "-m", "engine.review.build"],
@@ -689,8 +598,10 @@ def _conform_green(queue, make_fut, spawn, emit, registry, argv):
 
 def _patch_gate_fingerprints(monkeypatch):
     """Stub the gate green records' keys, for tests that only check whether a green was recorded. Conformance keys are computed around the sweep; the contracts lifecycle snapshots and checks its roster around the suite, and each computation hashes files across the repo, which takes seconds per test and depends on the working tree. A separate test checks that a changed key prevents recording the green."""
-    monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=None: "cfp")
-    monkeypatch.setattr(ac, "contracts_closure", lambda root: ("rfp-contracts", {"key": "rfp-contracts"}))
+    monkeypatch.setattr(skip_keys, "conform_skip_fingerprint", lambda root=None, max_length=None: "cfp")
+    monkeypatch.setattr(
+        contracts_closure, "contracts_closure", lambda root: ("rfp-contracts", {"key": "rfp-contracts"})
+    )
 
 
 def _patch_build_chain(monkeypatch):
@@ -708,7 +619,9 @@ def test_the_executor_spawns_the_argv_the_plan_holds():
         spy.append((name, argv))
         return _step(name, 1)
 
-    REAL_DO_LAND(ac.CycleReport(), spawn=spawn, emit=ac._Emitter(), registry=ac._ChildRegistry(), plan=plan)
+    REAL_DO_LAND(
+        ac.CycleReport(), spawn=spawn, emit=console.CycleConsole(), registry=ac._ChildRegistry(), plan=plan
+    )
     assert spy == [("land", sentinel)]
 
 
@@ -743,7 +656,7 @@ def test_js_launches_before_run_build_finishes_and_make_test_once_its_gate_passe
 
     plan = _plan()
     report = ac.CycleReport()
-    emit = ac._Emitter()
+    emit = console.CycleConsole()
     registry = ac._ChildRegistry()
     box = {}
     t = threading.Thread(
@@ -784,7 +697,7 @@ def test_the_engine_suite_waits_for_run_build_pass(monkeypatch):
 
     plan = _plan(pool_policy="overlap")
     report = ac.CycleReport()
-    ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=lambda *a, **k: _step())
+    ac._run_cycle(plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=lambda *a, **k: _step())
 
     assert record["contracts_invoked"] >= record["run_build_finish"]
 
@@ -809,7 +722,9 @@ def test_the_engine_suite_is_skipped_when_run_build_fails(monkeypatch, capsys):
 
     plan = _plan()
     report = ac.CycleReport()
-    rc = ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=lambda *a, **k: _step())
+    rc = ac._run_cycle(
+        plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=lambda *a, **k: _step()
+    )
 
     assert called == {"contracts": False}
     assert report.gate_contracts == "not run (build gate failed)"
@@ -858,7 +773,7 @@ def test_pool_queue_serializes_the_contracts_lane_after_make_test(monkeypatch, s
     box = {}
     t = threading.Thread(
         target=lambda: box.__setitem__(
-            "rc", ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=fake_spawn)
+            "rc", ac._run_cycle(plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=fake_spawn)
         )
     )
     t.start()
@@ -902,7 +817,7 @@ def test_pool_overlap_starts_the_contracts_lane_before_make_test_done(monkeypatc
     box = {}
     t = threading.Thread(
         target=lambda: box.__setitem__(
-            "rc", ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=fake_spawn)
+            "rc", ac._run_cycle(plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=fake_spawn)
         )
     )
     t.start()
@@ -956,7 +871,7 @@ def test_pool_queue_runs_make_test_then_conform_then_contracts(monkeypatch):
     box = {}
     t = threading.Thread(
         target=lambda: box.__setitem__(
-            "rc", ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=fake_spawn)
+            "rc", ac._run_cycle(plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=fake_spawn)
         )
     )
     t.start()
@@ -1005,7 +920,7 @@ def test_pool_queue_contracts_falls_back_to_make_test_when_conform_skipped(monke
     box = {}
     t = threading.Thread(
         target=lambda: box.__setitem__(
-            "rc", ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=fake_spawn)
+            "rc", ac._run_cycle(plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=fake_spawn)
         )
     )
     t.start()
@@ -1075,7 +990,9 @@ def test_summary_exact_under_out_of_order_completion(monkeypatch, capsys):
     t = threading.Thread(
         target=lambda: box.__setitem__(
             "rc",
-            ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=lambda *a, **k: _step()),
+            ac._run_cycle(
+                plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=lambda *a, **k: _step()
+            ),
         )
     )
     t.start()
@@ -1180,7 +1097,7 @@ def test_the_kern_only_rebuild_banners_under_the_plans_build_row(tmp_path, capsy
 
 def test_two_verbatim_children_interleave_between_lines_and_never_inside_one(capsys):
     """Two real children print verbatim through one console. Lines from the two may interleave, but no line may be spliced into another."""
-    emit = ac._Emitter()
+    emit = console.CycleConsole()
     registry = ac._ChildRegistry()
 
     def run(tag):
@@ -1216,7 +1133,7 @@ def test_contracts_stays_captured_and_parses_failures(capsys):
         seen["stream"] = stream
         return _step(name, 1, stdout=stdout)
 
-    emit = ac._Emitter()
+    emit = console.CycleConsole()
     registry = ac._ChildRegistry()
     argv = ac.contracts_argv()
     result = ac._gate_contracts_task(False, None, None, fake_spawn, emit, registry, argv)
@@ -1280,7 +1197,7 @@ def test_on_darwin_gate_engine_contracts_runs_the_suite_on_a_ram_disk_from_its_t
             None,
             None,
             fake_spawn,
-            ac._Emitter(),
+            console.CycleConsole(),
             registry,
             ac.contracts_argv(),
         ).result()
@@ -1310,7 +1227,7 @@ def test_gate_make_test_says_so_when_the_font_suite_skipped_itself(capsys):
         "make test: SKIPPED — input closure unchanged since its last green run (2026-09-04T12:00:00Z). "
         "Run `make test FORCE=1` to run it anyway."
     )
-    emit = ac._Emitter()
+    emit = console.CycleConsole()
     result = ac._gate_make_test_task(
         ["make", "test"],
         lambda name, argv, *, emit, registry, stream: _step(name, 0, stdout=self_skipped),
@@ -1345,7 +1262,7 @@ def test_gate_make_test_says_so_when_the_font_suite_skipped_itself(capsys):
 
 def test_a_failed_gate_never_restates_its_outcome_as_its_detail(capsys):
     """A failed gate's detail leaves out the word FAILED, which the outcome column beside it already shows."""
-    emit = ac._Emitter()
+    emit = console.CycleConsole()
     ac._close_gate(emit, "gate:js", _step("gate:js", 1))
     ac._close_gate(
         emit,
@@ -1426,7 +1343,9 @@ def test_failure_funnels_from_concurrent_branch(monkeypatch, capsys):
 
     plan = _plan()
     report = ac.CycleReport()
-    rc = ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=lambda *a, **k: _step())
+    rc = ac._run_cycle(
+        plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=lambda *a, **k: _step()
+    )
 
     assert rc == 1
     assert report.gate_make_test == "FAILED (exit 1)"
@@ -1448,7 +1367,9 @@ def test_gate_task_exception_still_prints_one_summary(monkeypatch, capsys):
 
     plan = _plan()
     report = ac.CycleReport()
-    rc = ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=lambda *a, **k: _step())
+    rc = ac._run_cycle(
+        plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=lambda *a, **k: _step()
+    )
 
     assert rc == 1
     assert report.gate_js == "FAILED (exception)"
@@ -1471,7 +1392,9 @@ def test_queue_policy_contracts_runs_when_make_test_task_raises(monkeypatch, cap
 
     plan = _plan()
     report = ac.CycleReport()
-    rc = ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=lambda *a, **k: _step())
+    rc = ac._run_cycle(
+        plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=lambda *a, **k: _step()
+    )
 
     assert rc == 1
     assert report.gate_make_test == "FAILED (exception)"
@@ -1491,7 +1414,9 @@ def test_queue_policy_contracts_runs_when_conform_task_raises(monkeypatch, capsy
 
     plan = _plan()
     report = ac.CycleReport()
-    rc = ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=lambda *a, **k: _step())
+    rc = ac._run_cycle(
+        plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=lambda *a, **k: _step()
+    )
 
     assert rc == 1
     assert report.gate_conform == "FAILED (exception)"
@@ -1516,7 +1441,9 @@ def test_run_build_failure_runs_no_make_test(monkeypatch, capsys):
 
     plan = _plan()
     report = ac.CycleReport()
-    rc = ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=lambda *a, **k: _step())
+    rc = ac._run_cycle(
+        plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=lambda *a, **k: _step()
+    )
 
     assert report.gate_make_test == "not run (build gate failed)"
     assert report.gate_contracts == "not run (build gate failed)"
@@ -1537,7 +1464,7 @@ def test_keyboard_interrupt_terminates_children_and_returns_130(monkeypatch, cap
 
     plan = _plan(skip_gates=True)
     report = ac.CycleReport()
-    rc = ac._run_cycle(plan, report, ac._Emitter(), registry)
+    rc = ac._run_cycle(plan, report, console.CycleConsole(), registry)
 
     assert rc == 130
     assert registry.killed_count >= 1
@@ -1555,11 +1482,11 @@ def test_a_caught_stop_signal_takes_the_interrupt_path_and_names_itself(signum, 
     registry.add(proc)
 
     def stopped(report, *, spawn, emit, registry, **_):
-        raise ac.CycleStopped(signum)
+        raise cycle_stop.CycleStopped(signum)
 
     monkeypatch.setattr(ac, "_do_run_build", stopped)
 
-    rc = ac._run_cycle(_plan(skip_gates=True), ac.CycleReport(), ac._Emitter(), registry)
+    rc = ac._run_cycle(_plan(skip_gates=True), ac.CycleReport(), console.CycleConsole(), registry)
 
     assert rc == 128 + signum
     assert proc.poll() is not None
@@ -1570,40 +1497,20 @@ def test_a_caught_stop_signal_takes_the_interrupt_path_and_names_itself(signum, 
     assert json.loads(cycle_paths.CYCLE_SUMMARY.read_text())["exit"] == "interrupted"
 
 
-def test_stop_signals_raises_once_leaves_an_ignored_signal_alone_and_restores_the_handlers(
-    stop_dispositions,
-):
-    """The handler raises for the first signal and ignores the rest, because a group signal reaches the driver twice (directly and forwarded by its `uv run` wrapper) and the second must not interrupt the cleanup the first started. A signal ignored on entry stays ignored, as `nohup` leaves SIGHUP, and every replaced handler is restored on exit. The test calls the handler directly, so the test process receives no signal."""
-    signal.signal(signal.SIGHUP, signal.SIG_IGN)
-    with ac.stop_signals():
-        assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
-        stop = signal.getsignal(signal.SIGTERM)
-        assert callable(stop)
-        assert signal.getsignal(signal.SIGINT) is stop
-        with pytest.raises(ac.CycleStopped) as caught:
-            stop(signal.SIGTERM, None)
-        assert caught.value.signum == signal.SIGTERM
-        assert isinstance(caught.value, KeyboardInterrupt)
-        assert stop(signal.SIGINT, None) is None
-        assert stop(signal.SIGTERM, None) is None
-    assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
-    assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
-    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
-
-
 _STOP_HARNESS = """
 import signal
 import sys
 
 from engine.tools import artifact_cycle as ac
+from engine.tools import console, cycle_stop
 
 sleeper = "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(120)"
 signal.signal(signal.SIGHUP, signal.SIG_IGN)
 registry = ac._ChildRegistry()
-with ac.stop_signals():
+with cycle_stop.stop_signals():
     try:
-        ac._run_step("sleeper", [sys.executable, "-c", sleeper, sys.argv[1]], emit=ac._Emitter(), registry=registry, stream=False)
-    except ac.CycleStopped as stop:
+        ac._run_step("sleeper", [sys.executable, "-c", sleeper, sys.argv[1]], emit=console.CycleConsole(), registry=registry, stream=False)
+    except cycle_stop.CycleStopped as stop:
         registry.terminate_all()
         print(signal.Signals(stop.signum).name, registry.killed_count, flush=True)
 """
@@ -1645,7 +1552,7 @@ def test_a_step_child_stays_in_the_cycles_process_group():
     result = ac._run_step(
         "probe",
         [sys.executable, "-c", "import os; print(os.getpgrp())"],
-        emit=ac._Emitter(),
+        emit=console.CycleConsole(),
         registry=ac._ChildRegistry(),
         stream=False,
     )
@@ -1658,7 +1565,7 @@ def test_the_land_runs_in_its_own_session_and_a_stop_waits_for_it(tmp_path):
     result = ac._run_step(
         "land",
         [sys.executable, "-c", "import os; print(os.getsid(0))"],
-        emit=ac._Emitter(),
+        emit=console.CycleConsole(),
         registry=ac._ChildRegistry(),
         stream=False,
         uninterruptible=True,
@@ -1708,7 +1615,7 @@ def test_run_step_refuses_to_spawn_after_registry_closed(tmp_path):
     result = ac._run_step(
         "gate:engine-contracts",
         [sys.executable, "-c", script],
-        emit=ac._Emitter(),
+        emit=console.CycleConsole(),
         registry=registry,
         stream=False,
     )
@@ -1718,7 +1625,7 @@ def test_run_step_refuses_to_spawn_after_registry_closed(tmp_path):
 
 
 def test_run_step_measures_the_child_peak_rss(capsys):
-    emit = ac._Emitter()
+    emit = console.CycleConsole()
     result = ac._run_step(
         "gate:js",
         [sys.executable, "-c", "x = bytearray(64 * 1024 * 1024)"],
@@ -1740,7 +1647,7 @@ def test_run_step_reads_the_childs_own_writes_from_its_reap():
     result = ac._run_step(
         "gate:js",
         [sys.executable, "-c", "pass"],
-        emit=ac._Emitter(),
+        emit=console.CycleConsole(),
         registry=ac._ChildRegistry(),
         stream=False,
     )
@@ -1757,7 +1664,7 @@ def test_a_step_environment_is_an_overlay_and_not_a_replacement():
     result = ac._run_step(
         "probe",
         [sys.executable, "-c", probe],
-        emit=ac._Emitter(),
+        emit=console.CycleConsole(),
         registry=ac._ChildRegistry(),
         stream=False,
         env={"AMS_PROBE_WIDTH": "3"},
@@ -2138,7 +2045,7 @@ def test_contracts_summary_tracks_the_runtime_decision(planned_skip, runtime):
     future = Future()
     future.set_result(gate)
     failures = []
-    ac._join_contracts(report, failures, future, ac._Emitter())
+    ac._join_contracts(report, failures, future, console.CycleConsole())
     payload = ac.cycle_summary_payload(report, failures, plan, "ok" if gate.ok else "failed")
     entry = payload["gates"]["engine_contracts"]
     assert entry["skip"] == ("proved" if runtime == "skipped" else None)
@@ -2168,7 +2075,7 @@ def test_cycle_summary_payload_plan_block_and_argv():
     plan = _plan()
     payload = ac.cycle_summary_payload(_green_report(), [], plan, "ok")
     assert payload["plan"] == {
-        "conform_max_length": ac.CONFORM_MAX_LENGTH_DEFAULT,
+        "conform_max_length": skip_keys.CONFORM_MAX_LENGTH_DEFAULT,
         "kernel_threads": plan.kernel_threads,
         "replay_threads": plan.replay_threads,
         "make_test_workers": plan.make_test_workers,
@@ -2286,7 +2193,9 @@ def test_cycle_writes_green_summary_with_corpus(monkeypatch, tmp_path):
     monkeypatch.setattr(ac, "REVIEW_OUT", corpus_dir)
     plan = _plan(skip_corpus=True, corpus_note="same")
     report = ac.CycleReport()
-    rc = ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=lambda *a, **k: _step())
+    rc = ac._run_cycle(
+        plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=lambda *a, **k: _step()
+    )
 
     assert rc == 0
     summary = json.loads(cycle_paths.CYCLE_SUMMARY.read_text())
@@ -2310,7 +2219,9 @@ def test_cycle_writes_failed_summary_on_run_build_failure(monkeypatch, tmp_path)
 
     plan = _plan()
     report = ac.CycleReport()
-    rc = ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=lambda *a, **k: _step())
+    rc = ac._run_cycle(
+        plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=lambda *a, **k: _step()
+    )
 
     assert rc == 1
     summary = json.loads(cycle_paths.CYCLE_SUMMARY.read_text())
@@ -2326,7 +2237,7 @@ def test_cycle_writes_interrupted_summary(monkeypatch, tmp_path):
 
     plan = _plan(skip_gates=True)
     report = ac.CycleReport()
-    rc = ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry())
+    rc = ac._run_cycle(plan, report, console.CycleConsole(), ac._ChildRegistry())
 
     assert rc == 130
     summary = json.loads(cycle_paths.CYCLE_SUMMARY.read_text())
@@ -2348,7 +2259,9 @@ def test_cycle_summary_corpus_nulls_when_manifest_missing(monkeypatch, tmp_path)
     monkeypatch.setattr(ac, "REVIEW_OUT", corpus_dir)
     plan = _plan(skip_corpus=True, corpus_note="same")
     report = ac.CycleReport()
-    rc = ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=lambda *a, **k: _step())
+    rc = ac._run_cycle(
+        plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=lambda *a, **k: _step()
+    )
 
     assert rc == 0
     summary = json.loads(cycle_paths.CYCLE_SUMMARY.read_text())
@@ -2390,386 +2303,6 @@ def _seed_auto_repo(tmp_path, monkeypatch, *, stamp="2026-07-17T20:24:44Z"):
     )
 
 
-def test_make_test_exempt_classification():
-    for path in (
-        "engine/pipeline/conform.py",
-        "engine/tools/artifact_cycle.py",
-        "glyph_data/runes/qsDay.yaml",
-        "glyph_data/script.yaml",
-        "doc/glyph-names.md",
-        "AGENTS.md",
-        "FONTLOG.md",
-        "tmp/scratch.txt",
-        "var/build-logs/latest/plan.txt",
-        ".claude/settings.json",
-        "var/keep/notes.txt",
-        "Makefile",
-        ".vscode/settings.json",
-        ".vscode/permissive.schema.json",
-        ".github/workflows/deploy.yml",
-        "reference/csur/kingsley.ttf",
-        "reference/Quikscript Manual.pdf",
-        "reference/Shaw Alphabet Reading Key.png",
-        "site/quikscript-title.svg",
-        "site/print.typ",
-        ".gitignore",
-        ".markdownlint-cli2.yaml",
-        ".pre-commit-config.yaml",
-        ".prettierrc",
-        ".git-blame-ignore-revs",
-        "LICENSE-OFL-1.1.txt",
-    ):
-        assert ac.make_test_exempt(path), path
-    for path in (
-        "glyph_data/latin_letters.yaml",
-        "glyph_data/punctuation.yaml",
-        "tools/reflow_yaml.py",
-        "test/test_outlines.py",
-        "test/test_shared.py",
-        "site/the-manual.html",
-        "site/gear-menu.js",
-        "site/shared.css",
-        "site/shared.js",
-        "conftest.py",
-        "pyproject.toml",
-        "postscript_glyph_names.yaml",
-        "typings/uharfbuzz/__init__.pyi",
-        "reference/DepartureMono-Regular.otf",
-        "reference/LICENSE.DepartureMono.txt",
-        "reference/nested/a.pdf",
-        "site/nested/a.svg",
-        "uv.lock",
-        "engine/tools/suite_fonts.py",
-        "engine/tools/pins_exec.py",
-        "engine/tools/sweep_binary.py",
-    ):
-        assert not ac.make_test_exempt(path), path
-    for path in (
-        "engine/review/review_corpus.py",
-        "engine/sweep-blood/pin_check_tests.blood",
-        # The programs' sources reach the key through `make_test_font_lines`.
-        "engine/sweep-blood/pin_check.blood",
-        "engine/package.lock",
-    ):
-        assert ac.make_test_exempt(path), path
-
-
-# The root conftest's leaf modules that cannot change what the font suite asserts, which `make_test_exempt`'s docstring argues: the RAM disk's, the pool width's, the type check's skip, and the session's refusals.
-CONFTEST_LEAVES = (
-    "engine/tools/blood_scratch.py",
-    "engine/tools/cores.py",
-    "engine/tools/pyright_gate.py",
-    "engine/tools/pytest_guards.py",
-)
-
-
-def test_make_tests_engine_files_are_the_pin_checker_the_root_conftest_imports():
-    """`MAKE_TEST_ENGINE_FILES` is the font suite's pin checker: the modules of the root conftest's import closure under engine/ that the closures of its leaves (`CONFTEST_LEAVES`) leave out, which are the module that names the fonts and the pin checker's runner, binary leaf, its build and source fetch. The binary's own sources are in the key through `make_test_font_lines`. A module the conftest reaches that the list misses could change what the suite asserts while its key holds; a rebuild module it does not reach stays exempt."""
-    graph = ac.contracts.ImportGraph(REPO_ROOT)
-    closure = set(graph.closure("conftest.py"))
-    leaves = set().union(*(graph.closure(leaf) for leaf in CONFTEST_LEAVES))
-    checker = {rel for rel in closure if rel.startswith("engine/")} - leaves
-    assert set(ac.MAKE_TEST_ENGINE_FILES) == checker
-    assert set(CONFTEST_LEAVES) <= closure
-    assert all((REPO_ROOT / rel).is_file() for rel in ac.MAKE_TEST_ENGINE_FILES)
-    assert ac.make_test_exempt("engine/pipeline/settle.py")
-
-
-def _files_named_from_root(module: Path) -> set[str]:
-    """The repo-relative paths `module` spells as `ROOT / "a" / "b"`, or from a module-level name that is one."""
-    tree = ast.parse(module.read_text())
-    names = {"ROOT": ""}
-
-    def spelled(node: ast.expr) -> str | None:
-        if isinstance(node, ast.Name):
-            return names.get(node.id)
-        if (
-            isinstance(node, ast.BinOp)
-            and isinstance(node.op, ast.Div)
-            and isinstance(node.right, ast.Constant)
-        ):
-            base = spelled(node.left)
-            return None if base is None else f"{base}/{node.right.value}".lstrip("/")
-        return None
-
-    for statement in tree.body:
-        if isinstance(statement, ast.Assign) and isinstance(statement.targets[0], ast.Name):
-            path = spelled(statement.value)
-            if path is not None:
-                names[statement.targets[0].id] = path
-    paths = {spelled(node) for node in ast.walk(tree) if isinstance(node, ast.BinOp)}
-    return {path for path in paths if path and (REPO_ROOT / path).is_file()}
-
-
-def test_make_test_runs_for_an_edit_to_any_file_its_tests_read():
-    """A test under test/ that compares a page with a file of an exempt tree, as test/test_shared.py does with the review app's preview module and README.md, needs that file in gate:make-test's key, or an edit to it alone leaves the gate skipping over a test that fails. An exempt file it reads is in the key either as a file or, for `MAKE_TEST_PARSED_FILES`, by its parsed document among `make_test_font_lines`' data inputs."""
-    from engine.pipeline import fingerprint
-
-    modules = [*(REPO_ROOT / "test").glob("test_*.py"), REPO_ROOT / "conftest.py"]
-    read = set().union(*(_files_named_from_root(module) for module in modules))
-    assert set(ac.MAKE_TEST_COMPARED_FILES) <= read
-    assert all(ac.make_test_exempt(path) for path in ac.MAKE_TEST_PARSED_FILES)
-    assert set(ac.MAKE_TEST_PARSED_FILES) == {
-        fingerprint.registry_path(REPO_ROOT).relative_to(REPO_ROOT).as_posix()
-    }
-    assert (
-        sorted(path for path in read if ac.make_test_exempt(path) and path not in ac.MAKE_TEST_PARSED_FILES)
-        == []
-    )
-
-
-def test_make_tests_font_lines_key_the_senior_and_what_mono_and_junior_are_built_from(tmp_path, monkeypatch):
-    """`make_test_font_lines` keys the fonts the session publishes: the Senior's two styles under engine/out/build by content, its glyph-facts sidecar, whether it is current, and the import closure under engine/ of what builds Mono and Junior, with the programs that load the rune files, compile them and check the pins, and the spec's data. An edit to a module outside that closure or to a package's tests moves no line, one inside it moves a family line, and one to a program's source its own line. Each of `MAKE_TEST_PARSED_FILES` is among the data lines, which a comment-only edit to the registry leaves alone and a swap of two of its `features:` keys moves, since test/test_shared.py reads their order."""
-    from engine.pipeline import glyph_facts
-    from engine.tools import build_fonts
-
-    root = tmp_path / "root"
-    files = {
-        "engine/pipeline/build_family.py": "from engine.pipeline import surface\n",
-        "engine/pipeline/surface.py": "SURFACE = 1\n",
-        "engine/pipeline/settle.py": "SETTLE = 1\n",
-        "engine/tools/build_fonts.py": "BUILD_FONTS = 1\n",
-        "engine/spec-blood/load.blood": "fn load() {}\n",
-        "engine/spec-blood/load_tests.blood": 'test "a test" {}\n',
-        "engine/build-blood/compile.blood": "fn compile() {}\n",
-        "engine/sweep-blood/pin_check.blood": "fn check() {}\n",
-        "glyph_data/script.yaml": "heights: {baseline: 0}\nfeatures:\n  ss01: {}\n  ss02: {}\n",
-        "glyph_data/runes/qsMay.yaml": "rune: qsMay\n",
-        "engine/out/build/Senior-Regular.otf": "not a font\n",
-        "engine/out/build/Senior-Bold.otf": "not a bold font\n",
-        f"engine/out/build/{glyph_facts.FILE_NAME}": "{}\n",
-    }
-    for rel, text in files.items():
-        (root / rel).parent.mkdir(parents=True, exist_ok=True)
-        (root / rel).write_text(text)
-    staleness: list[str | None] = [None]
-    monkeypatch.setattr(build_fonts, "senior_staleness", lambda at: staleness[0])
-
-    def lines() -> dict[str, str]:
-        return dict(line.split("\t", 1) for line in ac.make_test_font_lines(root))
-
-    base = lines()
-    assert base["senior_current"] == "current"
-    assert {key for key in base if key.startswith("family_code ")} == {
-        "family_code engine/pipeline/build_family.py",
-        "family_code engine/pipeline/surface.py",
-        "family_code engine/tools/build_fonts.py",
-    }
-    assert "family_data glyph_data/runes/qsMay.yaml" in base
-    may = root / "glyph_data/runes/qsMay.yaml"
-    may.write_text("rune: qsMay\nkern:\n- {right: {family: qsMay}, by: -1}\n")
-    assert {key for key, value in lines().items() if value != base[key]} == {
-        "family_kern glyph_data/runes/qsMay.yaml#kern"
-    }
-    may.write_text(files["glyph_data/runes/qsMay.yaml"])
-    assert {f"family_data {rel}" for rel in ac.MAKE_TEST_PARSED_FILES} <= set(base)
-    registry = root / "glyph_data/script.yaml"
-    registry.write_text("# a comment\nheights: {baseline: 0}\nfeatures:\n  ss01: {}\n  ss02: {}\n")
-    assert lines() == base
-    registry.write_text("heights: {baseline: 0}\nfeatures:\n  ss02: {}\n  ss01: {}\n")
-    assert {key for key, value in lines().items() if value != base[key]} == {
-        "family_data glyph_data/script.yaml"
-    }
-    registry.write_text(files["glyph_data/script.yaml"])
-    (root / "engine/pipeline/settle.py").write_text("SETTLE = 2\n")
-    (root / "engine/spec-blood/load_tests.blood").write_text('test "another test" {}\n')
-    assert lines() == base
-    for source in (
-        "engine/build-blood/compile.blood",
-        "engine/spec-blood/load.blood",
-        "engine/sweep-blood/pin_check.blood",
-    ):
-        (root / source).write_text("fn edited() {}\n")
-        assert {key for key, value in lines().items() if value != base[key]} == {source}
-        (root / source).write_text(files[source])
-    (root / "engine/pipeline/surface.py").write_text("SURFACE = 2\n")
-    moved = lines()
-    assert {key for key in base if moved[key] != base[key]} == {"family_code engine/pipeline/surface.py"}
-    (root / "engine/out/build/Senior-Regular.otf").write_text("another font\n")
-    staleness[0] = "its inputs moved"
-    again = lines()
-    assert {key for key in moved if again[key] != moved[key]} == {"senior Regular", "senior_current"}
-    (root / "engine/out/build/Senior-Bold.otf").write_text("another bold font\n")
-    bold = lines()
-    assert {key for key in again if bold[key] != again[key]} == {"senior Bold"}
-
-
-FAKE_MAKEFILE = """.PHONY: all test kernel-check
-
-all:
-\techo build
-
-test:
-\techo test $(if $(FORCE),--force)
-
-# comment
-
-kernel-check:
-\techo kernel
-"""
-
-
-def _git_repo(tmp_path):
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    subprocess.run(["git", "config", "core.excludesFile", os.devnull], cwd=tmp_path, check=True)
-    (tmp_path / "tools").mkdir()
-    (tmp_path / "tools" / "reflow_yaml.py").write_text("print()\n")
-    (tmp_path / "engine").mkdir()
-    (tmp_path / "engine" / "notes.py").write_text("x = 1\n")
-    (tmp_path / "README.md").write_text("hello\n")
-    (tmp_path / "Makefile").write_text(FAKE_MAKEFILE)
-    (tmp_path / ".gitignore").write_text("tmp/\nvar/\n")
-    (tmp_path / ".vscode").mkdir()
-    (tmp_path / ".vscode" / "settings.json").write_text("{}\n")
-    (tmp_path / "reference").mkdir()
-    (tmp_path / "reference" / "Manual.pdf").write_text("pdf\n")
-    (tmp_path / "reference" / "DepartureMono-Regular.otf").write_text("otf\n")
-    (tmp_path / "site").mkdir()
-    (tmp_path / "site" / "title.svg").write_text("<svg/>\n")
-    (tmp_path / "site" / "shared.css").write_text("body {}\n")
-    (tmp_path / "site" / "shared.js").write_text("export {};\n")
-    return tmp_path
-
-
-def test_closure_files_apply_the_exemptions(tmp_path):
-    root = _git_repo(tmp_path)
-    assert ac.make_test_closure_files(root) == [
-        "README.md",
-        "reference/DepartureMono-Regular.otf",
-        "site/shared.css",
-        "site/shared.js",
-        "tools/reflow_yaml.py",
-    ]
-
-
-def test_closure_files_leave_the_makefile_to_the_recipe_probe(tmp_path):
-    """The Makefile is not hashed as a file. It enters the fingerprint as one `make -n` probe line per rule the suite runs (`test`), so a comment or an unrelated target does not make the gate due."""
-    root = _git_repo(tmp_path)
-    files = ac.make_test_closure_files(root)
-    assert files is not None
-    assert "Makefile" not in files
-    lines = ac.make_test_recipe_lines(root)
-    assert lines is not None
-    assert [line.split("\t")[0] for line in lines] == ["make -n test"]
-
-
-def test_closure_files_none_outside_a_git_repo(tmp_path):
-    assert ac.make_test_closure_files(tmp_path) is None
-    assert ac.make_test_closure_fingerprint(tmp_path) is None
-
-
-def test_closure_fingerprint_moves_only_with_closure_content(tmp_path):
-    root = _git_repo(tmp_path)
-    first = ac.make_test_closure_fingerprint(root)
-    assert first is not None
-
-    (root / "engine" / "notes.py").write_text("x = 2\n")
-    (root / "NOTES.md").write_text("changed\n")
-    assert ac.make_test_closure_fingerprint(root) == first
-
-    (root / "tools" / "reflow_yaml.py").write_text("print(2)\n")
-    second = ac.make_test_closure_fingerprint(root)
-    assert second != first
-
-    (root / "test").mkdir()
-    (root / "test" / "test_new.py").write_text("def test(): pass\n")
-    assert ac.make_test_closure_fingerprint(root) not in (first, second)
-
-
-def test_closure_fingerprint_moves_with_an_executed_recipe(tmp_path):
-    """Editing the rule the suite runs, `test`, changes the key."""
-    root = _git_repo(tmp_path)
-    first = ac.make_test_closure_fingerprint(root)
-    (root / "Makefile").write_text(FAKE_MAKEFILE.replace("\techo test ", "\techo test --verbose "))
-    assert ac.make_test_closure_fingerprint(root) not in (None, first)
-
-
-def test_closure_fingerprint_ignores_makefile_edits_the_suite_never_executes(tmp_path):
-    """A comment, a target that `make test` does not run, `all` among them, and a new rule all leave the key unchanged, so edits to the build, cycle and kernel targets do not re-run the font suite."""
-    root = _git_repo(tmp_path)
-    first = ac.make_test_closure_fingerprint(root)
-    assert first is not None
-    (root / "Makefile").write_text(FAKE_MAKEFILE.replace("# comment", "# a different comment"))
-    assert ac.make_test_closure_fingerprint(root) == first
-    (root / "Makefile").write_text(FAKE_MAKEFILE.replace("\techo kernel", "\techo kernel --check"))
-    assert ac.make_test_closure_fingerprint(root) == first
-    (root / "Makefile").write_text(FAKE_MAKEFILE.replace("\techo build", "\techo build --twice"))
-    assert ac.make_test_closure_fingerprint(root) == first
-    (root / "Makefile").write_text(FAKE_MAKEFILE + "\nconform-deep:\n\techo deep\n")
-    assert ac.make_test_closure_fingerprint(root) == first
-
-
-def test_closure_fingerprint_moves_when_the_makefile_stops_parsing(tmp_path):
-    """stderr and the return code are hashed into the probe's digest, so a Makefile that no longer parses changes the key instead of hashing as an empty recipe, and nothing raises."""
-    root = _git_repo(tmp_path)
-    first = ac.make_test_closure_fingerprint(root)
-    (root / "Makefile").write_text("all:\n\techo build\nfoo bar baz\n")
-    broken = ac.make_test_closure_fingerprint(root)
-    assert broken is not None
-    assert broken != first
-
-
-def test_recipe_probe_is_blind_to_the_callers_overrides(tmp_path, monkeypatch):
-    """`make test FORCE=1` reaches the probe two ways: through MAKEFLAGS, which a sub-make reads as its own command line, and as an exported FORCE variable. Both the cycle's gate and `make test`'s wrapper run the probe as sub-makes. The probe must print the same recipe for a forced caller as for a plain one. Otherwise a forced green run would record a key no plain run matches, so the next plain run would rerun the whole suite, and a forced red run would leave in place the green record it had just contradicted."""
-    root = _git_repo(tmp_path)
-    for name in ("MAKEFLAGS", "MFLAGS", "FORCE"):
-        monkeypatch.delenv(name, raising=False)
-    plain = ac.make_test_closure_fingerprint(root)
-    assert plain is not None
-    monkeypatch.setenv("MAKEFLAGS", " -- FORCE=1")
-    monkeypatch.setenv("MFLAGS", "-j2")
-    monkeypatch.setenv("FORCE", "1")
-    assert ac.make_test_closure_fingerprint(root) == plain
-
-
-def test_recipe_pins_cover_the_repos_own_executed_rules(monkeypatch):
-    """`MAKE_TEST_RECIPE_PINS` must pin every variable the repository's real `test` rule reads, not only the one the fake Makefile uses. The test runs the probe on the live Makefile with FORCE=1 in the environment and expects the same probe line as without it."""
-    monkeypatch.delenv("FORCE", raising=False)
-    plain = ac.make_test_recipe_lines(ac.ROOT)
-    assert plain is not None
-    monkeypatch.setenv("FORCE", "1")
-    assert ac.make_test_recipe_lines(ac.ROOT) == plain
-
-
-def test_closure_fingerprint_is_none_when_make_is_unavailable(tmp_path, monkeypatch):
-    """Without make, as without git, there is no fingerprint, so the caller runs the gate unconditionally."""
-    root = _git_repo(tmp_path)
-    real_run = ac.subprocess.run
-
-    def fake_run(argv, *args, **kwargs):
-        if argv[0] == "make":
-            raise FileNotFoundError(argv[0])
-        return real_run(argv, *args, **kwargs)
-
-    monkeypatch.setattr(ac.subprocess, "run", fake_run)
-    assert ac.make_test_recipe_lines(root) is None
-    assert ac.make_test_closure_fingerprint(root) is None
-
-
-def test_closure_fingerprint_moves_when_a_tracked_file_is_deleted(tmp_path):
-    root = _git_repo(tmp_path)
-    subprocess.run(["git", "add", "tools/reflow_yaml.py"], cwd=root, check=True)
-    first = ac.make_test_closure_fingerprint(root)
-    (root / "tools" / "reflow_yaml.py").unlink()
-    assert ac.make_test_closure_fingerprint(root) != first
-
-
-def test_prior_make_test_fingerprint_reads_only_the_green_record(tmp_path):
-    """The cycle summary keeps a copy of the fingerprint for display, but the skip decision reads only the green record. After `clear_contradicted_green` deletes the record, reading the summary's copy would restore a green whose last run was red."""
-    green = tmp_path / "make-test-green.json"
-    assert ac.prior_make_test_fingerprint(green) is None
-    ac.record_make_test_green("from-green", green)
-    assert ac.prior_make_test_fingerprint(green) == "from-green"
-    record = ac.read_make_test_green(green)
-    assert record is not None
-    assert record["fingerprint"] == "from-green"
-    assert isinstance(record.get("finished_at"), str)
-    green.write_text("not json")
-    assert ac.prior_make_test_fingerprint(green) is None
-    green.write_text(json.dumps({"fingerprint": None}))
-    assert ac.prior_make_test_fingerprint(green) is None
-
-
 def test_dry_run_plan_skip_make_test():
     """With gate:make-test skipped, each gate lane names only the heavy pools that run beside it: under the default overlap policy the sweep and the suite are each other's only neighbor, and with one of them skipped too the other has none. The queue policy's lines say nothing is queued behind gate:make-test."""
     skipped: dict[str, Any] = dict(
@@ -2801,8 +2334,8 @@ def test_a_pass_whose_run_build_rewrites_the_senior_leaves_make_tests_skip_to_it
 ):
     """gate:make-test's key covers the built Senior, which a full or kern-only build rewrites, so a pass whose run_build builds cannot prove the skip from a matching green record before the build: it plans the gate to run, shows it as `run?` with the condition, and the wrapper decides once run_build has finished. `test_a_forced_pass_hands_the_make_test_wrapper_force` shows a pass whose run_build skips deciding at plan time."""
     _unsettled_repo(tmp_path, monkeypatch)
-    monkeypatch.setattr(ac, "make_test_closure_fingerprint", lambda root=None: "fp")
-    ac.record_make_test_green("fp")
+    monkeypatch.setattr(make_test_key, "make_test_closure_fingerprint", lambda root=None: "fp")
+    make_test_key.record_make_test_green("fp")
 
     plan = _planned([])
     step = {step.name: step for step in plan.steps}["gate:make-test"]
@@ -2852,8 +2385,8 @@ def _font_suite_stub(monkeypatch, fingerprint: str) -> list[list[str]]:
 def test_a_forced_pass_hands_the_make_test_wrapper_force(tmp_path, monkeypatch, flag):
     """The wrapper behind `make test` reads the green record itself and exits early when the closure matches it. So `--fresh` and `--force-make-test` must reach the wrapper, not only the plan: the argv carries FORCE=1, the live Makefile turns it into `--force`, and the wrapper runs the suite. A plain pass over the same closure whose run_build skips plans the gate as skipped."""
     _settled_repo(tmp_path, monkeypatch)
-    monkeypatch.setattr(ac, "make_test_closure_fingerprint", lambda root=None: "fp")
-    ac.record_make_test_green("fp")
+    monkeypatch.setattr(make_test_key, "make_test_closure_fingerprint", lambda root=None: "fp")
+    make_test_key.record_make_test_green("fp")
 
     bare = {step.name: step for step in _planned([]).steps}["gate:make-test"]
     assert bare.skipped
@@ -2877,9 +2410,9 @@ def test_the_plan_reserves_make_tests_pool_exactly_when_the_wrapper_runs_it(
 ):
     """The plan sets the gate widths before `make test` decides anything, so the cores set aside for `make test` are correct only if the plan and the wrapper make the same skip decision. Cores reserved for a gate that then skips on its own green record is lost to the conformance sweep beside it. On a pass whose run_build skips, so that the built Senior stays as it is, every combination of forcing flag and green record ends one of two ways. Either the plan skips the gate, the wrapper would also skip over the same fingerprint and record, and the conformance sweep gets the pool's cores back. Or the plan runs the gate, the argv the live Makefile passes to the wrapper runs the suite, and its pool is subtracted from the conformance sweep's cores under the overlap policy. The table build's width never subtracts it, since the gate starts once the build gate has passed."""
     _settled_repo(tmp_path, monkeypatch)
-    monkeypatch.setattr(ac, "make_test_closure_fingerprint", lambda root=None: "fp")
+    monkeypatch.setattr(make_test_key, "make_test_closure_fingerprint", lambda root=None: "fp")
     if recorded is not None:
-        ac.record_make_test_green(recorded)
+        make_test_key.record_make_test_green(recorded)
 
     plan = _planned(flags)
     step = {step.name: step for step in plan.steps}["gate:make-test"]
@@ -3061,7 +2594,9 @@ def test_run_cycle_never_spawns_make_test_when_skipped(monkeypatch):
 
     plan = _plan(skip_make_test=True, make_test_note="closure unchanged since its last green run")
     report = ac.CycleReport()
-    rc = ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=lambda *a, **k: _step())
+    rc = ac._run_cycle(
+        plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=lambda *a, **k: _step()
+    )
     assert rc == 0
     assert record["make_calls"] == 0
     assert report.gate_make_test == "skipped (closure unchanged since its last green run)"
@@ -3083,7 +2618,7 @@ def test_the_pool_width_is_handed_to_the_make_test_child_and_to_no_other(monkeyp
     _patch_build_chain(monkeypatch)
 
     plan = _plan(ncores=8)
-    rc = ac._run_cycle(plan, ac.CycleReport(), ac._Emitter(), ac._ChildRegistry(), spawn=fake_spawn)
+    rc = ac._run_cycle(plan, ac.CycleReport(), console.CycleConsole(), ac._ChildRegistry(), spawn=fake_spawn)
 
     assert rc == 0
     assert plan.make_test_workers == ac.make_test_pool_width(ncores=8) == 4
@@ -3107,7 +2642,7 @@ def test_the_engine_suites_width_is_handed_to_its_own_child(monkeypatch):
     _patch_build_chain(monkeypatch)
 
     plan = _plan()
-    rc = ac._run_cycle(plan, ac.CycleReport(), ac._Emitter(), ac._ChildRegistry(), spawn=fake_spawn)
+    rc = ac._run_cycle(plan, ac.CycleReport(), console.CycleConsole(), ac._ChildRegistry(), spawn=fake_spawn)
 
     assert rc == 0
     assert seen["gate:engine-contracts"] == {
@@ -3150,7 +2685,7 @@ def test_a_timed_spawn_carries_a_child_its_environment(monkeypatch, tmp_path):
     rc = ac._run_cycle(
         plan,
         ac.CycleReport(),
-        ac._Emitter(),
+        console.CycleConsole(),
         ac._ChildRegistry(),
         spawn=fake_spawn,
         timings=CycleTimings(tmp_path / "timings.ndjson"),
@@ -3163,466 +2698,24 @@ def test_a_timed_spawn_carries_a_child_its_environment(monkeypatch, tmp_path):
 
 def test_green_record_roundtrip(tmp_path):
     path = tmp_path / "conform-green.json"
-    assert ac.read_green_record(path) is None
-    ac.record_green(path, "fp-1")
-    record = ac.read_green_record(path)
+    assert green_record.read_green_record(path) is None
+    green_record.record_green(path, "fp-1")
+    record = green_record.read_green_record(path)
     assert record is not None
     assert record["fingerprint"] == "fp-1"
     assert record["format"] == "ams-conform-green/1"
-    ac.clear_contradicted_green(path, "fp-other")
-    assert ac.read_green_record(path) is not None
-    ac.clear_contradicted_green(path, None)
-    assert ac.read_green_record(path) is not None
-    ac.clear_contradicted_green(path, "fp-1")
-    assert ac.read_green_record(path) is None
-
-
-def test_run_build_skip_fingerprint_moves_with_runes_the_lock_and_the_kernel(tmp_path):
-    (tmp_path / "glyph_data" / "runes").mkdir(parents=True)
-    (tmp_path / "engine" / "out" / "build").mkdir(parents=True)
-    (tmp_path / "engine" / "kernel-blood").mkdir(parents=True)
-    (tmp_path / "uv.lock").write_text("lock-1")
-    (tmp_path / "glyph_data" / "runes" / "qsX.yaml").write_text("a: 1\n")
-    (tmp_path / "engine" / "kernel-blood" / "guard.blood").write_text("guard-1\n")
-    first = ac.run_build_skip_fingerprint(tmp_path)
-    assert first == ac.run_build_skip_fingerprint(tmp_path)
-    (tmp_path / "glyph_data" / "runes" / "qsX.yaml").write_text("a: 2\n")
-    second = ac.run_build_skip_fingerprint(tmp_path)
-    assert second != first
-    (tmp_path / "uv.lock").write_text("lock-2")
-    fourth = ac.run_build_skip_fingerprint(tmp_path)
-    assert fourth != second
-    (tmp_path / "engine" / "kernel-blood" / "guard.blood").write_text("guard-2\n")
-    assert ac.run_build_skip_fingerprint(tmp_path) != fourth
-
-
-def test_conform_skip_fingerprint_includes_max_length_and_the_behavior_classes(tmp_path):
-    """The per-edit sweep's key is the deep sweep's key plus the maximum length. A new behavior class and the maximum length each change it; the font's bytes do not."""
-    (tmp_path / "engine" / "out" / "build").mkdir(parents=True)
-    _write_behavior_classes(tmp_path, ["backtrack:1"])
-    base = ac.conform_skip_fingerprint(tmp_path, 5)
-    assert base is not None and ac.conform_skip_fingerprint(tmp_path, 5) == base
-    assert ac.conform_skip_fingerprint(tmp_path, 4) != base
-    (tmp_path / "engine" / "out" / "build" / "Senior-Regular.otf").write_bytes(b"OTTO")
-    assert ac.conform_skip_fingerprint(tmp_path, 5) == base
-    files = ac.conform_skip_files(tmp_path, 5)
-    assert files is not None and "class:backtrack:1" in files and files["max_length"] == "5"
-    _write_behavior_classes(tmp_path, ["backtrack:1", "lookahead:4"])
-    assert ac.conform_skip_fingerprint(tmp_path, 5) != base
-
-
-@pytest.mark.parametrize("left", [None, "{", '{"format": "other", "classes": []}'])
-def test_a_build_whose_behavior_classes_do_not_read_has_no_conform_key(tmp_path, left):
-    """Without a behavior-class sidecar that reads, the per-edit sweep has no key: not one that leaves the code roster out, under which a green recorded over such a build would skip the sweep after an edit to its own code (`engine/sweep-blood/sweep.blood`). `settle_green` records no green under a missing key, even one that is missing again when it is recomputed, and a red clears the record there, since what it swept may be what the record names."""
-    root = _fake_run_build_root(tmp_path)
-    sidecar = root / "engine" / "out" / "build" / "behavior_classes.json"
-    green = root / "conform-green.json"
-    held = ac.conform_skip_fingerprint(root, 4)
-    assert held is not None
-    if left is None:
-        sidecar.unlink()
-    else:
-        sidecar.write_text(left)
-    assert ac.conform_skip_lines(root, 4) is None
-    assert ac.conform_skip_files(root, 4) is None
-    assert ac.conform_skip_fingerprint(root, 4) is None
-    ac.record_green(green, held)
-
-    def settled(ok: bool) -> bool:
-        return ac.settle_green(green, None, ok, lambda: ac.conform_skip_fingerprint(root, 4))
-
-    assert not settled(True)
-    record = ac.read_green_record(green)
-    assert record is not None and record["fingerprint"] == held
-    assert not settled(False)
-    assert not green.exists()
-
-
-def _fake_run_build_root(tmp_path):
-    """Build a repo skeleton with one file of each kind the run_build skip key reads: each data input, the contact allow-list, the table-side and gate-side pipeline code, the kernel and the pin checker, and uv.lock. It also writes a behavior-class sidecar, the compile code and Senior-Regular.otf for the conform key. The files are real so the tests see the labels the real readers produce."""
-    for rel in (
-        "glyph_data/runes",
-        "engine/schema",
-        "engine/pipeline",
-        "engine/tools",
-        "engine/sweep-blood",
-        "engine/kernel-blood",
-        "engine/out/build",
-        "tools",
-    ):
-        (tmp_path / rel).mkdir(parents=True, exist_ok=True)
-    _write_behavior_classes(tmp_path, ["backtrack:1"])
-    for rel, text in (
-        ("engine/pipeline/compile_exec.py", "compile = 1\n"),
-        ("engine/pipeline/kern.py", "kern = 1\n"),
-        ("glyph_data/runes/qsX.yaml", "rune: qsX\n"),
-        ("engine/schema/rune.json", "{}\n"),
-        ("glyph_data/script.yaml", "script: 1\n"),
-        ("glyph_data/punctuation.yaml", "punctuation: 1\n"),
-        ("glyph_data/latin_letters.yaml", "glyphs: {a: {bitmap: ['#']}}\n"),
-        ("engine/contact-allow.yaml", "- signature: junction-1\n  why: blessed once\n"),
-        ("engine/pipeline/manual_pins.py", "pins = 1\n"),
-        ("engine/pipeline/settle.py", "settle = 1\n"),
-        ("engine/tools/pins_exec.py", "pins = 1\n"),
-        ("engine/package.lock", "packages\n"),
-        ("engine/sweep-blood/pin_check.blood", "fn check() {}\n"),
-        ("engine/kernel-blood/package.blood", "manifest\n"),
-        ("engine/kernel-blood/engine.blood", "fn settle() {}\n"),
-        ("uv.lock", "lock-1\n"),
-    ):
-        (tmp_path / rel).write_text(text)
-    (tmp_path / "engine" / "out" / "build" / "Senior-Regular.otf").write_bytes(b"OTTO")
-    return tmp_path
-
-
-def test_gate_side_label_names_only_the_inputs_no_table_stage_reads():
-    """`gate_side_label` decides which inputs may change while the font on disk stays current (`build_fonts.senior_staleness`), so a label wrongly on it would let `make test` publish a font that no longer matches its sources. uv.lock is left off although the tables' stamp does not cover it, because it pins fontTools and uharfbuzz, and a bump there can change what the font does."""
-    from engine.pipeline import fingerprint
-
-    assert ac.gate_side_label(fingerprint.CONTACT_ALLOW_LABEL)
-    assert all(ac.gate_side_label(label) for label in fingerprint.GATE_SIDE_CODE_MODULES)
-    for source in ("package.lock", "sweep-blood/pin_check.blood", "kernel-blood/engine.blood"):
-        assert not ac.gate_side_label(f"engine/{source}"), source
-    assert not ac.gate_side_label("uv.lock")
-    assert not ac.gate_side_label("glyph_data/runes/qsPea.yaml")
-    assert not ac.gate_side_label("glyph_data/script.yaml")
-    assert not ac.gate_side_label("engine/pipeline/settle.py")
-
-
-def test_an_edit_to_the_ligature_omission_ledger_builds_and_is_gate_side(tmp_path):
-    """The loader refuses the runes over an omission the ledger lacks or an entry that matches none, so an edit there must not skip run_build on the last green. It changes no table and no font, so it counts as gate-side."""
-    from engine.pipeline import spec_load
-
-    root = _fake_run_build_root(tmp_path)
-    ledger = root / ac.LIGATURE_OMISSIONS_LABEL
-    assert REPO_ROOT / ac.LIGATURE_OMISSIONS_LABEL == spec_load.DEFAULT_LIGATURE_OMISSIONS_PATH
-    ledger.write_text("- {rune: qsPea}\n")
-    record = {"fingerprint": "f", "files": ac.run_build_skip_files(root)}
-    ledger.write_text("- {rune: qsBay}\n")
-    current = ac.run_build_skip_files(root)
-    assert ac.moved_input_labels(record, current) == [ac.LIGATURE_OMISSIONS_LABEL]
-    assert ac.only_gate_side_moved(record, current)
-
-
-def test_every_run_build_label_is_stamped_the_toolchain_kern_or_gate_side(tmp_path):
-    """Every label in the run_build key must be covered by the tables' stamp, named by `gate_side_label`, or reach the font alone (`font_only_label`: a rune's kern line or a font-data line); otherwise a kern-only rebuild, or a font a gate-side edit leaves current (`build_fonts.senior_staleness`), would rest on artifacts that no longer match that input. The one exception is uv.lock, which is none of them, so a change to it prevents both. A new key line that fits no group fails this test."""
-    from engine.pipeline import fingerprint
-
-    root = _fake_run_build_root(tmp_path)
-    stamped = {line.split("\t", 1)[0] for line in fingerprint.data_lines(root)}
-    stamped |= {
-        line.split("\t", 1)[0] for line in fingerprint.path_lines(root, fingerprint.table_code_paths(root))
-    }
-    stamped |= {line.split("\t", 1)[0] for line in blood_build.key_lines(root)}
-    labels = [line.split("\t", 1)[0] for line in ac.run_build_skip_lines(root)]
-    assert [
-        label
-        for label in labels
-        if label not in stamped
-        and label != "uv.lock"
-        and not ac.gate_side_label(label)
-        and not ac.font_only_label(label)
-    ] == []
-    assert stamped & set(labels)
-    assert [label for label in labels if ac.gate_side_label(label)]
-    assert [label for label in labels if ac.kern_side_label(label)]
-    assert [label for label in labels if ac.font_data_label(label)] == [
-        "glyph_data/latin_letters.yaml#font",
-        "glyph_data/punctuation.yaml#font",
-    ]
-    assert not stamped & {label for label in labels if ac.font_only_label(label)}
-    assert "uv.lock" in labels
-
-
-def test_a_missing_allow_list_contributes_no_line(tmp_path):
-    """A missing contact allow-list contributes no line, the way `path_lines` drops any missing file, so a read error is never hashed into the key."""
-    from engine.pipeline import fingerprint
-
-    root = _fake_run_build_root(tmp_path)
-    assert fingerprint.CONTACT_ALLOW_LABEL in ac.run_build_skip_files(root)
-    (root / fingerprint.CONTACT_ALLOW_LABEL).unlink()
-    assert fingerprint.CONTACT_ALLOW_LABEL not in ac.run_build_skip_files(root)
-
-
-def test_the_allow_list_line_ignores_prose(tmp_path):
-    """Adding a contact signature must change this key, because the defect gate is the only stage that reads the file. Rewording a `why` or adding a comment must not, because re-running the gates for it would prove nothing new."""
-    from engine.pipeline import fingerprint
-
-    root = _fake_run_build_root(tmp_path)
-    allow = root / fingerprint.CONTACT_ALLOW_LABEL
-    before = ac.run_build_skip_fingerprint(root)
-    allow.write_text("# a comment nobody reads\n- signature: junction-1\n  why: blessed twice over\n")
-    assert ac.run_build_skip_fingerprint(root) == before
-    allow.write_text("- signature: junction-1\n- signature: junction-2\n")
-    assert ac.run_build_skip_fingerprint(root) != before
-
-
-def test_a_gate_side_edit_moves_the_run_key_and_leaves_the_sweeps_alone(tmp_path):
-    """The run_build key and the conform key cover different inputs. The conformance sweep shapes the compiled font and re-settles the windows beside it. It reads no allow-list or Manual-pin code, so editing either changes the run_build key and leaves the conform key alone. A rune edit, a pipeline edit, an edit to uv.lock that moves no HarfBuzz pin and the font's bytes also leave the conform key alone; the kernel's string replay inside run_build covers rune edits. A behavior class the lookup has not emitted before, a program's source, the compile code, the uharfbuzz version and the maximum length each change it."""
-    root = _fake_run_build_root(tmp_path)
-    conform = ac.conform_skip_fingerprint(root, 4)
-    run_key = ac.run_build_skip_fingerprint(root)
-    for rel, text in (
-        ("engine/contact-allow.yaml", "- signature: junction-2\n"),
-        ("engine/pipeline/manual_pins.py", "pins = 2\n"),
-        ("glyph_data/runes/qsX.yaml", "rune: qsX\nstances: {}\n"),
-        ("engine/pipeline/settle.py", "settle = 2\n"),
-        ("uv.lock", "lock-2\n"),
-    ):
-        (root / rel).write_text(text)
-        moved = ac.run_build_skip_fingerprint(root)
-        assert moved != run_key, rel
-        assert ac.conform_skip_fingerprint(root, 4) == conform, rel
-        run_key = moved
-    (root / "engine/out/build/Senior-Regular.otf").write_text("OTTO and then some\n")
-    assert ac.conform_skip_fingerprint(root, 4) == conform
-
-    for rel, text in (
-        ("engine/kernel-blood/engine.blood", "fn settle() { loop {} }\n"),
-        ("engine/build-blood/emit_gsub.blood", "fn emit() {}\n"),
-        ("engine/build-blood/compile.blood", "fn compile() {}\n"),
-        ("engine/pipeline/compile_exec.py", "compile = 2\n"),
-    ):
-        (root / rel).parent.mkdir(parents=True, exist_ok=True)
-        (root / rel).write_text(text)
-        moved = ac.conform_skip_fingerprint(root, 4)
-        assert moved != conform, rel
-        conform = moved
-    _write_behavior_classes(root, ["backtrack:1", "lookahead:4"])
-    assert ac.conform_skip_fingerprint(root, 4) != conform
-    assert ac.conform_skip_fingerprint(root, 5) != ac.conform_skip_fingerprint(root, 4)
-    files = ac.conform_skip_files(root, 4)
-    assert files is not None
-    assert "class:lookahead:4" in files and "uharfbuzz" in files
-    assert "semantics" not in files and "Senior-Regular.otf" not in files
-
-
-def test_only_gate_side_moved_takes_no_input_the_build_reads():
-    """`only_gate_side_moved` is false with no usable green record, with nothing moved, over a record whose files a later run replaced, and as soon as one input the build reads moved. The test also checks `moved_input_labels`, because the annotated labels the note prints, such as `name (changed)`, would match no `gate_side_label` entry."""
-    stored = {
-        "glyph_data/runes/qsX.yaml": "r1",
-        "engine/contact-allow.yaml": "c1",
-        "engine/pipeline/manual_pins.py": "m1",
-        "engine/tools/pins_exec.py": "e1",
-        "engine/sweep-blood/pin_check.blood": "b1",
-        "uv.lock": "l1",
-    }
-    record = {"files": dict(stored)}
-    assert not ac.only_gate_side_moved(record, dict(stored))
-    assert not ac.only_gate_side_moved(None, dict(stored))
-    assert not ac.only_gate_side_moved({"fingerprint": "fp"}, dict(stored))
-
-    blessed = {**stored, "engine/contact-allow.yaml": "c2", "engine/pipeline/manual_pins.py": "m2"}
-    assert ac.only_gate_side_moved(record, blessed)
-    assert not ac.only_gate_side_moved({**record, "fingerprint": "", "replaced": "fp"}, blessed)
-    assert ac.moved_input_labels(record, blessed) == [
-        "engine/contact-allow.yaml",
-        "engine/pipeline/manual_pins.py",
-    ]
-    assert ac.moved_inputs_note(record, blessed) == (
-        "engine/contact-allow.yaml (changed), engine/pipeline/manual_pins.py (changed)"
-    )
-    assert ac.only_gate_side_moved(record, {**stored, "engine/tools/pins_exec.py": "e2"})
-    dropped = {name: value for name, value in stored.items() if name != "engine/contact-allow.yaml"}
-    assert ac.only_gate_side_moved(record, dropped)
-
-    for build_side in (
-        {**blessed, "uv.lock": "l2"},
-        {**blessed, "engine/sweep-blood/pin_check.blood": "b2"},
-        {**blessed, "glyph_data/runes/qsX.yaml": "r2"},
-        {**blessed, "engine/pipeline/settle.py": "s1"},
-        {name: value for name, value in blessed.items() if name != "uv.lock"},
-    ):
-        assert not ac.only_gate_side_moved(record, build_side)
-
-
-def _write_behavior_classes(root, classes, fmt=None):
-    build_out = root / "engine" / "out" / "build"
-    build_out.mkdir(parents=True, exist_ok=True)
-    (build_out / "behavior_classes.json").write_text(
-        json.dumps({"format": fmt or ac.BEHAVIOR_CLASSES_FORMAT, "classes": list(classes)})
-    )
-    for rel in ac.COMPILE_CODE_FILES:
-        path = root / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"# {rel}\n")
-    return build_out / "behavior_classes.json"
-
-
-def test_deep_sweep_skip_lines_need_a_sidecar_in_the_expected_format(tmp_path):
-    assert ac.deep_sweep_skip_lines(tmp_path) is None
-    assert ac.deep_sweep_skip_fingerprint(tmp_path) is None
-    assert ac.deep_sweep_skip_files(tmp_path) is None
-    sidecar = _write_behavior_classes(tmp_path, ["settle:bk0-la1"], fmt="ams-behavior-classes/999")
-    assert ac.deep_sweep_skip_lines(tmp_path) is None
-    sidecar.write_text("not json")
-    assert ac.deep_sweep_skip_lines(tmp_path) is None
-
-
-def test_deep_sweep_skip_lines_name_the_classes_the_code_and_the_shaper(tmp_path):
-    _write_behavior_classes(tmp_path, ["namer-dot", "settle:bk1-la2"])
-    lines = ac.deep_sweep_skip_lines(tmp_path)
-    assert lines is not None
-    assert lines[:2] == ["class:namer-dot\tpresent", "class:settle:bk1-la2\tpresent"]
-    files = ac.deep_sweep_skip_files(tmp_path)
-    assert files is not None
-    assert set(ac.COMPILE_CODE_FILES) <= set(files)
-    assert "uharfbuzz" in files
-    assert not any(name.startswith("max_length") for name in files)
-    assert ac._digest_lines(lines) == ac.deep_sweep_skip_fingerprint(tmp_path)
-
-
-def test_deep_sweep_fingerprint_moves_with_a_class_or_the_compile_code(tmp_path):
-    """A new behavior class, a statement edit to the compile's boundary, and a statement edit to `ams-build`'s font assembly each move the key. Rewording a compile module's docstring or comment does not, because the compile code is hashed through `fingerprint.path_lines`."""
-    _write_behavior_classes(tmp_path, ["namer-dot"])
-    base = ac.deep_sweep_skip_fingerprint(tmp_path)
-    _write_behavior_classes(tmp_path, ["namer-dot", "guard-form:zwnj"])
-    grown = ac.deep_sweep_skip_fingerprint(tmp_path)
-    assert grown != base
-    code = tmp_path / ac.COMPILE_CODE_FILES[0]
-    code.write_text('"""Emit."""\nEMIT = 1\n')
-    written = ac.deep_sweep_skip_fingerprint(tmp_path)
-    code.write_text('"""Emit, reworded."""\n\nEMIT = 1  # noted\n')
-    assert ac.deep_sweep_skip_fingerprint(tmp_path) == written
-    code.write_text('"""Emit, reworded."""\nEMIT = 2\n')
-    rewritten = ac.deep_sweep_skip_fingerprint(tmp_path)
-    assert rewritten != written
-    assembly = tmp_path / "engine" / "build-blood" / "assembly.blood"
-    assembly.parent.mkdir(parents=True, exist_ok=True)
-    assembly.write_text("let assembly = 1\n")
-    with_assembly = ac.deep_sweep_skip_fingerprint(tmp_path)
-    assert with_assembly != rewritten
-    files = ac.deep_sweep_skip_files(tmp_path)
-    assert files is not None
-    assert "engine/build-blood/assembly.blood" in files
-    conform = ac.conform_skip_files(tmp_path, 4)
-    assert conform is not None
-    assert conform["engine/build-blood/assembly.blood"] == files["engine/build-blood/assembly.blood"]
-
-
-def test_the_sweeps_keys_move_with_the_blood_code_that_makes_and_sweeps_the_font_and_no_other(
-    tmp_path, monkeypatch
-):
-    """Over a copy of the programs' sources, an edit to Blood code that builds the tables, makes the font, reads it back, writes the sweep's facts or runs its driver or unit, to the kernel's packages, to the spec's loader, to a program's entry, to a manifest or to the glyph-name map, which the font's `cmap` is compiled from, moves both sweeps' keys, and an edit to the review's code, the kern recompile of the review's kerning view, `explain`, `probe` or `check-sets` moves neither (`SWEEP_BLOOD_ENTRIES`). The compiler is asked about this checkout alone, so the copy is answered with what it says the sweeps reach here, which a definition nothing calls leaves as it is."""
-    from engine.test_blood_build import checkout_answers
-
-    monkeypatch.setattr(blood_build, "_ask_reach", checkout_answers())
-    for path in {
-        source for name in blood_build.PROGRAMS for source in blood_build.source_paths(REPO_ROOT, name)
-    } | {REPO_ROOT / "uv.lock"}:
-        target = tmp_path / path.relative_to(REPO_ROOT)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, target)
-    _write_behavior_classes(tmp_path, ["namer-dot"])
-
-    def keys() -> dict[str, str | None]:
-        return {
-            "conform": ac.conform_skip_fingerprint(tmp_path, 4),
-            "deep": ac.deep_sweep_skip_fingerprint(tmp_path),
-        }
-
-    def moved(relative: str) -> set[str]:
-        before = keys()
-        name = "added_" + re.sub(r"\W", "_", relative)
-        with (tmp_path / "engine" / relative).open("a", encoding="utf-8") as source:
-            source.write(f"\nfn {name}() {{}}\n")
-        after = keys()
-        assert None not in (*before.values(), *after.values())
-        return {key for key in before if before[key] != after[key]}
-
-    before = keys()
-    for path in (tmp_path / blood_build.GLYPH_NAMES, tmp_path / blood_build.GLYPH_NAMES_SOURCE):
-        text = path.read_text(encoding="utf-8")
-        assert text.count("periodcentered: 0x00B7") == 1, path
-        path.write_text(text.replace("periodcentered: 0x00B7", "periodcentered: 0x2027"), encoding="utf-8")
-    after = keys()
-    assert None not in before.values() and all(before[key] != after[key] for key in before)
-
-    for relative in (
-        "sweep-blood/sweep.blood",
-        "sweep-blood/sweep_run.blood",
-        "kernel-blood/walk.blood",
-        "build-blood/sweep_facts.blood",
-        "build-blood/emit_gsub.blood",
-        "build-blood/compile.blood",
-        "build-blood/font_names.blood",
-        "build-blood/after_tables.blood",
-        "build-blood/after_read_back.blood",
-        "build-blood/table_build.blood",
-        "kernel-blood/fold.blood",
-        "spec-blood/load.blood",
-        "spec-main-blood/main.blood",
-        "sweep-main-blood/main.blood",
-        "sweep-blood/package.blood",
-        "sweep-main-blood/package.blood",
-        "spec-main-blood/package.blood",
-    ):
-        assert moved(relative) == {"conform", "deep"}, relative
-    for relative in (
-        "sweep-blood/snapshot.blood",
-        "sweep-blood/review_corpus.blood",
-        "sweep-blood/land.blood",
-        "sweep-blood/verdict_store.blood",
-        "build-blood/kern_compile.blood",
-        "build-blood/explain.blood",
-        "build-blood/probe.blood",
-        "build-blood/check_sets.blood",
-    ):
-        assert moved(relative) == set(), relative
-
-
-def test_deep_sweep_status_walks_unknown_never_run_due_and_current(tmp_path, monkeypatch):
-    store = tmp_path / "deep-sweep-green.json"
-    monkeypatch.setattr(cycle_paths, "DEEP_SWEEP_GREEN", store)
-    status, note = ac.deep_sweep_status(tmp_path)
-    assert status == "unknown"
-    assert "behavior-class sidecar" in note
-
-    _write_behavior_classes(tmp_path, ["namer-dot"])
-    status, note = ac.deep_sweep_status(tmp_path)
-    assert status == "never-run"
-    assert "make conform-deep" in note
-
-    fingerprint = ac.deep_sweep_skip_fingerprint(tmp_path)
-    assert fingerprint is not None
-    ac.record_deep_sweep_green(fingerprint, 5, files=ac.deep_sweep_skip_files(tmp_path), path=store)
-    record = ac.read_green_record(store)
-    assert record is not None
-    assert record["max_length"] == 5
-    assert ac.deep_sweep_status(tmp_path) == ("current", "maximum length 5")
-    assert ac.deep_sweep_status(tmp_path, max_length=4)[0] == "current"
-
-    assert ac.deep_sweep_status(tmp_path, max_length=6)[0] == "due"
-    assert "shorter" in ac.deep_sweep_status(tmp_path, max_length=6)[1]
-
-    _write_behavior_classes(tmp_path, ["namer-dot", "guard-form:zwnj"])
-    status, note = ac.deep_sweep_status(tmp_path)
-    assert status == "due"
-    assert "make conform-deep" in note
-    assert "class:guard-form:zwnj (new)" in note
-
-
-def test_a_shallower_deep_sweep_green_keeps_a_deeper_green_under_the_same_key(tmp_path, monkeypatch):
-    """A green run shallower than the recorded green under the same key keeps the recorded depth, so the sweep stays current at it; a deeper run raises the depth, and a run under a different key writes its own depth."""
-    store = tmp_path / "deep-sweep-green.json"
-    monkeypatch.setattr(cycle_paths, "DEEP_SWEEP_GREEN", store)
-    _write_behavior_classes(tmp_path, ["namer-dot"])
-    fingerprint = ac.deep_sweep_skip_fingerprint(tmp_path)
-    assert fingerprint is not None
-    files = ac.deep_sweep_skip_files(tmp_path)
-    ac.record_deep_sweep_green(fingerprint, 5, files=files, path=store)
-    ac.record_deep_sweep_green(fingerprint, 4, files=files, path=store)
-    assert ac.deep_sweep_status(tmp_path) == ("current", "maximum length 5")
-    ac.record_deep_sweep_green(fingerprint, 6, files=files, path=store)
-    assert ac.deep_sweep_status(tmp_path, max_length=6) == ("current", "maximum length 6")
-    ac.record_deep_sweep_green("another-key", 4, files=files, path=store)
-    record = ac.read_green_record(store)
-    assert record is not None
-    assert record["fingerprint"] == "another-key" and record["max_length"] == 4
+    green_record.clear_contradicted_green(path, "fp-other")
+    assert green_record.read_green_record(path) is not None
+    green_record.clear_contradicted_green(path, None)
+    assert green_record.read_green_record(path) is not None
+    green_record.clear_contradicted_green(path, "fp-1")
+    assert green_record.read_green_record(path) is None
 
 
 def test_cycle_summary_payload_carries_the_deep_sweep_status(monkeypatch):
-    monkeypatch.setattr(ac, "deep_sweep_status", lambda root=ac.ROOT, max_length=5: ("due", "a new shape"))
+    monkeypatch.setattr(
+        skip_keys, "deep_sweep_status", lambda root=ac.ROOT, max_length=5: ("due", "a new shape")
+    )
     payload = ac.cycle_summary_payload(_green_report(), [], _plan(), "ok")
     assert payload["deep_sweep"] == {"status": "due", "note": "a new shape"}
 
@@ -3631,43 +2724,19 @@ def test_the_deep_sweep_line_never_fails_the_summary(monkeypatch):
     def explode(root=ac.ROOT, max_length=5):
         raise OSError("no record")
 
-    monkeypatch.setattr(ac, "deep_sweep_status", explode)
+    monkeypatch.setattr(skip_keys, "deep_sweep_status", explode)
     assert ac._deep_sweep_report()[0] == "unknown"
     payload = ac.cycle_summary_payload(_green_report(), [], _plan(), "ok")
     assert payload["deep_sweep"]["status"] == "unknown"
 
 
-def test_run_build_skip_files_carry_the_lines_behind_the_fingerprint(tmp_path):
-    (tmp_path / "glyph_data" / "runes").mkdir(parents=True)
-    (tmp_path / "engine" / "out" / "build").mkdir(parents=True)
-    (tmp_path / "uv.lock").write_text("lock-1")
-    (tmp_path / "glyph_data" / "runes" / "qsX.yaml").write_text("a: 1\n")
-    files = ac.run_build_skip_files(tmp_path)
-    assert "glyph_data/runes/qsX.yaml" in files
-    assert "uv.lock" in files
-    assert ac._digest_lines(ac.run_build_skip_lines(tmp_path)) == ac.run_build_skip_fingerprint(tmp_path)
-
-
 def test_record_green_stores_the_files_and_the_reader_returns_them(tmp_path):
     path = tmp_path / "build-green.json"
-    ac.record_green(path, "fp-1", files={"glyph_data/runes/qsX.yaml": "d1"})
-    record = ac.read_green_record(path)
+    green_record.record_green(path, "fp-1", files={"glyph_data/runes/qsX.yaml": "d1"})
+    record = green_record.read_green_record(path)
     assert record is not None
     assert record["fingerprint"] == "fp-1"
     assert record["files"] == {"glyph_data/runes/qsX.yaml": "d1"}
-
-
-def test_moved_inputs_note_names_changed_new_and_gone():
-    record = {"files": {"a.yaml": "1", "b.yaml": "2", "gone.yaml": "3"}}
-    note = ac.moved_inputs_note(record, {"a.yaml": "1", "b.yaml": "9", "new.yaml": "4"})
-    assert note == "b.yaml (changed), new.yaml (new), gone.yaml (gone)"
-    assert ac.moved_inputs_note(None, {"a.yaml": "1"}) is None
-    assert ac.moved_inputs_note({"fingerprint": "fp"}, {"a.yaml": "1"}) is None
-    assert ac.moved_inputs_note(record, dict(record["files"])) is None
-    crowded = {"files": {f"file-{index:02}.yaml": "old" for index in range(12)}}
-    note = ac.moved_inputs_note(crowded, {name: "new" for name in crowded["files"]})
-    assert note is not None
-    assert note.endswith("and 4 more")
 
 
 def test_build_artifacts_present(tmp_path):
@@ -3698,110 +2767,6 @@ def test_build_artifacts_present(tmp_path):
     (build_out / "behavior_classes.json").write_text("{}")
     (build_out / "windows-every-set.tsv.gz.head").unlink()
     assert not ac.build_artifacts_present(tmp_path)
-
-
-def test_engine_gate_closure_scope_and_exemptions(tmp_path):
-    """The test checks both edges of the closure. The paths in `cycle_paths.ENGINE_GATE_EXEMPT_PREFIXES` are files no test reads: the JS-only jstests and the contact allow-list, which only the defect gate reads, so adding a contact signature does not re-run the suite. The other edge is `ENGINE_GATE_HARNESS_PATHS`, the files the suite reads outside engine/ and glyph_data/. Only listed paths are included, so `tools/outside.py` stays out, and `doc/glyph-names.md` is included although other Markdown is filtered out. A tracked file deleted in the working tree has nothing to read, so it stays out too."""
-    assert "engine/contact-allow.yaml" in cycle_paths.ENGINE_GATE_EXEMPT_PREFIXES
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    (tmp_path / "engine" / "review" / "jstests").mkdir(parents=True)
-    (tmp_path / "glyph_data" / "runes").mkdir(parents=True)
-    (tmp_path / "tools").mkdir()
-    (tmp_path / "engine" / "test_x.py").write_text("")
-    (tmp_path / "engine" / "NOTES.md").write_text("")
-    (tmp_path / "engine" / "review" / "jstests" / "x.test.js").write_text("")
-    (tmp_path / "engine" / "contact-allow.yaml").write_text("- signature: junction-1\n")
-    (tmp_path / "glyph_data" / "runes" / "qsX.yaml").write_text("")
-    (tmp_path / "tools" / "outside.py").write_text("")
-    (tmp_path / "conftest.py").write_text("")
-    (tmp_path / "pyproject.toml").write_text("")
-    (tmp_path / "uv.lock").write_text("")
-    for rel in ac.ENGINE_GATE_HARNESS_PATHS:
-        harness_file = tmp_path / rel
-        harness_file.parent.mkdir(parents=True, exist_ok=True)
-        harness_file.write_text("")
-    files = ac.engine_gate_closure_files(tmp_path)
-    assert files is not None
-    assert files == sorted(
-        [
-            "conftest.py",
-            "glyph_data/runes/qsX.yaml",
-            "pyproject.toml",
-            "engine/test_x.py",
-            "uv.lock",
-            *ac.ENGINE_GATE_HARNESS_PATHS,
-        ]
-    )
-    assert "doc/glyph-names.md" in files
-    assert "tools/outside.py" not in files
-    assert "engine/NOTES.md" not in files
-    subprocess.run(["git", "add", "engine/test_x.py"], cwd=tmp_path, check=True)
-    (tmp_path / "engine" / "test_x.py").unlink()
-    assert "engine/test_x.py" not in (ac.engine_gate_closure_files(tmp_path) or [])
-
-
-def test_engine_gate_closure_none_outside_git(tmp_path):
-    assert ac.engine_gate_closure_files(tmp_path) is None
-
-
-def test_an_absent_artifact_hashes_to_a_sentinel_rather_than_raising(tmp_path):
-    """Gate keys hash files through `_sha256_path`, and some of those files may be missing, such as a tracked file deleted from the worktree, so an unreadable path hashes as `absent` instead of raising. The autouse fixture returns `absent` for live artifact paths without calling the real function; a tmp path reaches the real function, so this test exercises its fallback."""
-    assert ac._sha256_path(tmp_path / "never-built.otf") == "absent"
-    assert ac._sha256_path(tmp_path) == "absent"
-    built = tmp_path / "built.otf"
-    built.write_bytes(b"OTTO")
-    assert ac._sha256_path(built) != "absent"
-
-
-def test_the_contracts_key_ignores_prose_in_runes(tmp_path):
-    """The lane key includes the rune files, because contracts tests load the live spec. A structural edit to a rune changes the key, and a ductus prose edit does not."""
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    (tmp_path / "glyph_data" / "runes").mkdir(parents=True)
-    rune = tmp_path / "glyph_data" / "runes" / "qsX.yaml"
-    rune.write_text("rune: qsX\nductus:\n  sole: |\n    A stroke.\n")
-    before = ac.contracts_closure(tmp_path)[0]
-    rune.write_text("rune: qsX\nductus:\n  sole: |\n    A different stroke.\n")
-    assert ac.contracts_closure(tmp_path)[0] == before
-    rune.write_text("rune: qsY\nductus:\n  sole: |\n    A different stroke.\n")
-    assert ac.contracts_closure(tmp_path)[0] != before
-
-
-def test_every_harness_file_moves_the_contracts_key(tmp_path):
-    """Every file in `ENGINE_GATE_HARNESS_PATHS` is read under `pytest engine/`, and `engine_gate_closure_files` names the reader of each entry. So editing any of them must change the lane key instead of skipping on a green record that did not see the edit."""
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
-    for rel in ac.ENGINE_GATE_HARNESS_PATHS:
-        harness_file = tmp_path / rel
-        harness_file.parent.mkdir(parents=True, exist_ok=True)
-        harness_file.write_text("")
-    previous = ac.contracts_closure(tmp_path)[0]
-    for rel in ac.ENGINE_GATE_HARNESS_PATHS:
-        (tmp_path / rel).write_text(f"{rel} moved\n")
-        current = ac.contracts_closure(tmp_path)[0]
-        assert current != previous, rel
-        previous = current
-
-
-def test_the_harness_roster_names_the_tools_modules_the_suite_imports():
-    """The harness roster's tools/ entries are exactly the tools/ modules a test under engine/ imports (`from tools.<name> import …`), the only tools/ files the suite opens. This test fails when a test starts or stops importing one and the roster does not follow."""
-    import ast
-
-    imported = set()
-    for path in (REPO_ROOT / "engine").glob("test_*.py"):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("tools."):
-                imported.add(f"tools/{node.module.removeprefix('tools.')}.py")
-            elif isinstance(node, ast.Import):
-                imported.update(
-                    f"tools/{alias.name.removeprefix('tools.')}.py"
-                    for alias in node.names
-                    if alias.name.startswith("tools.")
-                )
-    assert imported
-    assert {rel for rel in ac.ENGINE_GATE_HARNESS_PATHS if rel.startswith("tools/")} == imported
-
-
-def test_the_contracts_key_is_none_outside_git(tmp_path):
-    assert ac.contracts_closure(tmp_path) == (None, None)
 
 
 def test_corpus_build_skippable_matches_manifest(tmp_path):
@@ -3978,11 +2943,11 @@ def _upstream_keys(root):
     from engine.pipeline import fingerprint
 
     return {
-        "build": ac.run_build_skip_fingerprint(root),
-        "conform": ac.conform_skip_fingerprint(root),
+        "build": skip_keys.run_build_skip_fingerprint(root),
+        "conform": skip_keys.conform_skip_fingerprint(root),
         "tables": fingerprint.tables_value(root),
         "stage_a": fingerprint.stage_a(root),
-        "contracts": ac.contracts_closure(root)[0],
+        "contracts": contracts_closure.contracts_closure(root)[0],
     }
 
 
@@ -4062,7 +3027,9 @@ def test_run_cycle_never_spawns_a_skipped_engine_suite(monkeypatch):
     note = "input closure unchanged since its last green run; --fresh overrides"
     plan = _plan(skip_contracts=True, contracts_note=note)
     report = ac.CycleReport()
-    rc = ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=lambda *a, **k: _step())
+    rc = ac._run_cycle(
+        plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=lambda *a, **k: _step()
+    )
     assert rc == 0
     assert record == {"contracts": 0}
     assert report.gate_contracts.startswith("skipped (input closure unchanged")
@@ -4161,10 +3128,12 @@ def _unsettled_repo(tmp_path, monkeypatch, stamp="2026-07-17T20:24:44Z"):
     _seed_auto_repo(tmp_path, monkeypatch, stamp=stamp)
     (tmp_path / "var").mkdir()
     (tmp_path / "verdicts-autosave.json").write_text(json.dumps(_verdicts_doc(stamp, ["u-1"])))
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "key")
-    monkeypatch.setattr(ac, "make_test_closure_fingerprint", lambda root=None: None)
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "key")
+    monkeypatch.setattr(make_test_key, "make_test_closure_fingerprint", lambda root=None: None)
     monkeypatch.setattr(
-        ac, "contracts_closure", lambda root: ("no-match-contracts", {"key": "no-match-contracts"})
+        contracts_closure,
+        "contracts_closure",
+        lambda root: ("no-match-contracts", {"key": "no-match-contracts"}),
     )
 
 
@@ -4284,18 +3253,22 @@ def test_the_snapshot_install_after_run_build_runs_before_the_gates_and_the_corp
     )
     plan = _plan(skip_conform=True, skip_contracts=True)
     plan.snapshot_install = ac.DeferredInstall("d" * 64, "c" * 40)
-    ac._run_cycle(plan, ac.CycleReport(), ac._Emitter(), ac._ChildRegistry(), spawn=lambda *a, **k: _step())
+    ac._run_cycle(
+        plan, ac.CycleReport(), console.CycleConsole(), ac._ChildRegistry(), spawn=lambda *a, **k: _step()
+    )
     assert order[:2] == ["run_build", "install d c"]
     assert set(order[2:]) == {"gate:make-test", "corpus-build"}
     order.clear()
     monkeypatch.setattr(ac, "_do_run_build", lambda report, **_: order.append("run_build") or None)
-    ac._run_cycle(plan, ac.CycleReport(), ac._Emitter(), ac._ChildRegistry(), spawn=lambda *a, **k: _step())
+    ac._run_cycle(
+        plan, ac.CycleReport(), console.CycleConsole(), ac._ChildRegistry(), spawn=lambda *a, **k: _step()
+    )
     assert order == ["run_build", "install d c"]
     order.clear()
     ac._run_cycle(
         _plan(skip_conform=True, skip_contracts=True),
         ac.CycleReport(),
-        ac._Emitter(),
+        console.CycleConsole(),
         ac._ChildRegistry(),
         spawn=lambda *a, **k: _step(),
     )
@@ -4328,7 +3301,7 @@ def test_a_pass_that_remakes_the_snapshot_after_run_build_has_no_write_class_and
     ac._run_cycle(
         plan,
         ac.CycleReport(),
-        ac._Emitter(),
+        console.CycleConsole(),
         ac._ChildRegistry(),
         spawn=lambda *a, **k: _step(),
         timings=ct.CycleTimings(tmp_path / "j.ndjson"),
@@ -4350,7 +3323,7 @@ def test_a_pass_that_skips_run_build_remakes_the_snapshot_before_its_corpus_deci
         _unsettled_repo(tmp_path, monkeypatch)
     else:
         _moved_since_green(tmp_path, monkeypatch, "glyph_data/runes/qsNo.yaml#kern")
-        monkeypatch.setattr(ac, "stage_a_current", lambda root=None: True)
+        monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: True)
         monkeypatch.setattr(ac, "corpus_build_skippable", lambda *a, **k: True)
     deferred = ac.DeferredInstall("d" * 64, "c" * 40)
     events: list[str] = []
@@ -4426,8 +3399,10 @@ def test_a_green_pass_names_the_gates_it_owes_above_its_checklist(monkeypatch, c
 def test_main_auto_skips_the_engine_suite_even_when_run_build_runs_live(tmp_path, monkeypatch, capsys):
     """The suite's closure includes no build artifact, so a live rebuild cannot change its key during the pass, and the preflight can decide that skip in every run_build mode."""
     _unsettled_repo(tmp_path, monkeypatch)
-    monkeypatch.setattr(ac, "contracts_closure", lambda root: ("key-contracts", {"key": "key-contracts"}))
-    ac.record_green(cycle_paths.ENGINE_CONTRACTS_GREEN, "key-contracts")
+    monkeypatch.setattr(
+        contracts_closure, "contracts_closure", lambda root: ("key-contracts", {"key": "key-contracts"})
+    )
+    green_record.record_green(cycle_paths.ENGINE_CONTRACTS_GREEN, "key-contracts")
     assert ac.main(["--dry-run"]) == 0
     out = capsys.readouterr().out
     assert "SKIPPED (build inputs unchanged" not in out
@@ -4436,8 +3411,10 @@ def test_main_auto_skips_the_engine_suite_even_when_run_build_runs_live(tmp_path
 
 def test_main_forces_the_engine_suite_under_fresh(tmp_path, monkeypatch, capsys):
     _unsettled_repo(tmp_path, monkeypatch)
-    monkeypatch.setattr(ac, "contracts_closure", lambda root: ("key-contracts", {"key": "key-contracts"}))
-    ac.record_green(cycle_paths.ENGINE_CONTRACTS_GREEN, "key-contracts")
+    monkeypatch.setattr(
+        contracts_closure, "contracts_closure", lambda root: ("key-contracts", {"key": "key-contracts"})
+    )
+    green_record.record_green(cycle_paths.ENGINE_CONTRACTS_GREEN, "key-contracts")
     assert ac.main(["--dry-run", "--fresh"]) == 0
     out = capsys.readouterr().out
     assert "SKIPPED" not in out
@@ -4458,16 +3435,20 @@ def _full_build_step(out: str):
 def _moved_since_green(tmp_path, monkeypatch, moved="engine/contact-allow.yaml"):
     """Set up a repo whose last green build differs from the current inputs only in `moved`, with the build a kern-only rebuild stands on on disk (`kern_only_base_present`). The tests that use it each change one of these conditions and read the chosen mode from the plan."""
     _unsettled_repo(tmp_path, monkeypatch)
-    ac.record_green(cycle_paths.BUILD_GREEN, "green-key", files={moved: "before", "uv.lock": "lock-1"})
-    monkeypatch.setattr(ac, "run_build_skip_files", lambda root=None: {moved: "after", "uv.lock": "lock-1"})
-    monkeypatch.setattr(ac, "kern_only_base_present", lambda: True)
+    green_record.record_green(
+        cycle_paths.BUILD_GREEN, "green-key", files={moved: "before", "uv.lock": "lock-1"}
+    )
+    monkeypatch.setattr(
+        skip_keys, "run_build_skip_files", lambda root=None: {moved: "after", "uv.lock": "lock-1"}
+    )
+    monkeypatch.setattr(build_fonts, "kern_only_base_present", lambda: True)
 
 
 @pytest.mark.parametrize("moved", ["engine/contact-allow.yaml", "glyph_data/runes/qsX.yaml"])
 def test_main_builds_when_anything_but_kern_or_font_data_moved(tmp_path, monkeypatch, capsys, moved):
     """One moved label that does not reach the font alone plans a full build and a corpus build, a gate-side one included."""
     _moved_since_green(tmp_path, monkeypatch, moved)
-    monkeypatch.setattr(ac, "stage_a_current", lambda root=None: True)
+    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: True)
     assert ac.main(["--dry-run"]) == 0
     out = capsys.readouterr().out
     assert f"inputs moved since its last green: {moved} (changed)" in _step_lines(out, "build")
@@ -4483,8 +3464,8 @@ def test_main_rebuilds_the_font_and_the_corpus_when_the_stage_a_record_does_not_
     from engine.pipeline import fingerprint
 
     _unsettled_repo(tmp_path, monkeypatch)
-    ac.record_green(cycle_paths.BUILD_GREEN, "key")
-    monkeypatch.setattr(ac, "run_build_skip_files", lambda root=None: {})
+    green_record.record_green(cycle_paths.BUILD_GREEN, "key")
+    monkeypatch.setattr(skip_keys, "run_build_skip_files", lambda root=None: {})
     monkeypatch.setattr(ac, "corpus_build_skippable", lambda root=None: True)
     monkeypatch.setattr(fingerprint, "stage_a", lambda root: {"data": "d", "pipeline_code": "p"})
     build_out = tmp_path / "engine" / "out" / "build"
@@ -4501,29 +3482,14 @@ def test_main_rebuilds_the_font_and_the_corpus_when_the_stage_a_record_does_not_
     assert "uv run python -m engine.review.build" in _step_lines(out, "corpus-build")
 
 
-def test_stage_a_current_compares_the_record_against_the_live_sources(tmp_path, monkeypatch):
-    from engine.pipeline import fingerprint
-
-    out = tmp_path / "engine" / "out" / "build"
-    out.mkdir(parents=True)
-    monkeypatch.setattr(fingerprint, "stage_a", lambda root: {"data": "d", "pipeline_code": "p"})
-    assert ac.stage_a_current(tmp_path) is False
-    (out / fingerprint.STAGE_A_FILENAME).write_text(
-        json.dumps({"format": fingerprint.FORMAT, "data": "d", "pipeline_code": "p"})
-    )
-    assert ac.stage_a_current(tmp_path) is True
-    monkeypatch.setattr(fingerprint, "stage_a", lambda root: {"data": "moved", "pipeline_code": "p"})
-    assert ac.stage_a_current(tmp_path) is False
-
-
 @pytest.mark.parametrize("lacking", [None, "stage-a", "build"])
 def test_main_plans_a_kern_only_rebuild_only_over_a_build_it_can_stand_on(
     tmp_path, monkeypatch, capsys, lacking
 ):
     """Only a kern line moved since the last green. A kern-only rebuild keeps the Manual-pin summary it finds, so it is planned only when the Stage A record matches the sources, which shows a passing run over these inputs wrote that summary; after a build that went red at a gate, or whose record was declined, there is none. It is planned only over a build on disk its child accepts too (`kern_only_base_present`), or the child would refuse and be planned again on every pass until `--fresh`. Otherwise the pass runs a full build."""
     _moved_since_green(tmp_path, monkeypatch, moved="glyph_data/runes/qsNo.yaml#kern")
-    monkeypatch.setattr(ac, "stage_a_current", lambda root=None: lacking != "stage-a")
-    monkeypatch.setattr(ac, "kern_only_base_present", lambda: lacking != "build")
+    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: lacking != "stage-a")
+    monkeypatch.setattr(build_fonts, "kern_only_base_present", lambda: lacking != "build")
     assert ac.main(["--dry-run"]) == 0
     out = capsys.readouterr().out
     if lacking is None:
@@ -4539,7 +3505,7 @@ def test_a_kern_only_rebuild_builds_the_corpus_without_asking_whether_it_could_s
 ):
     """A kern-only rebuild rewrites Senior-Regular.otf and kern.tsv, which the table-diff corpus's after font and kerning units show, so the pass builds the corpus without asking the skip or the assets refresh, which compare against the font on disk before run_build rewrites it."""
     _moved_since_green(tmp_path, monkeypatch, moved="glyph_data/runes/qsNo.yaml#kern")
-    monkeypatch.setattr(ac, "stage_a_current", lambda root=None: True)
+    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: True)
     monkeypatch.setattr(
         ac, "corpus_build_skippable", lambda *a, **k: pytest.fail("asked the corpus skip on a kern-only pass")
     )
@@ -4552,7 +3518,7 @@ def test_a_kern_only_rebuild_builds_the_corpus_without_asking_whether_it_could_s
 def test_main_plans_a_full_build_under_fresh(tmp_path, monkeypatch, capsys):
     """--fresh disables the skip and the kern-only rebuild. It covers the case no input fingerprint can detect: an artifact on disk that is wrong for some other reason."""
     _moved_since_green(tmp_path, monkeypatch, "glyph_data/runes/qsNo.yaml#kern")
-    monkeypatch.setattr(ac, "stage_a_current", lambda root=None: True)
+    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: True)
     assert ac.main(["--dry-run", "--fresh"]) == 0
     out = capsys.readouterr().out
     assert "--kern-only" not in out
@@ -4564,9 +3530,11 @@ def test_run_cycle_skips_the_sweep_after_run_build_on_the_key_the_finished_artif
 ):
     """The conform skip is decided after run_build, not in the plan, because only a finished build knows what the font came out as. Every run_build mode (skipped, kern-only, rebuilt) ends on this same key. A skip over the artifacts the pass leaves behind is recorded as "proved", which is what `review/status.py` needs to call a corpus ready for review."""
     monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", tmp_path / "conform-green.json")
-    monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=None: "cfp")
-    monkeypatch.setattr(ac, "contracts_closure", lambda root: ("rfp-contracts", {"key": "rfp-contracts"}))
-    ac.record_green(cycle_paths.CONFORM_GREEN, "cfp")
+    monkeypatch.setattr(skip_keys, "conform_skip_fingerprint", lambda root=None, max_length=None: "cfp")
+    monkeypatch.setattr(
+        contracts_closure, "contracts_closure", lambda root: ("rfp-contracts", {"key": "rfp-contracts"})
+    )
+    green_record.record_green(cycle_paths.CONFORM_GREEN, "cfp")
     swept: list[list[str]] = []
 
     def conform_spy(queue, make_fut, spawn, emit, registry, argv):
@@ -4582,7 +3550,12 @@ def test_run_cycle_skips_the_sweep_after_run_build_on_the_key_the_finished_artif
 
     plan = _plan()
     report = ac.CycleReport()
-    assert ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=lambda *a, **k: _step()) == 0
+    assert (
+        ac._run_cycle(
+            plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=lambda *a, **k: _step()
+        )
+        == 0
+    )
     assert swept == []
     assert report.conform_proven is True
     assert report.gate_conform == f"skipped ({ac.CONFORM_SKIP_NOTE})"
@@ -4596,9 +3569,11 @@ def test_run_cycle_skips_the_sweep_after_run_build_on_the_key_the_finished_artif
 def test_run_cycle_sweeps_when_the_finished_artifacts_carry_no_green(monkeypatch, tmp_path, capsys):
     """The converse: when the finished artifacts' key matches no green record, the sweep runs. This is why the skip cannot be decided in the plan, which is resolved before run_build has changed the font."""
     monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", tmp_path / "conform-green.json")
-    monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=None: "cfp")
-    monkeypatch.setattr(ac, "contracts_closure", lambda root: ("rfp-contracts", {"key": "rfp-contracts"}))
-    ac.record_green(cycle_paths.CONFORM_GREEN, "a-font-ago")
+    monkeypatch.setattr(skip_keys, "conform_skip_fingerprint", lambda root=None, max_length=None: "cfp")
+    monkeypatch.setattr(
+        contracts_closure, "contracts_closure", lambda root: ("rfp-contracts", {"key": "rfp-contracts"})
+    )
+    green_record.record_green(cycle_paths.CONFORM_GREEN, "a-font-ago")
     swept: list[list[str]] = []
 
     def conform_spy(queue, make_fut, spawn, emit, registry, argv):
@@ -4614,7 +3589,12 @@ def test_run_cycle_sweeps_when_the_finished_artifacts_carry_no_green(monkeypatch
 
     plan = _plan()
     report = ac.CycleReport()
-    assert ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=lambda *a, **k: _step()) == 0
+    assert (
+        ac._run_cycle(
+            plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=lambda *a, **k: _step()
+        )
+        == 0
+    )
     assert len(swept) == 1
     assert report.conform_proven is False
     assert report.gate_conform == "green"
@@ -4629,10 +3609,10 @@ def test_do_run_build_skip_reads_recorded_summaries(monkeypatch, tmp_path):
     files["manual_pins"].write_text(json.dumps({"pass": True, "pins_in_scope": 143, "replayed": 143}))
     green = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
-    ac.record_green(green, "fp-live")
+    green_record.record_green(green, "fp-live")
     original = green.read_bytes()
     monkeypatch.setattr(
-        ac, "run_build_skip_fingerprint", lambda root=None: pytest.fail("skip recomputed inputs")
+        skip_keys, "run_build_skip_fingerprint", lambda root=None: pytest.fail("skip recomputed inputs")
     )
 
     def no_spawn(*a, **k):
@@ -4642,7 +3622,7 @@ def test_do_run_build_skip_reads_recorded_summaries(monkeypatch, tmp_path):
     gate = ac._do_run_build(
         report,
         spawn=no_spawn,
-        emit=ac._Emitter(),
+        emit=console.CycleConsole(),
         registry=ac._ChildRegistry(),
         skip=True,
         skip_note="test skip",
@@ -4661,8 +3641,10 @@ def test_do_run_build_records_green_only_when_fingerprint_stable(monkeypatch, tm
     monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
     green = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
-    monkeypatch.setattr(ac, "run_build_skip_files", lambda root=None: {"engine/contact-allow.yaml": "d1"})
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    monkeypatch.setattr(
+        skip_keys, "run_build_skip_files", lambda root=None: {"engine/contact-allow.yaml": "d1"}
+    )
 
     def write_summaries(*a, **k):
         files["pipeline"].write_text(json.dumps({"defect_errors": []}))
@@ -4673,14 +3655,14 @@ def test_do_run_build_records_green_only_when_fingerprint_stable(monkeypatch, tm
     gate = ac._do_run_build(
         report,
         spawn=write_summaries,
-        emit=ac._Emitter(),
+        emit=console.CycleConsole(),
         registry=ac._ChildRegistry(),
         argv=["uv", "run", "python", "-m", "engine.pipeline.run_build"],
         record=True,
         fingerprint="fp-live",
     )
     assert gate is not None and gate.ok
-    record = ac.read_green_record(green)
+    record = green_record.read_green_record(green)
     assert record is not None
     assert record["fingerprint"] == "fp-live"
 
@@ -4688,14 +3670,14 @@ def test_do_run_build_records_green_only_when_fingerprint_stable(monkeypatch, tm
     gate = ac._do_run_build(
         report,
         spawn=write_summaries,
-        emit=ac._Emitter(),
+        emit=console.CycleConsole(),
         registry=ac._ChildRegistry(),
         argv=["uv", "run", "python", "-m", "engine.pipeline.run_build"],
         record=True,
         fingerprint="fp-from-before-a-mid-run-edit",
     )
     assert gate is not None and gate.ok
-    assert ac.read_green_record(green) is None
+    assert green_record.read_green_record(green) is None
 
 
 def _kern_only_world(monkeypatch, tmp_path):
@@ -4704,13 +3686,13 @@ def _kern_only_world(monkeypatch, tmp_path):
     monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
     green = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     monkeypatch.setattr(
-        ac, "run_build_skip_files", lambda root=None: {"glyph_data/runes/qsNo.yaml#kern": "k2"}
+        skip_keys, "run_build_skip_files", lambda root=None: {"glyph_data/runes/qsNo.yaml#kern": "k2"}
     )
     monkeypatch.setattr(ac, "tables_stamped", lambda: True)
-    monkeypatch.setattr(ac, "stage_a_current", lambda root=None: True)
-    ac.record_green(green, "fp-prior", files={"glyph_data/runes/qsNo.yaml#kern": "k1"})
+    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: True)
+    green_record.record_green(green, "fp-prior", files={"glyph_data/runes/qsNo.yaml#kern": "k1"})
     files["pipeline"].write_text(json.dumps({"defect_errors": [], "gsub_rule_count": 4211}))
     files["manual_pins"].write_text(json.dumps({"pass": True, "pins_in_scope": 143, "replayed": 143}))
     return files, green
@@ -4721,7 +3703,7 @@ def _run_kern_only_child(spawn):
     return ac._do_run_build(
         report,
         spawn=spawn,
-        emit=ac._Emitter(),
+        emit=console.CycleConsole(),
         registry=ac._ChildRegistry(),
         argv=["uv", "run", "python", "-m", "engine.pipeline.run_build", "--kern-only"],
         kern_only=True,
@@ -4748,7 +3730,7 @@ def test_do_run_build_kern_only_deletes_no_summary_and_records_the_green_its_chi
     assert survivors == ["manual_pins", "pipeline"]
     assert spawned == [ac.BUILD_KERN_ONLY_STEP]
     assert gate is not None and gate.ok
-    record = ac.read_green_record(green)
+    record = green_record.read_green_record(green)
     assert record is not None and record["fingerprint"] == "fp-live"
 
 
@@ -4763,9 +3745,9 @@ def test_a_failed_kern_only_child_is_red_and_leaves_the_next_pass_a_kern_only_re
     gate = _run_kern_only_child(failing)
     assert gate is not None and not gate.ok
     assert {name: path.read_bytes() for name, path in files.items()} == before
-    record = ac.read_green_record(green)
+    record = green_record.read_green_record(green)
     assert record is not None and record["fingerprint"] == "fp-prior"
-    assert ac.kern_only_rebuild(record, ac.run_build_skip_files(tmp_path)) == [
+    assert skip_keys.kern_only_rebuild(record, skip_keys.run_build_skip_files(tmp_path)) == [
         "glyph_data/runes/qsNo.yaml#kern"
     ]
 
@@ -4778,7 +3760,7 @@ def test_a_kern_only_child_overtaken_before_it_publishes_leaves_the_green_it_was
     from engine.pipeline import run_build_gates
 
     files, green = _kern_only_world(monkeypatch, tmp_path)
-    ac.record_green(green, "fp-live", files=ac.run_build_skip_files(tmp_path))
+    green_record.record_green(green, "fp-live", files=skip_keys.run_build_skip_files(tmp_path))
     green_record.mark_artifacts_replaced(green)
     marked = green.read_bytes()
     if on_disk == "rejected":
@@ -4807,13 +3789,13 @@ def test_a_red_child_deletes_a_green_only_while_the_inputs_still_give_its_key(
     monkeypatch, tmp_path, mode, held, summaries
 ):
     files, green = _kern_only_world(monkeypatch, tmp_path)
-    ac.record_green(green, "fp-live", files=ac.run_build_skip_files(tmp_path))
+    green_record.record_green(green, "fp-live", files=skip_keys.run_build_skip_files(tmp_path))
     green_record.mark_artifacts_replaced(green)
     marked = green.read_bytes()
 
     def red(name, argv, **kwargs):
         if not held:
-            monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-edited")
+            monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-edited")
         _write_pass_summaries(files)
         if summaries == "missing":
             files["pipeline"].unlink()
@@ -4824,7 +3806,7 @@ def test_a_red_child_deletes_a_green_only_while_the_inputs_still_give_its_key(
     ac._do_run_build(
         ac.CycleReport(),
         spawn=red,
-        emit=ac._Emitter(),
+        emit=console.CycleConsole(),
         registry=ac._ChildRegistry(),
         kern_only=mode == "kern-only",
         record=True,
@@ -4840,7 +3822,7 @@ def test_a_kern_only_child_green_is_not_recorded_over_a_stage_a_record_that_does
     monkeypatch, tmp_path
 ):
     files, green = _kern_only_world(monkeypatch, tmp_path)
-    monkeypatch.setattr(ac, "stage_a_current", lambda root=None: False)
+    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: False)
 
     def kern_only(name, argv, **kwargs):
         files["pipeline"].write_text(json.dumps({"defect_errors": [], "gsub_rule_count": 4212}))
@@ -4848,33 +3830,8 @@ def test_a_kern_only_child_green_is_not_recorded_over_a_stage_a_record_that_does
 
     gate = _run_kern_only_child(kern_only)
     assert gate is not None and gate.ok
-    record = ac.read_green_record(green)
+    record = green_record.read_green_record(green)
     assert record is not None and record["fingerprint"] == "fp-prior"
-
-
-def test_a_kern_only_rebuild_is_planned_only_when_every_moved_label_is_a_kern_line():
-    """`kern_only_rebuild` names the moved labels when every one is a rune's kern line, and None when there is no prior record, nothing moved, or anything else moved. A kern line is not gate-side, since the font must be compiled again."""
-    prior = {"files": {"glyph_data/runes/qsNo.yaml#kern": "k1", "glyph_data/runes/qsNo.yaml": "r1"}}
-    kern_moved = {"glyph_data/runes/qsNo.yaml#kern": "k2", "glyph_data/runes/qsNo.yaml": "r1"}
-    both_moved = {"glyph_data/runes/qsNo.yaml#kern": "k2", "glyph_data/runes/qsNo.yaml": "r2"}
-    assert ac.kern_only_rebuild(prior, kern_moved) == ["glyph_data/runes/qsNo.yaml#kern"]
-    assert ac.kern_only_rebuild(prior, both_moved) is None
-    assert ac.kern_only_rebuild(prior, prior["files"]) is None
-    assert ac.kern_only_rebuild(None, kern_moved) is None
-    assert not ac.gate_side_label("glyph_data/runes/qsNo.yaml#kern")
-    assert not ac.only_gate_side_moved(prior, kern_moved)
-
-
-def test_a_marked_green_plans_only_a_pass_that_replaces_the_files_it_no_longer_describes():
-    """A run since the green replaced its files (`green_record.mark_artifacts_replaced`). With nothing moved the font alone is recompiled, which puts the green build's back, and no gate-side red gives a record its files back."""
-    kern, allow = "glyph_data/runes/qsNo.yaml#kern", "engine/contact-allow.yaml"
-    stored = {kern: "k1", allow: "a1"}
-    marked = {"fingerprint": "", "replaced": "fp", "files": stored}
-    assert ac.kern_only_rebuild(marked, dict(stored)) == []
-    assert ac.kern_only_rebuild(marked, {**stored, kern: "k2"}) == [kern]
-    assert ac.kern_only_rebuild(marked, {**stored, allow: "a2"}) is None
-    assert not ac.only_gate_side_moved(marked, {**stored, allow: "a2"})
-    assert ac.kern_only_rebuild({"fingerprint": "", "replaced": "fp"}, dict(stored)) is None
 
 
 @pytest.mark.parametrize("standing", [True, False])
@@ -4883,9 +3840,9 @@ def test_main_recompiles_the_font_when_nothing_moved_since_a_green_whose_files_a
 ):
     """A kern edit the gates rejected is reverted: the key is the last green's again, and the font on disk is the rejected one. The pass is a kern-only rebuild, or the whole build when the Stage A record does not stand, and never the plain skip."""
     _moved_since_green(tmp_path, monkeypatch)
-    ac.record_green(cycle_paths.BUILD_GREEN, "key", files=ac.run_build_skip_files())
+    green_record.record_green(cycle_paths.BUILD_GREEN, "key", files=skip_keys.run_build_skip_files())
     monkeypatch.setattr(ac, "build_artifacts_present", lambda root=None: True)
-    monkeypatch.setattr(ac, "stage_a_current", lambda root=None: standing)
+    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: standing)
     green_record.mark_artifacts_replaced(cycle_paths.BUILD_GREEN)
     assert ac.main(["--dry-run"]) == 0
     row = _step_lines(capsys.readouterr().out, "build")
@@ -4899,7 +3856,7 @@ def test_main_recompiles_a_font_that_is_not_the_one_the_green_build_wrote(tmp_pa
     _moved_since_green(tmp_path, monkeypatch)
     for font in cycle_paths.BUILD_FONTS:
         font.write_bytes(b"built")
-    files = ac.run_build_skip_files()
+    files = skip_keys.run_build_skip_files()
     assert green_record.settle_green(
         cycle_paths.BUILD_GREEN,
         "key",
@@ -4909,16 +3866,16 @@ def test_main_recompiles_a_font_that_is_not_the_one_the_green_build_wrote(tmp_pa
         fonts=cycle_paths.BUILD_FONTS,
     )
     monkeypatch.setattr(ac, "build_artifacts_present", lambda root=None: True)
-    monkeypatch.setattr(ac, "stage_a_current", lambda root=None: True)
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "key")
+    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: True)
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "key")
     assert ac.main(["--dry-run"]) == 0
     assert "SKIPPED" in _step_lines(capsys.readouterr().out, "build")
     cycle_paths.BUILD_FONTS[1].write_bytes(b"edited")
     assert ac.main(["--dry-run"]) == 0
     row = _step_lines(capsys.readouterr().out, "build")
     assert "--kern-only" in row and "SKIPPED" not in row
-    green = ac.read_green_record(cycle_paths.BUILD_GREEN)
-    assert not ac.only_gate_side_moved(green, {**files, "engine/contact-allow.yaml": "moved"})
+    green = green_record.read_green_record(cycle_paths.BUILD_GREEN)
+    assert not skip_keys.only_gate_side_moved(green, {**files, "engine/contact-allow.yaml": "moved"})
 
 
 def test_a_mark_keeps_everything_but_the_key_and_a_red_or_a_green_replaces_it(tmp_path):
@@ -4926,46 +3883,24 @@ def test_a_mark_keeps_everything_but_the_key_and_a_red_or_a_green_replaces_it(tm
     path = tmp_path / "build-green.json"
     green_record.mark_artifacts_replaced(path)
     assert not path.exists()
-    ac.record_green(path, "fp-1", files={"a": "1"})
-    green = ac.read_green_record(path)
+    green_record.record_green(path, "fp-1", files={"a": "1"})
+    green = green_record.read_green_record(path)
     assert green is not None and not green_record.artifacts_replaced(green)
     green_record.mark_artifacts_replaced(path)
-    marked = ac.read_green_record(path)
+    marked = green_record.read_green_record(path)
     assert marked == {**green, "fingerprint": "", "replaced": "fp-1"}
     green_record.mark_artifacts_replaced(path)
-    assert ac.read_green_record(path) == marked and green_record.artifacts_replaced(marked)
+    assert green_record.read_green_record(path) == marked and green_record.artifacts_replaced(marked)
     green_record.restore_artifacts(path)
-    assert ac.read_green_record(path) == green
+    assert green_record.read_green_record(path) == green
     green_record.restore_artifacts(path)
-    assert ac.read_green_record(path) == green
+    assert green_record.read_green_record(path) == green
     green_record.mark_artifacts_replaced(path)
-    ac.clear_contradicted_green(path, "fp-2")
-    ac.clear_contradicted_green(path, "")
-    assert ac.read_green_record(path) == marked
-    ac.clear_contradicted_green(path, "fp-1")
-    assert ac.read_green_record(path) is None
-
-
-def test_a_kern_only_rebuild_also_recompiles_the_font_over_moved_font_data():
-    """A font-data line (`fingerprint.font_data_lines`) reaches the font alone, as a kern line does, so a pass whose moved labels are kern lines and font-data lines plans a kern-only rebuild, and one where a table-side input moved beside them does not."""
-    prior = {
-        "files": {
-            "glyph_data/runes/qsNo.yaml#kern": "k1",
-            "glyph_data/latin_letters.yaml#font": "l1",
-            "glyph_data/runes/qsNo.yaml": "r1",
-        }
-    }
-    latin_moved = {**prior["files"], "glyph_data/latin_letters.yaml#font": "l2"}
-    both_moved = {**latin_moved, "glyph_data/runes/qsNo.yaml#kern": "k2"}
-    rune_moved = {**latin_moved, "glyph_data/runes/qsNo.yaml": "r2"}
-    assert ac.kern_only_rebuild(prior, latin_moved) == ["glyph_data/latin_letters.yaml#font"]
-    assert ac.kern_only_rebuild(prior, both_moved) == [
-        "glyph_data/latin_letters.yaml#font",
-        "glyph_data/runes/qsNo.yaml#kern",
-    ]
-    assert ac.kern_only_rebuild(prior, rune_moved) is None
-    assert ac.font_data_label("glyph_data/latin_letters.yaml#font")
-    assert not ac.gate_side_label("glyph_data/latin_letters.yaml#font")
+    green_record.clear_contradicted_green(path, "fp-2")
+    green_record.clear_contradicted_green(path, "")
+    assert green_record.read_green_record(path) == marked
+    green_record.clear_contradicted_green(path, "fp-1")
+    assert green_record.read_green_record(path) is None
 
 
 def test_a_kern_only_plan_spawns_the_kern_only_child_and_sizes_no_fanout():
@@ -4995,7 +3930,7 @@ def test_do_run_build_a_full_build_clears_the_summaries_a_kern_only_rebuild_keep
     gate = ac._do_run_build(
         ac.CycleReport(),
         spawn=full_build,
-        emit=ac._Emitter(),
+        emit=console.CycleConsole(),
         registry=ac._ChildRegistry(),
         argv=["uv", "run", "python", "-m", "engine.pipeline.run_build"],
     )
@@ -5009,8 +3944,8 @@ def test_do_run_build_red_deletes_matching_green(monkeypatch, tmp_path):
     monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
     green = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-1")
-    ac.record_green(green, "fp-1")
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-1")
+    green_record.record_green(green, "fp-1")
 
     def write_red(*a, **k):
         files["pipeline"].write_text(json.dumps({"defect_errors": ["boom"]}))
@@ -5021,16 +3956,16 @@ def test_do_run_build_red_deletes_matching_green(monkeypatch, tmp_path):
     gate = ac._do_run_build(
         report,
         spawn=write_red,
-        emit=ac._Emitter(),
+        emit=console.CycleConsole(),
         registry=ac._ChildRegistry(),
         argv=["uv", "run", "python", "-m", "engine.pipeline.run_build"],
         record=True,
         fingerprint="fp-1",
     )
     assert gate is not None and not gate.ok
-    assert ac.read_green_record(green) is None
+    assert green_record.read_green_record(green) is None
 
-    ac.record_green(green, "fp-1")
+    green_record.record_green(green, "fp-1")
 
     def no_spawn(*a, **k):
         raise AssertionError("skip path must not spawn")
@@ -5038,7 +3973,7 @@ def test_do_run_build_red_deletes_matching_green(monkeypatch, tmp_path):
     gate = ac._do_run_build(
         report,
         spawn=no_spawn,
-        emit=ac._Emitter(),
+        emit=console.CycleConsole(),
         registry=ac._ChildRegistry(),
         skip=True,
         skip_note="test",
@@ -5046,7 +3981,7 @@ def test_do_run_build_red_deletes_matching_green(monkeypatch, tmp_path):
         fingerprint="fp-1",
     )
     assert gate is not None and not gate.ok
-    assert ac.read_green_record(green) is None
+    assert green_record.read_green_record(green) is None
 
 
 @pytest.mark.parametrize("kern_only", [False, True])
@@ -5056,14 +3991,14 @@ def test_do_run_build_nonzero_exit_overrides_passing_summaries(monkeypatch, tmp_
     monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
     green = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     monkeypatch.setattr(
-        ac, "run_build_skip_files", lambda root=None: {"glyph_data/runes/qsNo.yaml#kern": "d2"}
+        skip_keys, "run_build_skip_files", lambda root=None: {"glyph_data/runes/qsNo.yaml#kern": "d2"}
     )
     monkeypatch.setattr(ac, "tables_stamped", lambda: True)
-    monkeypatch.setattr(ac, "stage_a_current", lambda root=None: True)
+    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: True)
     key = "fp-unrelated" if prior == "unrelated" else "fp-live"
-    ac.record_green(green, key, files={"glyph_data/runes/qsNo.yaml#kern": "d1"})
+    green_record.record_green(green, key, files={"glyph_data/runes/qsNo.yaml#kern": "d1"})
     original = green.read_bytes()
     _write_pass_summaries(files)
     timings = CycleTimings(tmp_path / "timings.ndjson")
@@ -5071,14 +4006,14 @@ def test_do_run_build_nonzero_exit_overrides_passing_summaries(monkeypatch, tmp_
     def child(name, argv, **kwargs):
         _write_pass_summaries(files)
         if prior == "invalidated":
-            ac.clear_contradicted_green(green, "fp-live")
+            green_record.clear_contradicted_green(green, "fp-live")
         return _step(name, 9)
 
     report = ac.CycleReport()
     gate = ac._do_run_build(
         report,
         spawn=child,
-        emit=ac._Emitter(),
+        emit=console.CycleConsole(),
         registry=ac._ChildRegistry(),
         kern_only=kern_only,
         record=True,
@@ -5106,15 +4041,15 @@ def test_do_run_build_missing_summaries_clear_only_matching_green(monkeypatch, t
     files["pipeline"].write_text(json.dumps({"defect_errors": ["E-CONTACT stale"]}))
     green = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
-    ac.record_green(green, key, files={"glyph_data/runes/qsNo.yaml#kern": "d1"})
+    green_record.record_green(green, key, files={"glyph_data/runes/qsNo.yaml#kern": "d1"})
     original = green.read_bytes()
     monkeypatch.setattr(
-        ac, "run_build_skip_files", lambda root=None: {"glyph_data/runes/qsNo.yaml#kern": "d2"}
+        skip_keys, "run_build_skip_files", lambda root=None: {"glyph_data/runes/qsNo.yaml#kern": "d2"}
     )
     monkeypatch.setattr(ac, "tables_stamped", lambda: True)
-    monkeypatch.setattr(ac, "stage_a_current", lambda root=None: True)
+    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: True)
     monkeypatch.setattr(
-        ac,
+        skip_keys,
         "run_build_skip_fingerprint",
         lambda root=None: "fp-live" if key == "fp-live" else pytest.fail("red recomputed inputs"),
     )
@@ -5126,7 +4061,7 @@ def test_do_run_build_missing_summaries_clear_only_matching_green(monkeypatch, t
     gate = ac._do_run_build(
         ac.CycleReport(),
         spawn=child,
-        emit=ac._Emitter(),
+        emit=console.CycleConsole(),
         registry=ac._ChildRegistry(),
         skip=mode == "skip",
         kern_only=mode == "kern-only",
@@ -5168,12 +4103,14 @@ def test_do_run_build_kern_only_records_only_an_eligible_stable_rebuild(
     elif condition == "unchanged":
         current = dict(prior_files)
     if condition != "missing-prior":
-        ac.record_green(green, "fp-prior", files=None if condition == "legacy-prior" else prior_files)
+        green_record.record_green(
+            green, "fp-prior", files=None if condition == "legacy-prior" else prior_files
+        )
     original = green.read_bytes() if green.exists() else None
-    monkeypatch.setattr(ac, "run_build_skip_files", lambda root=None: dict(current))
+    monkeypatch.setattr(skip_keys, "run_build_skip_files", lambda root=None: dict(current))
     state = {"finished": False}
     monkeypatch.setattr(
-        ac,
+        skip_keys,
         "run_build_skip_fingerprint",
         lambda root=None: "fp-edited" if condition == "drift" and state["finished"] else "fp-live",
     )
@@ -5182,7 +4119,7 @@ def test_do_run_build_kern_only_records_only_an_eligible_stable_rebuild(
         "tables_stamped",
         lambda: condition != "stale-before" and not (condition == "stale-after" and state["finished"]),
     )
-    monkeypatch.setattr(ac, "stage_a_current", lambda root=None: True)
+    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: True)
     _write_pass_summaries(files)
 
     def child(name, argv, **kwargs):
@@ -5193,7 +4130,7 @@ def test_do_run_build_kern_only_records_only_an_eligible_stable_rebuild(
     gate = ac._do_run_build(
         ac.CycleReport(),
         spawn=child,
-        emit=ac._Emitter(),
+        emit=console.CycleConsole(),
         registry=ac._ChildRegistry(),
         kern_only=True,
         record=True,
@@ -5202,13 +4139,17 @@ def test_do_run_build_kern_only_records_only_an_eligible_stable_rebuild(
 
     assert gate is not None and gate.ok
     if condition == "eligible":
-        record = ac.read_green_record(green)
+        record = green_record.read_green_record(green)
         assert record is not None and record["fingerprint"] == "fp-live"
         assert record["files"] == current
     else:
         if condition == "drift":
-            record = ac.read_green_record(green)
-            assert record is not None and ac.artifacts_replaced(record) and record["files"] == prior_files
+            record = green_record.read_green_record(green)
+            assert (
+                record is not None
+                and green_record.artifacts_replaced(record)
+                and record["files"] == prior_files
+            )
         else:
             assert (green.read_bytes() if green.exists() else None) == original
         assert "green not recorded" in capsys.readouterr().out
@@ -5222,24 +4163,24 @@ def test_a_cycles_build_whose_inputs_moved_withdraws_a_green_another_build_recor
     green = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
-    monkeypatch.setattr(ac, "run_build_skip_files", lambda root=None: {})
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-put-back")
+    monkeypatch.setattr(skip_keys, "run_build_skip_files", lambda root=None: {})
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-put-back")
 
     def child(name, argv, **kwargs):
-        ac.record_green(green, "fp-put-back", files={})
+        green_record.record_green(green, "fp-put-back", files={})
         _write_pass_summaries(files)
         return _step(name)
 
     gate = ac._do_run_build(
         ac.CycleReport(),
         spawn=child,
-        emit=ac._Emitter(),
+        emit=console.CycleConsole(),
         registry=ac._ChildRegistry(),
         record=True,
         fingerprint="fp-edited",
     )
     assert gate is not None and gate.ok
-    assert ac.artifacts_replaced(ac.read_green_record(green))
+    assert green_record.artifacts_replaced(green_record.read_green_record(green))
 
 
 @pytest.mark.parametrize("kern_only", [False, True])
@@ -5256,11 +4197,11 @@ def test_do_run_build_settles_a_green_only_while_the_build_directory_is_its_chil
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
     prior = {"glyph_data/runes/qsNo.yaml#kern": "d1"}
     current = {"glyph_data/runes/qsNo.yaml#kern": "d2"}
-    ac.record_green(green, "fp-prior", files=prior)
-    monkeypatch.setattr(ac, "run_build_skip_files", lambda root=None: dict(current))
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    green_record.record_green(green, "fp-prior", files=prior)
+    monkeypatch.setattr(skip_keys, "run_build_skip_files", lambda root=None: dict(current))
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     monkeypatch.setattr(ac, "tables_stamped", lambda: True)
-    monkeypatch.setattr(ac, "stage_a_current", lambda root=None: True)
+    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: True)
     monkeypatch.setenv(ct.CYCLE_RUN_ENV, "ours")
     _write_pass_summaries(files)
     build_out = cycle_paths.BUILD_OUT
@@ -5291,7 +4232,7 @@ def test_do_run_build_settles_a_green_only_while_the_build_directory_is_its_chil
         gate = ac._do_run_build(
             ac.CycleReport(),
             spawn=child,
-            emit=ac._Emitter(),
+            emit=console.CycleConsole(),
             registry=ac._ChildRegistry(),
             kern_only=kern_only,
             record=True,
@@ -5299,7 +4240,7 @@ def test_do_run_build_settles_a_green_only_while_the_build_directory_is_its_chil
         )
 
     assert gate is not None and gate.ok
-    record = ac.read_green_record(green)
+    record = green_record.read_green_record(green)
     assert record is not None
     if since in ("nothing", "a copy", "a build before"):
         assert record["fingerprint"] == "fp-live"
@@ -5315,8 +4256,8 @@ def test_a_cycle_whose_build_another_run_deletes_says_so_and_leaves_the_records(
     monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
     green = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
-    ac.record_green(green, "fp-live", files={})
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    green_record.record_green(green, "fp-live", files={})
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     monkeypatch.setenv(ct.CYCLE_RUN_ENV, "ours")
     before = green.read_bytes()
 
@@ -5332,7 +4273,7 @@ def test_a_cycle_whose_build_another_run_deletes_says_so_and_leaves_the_records(
     gate = ac._do_run_build(
         ac.CycleReport(),
         spawn=child,
-        emit=ac._Emitter(),
+        emit=console.CycleConsole(),
         registry=ac._ChildRegistry(),
         record=True,
         fingerprint="fp-live",
@@ -5367,7 +4308,7 @@ def test_a_build_s_summaries_are_read_while_no_other_run_can_write(monkeypatch, 
     if skip:
         _write_pass_summaries(files)
     ac._do_run_build(
-        ac.CycleReport(), spawn=child, emit=ac._Emitter(), registry=ac._ChildRegistry(), skip=skip
+        ac.CycleReport(), spawn=child, emit=console.CycleConsole(), registry=ac._ChildRegistry(), skip=skip
     )
     assert held == [True] * len(files)
 
@@ -5395,7 +4336,7 @@ def test_run_cycle_stops_before_corpus_and_land_on_a_nonzero_build_with_passing_
     rc = ac._run_cycle(
         _plan(skip_gates=True, rerun_kern_only=kern_only),
         report,
-        ac._Emitter(),
+        console.CycleConsole(),
         ac._ChildRegistry(),
         spawn=child,
     )
@@ -5416,7 +4357,7 @@ def test_do_corpus_build_skip_reads_manifest_totals(tmp_path):
     ok = ac._do_corpus_build(
         report,
         spawn=no_spawn,
-        emit=ac._Emitter(),
+        emit=console.CycleConsole(),
         registry=ac._ChildRegistry(),
         corpus_dir=corpus,
         skip=True,
@@ -5429,28 +4370,28 @@ def test_do_corpus_build_skip_reads_manifest_totals(tmp_path):
 def test_record_conform_green_records_refuses_and_clears(monkeypatch, tmp_path):
     conform_green = tmp_path / "conform-green.json"
     monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", conform_green)
-    monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=None: "cfp")
+    monkeypatch.setattr(skip_keys, "conform_skip_fingerprint", lambda root=None, max_length=None: "cfp")
     plan = _plan(record_greens=True)
     report = ac.CycleReport()
     report.gate_conform = "green"
     report.gate_conform_green = True
-    ac._record_conform_green(report, plan, "cfp", ac._Emitter())
-    record = ac.read_green_record(conform_green)
+    ac._record_conform_green(report, plan, "cfp", console.CycleConsole())
+    record = green_record.read_green_record(conform_green)
     assert record is not None and record["fingerprint"] == "cfp"
 
     conform_green.unlink()
-    ac._record_conform_green(report, plan, "moved", ac._Emitter())
-    assert ac.read_green_record(conform_green) is None
+    ac._record_conform_green(report, plan, "moved", console.CycleConsole())
+    assert green_record.read_green_record(conform_green) is None
 
-    ac.record_green(conform_green, "cfp")
+    green_record.record_green(conform_green, "cfp")
     report.gate_conform = "FAILED"
     report.gate_conform_green = False
-    ac._record_conform_green(report, plan, "cfp", ac._Emitter())
-    assert ac.read_green_record(conform_green) is None
+    ac._record_conform_green(report, plan, "cfp", console.CycleConsole())
+    assert green_record.read_green_record(conform_green) is None
 
-    ac.record_green(conform_green, "cfp")
-    ac._record_conform_green(report, _plan(), "cfp", ac._Emitter())
-    assert ac.read_green_record(conform_green) is not None
+    green_record.record_green(conform_green, "cfp")
+    ac._record_conform_green(report, _plan(), "cfp", console.CycleConsole())
+    assert green_record.read_green_record(conform_green) is not None
 
 
 @pytest.mark.parametrize("fresh", [False, True])
@@ -5461,13 +4402,13 @@ def test_a_pass_over_a_build_without_behavior_classes_sweeps_and_records_no_gree
     green = tmp_path / "conform-green.json"
     monkeypatch.setattr(cycle_paths, "CONFORM_GREEN", green)
     _patch_gate_fingerprints(monkeypatch)
-    monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=None: None)
+    monkeypatch.setattr(skip_keys, "conform_skip_fingerprint", lambda root=None, max_length=None: None)
     monkeypatch.setattr(ac, "_do_run_build", _pass_run_build)
     monkeypatch.setattr(ac, "_gate_js_task", _js_ok)
     monkeypatch.setattr(ac, "_gate_make_test_task", _make_ok)
     monkeypatch.setattr(ac, "_gate_contracts_task", _contracts_green)
     _patch_build_chain(monkeypatch)
-    ac.record_green(green, "cfp")
+    green_record.record_green(green, "cfp")
     before = green.read_bytes()
     swept: list[list[str]] = []
 
@@ -5480,7 +4421,7 @@ def test_a_pass_over_a_build_without_behavior_classes_sweeps_and_records_no_gree
     ac._run_cycle(
         _plan(record_greens=True, fresh=fresh),
         report,
-        ac._Emitter(),
+        console.CycleConsole(),
         ac._ChildRegistry(),
         spawn=lambda *a, **k: _step(),
     )
@@ -5501,20 +4442,20 @@ def test_cycle_conform_nonzero_exit_cannot_publish_passing_summary(monkeypatch, 
     monkeypatch.setattr(ac, "_gate_make_test_task", _make_ok)
     monkeypatch.setattr(ac, "_gate_contracts_task", _contracts_green)
     _patch_build_chain(monkeypatch)
-    ac.record_green(green, "cfp")
+    green_record.record_green(green, "cfp")
 
     def child(name, argv, **kwargs):
         assert name == "gate:conform"
         summary.write_text(json.dumps({"divergences": 0, "pass": True}))
         if child_invalidates:
-            ac.clear_contradicted_green(green, "cfp")
+            green_record.clear_contradicted_green(green, "cfp")
         return _step(name, 9)
 
     report = ac.CycleReport()
     rc = ac._run_cycle(
         _plan(record_greens=True, fresh=True),
         report,
-        ac._Emitter(),
+        console.CycleConsole(),
         ac._ChildRegistry(),
         spawn=child,
     )
@@ -5640,7 +4581,9 @@ def test_the_contracts_suite_is_submitted_before_the_corpus_build_starts(monkeyp
 
     plan = _plan(pool_policy="overlap")
     report = ac.CycleReport()
-    rc = ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=lambda *a, **k: _step())
+    rc = ac._run_cycle(
+        plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=lambda *a, **k: _step()
+    )
 
     assert rc == 0
     assert order == ["build", "contracts", "corpus"]
@@ -5669,7 +4612,9 @@ def test_corpus_build_failure_still_joins_the_engine_suite_it_started(monkeypatc
 
     plan = _plan()
     report = ac.CycleReport()
-    rc = ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=lambda *a, **k: _step())
+    rc = ac._run_cycle(
+        plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=lambda *a, **k: _step()
+    )
 
     assert rc == 1
     assert calls == {"contracts": 1}
@@ -5694,7 +4639,9 @@ def test_run_build_failure_still_leaves_the_engine_suite_not_run(monkeypatch, ca
 
     plan = _plan()
     report = ac.CycleReport()
-    rc = ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=lambda *a, **k: _step())
+    rc = ac._run_cycle(
+        plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=lambda *a, **k: _step()
+    )
 
     assert rc == 1
     assert report.gate_contracts == "not run (build gate failed)"
@@ -5704,11 +4651,11 @@ def test_run_build_failure_still_leaves_the_engine_suite_not_run(monkeypatch, ca
 def _settled_repo(tmp_path, monkeypatch):
     """A repo whose run_build and corpus build both auto-skip: the converged pass."""
     _unsettled_repo(tmp_path, monkeypatch)
-    ac.record_green(cycle_paths.BUILD_GREEN, "key")
+    green_record.record_green(cycle_paths.BUILD_GREEN, "key")
     monkeypatch.setattr(ac, "build_artifacts_present", lambda root=None: True)
-    monkeypatch.setattr(ac, "stage_a_current", lambda root=None: True)
+    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root=None: True)
     monkeypatch.setattr(ac, "corpus_build_skippable", lambda root=None: True)
-    monkeypatch.setattr(ac, "conform_skip_fingerprint", lambda root=None, max_length=None: "no-match")
+    monkeypatch.setattr(skip_keys, "conform_skip_fingerprint", lambda root=None, max_length=None: "no-match")
 
 
 def _assets_only_repo(tmp_path, monkeypatch):
@@ -6100,7 +5047,7 @@ def test_the_land_keeps_the_pass_lock_held_after_the_driver_lets_go(tmp_path):
             ac._run_step(
                 name,
                 [sys.executable, "-c", script, str(ready), str(seconds)],
-                emit=ac._Emitter(),
+                emit=console.CycleConsole(),
                 registry=ac._ChildRegistry(),
                 stream=False,
                 uninterruptible=uninterruptible,
@@ -6305,7 +5252,7 @@ def test_a_stop_after_retention_finished_leaves_it_ok_in_the_interrupted_table(m
     """A stop signal that lands after retention finished, while the green summary is being composed, leaves retention reading `ok` in the interrupted table, as its own step line did."""
 
     def stop(plan):
-        raise ac.CycleStopped(signal.SIGTERM)
+        raise cycle_stop.CycleStopped(signal.SIGTERM)
 
     tables: list[list[console.SummaryRow]] = []
 
@@ -6317,7 +5264,7 @@ def test_a_stop_after_retention_finished_leaves_it_ok_in_the_interrupted_table(m
     monkeypatch.setattr(ac, "readiness_block", stop)
     plan = _plan(record_greens=True)
     report = ac.CycleReport()
-    with pytest.raises(ac.CycleStopped):
+    with pytest.raises(cycle_stop.CycleStopped):
         ac._finish(report, [], plan, emit=Recording())
     assert (
         ac._finish_interrupted(report, [], 0, plan, emit=Recording(), signum=signal.SIGTERM)
@@ -6373,7 +5320,7 @@ def test_green_cycle_journals_steps_then_one_run_line(monkeypatch, tmp_path):
     rc = ac._run_cycle(
         plan,
         report,
-        ac._Emitter(),
+        console.CycleConsole(),
         ac._ChildRegistry(),
         spawn=lambda name, argv, **k: _step(name),
         timings=CycleTimings(journal_path, meter=_still_meter),
@@ -6404,7 +5351,7 @@ def test_an_assets_refresh_journals_under_its_own_name(monkeypatch, tmp_path):
     rc = ac._run_cycle(
         _plan(skip_corpus=True, refresh_assets=True, corpus_note=ac.ASSETS_REFRESH_NOTE),
         report,
-        ac._Emitter(),
+        console.CycleConsole(),
         ac._ChildRegistry(),
         spawn=lambda name, argv, **k: _step(name),
         timings=CycleTimings(journal_path),
@@ -6428,7 +5375,7 @@ def test_a_failed_assets_refresh_stops_the_pass_and_joins_the_suite_it_started(m
     rc = ac._run_cycle(
         _plan(skip_corpus=True, refresh_assets=True, corpus_note=ac.ASSETS_REFRESH_NOTE),
         report,
-        ac._Emitter(),
+        console.CycleConsole(),
         ac._ChildRegistry(),
         spawn=lambda name, argv, **k: _step(name, rc=1 if name == "assets-refresh" else 0),
     )
@@ -6468,7 +5415,7 @@ def test_an_assets_refresh_tells_the_open_tabs_to_reload_onto_the_new_app_files(
     rc = ac._run_cycle(
         _assets_refresh_plan(),
         ac.CycleReport(),
-        ac._Emitter(),
+        console.CycleConsole(),
         ac._ChildRegistry(),
         spawn=lambda name, argv, **k: _step(name),
     )
@@ -6485,7 +5432,7 @@ def test_no_reload_is_sent_after_a_failed_assets_refresh(monkeypatch):
     ac._run_cycle(
         _assets_refresh_plan(),
         ac.CycleReport(),
-        ac._Emitter(),
+        console.CycleConsole(),
         ac._ChildRegistry(),
         spawn=lambda name, argv, **k: _step(name, rc=1 if name == "assets-refresh" else 0),
     )
@@ -6501,7 +5448,7 @@ def test_the_suites_switch_keeps_a_mocked_pass_from_reloading_the_live_tabs(monk
     ac._run_cycle(
         _assets_refresh_plan(),
         ac.CycleReport(),
-        ac._Emitter(),
+        console.CycleConsole(),
         ac._ChildRegistry(),
         spawn=lambda name, argv, **k: _step(name),
     )
@@ -6545,7 +5492,7 @@ def test_a_built_corpus_is_announced_after_the_land_and_never_to_a_foreign_serve
         rc = ac._run_cycle(
             plan,
             ac.CycleReport(),
-            ac._Emitter(),
+            console.CycleConsole(),
             ac._ChildRegistry(),
             spawn=lambda name, argv, **k: _step(name),
         )
@@ -6587,7 +5534,7 @@ def test_a_stop_during_the_land_still_moves_the_tabs_and_reports_the_land(monkey
     plan = _plan()
     report = ac.CycleReport()
     rc = ac._run_cycle(
-        plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=lambda name, argv, **k: _step(name)
+        plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=lambda name, argv, **k: _step(name)
     )
 
     assert rc == 128 + signal.SIGINT
@@ -6612,7 +5559,7 @@ def test_a_failed_land_fails_the_pass_and_joins_the_suite_it_started(monkeypatch
     plan = _plan(record_greens=True)
     report = ac.CycleReport()
     rc = ac._run_cycle(
-        plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=lambda name, argv, **k: _step(name)
+        plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=lambda name, argv, **k: _step(name)
     )
 
     assert rc == 1
@@ -6629,7 +5576,7 @@ def test_a_failed_build_never_lands(monkeypatch):
     rc = ac._run_cycle(
         _plan(),
         ac.CycleReport(),
-        ac._Emitter(),
+        console.CycleConsole(),
         ac._ChildRegistry(),
         spawn=lambda name, argv, **k: _step(name),
     )
@@ -6686,7 +5633,7 @@ def test_a_rebuilding_pass_lands_its_corpus_and_carries_the_store_with_the_saves
     plan = _plan(record_greens=True)
     assert plan.scratch_dir is not None
     report = ac.CycleReport()
-    rc = ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=spawn)
+    rc = ac._run_cycle(plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=spawn)
 
     assert rc == 0
     assert json.loads((live / "manifest.json").read_text())["generated_at"] == "B"
@@ -6727,7 +5674,7 @@ def test_green_cycle_files_one_check_line_per_gate_it_evaluated(monkeypatch, tmp
     rc = ac._run_cycle(
         _plan(),
         ac.CycleReport(),
-        ac._Emitter(),
+        console.CycleConsole(),
         ac._ChildRegistry(),
         spawn=lambda name, argv, **k: _step(name),
         timings=timings,
@@ -6758,7 +5705,7 @@ def test_a_red_lane_files_the_ids_it_failed_on(tmp_path):
     report = ac.CycleReport()
     failures: list[str] = []
     with ThreadPoolExecutor(max_workers=1) as pool:
-        ac._join_contracts(report, failures, pool.submit(lambda: result), ac._Emitter(), timings)
+        ac._join_contracts(report, failures, pool.submit(lambda: result), console.CycleConsole(), timings)
 
     (line,) = ct.load_checks(timings.path)
     assert line["check"] == "engine-contracts"
@@ -6779,7 +5726,7 @@ def test_a_lane_that_raised_files_no_check_line(tmp_path):
     report = ac.CycleReport()
     failures: list[str] = []
     with ThreadPoolExecutor(max_workers=1) as pool:
-        ac._join_contracts(report, failures, pool.submit(boom), ac._Emitter(), timings)
+        ac._join_contracts(report, failures, pool.submit(boom), console.CycleConsole(), timings)
 
     assert report.gate_contracts == "FAILED (exception)"
     assert ct.load_checks(timings.path) == []
@@ -6798,7 +5745,7 @@ def test_a_failing_make_test_files_its_exit_code_as_a_red_outcome(tmp_path):
             None,
             None,
             pool.submit(lambda: _step("gate:make-test", 3)),
-            ac._Emitter(),
+            console.CycleConsole(),
             timings,
         )
 
@@ -6821,7 +5768,7 @@ def test_do_run_build_files_a_check_line_on_the_skip_path(monkeypatch, tmp_path)
     gate = ac._do_run_build(
         report,
         spawn=lambda *a, **k: pytest.fail("skip path must not spawn"),
-        emit=ac._Emitter(),
+        emit=console.CycleConsole(),
         registry=ac._ChildRegistry(),
         skip=True,
         skip_note="test skip",
@@ -6848,7 +5795,7 @@ def test_do_run_build_records_a_red_when_no_summaries_were_written(monkeypatch, 
     gate = ac._do_run_build(
         report,
         spawn=lambda *a, **k: _step("build", 1),
-        emit=ac._Emitter(),
+        emit=console.CycleConsole(),
         registry=ac._ChildRegistry(),
         argv=["uv", "run", "fake-build"],
         timings=timings,
@@ -6882,8 +5829,8 @@ def test_do_run_build_files_what_a_full_build_reported(monkeypatch, tmp_path, ca
     monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
     green = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
-    ac.record_green(green, "fp-live")
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    green_record.record_green(green, "fp-live")
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     (tmp_path / run_build.REPLAY_SUMMARY).write_text(
         json.dumps({"pass": False, "error": "an earlier build's"})
     )
@@ -6912,7 +5859,7 @@ def test_do_run_build_files_what_a_full_build_reported(monkeypatch, tmp_path, ca
     gate = ac._do_run_build(
         ac.CycleReport(),
         spawn=child,
-        emit=ac._Emitter(),
+        emit=console.CycleConsole(),
         registry=ac._ChildRegistry(),
         argv=["uv", "run", "python", "-m", "engine.pipeline.run_build"],
         record=True,
@@ -6965,8 +5912,8 @@ def test_do_run_build_files_an_unreadable_summary_as_a_red_that_names_it(monkeyp
     monkeypatch.setattr(cycle_paths, "BUILD_SUMMARY_FILES", files)
     green = tmp_path / "build-green.json"
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", green)
-    ac.record_green(green, "fp-live")
-    monkeypatch.setattr(ac, "run_build_skip_fingerprint", lambda root=None: "fp-live")
+    green_record.record_green(green, "fp-live")
+    monkeypatch.setattr(skip_keys, "run_build_skip_fingerprint", lambda root=None: "fp-live")
     timings = CycleTimings(tmp_path / "timings.ndjson")
 
     def leave_summaries():
@@ -6983,7 +5930,7 @@ def test_do_run_build_files_an_unreadable_summary_as_a_red_that_names_it(monkeyp
     gate = ac._do_run_build(
         ac.CycleReport(),
         spawn=child,
-        emit=ac._Emitter(),
+        emit=console.CycleConsole(),
         registry=ac._ChildRegistry(),
         argv=["uv", "run", "python", "-m", "engine.pipeline.run_build"],
         skip=skip,
@@ -7014,7 +5961,7 @@ def test_gate_conform_files_an_unreadable_summary_as_a_red_that_names_it(monkeyp
         summary.write_text(left)
         return _step(name, -9)
 
-    gate = ac._gate_conform_task(False, None, child, ac._Emitter(), ac._ChildRegistry(), [])
+    gate = ac._gate_conform_task(False, None, child, console.CycleConsole(), ac._ChildRegistry(), [])
 
     assert (gate.outcome, gate.status, gate.failures) == (
         "red",
@@ -7036,7 +5983,7 @@ def test_gate_conform_files_why_its_child_refused_an_answer_whose_summary_passed
             summary.write_text(json.dumps(written))
             return ac._StepResult(name, 1, out, "", 0.0)
 
-        return ac._gate_conform_task(False, None, child, ac._Emitter(), ac._ChildRegistry(), [])
+        return ac._gate_conform_task(False, None, child, console.CycleConsole(), ac._ChildRegistry(), [])
 
     passing = {"divergences": 0, "pass": True}
     refused = "the conformance sweep failed: sweep-run answered other than its specification says: its summary holds ['pass']"
@@ -7056,7 +6003,11 @@ def test_a_cycle_without_timings_still_evaluates_every_gate(monkeypatch):
     _patch_timing_cycle(monkeypatch)
     report = ac.CycleReport()
     rc = ac._run_cycle(
-        _plan(), report, ac._Emitter(), ac._ChildRegistry(), spawn=lambda name, argv, **k: _step(name)
+        _plan(),
+        report,
+        console.CycleConsole(),
+        ac._ChildRegistry(),
+        spawn=lambda name, argv, **k: _step(name),
     )
     assert rc == 0
     assert report.gate_make_test == "green"
@@ -7096,7 +6047,7 @@ def test_main_runs_the_pass_under_the_stop_handlers(tmp_path, monkeypatch, stop_
         stop = signal.getsignal(signal.SIGTERM)
         assert callable(stop)
         seen["hup"] = signal.getsignal(signal.SIGHUP) is stop
-        with pytest.raises(ac.CycleStopped) as caught:
+        with pytest.raises(cycle_stop.CycleStopped) as caught:
             stop(signal.SIGTERM, None)
         seen["signum"] = caught.value.signum
         return 0
@@ -7214,7 +6165,7 @@ def test_failing_cycle_still_journals_a_run_line(monkeypatch, tmp_path):
     rc = ac._run_cycle(
         plan,
         report,
-        ac._Emitter(),
+        console.CycleConsole(),
         ac._ChildRegistry(),
         spawn=lambda name, argv, **k: _step(name),
         timings=CycleTimings(journal_path),
@@ -7233,39 +6184,11 @@ def test_cycle_without_timings_writes_no_journal(monkeypatch, tmp_path):
     plan = _plan()
     report = ac.CycleReport()
     rc = ac._run_cycle(
-        plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=lambda name, argv, **k: _step(name)
+        plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=lambda name, argv, **k: _step(name)
     )
 
     assert rc == 0
     assert not list(tmp_path.glob("*.ndjson"))
-
-
-_SKIP_LOCK = (
-    "version = 1\n\n"
-    '[[package]]\nname = "abbots-morton-spaceport"\nversion = "16.0.0"\nsource = { virtual = "." }\n\n'
-    '[[package]]\nname = "fonttools"\nversion = "4.61.1"\nsource = { registry = "https://pypi.org/simple" }\n'
-)
-
-
-def test_a_version_bump_of_the_lock_moves_no_run_build_input_while_a_pin_bump_still_rebuilds(tmp_path):
-    """The run_build skip key hashes `uv.lock` without the project's own block (`fingerprint.lock_digest`). Changing the project version, which `make bump-minor`'s `uv lock` writes, leaves the line and the key unchanged, so the green stands and nothing counts as moved. Changing a dependency pin moves the line, and because the lock is not gate-side the pass rebuilds. The `lock-1` stand-ins elsewhere in this module have no project block and hash by raw bytes, which the earlier tests cover."""
-    root = _fake_run_build_root(tmp_path)
-    (root / "uv.lock").write_text(_SKIP_LOCK)
-    stored = ac.run_build_skip_files(root)
-    key = ac.run_build_skip_fingerprint(root)
-    record = {"fingerprint": key, "files": stored}
-    (root / "uv.lock").write_text(_SKIP_LOCK.replace('version = "16.0.0"', 'version = "16.1.0"'))
-    assert ac.run_build_skip_files(root)["uv.lock"] == stored["uv.lock"]
-    assert ac.run_build_skip_fingerprint(root) == key
-    assert ac.moved_input_labels(record, ac.run_build_skip_files(root)) is None
-    (root / "uv.lock").write_text(_SKIP_LOCK.replace('version = "4.61.1"', 'version = "4.62.0"'))
-    current = ac.run_build_skip_files(root)
-    assert current["uv.lock"] != stored["uv.lock"]
-    assert ac.run_build_skip_fingerprint(root) != key
-    assert ac.moved_input_labels(record, current) == ["uv.lock"]
-    assert not ac.only_gate_side_moved(record, current)
-    assert ac.kern_only_rebuild(record, current) is None
-    assert ac.moved_inputs_note(record, current) == "uv.lock (changed)"
 
 
 def _require_current_recording(monkeypatch, held: list[bool]) -> None:
@@ -7307,7 +6230,9 @@ def _land_with(spawned: list[str], capsys) -> tuple[ac.CycleReport, dict | None,
 
     capsys.readouterr()
     report = ac.CycleReport()
-    landed = REAL_DO_LAND(report, spawn=spawn, emit=ac._Emitter(), registry=ac._ChildRegistry(), plan=_plan())
+    landed = REAL_DO_LAND(
+        report, spawn=spawn, emit=console.CycleConsole(), registry=ac._ChildRegistry(), plan=_plan()
+    )
     return report, landed, capsys.readouterr().out
 
 
@@ -7384,7 +6309,7 @@ def test_the_land_is_spawned_holding_the_sweep_binary_s_relink_lock_and_a_spawn_
 
     monkeypatch.setattr(ac, "land_binary_stale", lambda: None)
     REAL_DO_LAND(
-        ac.CycleReport(), spawn=spawn, emit=ac._Emitter(), registry=ac._ChildRegistry(), plan=_plan()
+        ac.CycleReport(), spawn=spawn, emit=console.CycleConsole(), registry=ac._ChildRegistry(), plan=_plan()
     )
     assert kwargs_seen[0]["spawn_lock"] is sweep_binary.spawn_held and kwargs_seen[0]["uninterruptible"]
 
@@ -7401,7 +6326,7 @@ def test_the_land_is_spawned_holding_the_sweep_binary_s_relink_lock_and_a_spawn_
             ac._run_step(
                 "land",
                 [sys.executable, "-c", waits],
-                emit=ac._Emitter(),
+                emit=console.CycleConsole(),
                 registry=ac._ChildRegistry(),
                 stream=False,
                 uninterruptible=True,
@@ -7434,7 +6359,7 @@ def test_the_land_is_spawned_holding_the_sweep_binary_s_relink_lock_and_a_spawn_
     report = ac.CycleReport()
     capsys.readouterr()
     landed = REAL_DO_LAND(
-        report, spawn=ac._run_step, emit=ac._Emitter(), registry=ac._ChildRegistry(), plan=plan
+        report, spawn=ac._run_step, emit=console.CycleConsole(), registry=ac._ChildRegistry(), plan=plan
     )
     assert landed is None and report.land_started is None
     assert report.land_status == "FAILED (the land did not start)" and report.step_returncodes["land"] == 1
@@ -7443,7 +6368,9 @@ def test_the_land_is_spawned_holding_the_sweep_binary_s_relink_lock_and_a_spawn_
         in capsys.readouterr().out
     )
     with pytest.raises(ac.StepNotStarted):
-        ac._run_step("land", [str(gone)], emit=ac._Emitter(), registry=ac._ChildRegistry(), stream=False)
+        ac._run_step(
+            "land", [str(gone)], emit=console.CycleConsole(), registry=ac._ChildRegistry(), stream=False
+        )
 
     def runs_then_fails(name, argv, **kwargs):
         raise OSError(28, "No space left on device")
@@ -7451,7 +6378,11 @@ def test_the_land_is_spawned_holding_the_sweep_binary_s_relink_lock_and_a_spawn_
     report = ac.CycleReport()
     with pytest.raises(OSError, match="No space left on device"):
         REAL_DO_LAND(
-            report, spawn=runs_then_fails, emit=ac._Emitter(), registry=ac._ChildRegistry(), plan=_plan()
+            report,
+            spawn=runs_then_fails,
+            emit=console.CycleConsole(),
+            registry=ac._ChildRegistry(),
+            plan=_plan(),
         )
     assert report.land_started is not None and not report.land_status.startswith(
         "FAILED (the land did not start"
@@ -7491,7 +6422,7 @@ def test_a_store_the_land_does_not_read_fails_the_pass_and_the_next_pass_lands_o
     monkeypatch.setattr(ac, "_do_land", REAL_DO_LAND)
     plan = _plan(record_greens=True)
     report = ac.CycleReport()
-    assert ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=spawn) == 1
+    assert ac._run_cycle(plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=spawn) == 1
     assert report.land_status.startswith(
         f"FAILED (the store {ac.AUTOSAVE} does not read as an ams-review-verdicts/1 store"
     )
@@ -7504,7 +6435,7 @@ def test_a_store_the_land_does_not_read_fails_the_pass_and_the_next_pass_lands_o
     _replace_store(ac.AUTOSAVE, _verdicts_doc("A", ["u-1", "u-2"]))
     plan = _plan(record_greens=True)
     report = ac.CycleReport()
-    assert ac._run_cycle(plan, report, ac._Emitter(), ac._ChildRegistry(), spawn=spawn) == 0
+    assert ac._run_cycle(plan, report, console.CycleConsole(), ac._ChildRegistry(), spawn=spawn) == 0
     assert (live / "units-000.json").read_text() == "new" and not next_dir.exists()
     landed = json.loads(ac.AUTOSAVE.read_text())
     assert landed["manifest_generated_at"] == "B" and [record["unit"] for record in landed["verdicts"]] == [

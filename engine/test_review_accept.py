@@ -32,7 +32,15 @@ from engine.review.store_lock import hold_flock, lock_path_for, store_lock
 from engine.review.verdict_store import AUTOSAVE_NAME
 from engine.test_review_kern_changes import kern_table
 from engine.tools import artifact_cycle as ac
-from engine.tools import cycle_paths, green_record, harfbuzz_source, store_guards, sweep_binary, write_meter
+from engine.tools import (
+    cycle_paths,
+    green_record,
+    harfbuzz_source,
+    skip_keys,
+    store_guards,
+    sweep_binary,
+    write_meter,
+)
 from engine.tools import cycle_timings as ct
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -338,11 +346,11 @@ def green_build(monkeypatch, tmp_path, built):
     }
     store = tmp_path / "build-green.json"
     stage: dict[str, bool] = {"current": True}
-    ac.record_green(store, "fp", files=dict(lines))
+    green_record.record_green(store, "fp", files=dict(lines))
     monkeypatch.setattr(cycle_paths, "BUILD_OUT", tables)
     monkeypatch.setattr(cycle_paths, "BUILD_GREEN", store)
-    monkeypatch.setattr(ac, "stage_a_current", lambda root: stage["current"])
-    monkeypatch.setattr(ac, "run_build_skip_files", lambda root: dict(lines))
+    monkeypatch.setattr(skip_keys, "stage_a_current", lambda root: stage["current"])
+    monkeypatch.setattr(skip_keys, "run_build_skip_files", lambda root: dict(lines))
     return tables, store, lines, stage
 
 

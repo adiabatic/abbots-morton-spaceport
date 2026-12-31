@@ -22,6 +22,7 @@ from engine.pipeline import (
     table_build_exec,
 )
 from engine.pipeline import table as table_module
+from engine.tools import contracts_closure
 
 SPEC = fixtures.mini_spec()
 NARROW = spec_load.narrowed(SPEC, ("qsTea", "qsMay", "qsIt"))
@@ -461,9 +462,8 @@ def _head_reader_uses(path: Path) -> set[str]:
 
 def test_every_reader_of_a_tables_head_goes_through_the_one_reader():
     """The contract the head file stands on: outside engine/pipeline/table.py, no engine/ module but the tests names `read_windows`, `windows_head_file` or `_head_file_bytes`, by a use or an import under any alias, except the readers `HEAD_NAME_READERS` lists with their reasons, and each of those still does, so the list cannot go stale. Every other reader of the table's head reads it through `table.read_windows_head`."""
-    from engine.tools import artifact_cycle
 
-    closure = artifact_cycle.engine_gate_closure_files(REPO_ROOT)
+    closure = contracts_closure.engine_gate_closure_files(REPO_ROOT)
     assert (
         closure is not None
     ), "the engine suite's closure needs git, and without it there is nothing to sweep"

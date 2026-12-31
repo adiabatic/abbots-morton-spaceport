@@ -2,7 +2,7 @@
 
 `request_document` writes the request: the glyph chain's `inputs`, `table` and `cosmetic` fields as `glyph_chain_exec.request_document` writes them (`table_field`, `cosmetic_field`, which `engine/test_sweep_boundary.py` holds to the glyph chain's request), the font, the kern assignment's path or None, and where the facts go. `run` hands the binary the spec's dump (`kernel_exec._spec_dump`) and the request, written into a scratch directory it removes when it ends, and reaps the process with its peaks (`peak_rss.reap_peaks_bytes`); `decode` reads the answer. `sweep_facts` puts the three together.
 
-The binary's exit 1, a refusal of its input, raises `SweepFactsRunError` with its message; an answer outside the specification, a usage error, a binary that does not build or start and any other failure raise it too, naming what was wrong, so a caller handles one error for every way the facts are not written. The module is gate-side code (`fingerprint.GATE_SIDE_CODE_MODULES`), in the run_build skip key and the sweeps' keys (`artifact_cycle.SWEEP_CODE_FILES`) and out of the tables' stamp.
+The binary's exit 1, a refusal of its input, raises `SweepFactsRunError` with its message; an answer outside the specification, a usage error, a binary that does not build or start and any other failure raise it too, naming what was wrong, so a caller handles one error for every way the facts are not written. The module is gate-side code (`fingerprint.GATE_SIDE_CODE_MODULES`), in the run_build skip key and the sweeps' keys (`skip_keys.SWEEP_CODE_FILES`) and out of the tables' stamp.
 """
 
 from __future__ import annotations
