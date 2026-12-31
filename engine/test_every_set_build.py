@@ -1,6 +1,5 @@
-"""A whole build of the table `every-set` (`ams run`, `engine/build-blood/run_build.blood`), over six letters of the rune files with the real kernel: what it answers and writes, that it reuses the table, and that the deep tools hold it to every combination. The build package's own tests hold the refusals and what goes wrong, over a stand-in for the kernel."""
+"""A build of the table `every-set` by `ams build` over the letters of `DEEP_LETTERS` with the real kernel: what it writes, and that the deep tools hold it to every combination. The build package's own tests hold the refusals, the reuse of the table and what goes wrong, over a stand-in for the kernel."""
 
-import hashlib
 import itertools
 import json
 import os
@@ -12,13 +11,12 @@ from typing import Any, cast
 
 import pytest
 
-from engine.fixtures import chain_runs, compile_runs, spec_dumps, spec_facts, whole_runs
+from engine.fixtures import chain_runs, compile_runs, spec_dumps, spec_facts
 from engine.pipeline import labels, model, spec_load, table
 from engine.test_combined_sweep import _short, with_it_and_tea
 from engine.test_emission import edit_head
 from engine.tools import ams_program
 
-LETTERS = ("qsAh", "qsIt", "qsOwe", "qsOy", "qsTea", "qsTea_qsOy")
 # Letters whose table has rules that read a letter before and four after, the ones the targeted sweep takes, the three letters the sets change and a ligature of one among them.
 DEEP_LETTERS = ("qsIt", "qsMay", "qsNo", "qsOwe", "qsOy", "qsTea", "qsTea_qsOy", "qsUtter")
 CONFIGS = list(labels.SETTLEMENT_CONFIGS)
@@ -35,74 +33,6 @@ COMBINATIONS = [
     "ss04+ss05+ss07",
     "ss03+ss04+ss05+ss07",
 ]
-
-
-@pytest.fixture(scope="module")
-def spec():
-    ams_program.ensure_built()
-    return spec_load.narrowed(spec_load.load_default_spec(), LETTERS)
-
-
-def _built(spec, directory: Path, stamp: str) -> tuple[dict[str, Any], bool]:
-    """The answer of a build that passes, its record settled, and whether it reused the table."""
-    directory.mkdir(exist_ok=True)
-    request = whole_runs.request_document(spec, directory, stamp)
-    answer, _lines = whole_runs.run(request)
-    assert answer["red"] is None, answer["red"]
-    assert whole_runs.settle(request, answer)
-    lines = [line for line in answer["lines"] if "kernel_build_tables" in line]
-    return answer, any("reused=true" in line for line in lines)
-
-
-def test_a_build_makes_and_reuses_the_table_for_every_combination(spec, tmp_path):
-    directory = tmp_path / "build"
-    answer, reused = _built(spec, directory, "run-1")
-    assert not reused
-    assert answer["summary"]["rules"] > 0 and "configs" not in answer["summary"]
-    assert answer["peaks"]["walk"] is not None
-    assert answer["peaks"]["replay"]["walks"] > 0
-
-    def summary(name: str) -> dict:
-        return json.loads((directory / name).read_text())
-
-    replay = summary("replay_summary.json")
-    assert "configs" not in replay
-    assert sorted(replay["combinations"]) == sorted([*CONFIGS, *COMBINATIONS])
-    # A text names a letter of each set, so the texts of four sets are few and not none.
-    assert all(counts["texts"] > 0 for counts in replay["combinations"].values())
-    for name in ("witness_summary.json", "emitted_order_summary.json"):
-        assert list(summary(name)["configs"]) == [table.TABLE]
-    assert [path.name for path in directory.glob("joins-*.tsv")] == [table.joins_path(directory).name]
-
-    _again, reused = _built(spec, directory, "run-2")
-    assert reused
-    assert summary("replay_summary.json")["walked"] is False
-
-
-def test_a_build_that_goes_red_after_its_font_is_made_leaves_no_summary(spec, tmp_path):
-    """The font is made and read back while the walk of the shipped order is still to find something. The font stays, as it does after any late red, without the summary that would let a reader take it for a passing build's."""
-    directory = tmp_path / "build"
-    directory.mkdir()
-    request = whole_runs.request_document(spec, directory, "run-1")
-    real = request["gates"]["kernel"]
-    kernel = tmp_path / "kernel"
-    kernel.write_text(f"""#!/bin/sh
-case "$2" in
-replay-emitted) echo "ams kernel: a row" >&2; exit 3 ;;
-esac
-exec "{real}" "$@"
-""")
-    kernel.chmod(0o755)
-    request = json.loads(json.dumps(request).replace(json.dumps(real), json.dumps(str(kernel))))
-    request["tables"]["reuse"]["binary"] = hashlib.sha256(kernel.read_bytes()).hexdigest()
-    answer, _lines = whole_runs.run(request)
-    red = answer["red"]
-    assert red is not None and red["stage"] == "shipped_order", red
-    assert red["class"] is not None and red["message"].endswith("ams kernel: a row")
-    assert answer["stages"]["glyph_chain"] == "passed"
-    assert answer["summary"] is None and answer["pending"] is None
-    assert (directory / "Senior-Regular.otf").exists()
-    assert not (directory / "pipeline_summary.json").exists()
 
 
 def _targeted_texts(spec, directory: Path) -> tuple[dict[str, list[str]], int]:
@@ -194,6 +124,24 @@ def deep(tmp_path_factory) -> Path:
     red = json.loads(built.stdout)["red"]
     assert red is None or red["stage"] == "pins", red
     return directory
+
+
+def test_the_table_s_build_writes_its_rules_and_replays_every_combination(deep):
+    """The build writes a summary of the table's rules, a replay that walked texts under each combination of the four sets and no configuration's, the witnesses' and the shipped order's summaries of the table alone, and one join table."""
+
+    def summary(name: str) -> dict:
+        return json.loads((deep / name).read_text())
+
+    pipeline = summary("pipeline_summary.json")
+    assert pipeline["rules"] > 0 and "configs" not in pipeline
+    replay = summary("replay_summary.json")
+    assert "configs" not in replay
+    assert sorted(replay["combinations"]) == sorted([*CONFIGS, *COMBINATIONS])
+    # A text names a letter of each set, so the texts of four sets are few and not none.
+    assert all(counts["texts"] > 0 for counts in replay["combinations"].values())
+    for name in ("witness_summary.json", "emitted_order_summary.json"):
+        assert list(summary(name)["configs"]) == [table.TABLE]
+    assert [path.name for path in deep.glob("joins-*.tsv")] == [table.joins_path(deep).name]
 
 
 def _printed(run: subprocess.CompletedProcess) -> dict[str, Any]:
