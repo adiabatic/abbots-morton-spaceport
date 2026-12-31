@@ -2,7 +2,7 @@
 
 Every test loads a small hand-written alphabet through the real loader (`spec_load.load_spec` over YAML written under `tmp_path`) and hands the stage join tables built in the test, so the stage's inputs are exactly the cells each test names and no test reads a live artifact. The glyphs are realized from those cells as `drawn_glyphs.mint_cell_glyphs` realizes them, named by their cell labels.
 
-The alphabet: ·It is a one-pixel bar; ·No has a `loop` and a `flipped` stance whose right-hand edges differ; ·Tea has a `full` and a `half` stance, and its half has a `pad_left` record, so a half ·Tea can be drawn from the `padded-left-1` copy; ·Day redraws itself through a `joined:` binding when entered at the baseline, and has a `low` drawing a `bind` can name; ·Utter is the trailing component of the ·Day+Utter ligature, whose `full` stance maps to ·Utter's `sole` and whose `bare` stance opts out.
+The alphabet and the cells are `engine/fixtures/kern_tree.py`'s.
 """
 
 from __future__ import annotations
@@ -31,143 +31,22 @@ from engine.pipeline.labels import features_for_config
 from engine.fixtures.settlement import cell_label
 from engine.pipeline.table import BESIDE_KEYS, TABLE, Combinations, DecisionTable, JoinRow, JoinTable
 from engine.tools import ams_program
-
-REGISTRY = """\
-heights: {baseline: 0, x-height: 5, y6: 6, top: 8}
-boundary_tokens:
-  space: {codepoint: 0x0020, splits_runs: true}
-features:
-  ss10: {kind: taste, description: "isolated forms overlay", overlay: isolated}
-predicate_classes:
-  can-enter-at-baseline: {can_enter_at: baseline}
-families:
-  qsTea: {codepoint: 0xE652}
-  qsDay: {codepoint: 0xE653}
-  qsDay_qsUtter: {sequence: [qsDay, qsUtter]}
-  qsNo: {codepoint: 0xE666}
-  qsIt: {codepoint: 0xE670}
-  qsUtter: {codepoint: 0xE67A}
-"""
-
-REGISTRY_WITH_ZWNJ = REGISTRY.replace(
-    "  space: {codepoint: 0x0020, splits_runs: true}\n",
-    "  space: {codepoint: 0x0020, splits_runs: true}\n  zwnj: {codepoint: 0x200C, splits_runs: true}\n",
+from engine.fixtures.kern_tree import (
+    IT,
+    LIGATURE_BARE,
+    LIGATURE_FULL,
+    NO_FLIPPED,
+    NO_LOOP,
+    REGISTRY,
+    REGISTRY_WITH_ZWNJ,
+    TEA_FULL,
+    TEA_FULL_LOCKED,
+    TEA_HALF,
+    UTTER,
+    cell,
+    roomy_alphabet,
 )
-
-
-def _rune(name: str, codepoint: int | None, stances: dict, **rest) -> dict:
-    head: dict = {"rune": name}
-    if codepoint is not None:
-        head["codepoint"] = codepoint
-    else:
-        head["sequence"] = name.split("_")
-    head["ductus"] = {stance: f"The {stance} motion." for stance in stances}
-    for stance_name, stance in stances.items():
-        stance.setdefault("motion", stance_name)
-    return {**head, "stances": stances, **rest}
-
-
-def _alphabet() -> dict[str, dict]:
-    return {
-        "qsIt": _rune(
-            "qsIt",
-            0xE670,
-            {
-                "sole": {
-                    "bitmap": ["#"] * 6,
-                    "surface": {
-                        "entries": {"baseline": {"x": 0}},
-                        "exits": {"baseline": {"x": 1, "unjoined": "safe"}},
-                    },
-                }
-            },
-        ),
-        "qsNo": _rune(
-            "qsNo",
-            0xE666,
-            {
-                "loop": {
-                    "bitmap": ["###"] + ["  #"] * 5,
-                    "surface": {
-                        "entries": {"baseline": {"x": 2}},
-                        "exits": {"baseline": {"x": 3, "unjoined": "safe"}},
-                    },
-                },
-                "flipped": {
-                    "bitmap": ["###"] + ["#  "] * 5,
-                    "surface": {
-                        "entries": {"baseline": {"x": 0}},
-                        "exits": {"x-height": {"x": 3, "unjoined": "safe"}},
-                    },
-                },
-            },
-        ),
-        "qsTea": _rune(
-            "qsTea",
-            0xE652,
-            {
-                "full": {
-                    "bitmap": ["#"] * 9,
-                    "surface": {
-                        "entries": {"baseline": {"x": 0}},
-                        "exits": {"baseline": {"x": 1, "unjoined": "safe"}},
-                    },
-                },
-                "half": {
-                    "traits": ["half"],
-                    "bitmap": ["#"] * 4 + [" "] * 2,
-                    "surface": {"exits": {"x-height": {"x": 1, "unjoined": "safe"}}},
-                },
-            },
-            policy={"pad_left": [{"stance": "half", "by": 1, "when": {"right": {"family": "qsIt"}}}]},
-        ),
-        "qsDay": _rune(
-            "qsDay",
-            0xE653,
-            {
-                "sole": {
-                    "bitmap": ["#"] * 6,
-                    "bitmaps": {
-                        "reach": {"bitmap": ["# "] * 5 + ["##"]},
-                        "low": {"bitmap": ["##"] * 6},
-                    },
-                    "surface": {
-                        "entries": {"baseline": {"x": 0, "joined": "reach"}},
-                        "exits": {"baseline": {"x": 1, "unjoined": "safe"}},
-                    },
-                }
-            },
-        ),
-        "qsUtter": _rune(
-            "qsUtter",
-            0xE67A,
-            {
-                "sole": {
-                    "bitmap": ["###"] + ["#  "] * 4 + ["###"],
-                    "surface": {"entries": {"baseline": {"x": 0}}},
-                }
-            },
-        ),
-        "qsDay_qsUtter": _rune(
-            "qsDay_qsUtter",
-            None,
-            {
-                "full": {"outgoing": {"stance": "sole"}, "bitmap": ["####"] * 6},
-                "bare": {
-                    "outgoing": {"exception": "The bare drawing ends without the trailing stroke."},
-                    "bitmap": ["#   "] * 6,
-                },
-            },
-        ),
-    }
-
-
-def roomy_alphabet() -> dict[str, dict]:
-    """The alphabet with a blank column at the right of both of ·No's drawings, so ·No's ink stays clear of the next letter's at a kern of -1 and touches it at -2: for the tests that write a kern the defect gate must take."""
-    alphabet = _alphabet()
-    for stance in alphabet["qsNo"]["stances"].values():
-        stance["bitmap"] = [f"{row} " for row in stance["bitmap"]]
-    return alphabet
+from engine.fixtures.kern_tree import alphabet as _alphabet
 
 
 def load(
@@ -188,22 +67,6 @@ def load(
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", spec_load.SpecWarning)
         return spec_load.load_spec(runes_dir, registry, spec_load.DEFAULT_SCHEMA_DIR)
-
-
-def cell(
-    rune: str, stance: str, entry: str | None = None, exit: str | None = None, *adjustments: str
-) -> CellId:
-    return CellId(rune, stance, entry, exit, tuple(adjustments))
-
-
-IT = cell("qsIt", "sole")
-NO_LOOP = cell("qsNo", "loop")
-NO_FLIPPED = cell("qsNo", "flipped")
-TEA_FULL = cell("qsTea", "full")
-TEA_HALF = cell("qsTea", "half")
-UTTER = cell("qsUtter", "sole")
-LIGATURE_FULL = cell("qsDay_qsUtter", "full")
-LIGATURE_BARE = cell("qsDay_qsUtter", "bare")
 
 
 def tables(
@@ -981,9 +844,6 @@ def zwnj_tables(
 
 def realized(spec: ResolvedSpec, cells) -> dict:
     return drawn_glyphs.realized(spec, cells)
-
-
-TEA_FULL_LOCKED = cell("qsTea", "full", None, None, "locked")
 
 
 class TestTheZwnjPairs:
