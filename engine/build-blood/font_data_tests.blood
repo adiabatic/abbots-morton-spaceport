@@ -182,6 +182,19 @@ test "a composite that is typed with a mark is the letter's glyph for it, whatev
     for name in ["acute", "uni0327", "uni0302"] { assert font_data_typed("made.prop: {base: x, top: acute, typed_with: $name}") == "The glyph 'made.prop' is typed with '$name', which is no combining mark on the side of its accent" }
 }
 
+test "a composite over another drawing of a letter is the glyph for its mark after the letter it says it is typed as" {
+    let dotless = "dotless_uni0304.prop of dotless, uni0304 over it and none under it"
+    let x = "x_uni0304.prop of x, uni0304 over it and none under it"
+    assert font_data_typed("made.prop: {base: o, top: uni0304}") == "$x\n$dotless"
+    assert font_data_typed("x_uni0304.prop: {base: o, top: uni0304, typed_as: x}") == dotless
+    assert font_data_typed("x_uni0304.prop: {base: o, top: uni0304, typed_as: x.prop}") == dotless
+    assert font_data_typed("dotless_uni0304.prop: {base: o, top: uni0304, typed_as: dotless}") == x
+    assert font_data_typed("x_uni0304.prop: {base: o, top: acute, typed_with: uni0304, typed_as: x}") == dotless
+    assert font_data_typed("made.prop: {base: o, typed_as: x}") == "The glyph 'made.prop' has a `typed_as`, and is no composite of a letter and one accent"
+    assert font_data_typed("made.prop: {base: o, top: acute, typed_as: x}") == "The glyph 'made.prop' is typed with 'acute', which is no combining mark on the side of its accent"
+    assert font_data_typed("made.prop: {base: o, top: uni0304, typed_as: y}") == "The glyph 'made.prop' is typed as 'y', and no glyph file has a glyph of that name"
+}
+
 test "a code point outside Unicode is refused" {
     for text in ["a: 0x110000\n", "a: -1\n"] {
         let told = ""

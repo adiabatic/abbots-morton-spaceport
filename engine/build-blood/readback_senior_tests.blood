@@ -142,6 +142,12 @@ test "a listed letter and mark are a glyph as wide as the letter and the mark's 
     assert advances_shown(narrow).contains(" l_uni0303:100 ") && !advances_shown(narrow).contains(" l_uni0303:250 ") && !classes_shown(other)?.contains("_uni")
     let kept = narrow.held
     assert kept.typed(kept.glyphs[kept.find("l_uni0303") ?? 0].record) == .Some((kept.find("l") ?? 0, kept.find("uni0303") ?? 0))
+    // So is one over another drawing of the letter that is typed as the letter.
+    let over = glyphs.replace("letters_with_marks", "  l.prop.wide: {bitmap: ['#######'], top_mark_y: 7}\n  l_uni0303.prop: {base: l.prop.wide, top: uni0303, typed_as: l.prop}\nletters_with_marks")
+    let broad = senior_of(over, [], [])?
+    assert advances_shown(broad).contains(" l_uni0303:400 ") && !advances_shown(broad).contains(" l_uni0303:250 ") && !classes_shown(over)?.contains("_uni")
+    let drawn = broad.held
+    assert drawn.typed(drawn.glyphs[drawn.find("l_uni0303") ?? 0].record) == .Some((drawn.find("l") ?? 0, drawn.find("uni0303") ?? 0))
 }
 
 test "a glyph whose name is still proportional is mapped nowhere" {

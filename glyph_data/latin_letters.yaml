@@ -188,9 +188,22 @@ glyphs:
       - "#     #" #
 
   N.prop:  # N U+004E
+    top_mark_y: 9
+    bottom_mark_y: 0
+    bitmap:
+      - "#    #"
+      - "##   #"
+      - "# #  #" #
+      - "#  # #"
+      - "#   ##"
+      - "#    #"
+      - "#    #"
+      - "#    #" #
+
+  N.prop.wide:  # Wide N for accents above that are an odd number of pixels wide
+    kerns_as: N
     top_mark_y: 8
-    bottom_mark_y: -1
-    bottom_mark_x: -1
+    bottom_mark_y: 0
     bitmap:
       - "#     #"
       - "##    #"

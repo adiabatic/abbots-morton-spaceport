@@ -1,6 +1,6 @@
 // What the build's intent is computed from: a request's `intent_sources`, and the glyph files and the glyph-name map it names, read into records of read-back's own. The YAML reader is the spec loader's, and nothing else is shared with the font compile, so a fault in how the compile reads a file does not hide here.
 //
-// The glyph files merge in the order given, and a file's documents in theirs. Of the documents of one file that hold `metadata` the last decides, and one whose metadata is null or empty leaves the file with none; the last file with metadata gives the font's. Glyph records and Latin kern rules merge by key, a later one in the earlier one's place. The last `letters_with_marks` stands, and gives every letter and combining mark of its lists a record once the files are merged, a composite whose accent is the mark, but where the letter has no anchor on the mark's side, or where a composite draws it with that mark's bitmap as its one accent and the letter does not kern as another, or names the mark in `typed_with`. Keys that no rule of the intent reads are passed over.
+// The glyph files merge in the order given, and a file's documents in theirs. Of the documents of one file that hold `metadata` the last decides, and one whose metadata is null or empty leaves the file with none; the last file with metadata gives the font's. Glyph records and Latin kern rules merge by key, a later one in the earlier one's place. The last `letters_with_marks` stands, and gives every letter and combining mark of its lists a record once the files are merged, a composite whose accent is the mark, but where the letter has no anchor on the mark's side, or where a composite draws it with that mark's bitmap as its one accent and the letter does not kern as another, or names the mark in `typed_with`. A composite with a `typed_as` draws the letter that names, and not its base, with its mark. Keys that no rule of the intent reads are passed over.
 //
 // A failure of a file is `<path>:<line>: <message>`. A glyph that is no mapping, and an `advance_width` that is a scalar but no integer, are kept as they are, for `readback_senior.blood` to refuse among the records the font is made of.
 namespace ams_build
@@ -75,6 +75,7 @@ pub struct SourceRecord {
     pub kerning: Vec<str> = [],
     pub kerns_as: Option<str> = .None,
     pub typed_with: Option<str> = .None,
+    pub typed_as: Option<str> = .None,
 }
 
 /// How many rows a record's bitmap has, 0 for a record with none.
@@ -428,7 +429,8 @@ priv fn source_record(doc: ams_spec.Composed, id: u32, file: u32, name: str) -> 
         } else if key == "mark_base_y_adjust" { out.mark_base_y_adjust = .Some(whole_by_base(doc, pair.value, what)?)
         } else if key == "kerning" { out.kerning = node_texts(doc, pair.value, what)?
         } else if key == "kerns_as" { out.kerns_as = .Some(node_text(doc, pair.value, what)?)
-        } else if key == "typed_with" { out.typed_with = .Some(node_text(doc, pair.value, what)?) }
+        } else if key == "typed_with" { out.typed_with = .Some(node_text(doc, pair.value, what)?)
+        } else if key == "typed_as" { out.typed_as = .Some(node_text(doc, pair.value, what)?) }
     }
     out
 }
@@ -626,10 +628,13 @@ priv fn FontFiles.add_typed(mut f: FontFiles) {
     let typed: Set<(str, str)> = Set.new()
     for record in f.records {
         let .Some(base) = record.base.clone() else { continue }
-        if record.typed_with is .Some(mark) { let _ = typed.insert((base.clone(), mark.clone())) }
+        let letter = if record.typed_as is .Some(named) { proportional_name(named) ?? named.clone() } else { base }
+        if record.typed_with is .Some(mark) { let _ = typed.insert((letter.clone(), mark.clone())) }
         if record.top.is_some() == record.bottom.is_some() { continue }
-        let .Some(accent) = f.record_of(record.top.clone() ?? record.bottom.clone() ?? "") else { continue }
-        let _ = drawn.insert((base, record.top.is_some(), f.records[accent].place()))
+        let stated = record.top.clone() ?? record.bottom.clone() ?? ""
+        if record.typed_as.is_some() && record.typed_with.is_none() { let _ = typed.insert((letter.clone(), stated.clone())) }
+        let .Some(accent) = f.record_of(stated) else { continue }
+        let _ = drawn.insert((letter, record.top.is_some(), f.records[accent].place()))
     }
     let (letters, marks, except, file) = f.listed.clone()
     for letter in letters {

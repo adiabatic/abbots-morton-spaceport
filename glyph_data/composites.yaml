@@ -1,4 +1,4 @@
-# A letter with one combining mark typed after it is one glyph, so that kerning measures the letter with its mark. The build draws it from the letter and the mark, for each two of these lists that no composite below draws, and leaves out a mark of a side on which the letter has no anchor (`top_mark_y`, `bottom_mark_y`). A composite whose accent is not the mark's own says which mark it is typed with (`typed_with`).
+# A letter with one combining mark typed after it is one glyph, so that kerning measures the letter with its mark. The build draws it from the letter and the mark, for each two of these lists that no composite below draws, and leaves out a mark of a side on which the letter has no anchor (`top_mark_y`, `bottom_mark_y`). A composite whose accent is not the mark's own says which mark it is typed with (`typed_with`), and one whose base is another drawing of the letter says which letter it is typed as (`typed_as`).
 letters_with_marks:
   letters:
     [
@@ -9,7 +9,7 @@ letters_with_marks:
       dotlessi, dotlessj, mu, Ohm, pi,
     ]
   marks: [uni0300, uni0301, uni0302, uni0303, uni0304, uni0306, uni0307, uni0308, uni030A, uni030B, uni0327, uni0328]
-  # Each of these has a character of its own, which a composite below draws with another accent or from another A or U.
+  # Each of these has a character of its own, which a composite below draws with another accent or from another A, N or U.
   except:
     [
       D_uni0327, G_uni0327, K_uni0327, L_uni0327, N_uni0327, R_uni0327,
@@ -17,6 +17,7 @@ letters_with_marks:
       i_uni0328,
       G_uni0306,
       A_uni0302, A_uni0304, A_uni0306, A_uni0307, A_uni0308, A_uni030A,
+      N_uni0307,
       U_uni0302, U_uni0304, U_uni0306, U_uni0308, U_uni030A,
     ]
 glyphs:
@@ -949,7 +950,7 @@ glyphs:
     top: dotaccent
 
   uni1E44.prop:  # Ṅ U+1E44
-    base: N
+    base: N.prop.wide
     top: dotaccent
 
   uni1E54.prop:  # Ṕ U+1E54
@@ -1004,7 +1005,7 @@ glyphs:
     base: Y
     top: tilde
 
-  # D, H, Z, Ð and Þ with a breve typed after them: the narrow breve is centered over a letter that is an even number of pixels wide, the end of Ð's bar aside.
+  # D, H, N, Z, Ð and Þ with a breve typed after them: the narrow breve is centered over a letter that is an even number of pixels wide, the end of Ð's bar aside.
   D_uni0306.prop:
     base: D
     top: breve.narrow
@@ -1012,6 +1013,11 @@ glyphs:
 
   H_uni0306.prop:
     base: H
+    top: breve.narrow
+    typed_with: uni0306
+
+  N_uni0306.prop:
+    base: N
     top: breve.narrow
     typed_with: uni0306
 
@@ -1029,3 +1035,29 @@ glyphs:
     base: Thorn
     top: breve.narrow
     typed_with: uni0306
+
+  # N with a circumflex, a macron, a diaeresis, a ring or a double acute typed after it: each is an odd number of pixels wide, and is centered over the wide N.
+  N_uni0302.prop:
+    base: N.prop.wide
+    top: uni0302
+    typed_as: N
+
+  N_uni0304.prop:
+    base: N.prop.wide
+    top: uni0304
+    typed_as: N
+
+  N_uni0308.prop:
+    base: N.prop.wide
+    top: uni0308
+    typed_as: N
+
+  N_uni030A.prop:
+    base: N.prop.wide
+    top: uni030A
+    typed_as: N
+
+  N_uni030B.prop:
+    base: N.prop.wide
+    top: uni030B
+    typed_as: N

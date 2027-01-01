@@ -221,6 +221,9 @@ test "a letter and the mark that a composite has as its accent are that composit
     assert latin_part(font, "ccmp")?.1.ends_with(r#""by":"dotlessi"}]},{"lookup":"ccmp_letters_with_marks","statements":[{"chain":"sub","before":[],"at":[[["dotlessi","i"]],[["uni0304","uni0327"]]],"after":[["uni0301","uni0304","uni0327"]]},{"chain":"sub","before":[],"at":[[["dotlessi","i"],"letters_with_marks"],[["uni0304","uni0327"]]],"after":[]}]}]}"#)
     // A composite of another accent is the one that is typed with the mark it names.
     assert latin_said(font.replace("dotlessi_uni0304: {base: dotlessi, top: uni0304}", "dotlessi_uni0304: {base: dotlessi, top: acute, typed_with: uni0304}")) == said
+    // And one over another drawing of the letter is the one of the letter it says it is typed as.
+    let wide = latin_said(font.replace("dotlessi_uni0304: {base: dotlessi, top: uni0304}", "wide: {bitmap: ['###'], top_mark_y: 6}\n  dotlessi_uni0304: {base: wide, top: uni0304, typed_as: dotlessi}"))
+    assert wide.contains(r#"{"sub":["dotlessi","uni0304"],"by":"dotlessi_uni0304"}"#) && !wide.contains(r#""sub":["wide""#) && !wide.contains(r#""base":"dotlessi_uni0304""#)
     // No mark comes after such a glyph, so it has no anchor, as an accented letter has.
     assert said.contains(r#""base":"iacute""#) && !said.contains(r#""base":"dotlessi_uni0304""#) && !said.contains(r#""base":"i_uni0327""#)
 }
