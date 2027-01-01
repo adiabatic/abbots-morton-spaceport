@@ -24,6 +24,10 @@ priv const HARFBUZZ_FILE: str = "sweep-blood/harfbuzz/made"
 priv const SCRIPT: str = "bootstrap.sh"
 /// How long the compiler has to answer.
 priv const ANSWER_SECONDS: f64 = 600.0
+/// How the compiler begins to say that another command of the workspace cut a question off.
+priv const CUT_OFF: str = "source was superseded by a newer owner"
+/// How many times a question is asked that is cut off each time.
+priv const ASK_TRIES: u64 = 10
 
 /// What makes the tables: the build of them, and the reading of what a table build asks for.
 priv const TABLE_ENTRIES: [str; 2] = ["ams_build.build_telling", "ams_build.build_tables_command"]
@@ -132,10 +136,10 @@ pub struct Definition { pub name: str, pub file: str, pub hash: str }
 pub fn Definition.is_of(one: Definition, folder: str) -> bool { one.file.starts_with("$folder/") }
 
 /// The answers of the compiler to some commands, run at once in the workspace. Its exit status is no part of one: a lint with findings, which every lint of the workspace has, ends with 1.
-priv fn ask_compiler(home: str, asked: [Vec<str>]) -> Vec<ams_kernel.Json> needs { std.sys.Process } fails { BuildError } {
+priv fn answers_at_once(compiler: str, home: str, asked: [Vec<str>]) -> Vec<ams_kernel.Json> needs { std.sys.Process } fails { BuildError } {
     let commands: Vec<std.sys.Command> = []
     for arguments in asked {
-        let command = std.sys.command("blood")
+        let command = std.sys.command(compiler)
         command.args = ["--json"]
         for argument in arguments { command.args.push(argument.clone()) }
         command.cwd = home.clone()
@@ -146,6 +150,28 @@ priv fn ask_compiler(home: str, asked: [Vec<str>]) -> Vec<ams_kernel.Json> needs
     let answers: Vec<ams_kernel.Json> = []
     for at in 0..ended.len() {
         answers.push(ams_kernel.parse_json(ended[at].stdout) catch { ams_kernel.JsonError { .. } => fail build_failure("`blood ${std.text.join(asked[at], " ")}` gives no JSON: ${ended[at].stderr.trim()}") })
+    }
+    answers
+}
+
+/// What the compiler says of a question that another command cut off, or None for any other answer.
+priv fn cut_off(answer: ams_kernel.Json) -> Option<str> {
+    if !is_rejected(answer) { return .None }
+    let message = text_under(answer, answer.root, "message") ?? ""
+    if message.starts_with(CUT_OFF) { .Some(message) } else { .None }
+}
+
+/// The answers of the compiler to some questions, asked at once. A command that writes what it found to the workspace's store can cut off another that is reading it, though no source has changed, be it one of these or one of an editor's or another shell's. A question that is cut off is asked again, alone.
+priv fn ask_compiler(compiler: str, home: str, asked: [Vec<str>]) -> Vec<ams_kernel.Json> needs { std.sys.Process } fails { BuildError } {
+    let answers = answers_at_once(compiler, home, asked)?
+    for at in 0..asked.len() {
+        let tries: u64 = 1
+        while cut_off(answers[at]) is .Some(reason) {
+            if tries == ASK_TRIES { fail build_failure("another `blood` in this checkout cut off `blood ${std.text.join(asked[at], " ")}` $ASK_TRIES times: $reason; wait for it to end and run this again") }
+            let again = answers_at_once(compiler, home, [asked[at].clone()])?
+            answers[at] = again.pop() catch { std.NotFound {} => fail build_failure("blood gives no answer") }
+            tries += 1
+        }
     }
     answers
 }
@@ -259,7 +285,7 @@ priv fn ProgramRecord.make(home: str, sources: str, binary: str, compiler: str) 
     let tested = program_sources(home, true)?
     let show: Vec<str> = ["show"]
     for (_folder, space) in PACKAGES { show.push("$space.*") }
-    let answers = ask_compiler(home, [show, ["map", "--names", "--all", "--kind=test"].to_vec(), reach_question(TABLE_ENTRIES), reach_question(SWEEP_ENTRIES)])?
+    let answers = ask_compiler("blood", home, [show, ["map", "--names", "--all", "--kind=test"].to_vec(), reach_question(TABLE_ENTRIES), reach_question(SWEEP_ENTRIES)])?
     let read = read_code(answers)?
     let compiles = read is .Some(_)
     let code_read = read ?? ReadCode { definitions: whole_files(home)?, past_tables: Set.new(), past_sweep: Set.new() }

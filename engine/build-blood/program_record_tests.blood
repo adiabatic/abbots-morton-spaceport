@@ -106,6 +106,31 @@ test "the code is read whole, and not at all while a test does not compile" {
     assert lacks is .Err(BuildError { message }) && message.ends_with(", which the packages do not define")
 }
 
+/// What a stand-in compiler is heard to answer to the questions `one` and `two` when it cuts off `two` the first `cuts` times, or the refusal, and how many times it was asked each. It answers a question with its name.
+priv fn heard_after(cuts: u64) -> str needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, std.Malformed, std.os.Errno } {
+    let dir = std.r#test.TempDir.with_prefix("ams-asked")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let home = dir.path().clone()
+    std.sys.write_text("$home/compiler", "#!/bin/sh\nprintf x >>\"$$2\"\nif [ \"$$2\" = two ] && [ $$(wc -c <two) -le $cuts ]; then\n    echo '{\"ok\":false,\"error\":\"source\",\"message\":\"$CUT_OFF (pid 7, lint)\"}'\nelse\n    echo \"{\\\"name\\\":\\\"$$2\\\"}\"\nfi\n")?
+    ams_sweep.set_mode("$home/compiler", 0o755)?
+    let heard: Vec<str> = []
+    match try ask_compiler("$home/compiler", home, [["one"].to_vec(), ["two"].to_vec()]) {
+        .Ok(answers) => { for answer in answers { heard.push(text_under(answer, answer.root, "name") ?? "nothing") } },
+        .Err(BuildError { message }) => heard.push(message.clone()),
+    }
+    for name in ["one", "two"] { heard.push("${std.sys.Fs.read_text("$home/$name")?.len()}") }
+    std.text.join(heard, " ")
+}
+
+test "a question that another command cuts off is asked again, alone, until the tries run out" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        assert heard_after(0)? == "one two 1 1"
+        assert heard_after(1)? == "one two 1 2"
+        assert heard_after(ASK_TRIES - 1)? == "one two 1 10"
+        assert heard_after(ASK_TRIES)? == "another `blood` in this checkout cut off `blood two` 10 times: source was superseded by a newer owner (pid 7, lint); wait for it to end and run this again 1 10"
+    }
+}
+
 test "the sources' digest is that of what `sha256sum` prints of them, tests aside" {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("ams-sources")?
