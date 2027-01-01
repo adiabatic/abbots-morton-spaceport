@@ -1,43 +1,7 @@
-// `check-inventory`: the kern inventory's position check. The inventory, `kern-inventory.json`, gives each witness text's glyphs and pen positions from the glyph records alone. This shapes every text with HarfBuzz over the compiled font with `kern` off and names each text whose glyphs or pen positions differ, so that the kerning view never draws a text otherwise than the font sets it.
+// The kern inventory's position check, which a build makes of the inventory it wrote (`inventory_gate.blood`). The inventory, `kern-inventory.json`, gives each witness text's glyphs and pen positions from the glyph records alone. This shapes every text with HarfBuzz over the compiled font with `kern` off and names each text whose glyphs or pen positions differ, so that the kerning view never draws a text otherwise than the font sets it ([`check_positions`]).
 //
-// A slot's position is the advances of the slots before it, summed, plus its x offset. The inventory expects each of a text's glyphs by name at its x in pixels. Under an overlay configuration (`--overlay=`) it expects the copy of the glyph's letter where `--copies=`, a JSON object from a letter's rune to its copy's glyph name, has one. After a glyph whose gap holds a ZWNJ it expects `uni200C` or `space` at the next glyph's x, since HarfBuzz draws a ZWNJ as the font's space glyph.
-//
-// The answer is one line, `{"format": …, "texts": <count>, "problems": [...]}`, with a line of words for each text that differs. A problem is no error, and the exit status is 0.
+// A slot's position is the advances of the slots before it, summed, plus its x offset. The inventory expects each of a text's glyphs by name at its x in pixels. Under an overlay configuration it expects the copy of the glyph's letter, from a letter's rune to its copy's glyph name, where the letter has one. After a glyph whose gap holds a ZWNJ it expects `uni200C` or `space` at the next glyph's x, since HarfBuzz draws a ZWNJ as the font's space glyph. A text that differs is a problem, a line of words; a problem is no error.
 namespace ams_sweep
-
-priv const INVENTORY_ANSWER_FORMAT: str = "ams-inventory-check/1"
-
-/// What `check-inventory` is asked for.
-@derive(Eq)
-pub struct InventoryPlan {
-    pub font: str,
-    pub inventory: str,
-    pub copies: Option<str>,
-    /// The overlay configurations' tokens.
-    pub overlay: Vec<str>,
-}
-
-/// Reads the arguments of `check-inventory`, or answers None for a usage error: two paths, and each flag at most once with nothing empty in it.
-pub fn plan_inventory(rest: [str]) -> Option<InventoryPlan> {
-    let paths: Vec<str> = []
-    let copies: Option<str> = .None
-    let overlay: Vec<str> = []
-    for argument in rest {
-        if flag_value(argument, "--copies=") is .Some(path) {
-            if !set_once(mut copies, path) { return .None }
-        } else if flag_value(argument, "--overlay=") is .Some(list) {
-            if !overlay.is_empty() { return .None }
-            let .Some(names) = name_list(list) else { return .None }
-            overlay = names.clone()
-        } else if argument.starts_with("--") {
-            return .None
-        } else {
-            paths.push(argument.clone())
-        }
-    }
-    if paths.len() != 2 { return .None }
-    .Some(InventoryPlan { font: paths[0].clone(), inventory: paths[1].clone(), copies, overlay })
-}
 
 /// The name of an expected slot that stands for a ZWNJ.
 priv const ZWNJ_SLOT: u32 = 0xFFFF_FFFF
@@ -260,19 +224,6 @@ pub fn Inventory.check(v: Inventory, font: str) -> Vec<str> needs { std.sys.Fs, 
     out
 }
 
-/// Reads the letters' copies.
-priv fn read_copies(path: str) -> Map<str, str> needs { std.sys.Fs } fails { SweepError } {
-    let doc = read_named_json(path)?
-    if doc.kind(doc.root) != .Object { fail sweep_failure("$path: the copies are not a JSON object") }
-    let out: Map<str, str> = Map.new()
-    for at in 0..doc.len(doc.root) {
-        let copy = doc.value(doc.root, at)
-        if doc.kind(copy) != .String { fail sweep_failure("$path: the copy of ${doc.key(doc.root, at)} is not a string") }
-        out.insert(doc.key(doc.root, at).to_owned(), doc.text(copy).to_owned())
-    }
-    out
-}
-
 /// What a check of an inventory finds: how many texts it shaped, and a line of words for each that HarfBuzz sets otherwise.
 pub struct InventoryChecked {
     pub texts: u64,
@@ -284,23 +235,4 @@ pub fn check_positions(move doc: ams_kernel.Json, name: str, copies: Map<str, st
     let inventory = Inventory.read(move doc, copies, overlay) catch { SweepError { message } => fail sweep_failure("$name: $message") }
     let problems = inventory.check(font)?
     InventoryChecked { texts: inventory.texts.len(), problems }
-}
-
-/// Checks an inventory over a font, and answers the document.
-pub fn check_inventory(plan: InventoryPlan) -> str needs { std.sys.Fs, Harfbuzz } fails { SweepError } {
-    let doc = read_named_json(plan.inventory)?
-    let copies: Map<str, str> = Map.new()
-    if plan.copies is .Some(path) { copies = read_copies(path)? }
-    let checked = check_positions(move doc, plan.inventory, copies, plan.overlay, plan.font)?
-    let out: str = "{\"format\":\"$INVENTORY_ANSWER_FORMAT\",\"texts\":${checked.texts},\"problems\":"
-    ams_kernel.push_json_strs(mut out, checked.problems)
-    out.push("}\n")
-    out
-}
-
-/// Runs `check-inventory`, or answers false for a usage error.
-pub fn run_check_inventory(rest: [str]) -> bool needs { std.sys.Host, Harfbuzz } fails { SweepError } {
-    let .Some(plan) = plan_inventory(rest) else { return false }
-    write_answer(check_inventory(plan)?)?
-    true
 }

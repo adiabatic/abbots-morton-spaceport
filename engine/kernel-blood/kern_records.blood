@@ -69,7 +69,7 @@ pub struct KernRecords {
     places: Vec<RecordPlace>,
     /// Each position's class.
     class_of: Vec<u32>,
-    /// Each class's first position, which the answer names it by. The classes are numbered in this order.
+    /// Each class's first position, which the kern stage's deciders name it by. The classes are numbered in this order.
     first: Vec<u32>,
     /// Each class's last position, which it sorts by among a break's candidates.
     last: Vec<u32>,
@@ -194,7 +194,7 @@ pub fn KernRecords.record(r: KernRecords, request: KernRequest, class: u32) -> v
     r.listed_at(request, r.first[class].to_u64())
 }
 
-/// The position the answer names a class by.
+/// The position the kern stage's deciders name a class by.
 pub fn KernRecords.position(r: KernRecords, class: u32) -> u32 { r.first[class] }
 
 /// Whether a class's `right` fits a cell and none of its `except` entries does.

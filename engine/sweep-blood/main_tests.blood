@@ -8,7 +8,7 @@ test "arguments that a command does not take are answered with the usage and not
             "snapshot-load", "snapshot-load a b", "snapshot-load a --lifeline=x",
             "snapshot-install a", "snapshot-install a b c", "snapshot-install a b --lifeline=", "snapshot-install a b --lifeline=x --lifeline=y", "snapshot-install a b --threads=2",
             "accept-sweep", "accept-sweep - --threads=0", "accept-sweep - --other", "accept-apply", "accept-apply a b", "accept-apply - --now=", "accept-apply - --other",
-            "land", "land --autosave", "review-status", "review-status a b", "check-pins", "check-texts font", "check-inventory font", "parse-glyph-names",
+            "land", "land --autosave", "review-status", "review-status a b", "check-pins", "check-texts font",
         ] {
             let words: Vec<str> = if line.is_empty() { [] } else { line.split(" ") }
             let (status, printed, told) = provide { std.sys.Stdio.Capture } { captured_run(words, []) }

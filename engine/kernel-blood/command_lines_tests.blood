@@ -110,14 +110,8 @@ test "a diagnostic is asked for by its own flag" {
 }
 
 test "a kern command names its spec and its request, which alone may be standard input" {
-    let timed = read_line("resolve-kern spec.json - --timings")
+    let timed = read_line("kern-inventory spec.json - --timings")
     assert timed.positionals == ["spec.json", "-"] && timed.has("timings")
-    assert !read_line("resolve-kern /dev/fd/5 request.json").has("timings")
-    refuses("resolve-kern spec.json", [""])
-    refuses("resolve-kern - request.json", [""])
-    refuses("resolve-kern spec.json -", [
-        "extra", "--cache-stats", "--config=default", "--configs=default", "--settle-answers=answers.json",
-    ])
     let canned = read_line("kern-inventory spec.json - --settle-answers=/dev/fd/7 --timings --cache-stats")
     assert canned.text("settle-answers") == .Some("/dev/fd/7") && canned.has("timings") && canned.has("cache-stats")
     assert flagged_modes(canned).journal

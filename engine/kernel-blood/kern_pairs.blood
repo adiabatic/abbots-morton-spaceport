@@ -3,8 +3,6 @@
 // The breaks are walked in label order, by the two cells' labels compared as strings, ties keeping the merged order. The records match and the facing pairs group over that order; the sides read the breaks in the merged one.
 //
 // A facing pair whose breaks take different values is `E-KERN-NARROWER`: some record tells apart cells that share one facing edge. It is reported alone, once no record is unmatched or incomparable, for each such pair in the order the pairs are first met. A small alphabet's sides can be coarser than the whole one's, because the split reads the edges of only the cells the alphabet reaches, so its sides first split where some pair's breaks differ, as `narrowed_sides` says, and then no pair is reported.
-//
-// The answer is one JSON line. `configs` lists the configurations; `sets` each distinct list of them that a break or a pair carries, the empty list first and the rest in the order met; `breaks` each break as `[left, right, set]`; `sides` each side as `[rune, facing, stance, state, bitmap, mixed]`; `leading` and `following` each cell and its side; and `pairs` each facing pair as `[leading side, following side, by, deciders, set, members]`, a decider as `[record, inherited]` and a member as a break's position.
 namespace ams_kernel
 
 /// The first code point past Unicode's, which stands for the code point of a component with none.
@@ -227,98 +225,6 @@ priv fn sort_pairs(index: Index, request: KernRequest, sides: Sides, mut pairs: 
         rank_of[order[i]] = rank
     }
     pairs.sort_by() { a, b => rank_of[a.leading].cmp(rank_of[b.leading]).then(rank_of[a.following].cmp(rank_of[b.following])) }
-}
-
-/// The id a list of another pool has among an answer's sets, given in the order asked for. `known` holds one more than each id already asked for, by its id in that pool.
-priv fn answer_set(mut sets: ListPool<u32>, mut known: Vec<u32>, from: ListPool<u32>, id: u32) -> u32 {
-    if known[id] == 0 { known[id] = sets.intern(from.get(id)) + 1 }
-    known[id] - 1
-}
-
-priv fn push_opt_name(mut out: str, pool: Interner, name: Option<Sym>) {
-    if name is .Some(value) { push_json_str(mut out, pool.resolve(value)) } else { out.push("null") }
-}
-
-priv fn push_cell_sides(mut out: str, key: str, list: [(u32, u32)]) {
-    out.push(",\"$key\":[")
-    for i in 0..list.len() {
-        out.push(if i > 0 { ",[" } else { "[" })
-        out.push_u64(list[i].0.to_u64())
-        out.push(",")
-        out.push_u64(list[i].1.to_u64())
-        out.push("]")
-    }
-    out.push("]")
-}
-
-/// The answer line for a resolution, as the file's docstring lays it out.
-pub fn resolution_answer(c: Collection, breaks: Breaks, resolution: Resolution) -> str {
-    let pool: Interner = c.request.symbols
-    let sets = ListPool.new<u32>()
-    let known = Vec.filled(breaks.sets.len(), 0u32)
-    for set in breaks.set_of { answer_set(mut sets, mut known, breaks.sets, set) }
-    let of_pair: Vec<u32> = []
-    let known_pairs = Vec.filled(resolution.lists.len(), 0u32)
-    for pair in resolution.pairs { of_pair.push(answer_set(mut sets, mut known_pairs, resolution.lists, pair.configs)) }
-    let out: str = "{\"configs\":"
-    push_json_strs(mut out, c.configs)
-    out.push(",\"sets\":[")
-    for id in 0..sets.len() {
-        if id > 0 { out.push(",") }
-        push_json_ids(mut out, sets.get(id.to_u32()))
-    }
-    out.push("],\"breaks\":[")
-    for i in 0..breaks.len() {
-        out.push(if i > 0 { ",[" } else { "[" })
-        out.push_u64(breaks.pairs[i].0.to_u64())
-        out.push(",")
-        out.push_u64(breaks.pairs[i].1.to_u64())
-        out.push(",")
-        out.push_u64(known[breaks.set_of[i]].to_u64() - 1)
-        out.push("]")
-    }
-    out.push("],\"sides\":[")
-    for i in 0..resolution.sides.sides.len() {
-        let side = resolution.sides.sides[i]
-        out.push(if i > 0 { ",[" } else { "[" })
-        push_json_str(mut out, pool.resolve(side.rune))
-        out.push(",\"")
-        out.push(side.facing.word())
-        out.push("\",")
-        push_opt_name(mut out, pool, side.stance)
-        out.push(",")
-        push_opt_name(mut out, pool, side.state)
-        out.push(",")
-        push_opt_name(mut out, pool, side.bitmap)
-        out.push(if side.mixed { ",true]" } else { ",false]" })
-    }
-    out.push("]")
-    push_cell_sides(mut out, "leading", resolution.sides.leading)
-    push_cell_sides(mut out, "following", resolution.sides.following)
-    out.push(",\"pairs\":[")
-    for i in 0..resolution.pairs.len() {
-        let pair = resolution.pairs[i]
-        out.push(if i > 0 { ",[" } else { "[" })
-        out.push_u64(pair.leading.to_u64())
-        out.push(",")
-        out.push_u64(pair.following.to_u64())
-        out.push(",")
-        out.push_i64(pair.by)
-        out.push(",[")
-        let deciders = resolution.lists.get(pair.deciders)
-        for at in 0..deciders.len() {
-            out.push(if at > 0 { ",[" } else { "[" })
-            out.push_u64(resolution.records.position(deciders[at] >> 1).to_u64())
-            out.push(if (deciders[at] & 1) == 1 { ",true]" } else { ",false]" })
-        }
-        out.push("],")
-        out.push_u64(of_pair[i].to_u64())
-        out.push(",")
-        push_json_ids(mut out, resolution.members.of(pair.members.to_u64()))
-        out.push("]")
-    }
-    out.push("]}")
-    out
 }
 
 /// The answer line for authoring errors.

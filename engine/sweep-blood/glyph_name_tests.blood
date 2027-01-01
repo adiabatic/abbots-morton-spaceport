@@ -1,7 +1,7 @@
 // The parts of a glyph name.
 namespace ams_sweep
 
-/// A name's parts as `parse-glyph-names` writes them, or the refusal.
+/// A name's parts as `check-texts` writes them, or the refusal.
 priv fn name_parts(name: str) -> str {
     let out: str = ""
     push_glyph_name(mut out, name)

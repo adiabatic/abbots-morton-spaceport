@@ -1,4 +1,4 @@
-// The kern request: the document `resolve-kern` and `kern-inventory` read beside the spec dump. `kernel_io.kern_request_json` writes it and `kern-echo` writes it back from the model here.
+// The kern request: the document `kern-inventory` reads beside the spec dump. `kernel_io.kern_request_json` writes it and `kern-echo` writes it back from the model here.
 //
 // **The keys**, in order:
 //

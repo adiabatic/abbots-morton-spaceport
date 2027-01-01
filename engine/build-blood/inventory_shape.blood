@@ -1,6 +1,6 @@
 // The kern inventory's shape check, which is the authority on the document's shape: every way a parsed `kern-inventory.json` breaks the shape that the kernel's `kern_document` lays out, in a fixed order and fixed words. The inventory refuses a document of its own that breaks it, and the keep check does not keep one that does.
 //
-// The shape holds every field that the position check reads (`check_inventory` in `ams_sweep`), so a document that check cannot read is never kept.
+// The shape holds every field that the position check reads (`check_positions` in `engine/sweep-blood/check_inventory.blood`), so a document that check cannot read is never kept.
 //
 // **Python's types and equality.** An integer is an `int` and so is a boolean, but an index is an integer that is no boolean. Two values are equal as Python compares them: a number equals a number of equal value, and a boolean equals 0 or 1. A value tested for truth is true as Python's is. A value that Python can iterate is read as its items: an object's are its keys and a string's are its characters, none of which is an index, so only an empty one passes for a list of indexes.
 //

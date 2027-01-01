@@ -1,12 +1,5 @@
-// The arguments of `check-inventory`, the slots an inventory's texts expect, and the words of a text that differs.
+// The slots an inventory's texts expect, and the words of a text that differs.
 namespace ams_sweep
-
-test "a line names its font, its inventory, its copies and its overlay" {
-    assert plan_inventory(["Senior.otf", "kern-inventory.json", "--copies=copies.json", "--overlay=ss10,ss11"]) == .Some(InventoryPlan { font: "Senior.otf", inventory: "kern-inventory.json", copies: .Some("copies.json"), overlay: ["ss10", "ss11"] })
-    assert plan_inventory(["a", "b"]) == .Some(InventoryPlan { font: "a", inventory: "b", copies: .None, overlay: [] })
-    for stray in ["--copies=", "--overlay=", "--overlay=ss10,", "--help", "c"] { assert plan_inventory(["a", "b", stray.clone()]).is_none() }
-    assert plan_inventory(["a", "b", "--copies=a", "--copies=b"]).is_none() && plan_inventory(["a", "b", "--overlay=a", "--overlay=b"]).is_none()
-}
 
 /// An inventory of two letters, whose texts are given as JSON.
 priv fn inventory_of(texts: str) -> Inventory fails { SweepError } {

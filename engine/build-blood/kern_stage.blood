@@ -6,7 +6,7 @@
 //
 // **`kern.tsv`** is a comment line, the column line and a row for each facing pair in the resolution's order. A row's `record` lists its deciders joined by `, `, its `configs` lists the reported configurations that reach the pair, then the overlay's, without `every-set`, which is no configuration, and its `mixed` lists which of its two sides are mixed.
 //
-// **`kern-classes.json`** gives each glyph's leading and following side, in glyph name order, and every facing pair's value, 0 included, in the resolution's order, and then the word space's, after each side of a Quikscript glyph and after itself ([`WORD_SPACE_KERN`]) and before each side that follows, which no kern record decides and `kern.tsv` leaves out: `{"format": "ams-kern-classes/2", "leading": {glyph: side}, "following": {glyph: side}, "values": [[leading side, following side, by], …]}`, with `by` in pixels. The conformance sweep checks every break it shapes against it, and a kern request can carry it (`kern_compile.blood`).
+// **`kern-classes.json`** gives each glyph's leading and following side, in glyph name order, and every facing pair's value, 0 included, in the resolution's order, and then the word space's, after each side of a Quikscript glyph and after itself ([`WORD_SPACE_KERN`]) and before each side that follows, which no kern record decides and `kern.tsv` leaves out: `{"format": "ams-kern-classes/2", "leading": {glyph: side}, "following": {glyph: side}, "values": [[leading side, following side, by], …]}`, with `by` in pixels. The conformance sweep checks every break it shapes against it, and Junior's compile request carries it ([`kern_resolution`] in `kern_compile.blood`).
 namespace ams_build
 
 pub const TSV_COMMENT: str = "# kern table: one row per facing pair (engine/pipeline/kern.py gives the columns)"
@@ -56,8 +56,6 @@ pub struct KernResolved {
     pub members: Vec<Vec<(u32, u32)>>,
     /// Each side's rune, by the side's index.
     pub side_runes: Vec<str>,
-    /// The resolution as the kernel's `resolve-kern` answers it.
-    pub answer: str,
     pub sides: KernSides,
     /// The records that decide no pair, each by its file and path, in the order the stage lists its records. A narrowed spec has none, since its alphabet can lack the pairs a record is for.
     pub undecided: Vec<str>,
@@ -210,7 +208,6 @@ pub fn run_kern_stage(
             if !c.request.narrowed {
                 for class in undecided_classes(resolution.pairs, resolution.lists, resolution.records.len()) { undecided.push(resolution.records.decider_text(c.request, class, false)) }
             }
-            let answer = ams_kernel.resolution_answer(c, breaks, resolution)
             let tsv = kern_tsv(c, resolution)
             let classes = classes_text(sides)
             .Resolved(KernResolved {
@@ -224,7 +221,6 @@ pub fn run_kern_stage(
                 deciders,
                 members,
                 side_runes,
-                answer,
                 sides,
                 undecided,
             })

@@ -28,12 +28,10 @@ from engine.fixtures import (
     compile_runs,
     drawn_glyphs,
     gsub_rules,
-    inventory_check,
     spec_dumps,
     sweep_facts,
     table_runs,
 )
-from engine.fixtures.inventory_check import SS10_COPY_SUFFIX
 from engine.pipeline import fixtures, labels
 from engine.pipeline.model import Bitmap, CosmeticRecord, FeatureInfo, KernBlock, KernFollower, KernRecord
 from engine.review.kern_routes import KERN_CLASSES_FORMAT, KERN_CLASSES_JSON
@@ -48,6 +46,9 @@ KERN_RECORDS = {
     "qsIt": (KernRecord(rune="qsIt", right=KernFollower(family=("qsPea",)), by=-1),),
 }
 ZWNJ = "\u200c"
+
+# What the name of a letter's ss10 copy has after the letter's, as the glyph chain and the sweep's facts spell it (`mint.blood`, `sweep_facts.blood`).
+SS10_COPY_SUFFIX = ".ss10"
 
 
 def glyph_order(font: Path) -> list[str]:
@@ -476,7 +477,7 @@ def test_the_constants_the_programs_and_the_python_both_spell_are_equal():
         "facts answer": [sweep_facts.ANSWER_FORMAT],
         "cosmetic configurations": list(labels.COSMETIC_CONFIGS),
         "boundary glyphs": sorted(BOUNDARY_GLYPH_NAMES),
-        "ss10 suffix": [inventory_check.SS10_COPY_SUFFIX],
+        "ss10 suffix": [SS10_COPY_SUFFIX],
         "staging suffix": [output_sink.STAGING_SUFFIX],
     }
     expected["kern assignment read"] = expected["kern assignment"]

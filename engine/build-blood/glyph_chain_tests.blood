@@ -85,8 +85,8 @@ test "a run answers every group of glyphs, the summary, the texts asked for and 
         let answer = written_answer(ask, ran)?
         let doc = ams_kernel.parse_json(answer) catch { ams_kernel.JsonError { message } => fail build_failure(message) }
         let keys: Vec<str> = []
-        for key in ["format", "glyphs", "ss10_copies", "ss10_sources", "cosmetic_substitutions", "cosmetic_sources", "variation_sequences", "summary", "defects", "texts", "resolution", "emission"] { if doc.field(doc.root, key).is_some() { keys.push(key.clone()) } }
-        assert keys.len() == 12 && doc.field(doc.root, "compile").is_none()
+        for key in ["format", "glyphs", "ss10_copies", "ss10_sources", "cosmetic_substitutions", "cosmetic_sources", "variation_sequences", "summary", "defects", "texts", "emission"] { if doc.field(doc.root, key).is_some() { keys.push(key.clone()) } }
+        assert keys.len() == 11 && doc.field(doc.root, "compile").is_none()
         assert answer.starts_with("{\"format\":\"ams-glyph-chain/2\",\"glyphs\":{\"cells\":[{\"cell\":[\"qsIt\",\"sole\",null,null,[]],\"record\":{\"name\":\"qsIt.sole\",") && answer.ends_with("}\n")
         assert answer.contains("\"texts\":{\"glyph_facts\":") && !answer.contains("\"kern_tsv\":")
         let .Some(.Emitted(emitted)) = ran.emission else { assert false }

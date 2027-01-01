@@ -154,6 +154,17 @@ priv fn kern_rows(text: str) -> (Vec<str>, u64) {
     (out, count)
 }
 
+/// Each configuration that a row of a kern table lists, once, sorted.
+priv fn kern_configs(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        if line.is_empty() || line.starts_with("#") || line.starts_with("leading\t") { continue }
+        for config in line.split("\t")[6].split(",") { if !config.is_empty() && !out.contains(config) { out.push(config.clone()) } }
+    }
+    out.sort()
+    out
+}
+
 /// The glyphs of one side of a kern-classes file, a line each, the glyph and its side, in the file's order.
 priv fn kern_sides(classes: str, side: str) -> str fails { ams_kernel.JsonError } {
     let sides = ams_kernel.parse_json(answer_at(classes, [side.clone()]))?
@@ -217,7 +228,9 @@ test "a run over the letters writes the kern pairs, the classes, the facts and t
 test "a run over the marks writes the kern pairs of a ligature's inherited record, a group's and a mark's own" {
     provide { std.sys.Host, ams_sweep.Posix } {
         let texts = chain_texts(marked_chain())?
-        let (rows, count) = kern_rows(texts.get_view("kern.tsv") ?? "")
+        let kern = texts.get_cloned("kern.tsv") ?? ""
+        assert kern_configs(kern) == ["default", "ss10"]
+        let (rows, count) = kern_rows(kern)
         std.test.assert_eq("the kern pairs that are not 0", std.text.join(rows, "\n"), std.text.join([
             "qsDay_qsUtter qsIt -1 qsUtter.yaml:kern[0] (inherited)", "qsIt qsTea -1 qsIt.yaml:kern[0]", "qsIt period 1 qsIt.yaml:kern[1]", "qsUtter qsIt -1 qsUtter.yaml:kern[0]",
             "period qsTea -2 punctuation.yaml:kern_groups.both.kern[0]", "period qsIt -1 punctuation.yaml:glyphs.period.prop.kern[0]", "quotedblleft qsTea -2 punctuation.yaml:kern_groups.both.kern[0]",
@@ -227,7 +240,7 @@ test "a run over the marks writes the kern pairs of a ligature's inherited recor
         let facts = texts.get_view("glyph-facts.json") ?? ""
         assert answer_at(facts, ["glyphs", "qsDay_qsUtter.full", "isolated"]) == "true" && answer_at(facts, ["glyphs", "qsDay.sole.en-y0", "bitmap"]) == "reach"
         let answer = texts.get_view("answer.json") ?? ""
-        assert answer_at(answer, ["texts"]) == "{}" && answer_at(answer, ["resolution", "configs"]) == "[\"default\",\"every-set\",\"ss10\"]" && answer_at(answer, ["summary"]) == answer_at(summary, [])
+        assert answer_at(answer, ["texts"]) == "{}" && answer_at(answer, ["summary"]) == answer_at(summary, [])
     }
 }
 

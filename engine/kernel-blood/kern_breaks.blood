@@ -473,13 +473,3 @@ pub fn internal_answer(message: str) -> str {
     out.push("}")
     out
 }
-
-/// Appends whole numbers as a JSON array.
-pub fn push_json_ids(mut out: str, items: [u32]) {
-    out.push("[")
-    for i in 0..items.len() {
-        if i > 0 { out.push(",") }
-        out.push_u64(items[i].to_u64())
-    }
-    out.push("]")
-}

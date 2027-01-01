@@ -1,4 +1,4 @@
-// The kern stage's subcommands. `kern-echo` writes a request back from its model, `resolve-kern` collects a request's breaks and resolves its records over them, and `kern-inventory` finds a text for each facing pair that comes of that and writes the inventory.
+// The kern stage's subcommands. `kern-echo` writes a request back from its model, and `kern-inventory` collects a request's breaks, resolves its records over them, finds a text for each facing pair that comes of that and writes the inventory.
 namespace ams_kernel
 
 /// Runs `kern-echo <request>`.
@@ -21,42 +21,6 @@ pub fn read_kern_joins(request: KernRequest) -> JoinTable needs { std.sys.Fs } f
     let path = request.table.joins.clone()
     let text = read_file(path)?
     read_join_tsv(text) catch { RunError { message, .. } => fail failed("$path: $message") }
-}
-
-/// Runs `resolve-kern <spec> <request> [--timings]`.
-pub fn resolve_kern(flags: Flags) needs { std.sys.Host } fails { RunError } {
-    let path = flags.positionals[1].clone()
-    let clock = Timings.new(flags.has("timings"))
-    let since = std.sys.Clock.now()
-    let index = read_index(flags.positionals[0])?
-    clock.record("spec_parse", since)
-    since = std.sys.Clock.now()
-    let request = read_kern_request(path)?
-    let joins = read_kern_joins(request)?
-    clock.record("kern_request", since)
-    since = std.sys.Clock.now()
-    if !request.inventory.is_empty() {
-        fail failed("$path: the request carries an inventory section, which resolve-kern does not read; kern-inventory does")
-    }
-    let collection = Collection.new(index, move request, move joins) catch { KernFault { message } => fail failed("$path: $message") }
-    let collected = try collection.collect()
-    clock.record("kern_breaks", since)
-    since = std.sys.Clock.now()
-    let line: str = ""
-    match collected {
-        .Err(error) => { line = internal_answer(error.message) },
-        .Ok(breaks) => {
-            let outcome = resolve_breaks(index, collection, breaks) catch { KernFault { message } => fail failed("$path: $message") }
-            line = match outcome {
-                .Issues(issues) => issues_answer(collection.configs, issues),
-                .Resolved(resolution) => resolution_answer(collection, breaks, resolution),
-            }
-        },
-    }
-    clock.record("kern_resolve", since)
-    line.push("\n")
-    write_out(line)?
-    clock.finish("resolve_kern_total")
 }
 
 /// The features of a table's configuration, or the message a batch settled under it fails with.
@@ -118,7 +82,7 @@ priv fn witnessed<S: Settle>(l: LadderInputs, mut cells: CellSpace, mut settler:
     out
 }
 
-/// Runs `kern-inventory <spec> <request> [--settle-answers=<path>]` with the engine's modes in `modes`. Every input is read to its end before any is checked against another. It answers with `resolve-kern`'s two error lines, or with the summary line and the document, or with an `inventory_error` line.
+/// Runs `kern-inventory <spec> <request> [--settle-answers=<path>]` with the engine's modes in `modes`. Every input is read to its end before any is checked against another. It answers with the line of the kern records' authoring errors or of a broken invariant, or with the summary line and the document, or with an `inventory_error` line.
 pub fn kern_inventory(flags: Flags, modes: Modes) needs { std.sys.Host } fails { RunError } {
     let spec = flags.positionals[0].clone()
     let path = flags.positionals[1].clone()

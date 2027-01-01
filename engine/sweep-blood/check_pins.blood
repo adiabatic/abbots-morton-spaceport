@@ -1,13 +1,9 @@
-// The pin checker's commands over the pin pages and the glyph names, which `engine/tools/pins_exec.py` runs and decodes. Each answers one JSON document on one line.
+// The pin checker's command over the pin pages, `check-pins`, which `engine/tools/pins_exec.py` runs and decodes. It answers one JSON document on one line.
 //
 // `check-pins` answers `{"format": …, "pins": [pin, …]}`, one entry a pin in page order and document order: `page`, `line`, `text` and `expect`; `features`, those of its own `data-stylistic-set`; `runs`, each with its `font`, `text` and further `features`; `pending`, its reason or null; `status` ([`PinOutcome.status`]); `errors` and `vocabulary`, its failures and its faults; and `checked_runs` and `skipped_runs`. A page is named as the command line names it, and the escaped characters of its expect strings are read by the glyph-name map `--glyph-names=` names ([`Grammar.read`]). A Senior run's joins are checked unless `--glyphs-only` holds it to glyph identity, and a Junior run's never are.
-//
-// `parse-glyph-names` reads a glyph name a line, as a JSON string, and answers `{"format": …, "names": [name, …]}`, one entry a line ([`push_glyph_name`]).
 namespace ams_sweep
 
 priv const PIN_ANSWER_FORMAT: str = "ams-pin-answer/1"
-
-priv const GLYPH_NAME_ANSWER_FORMAT: str = "ams-glyph-name-answer/1"
 
 /// What `check-pins` is asked for.
 @derive(Eq)
@@ -149,28 +145,5 @@ pub fn check_pins(plan: PinPlan) -> str needs { std.sys.Fs, Harfbuzz } fails { S
 pub fn run_check_pins(rest: [str]) -> bool needs { std.sys.Host, Harfbuzz } fails { SweepError } {
     let .Some(plan) = plan_pins(rest) else { return false }
     write_answer(check_pins(plan)?)?
-    true
-}
-
-/// Parses each line, a glyph name as a JSON string, and answers the document. A line that is no JSON string is refused by its number.
-pub fn parse_glyph_names(input: str) -> str fails { SweepError } {
-    let out: str = "{\"format\":\"$GLYPH_NAME_ANSWER_FORMAT\",\"names\":["
-    let number: u64 = 0
-    for line in lines_of(input) {
-        number += 1
-        let doc = ams_kernel.parse_json(line) catch { ams_kernel.JsonError { .. } => fail sweep_failure("line $number is not one JSON string") }
-        if doc.kind(doc.root) != .String { fail sweep_failure("line $number is not one JSON string") }
-        if number > 1 { out.push(",") }
-        push_glyph_name(mut out, doc.text(doc.root).to_owned())
-    }
-    out.push("]")
-    out.push("}\n")
-    out
-}
-
-/// Runs `parse-glyph-names`, or answers false for a usage error.
-pub fn run_parse_glyph_names(rest: [str]) -> bool needs { std.sys.Host } fails { SweepError } {
-    if rest.len() != 1 { return false }
-    write_answer(parse_glyph_names(read_text_input(rest[0])?)?)?
     true
 }

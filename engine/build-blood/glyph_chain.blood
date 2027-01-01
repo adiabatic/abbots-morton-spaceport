@@ -1,6 +1,6 @@
 // The glyph chain: everything between a build's table and its fonts, run in one process. It mints the glyphs over the table a request names, runs the kern stage, the defect gates and the glyph facts, and, where the request asks for them, emits the rune feature code and compiles Senior from it.
 //
-// The command `glyph-chain <spec> <request> [--timings]` writes the files the request names and answers with one line of JSON. `after-tables` and `run` take the same steps for themselves: [`begin_chain_read`], [`ChainSources.read`] once the table's files are there, and [`run_chain_stages`].
+// The command `glyph-chain <spec> <request> [--timings]` writes the files the request names and answers with one line of JSON. A build's phases after the tables take the same steps for themselves (`after_tables.blood`): [`begin_chain_read`], [`ChainSources.read`] once the table's files are there, and [`run_chain_stages`].
 //
 // **The request** is one JSON object: the shared fields ([`read_chain_request`]), `emit` where the chain is to emit ([`read_emit_request`]), and `compile`, null or `{"glyph_files", "glyph_names", "outputs": {"regular", "bold"}}`, which needs an emission: Senior is compiled from the minted glyphs and the emission's feature code, with the glyph files and the glyph-name map as a compile request names them. No two outputs name one path. A mid-word list that is null comes from the compile's glyph files, so without them it is refused.
 //
@@ -14,7 +14,6 @@
 // - `summary`: the object the file of that name holds.
 // - `defects`: the lists `errors`, `flags` and `blessed` of `[code, signature, message]`, and `unused_records` and `waiting_on_absent_family`, all in report order.
 // - `texts`: the text of each file that `answered` names.
-// - `resolution`: the kern stage's resolution as the kernel's `resolve-kern` answers it, over `cells`, `realized` and then the kern glyphs.
 // - `emission`, where the request asks for one (`emit.blood`), its `context` the table's label context or null.
 // - `compile`, where the request asks for one: null where the emission refused; `{"refused": message}`; or `{"fonts"}`, the fonts as a compile's answer lists them.
 //
@@ -626,8 +625,6 @@ pub fn write_chain_answer(answer: i32, ask: ChainAsk, ran: ChainRan) needs { ams
         }
     }
     pen.end_map()
-    pen.key("resolution")
-    pen.raw(ran.resolved.answer)
     if ran.emission is .Some(emission) {
         pen.key("emission")
         match emission {

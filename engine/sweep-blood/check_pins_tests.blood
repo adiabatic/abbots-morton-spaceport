@@ -1,4 +1,4 @@
-// The arguments of `check-pins`, its answer over a small page, and the lines of `parse-glyph-names`.
+// The arguments of `check-pins` and its answer over a small page.
 namespace ams_sweep
 
 test "a check names its root, its glyph-name map and its fonts, and the pin pages where it names none" {
@@ -41,21 +41,6 @@ test "the answer has each pin with its status, and the runs of a font not given 
         assert statuses == ["pass", "fail", "pass"]
         assert check_pins(plan)?.contains("not built here")
     }
-}
-
-test "glyph names parse one to a line, a refused one as its error" {
-    let answer = parse_glyph_names("\"qsTea.full.en-y0\"\n\"qsTea.ss03.half\"\n\"uni200C\"\n")?
-    let doc = ams_kernel.parse_json(answer)?
-    let .Some(names) = doc.field(doc.root, "names") else {
-        assert false
-        return
-    }
-    assert doc.len(names) == 3
-    assert doc.field(doc.item(names, 0), "stance") is .Some(stance) && doc.text(stance) == "full"
-    assert doc.field(doc.item(names, 1), "error") is .Some(error) && doc.text(error) == "'qsTea.ss03.half' is a raw glyph's copy with parts after its sets and lock"
-    assert doc.field(doc.item(names, 2), "base") is .Some(base) && doc.text(base) == "uni200C"
-    let bare = try parse_glyph_names("\"qsTea\"\nqsTea\n")
-    assert refusal_of(bare) == "line 2 is not one JSON string"
 }
 
 /// The pins that an answer gives another verdict than the lines of `verdicts.txt` do, one to a line, and the lines that are of no pin.
@@ -154,8 +139,6 @@ test "a usage mistake of a check or of a corpus build ends with 2, the usage and
         for line in [
             "check-pins", "check-pins .", "check-pins a b --glyph-names=n.yaml", "check-pins . --glyph-names=n.yaml --glyphs-only", "check-pins . --glyph-facts=f.json", "check-pins . --skip-reason=mono:why",
             "check-texts", "check-texts font.otf -", "check-texts font.otf --glyph-names=n.yaml", "check-texts font.otf - --glyph-names=n.yaml --glyph-facts=",
-            "parse-glyph-names", "parse-glyph-names a b",
-            "check-inventory", "check-inventory font.otf", "check-inventory font.otf i.json --overlay=",
             "review-corpus", "review-corpus a.json b.json", "review-corpus - --threads=0", "review-corpus - --threads=2 --threads=3", "review-corpus - --spec=spec.json", "review-corpus - --lifeline=",
         ] {
             let arguments: Vec<str> = []
