@@ -17,7 +17,7 @@ The table's windows artifact is held in two files and the segment format (`engin
 - The head file, `windows-every-set.head.json.gz` (`windows_head_file`): the payload's head line exactly as the kernel writes it, the marker, a tab, the JSON head and a newline, gzipped as a base is, so `read_windows` reads it with `windows=False` as it reads a whole payload.
 - The rows, the output `windows-every-set.tsv.gz` (`WINDOWS_OUTPUT`): a head, `windows-every-set.tsv.gz.head` (`windows_head_path`), which merges its parts by key (`row_delta.MERGE_KEY`), lists a base, a whole payload as the kernel wrote it once, its inline head line included, and the segments of the rows that differ that later builds wrote over it. Its stamps are the build's `inputs`, the kernel's `table_digest` over the table's own rows and the head file's name, size and sha256, so the head is the single commit point for both files.
 
-`read_windows_head` is the one Python reader of the table's head, and the review's table diff (`engine/sweep-blood/table_diff.blood`) and the glyph chain (`engine/build-blood/tables.blood`) are the two others, which their own tests hold to the same checks. It checks the head file against the head's stamps before it parses it (`read_head_line`), so a head file a build left without committing its head reads as a missing build, never as a current stamp over old rows. Every Python reader of the head (the review server's kern routes read only the cells, `cells_only`) goes through it, and `engine/test_windows.py`'s contract test fails on any other. The materialized form of the rows (`materialized_windows`) is the head file's line, the column line and the base and segments merged by key: the whole payload the kernel would write for the same table, byte for byte (#618's decision 48), which `read_materialized_windows` reads, and `materialized_table_digest` hashes as it streams without building the rows, for the check of an accepted snapshot's rows in `engine/review/accept.py`.
+`read_windows_head` is the one Python reader of the table's head, and the review's table diff (`engine/sweep-blood/table_diff.blood`) and the glyph chain (`engine/build-blood/tables.blood`) are the two others, which their own tests hold to the same checks. It checks the head file against the head's stamps before it parses it (`read_head_line`), so a head file a build left without committing its head reads as a missing build, never as a current stamp over old rows. Every Python reader of the head goes through it, and `engine/test_windows.py`'s contract test fails on any other. The materialized form of the rows (`materialized_windows`) is the head file's line, the column line and the base and segments merged by key: the whole payload the kernel would write for the same table, byte for byte (#618's decision 48), which `read_materialized_windows` reads, and `materialized_table_digest` hashes as it streams without building the rows, for the check of an accepted snapshot's rows in `engine/review/accept.py`.
 """
 
 from __future__ import annotations
@@ -323,14 +323,11 @@ def read_head_line(out_dir: Path) -> tuple[row_delta.Head, bytes]:
     return head, line
 
 
-def read_windows_head(out_dir: Path, *, cells_only: bool = False) -> tuple[str, DecisionTable]:
-    """Read the table from its head file, without the window rows, as `read_windows` reads a payload with `windows=False`: the fingerprint of the sources it was built from and the decision table. The one reader of the table's head: it reads the windows output's head and checks the head file against the name, size and sha256 its stamps record before it parses it (`read_head_line`). Raises OSError when the head or the head file is missing, and ValueError when either does not read, the head file is not the one the head records, or it is not a head line in this format, so a head file a build left without committing reads as a missing build.
-
-    `cells_only` keeps only the reachable cells and the cells settled beside a ZWNJ, with no rule, certificate or deep class, which is all the kern stage reads of a head. The review server's kern routes (`engine/review/kern_routes.py`) read the table's head this way and keep the tables for their lifetime, and the rules and certificates would hold several hundred megabytes beside them.
-    """
+def read_windows_head(out_dir: Path) -> tuple[str, DecisionTable]:
+    """Read the table from its head file, without the window rows, as `read_windows` reads a payload with `windows=False`: the fingerprint of the sources it was built from and the decision table. The one reader of the table's head: it reads the windows output's head and checks the head file against the name, size and sha256 its stamps record before it parses it (`read_head_line`). Raises OSError when the head or the head file is missing, and ValueError when either does not read, the head file is not the one the head records, or it is not a head line in this format, so a head file a build left without committing reads as a missing build."""
     head, line = read_head_line(out_dir)
     path = windows_head_file(out_dir)
-    stamp, decision = _windows_of(_Lines(iter((line,))), False, str(path), cells_only=cells_only)
+    stamp, decision = _windows_of(_Lines(iter((line,))), False, str(path))
     if stamp != head.stamps.get(INPUTS_STAMP):
         raise ValueError(
             f"{path.name} is stamped {stamp!r} where its head records {head.stamps.get(INPUTS_STAMP)!r}"
@@ -433,9 +430,7 @@ def read_windows(source: Path | IO[str], windows: bool = True) -> tuple[str, Dec
     return _windows_of(source, windows, str(getattr(source, "name", source)))
 
 
-def _windows_of(
-    handle: IO[str] | _LineSource, windows: bool, name: str, cells_only: bool = False
-) -> tuple[str, DecisionTable]:
+def _windows_of(handle: IO[str] | _LineSource, windows: bool, name: str) -> tuple[str, DecisionTable]:
     marker, _, payload = handle.readline().rstrip("\n").partition("\t")
     if marker != f"# {WINDOWS_FORMAT}":
         raise ValueError(f"{name}: not a {WINDOWS_FORMAT} enumeration")
@@ -454,10 +449,6 @@ def _windows_of(
         {key: tuple(masks) for key, masks in listed["beside"].items()},
         tuple(listed["rules"]),
     )
-    if cells_only:
-        return head["inputs"], replace(
-            DecisionTable(config=head["config"], combinations=combinations, _cells=cells), **beside
-        )
     rows: tuple[Window, ...] = ()
     if windows:
         if tuple(handle.readline().rstrip("\n").split("\t")) != WINDOWS_COLUMNS:

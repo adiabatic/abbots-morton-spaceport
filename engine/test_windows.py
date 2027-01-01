@@ -125,20 +125,6 @@ class TestRoundTrip:
         assert head.reachable_cells() == built.reachable_cells()
         assert table_module.read_windows(table_module.windows_head_file(written), windows=False)[0] == inputs
 
-    def test_the_cells_only_read_keeps_the_cells_and_what_stands_beside_a_boundary_and_nothing_else(
-        self, written
-    ):
-        """The review server's kern routes read the head with `cells_only`: the reachable cells, the cells beside each boundary and the combinations each stands there under, which are all the kern stage reads, the same as the full read gives, with no rule or certificate held beside them."""
-        inputs, full = table_module.read_windows_head(written)
-        light_inputs, light = table_module.read_windows_head(written, cells_only=True)
-        assert light_inputs == inputs
-        assert light.reachable_cells() == full.reachable_cells()
-        for key in table_module.BESIDE_KEYS:
-            assert getattr(light, key) == getattr(full, key), key
-        assert light.zwnj_before is not None and light.zwnj_after is not None
-        assert light.combinations == full.combinations and light.combinations.sets
-        assert (light.rules, light.certificates, light.deep_classes) == ((), (), {})
-
     def test_the_head_carries_one_certificate_per_rule(self, built, written):
         """The head carries one certificate per rule, in rule order. Each certificate is a token list of rune names, a copy's among them, and the three boundary glyph labels, with no edge or `#NA` token, and contains its rule's input."""
         _inputs, head = table_module.read_windows_head(written)
