@@ -1694,12 +1694,13 @@ class KernRoutes:
         )
 
     def _keep(self, checked: tuple[dict, dict], written: Mapping[Path, str]) -> None:
-        """Keep the outcome of the checked files, `checked`'s, as the base `GET /kern` answers from, now that they are written: under the signatures its round read, with those of the written files and of their directories taken again, and only while every other file the round read stands as it was read, each written file holds exactly its text and each of their directories lists the YAML files the round read there. Otherwise nothing is kept, and the next read asks the program again. The caller holds the routes' lock."""
+        """Keep the outcome of the checked files, `checked`'s, as the base `GET /kern` answers from, now that they are written: under the signatures its round read, with those of the written files and of their directories taken again, and only while every other file the round read stands as it was read, each written file holds exactly its text and each of their directories that the round listed lists the YAML files the round read there. Otherwise nothing is kept, and the next read asks the program again. The caller holds the routes' lock."""
         answer, outcome = checked
         self._base_answer = None
         files = {os.path.normpath(path) for path in written}
-        directories = {os.path.dirname(path) for path in files}
-        listed = {os.path.normpath(path) for path, _signature in answer["read"]} | files
+        read_paths = {os.path.normpath(path) for path, _signature in answer["read"]}
+        directories = {os.path.dirname(path) for path in files} & read_paths
+        listed = read_paths | files
         for directory in directories:
             if {
                 os.path.join(directory, name) for name in os.listdir(directory) if name.endswith(".yaml")

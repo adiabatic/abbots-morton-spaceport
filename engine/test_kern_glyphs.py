@@ -950,6 +950,26 @@ class TestTheRoutes:
         assert tree.set("quotedblleft", "qsIt", None)[0] == 200
         assert tree.glyphs_path.read_text() == PUNCTUATION
 
+    def test_a_mark_s_edit_keeps_its_checked_outcome_beside_a_glyph_file_the_program_does_not_read(
+        self, tmp_path, monkeypatch
+    ):
+        """The glyph file's folder holds YAML files the program does not read, as the checkout's does, and a write to the glyph file still keeps the outcome it checked, so the reply and the next `GET /kern` ask no further round."""
+        tree = MarkedTree(tmp_path)
+        (tree.glyphs_path.parent / "numbers.yaml").write_text("glyphs: {}\n")
+        tree.routes.values_payload()
+        requests: list = []
+        ask = tree.routes.ask
+        monkeypatch.setattr(
+            tree.routes, "ask", lambda request, **options: requests.append(request) or ask(request, **options)
+        )
+        status, reply = tree.set("quotedblleft", "qsTea", -1)
+        assert (status, reply["status"]) == (200, "applied"), reply
+        assert live(reply)[("quotedblleft", "qsTea")] == -1
+        assert all(request["candidates"] for request in requests)
+        rounds = len(requests)
+        assert live({"values": tree.routes.values_payload()}) == live(reply)
+        assert len(requests) == rounds
+
     def test_a_mark_s_edit_goes_to_its_own_entry_and_leaves_its_group_s_list(self, tmp_path):
         both = BOTH.replace("by: -2", "by: -1")
         grouped = with_groups(both)
