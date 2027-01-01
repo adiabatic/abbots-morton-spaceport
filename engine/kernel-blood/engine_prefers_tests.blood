@@ -240,6 +240,36 @@ test "over leaves a candidate its when excludes neutral with or without a stance
     }
 }
 
+/// The `when:` leaves out the ·Pea that joins ·Tea. A cell alone ranks above it all the same, and ·Pea stands apart. Where the record names its stance too, it leaves the joined ·Pea to the join count, which takes it.
+test "a cell alone ranks above a candidate its when excludes" {
+    for named in [false, true] {
+        let given: Vec<(str, str)> = [sided("cell", "exit", "none"), ("when", when_json([("self_exit", "\"none\"")]))]
+        if named { given.push(("stance", "\"stroke\"")) }
+        let index = spec_of([
+            ruled("qsPea", [shape("stroke", [], ["baseline"], [])], [("prefer", list_of([absolute_json("qsPea", 0, given)]))]),
+            ruled("qsTea", [shape("hook", ["baseline"], [], [])], []),
+        ])
+        let settled = pea_settling(index, ["qsTea"])
+        assert settled.cell == (if named { "qsPea.stroke.ex-y0" } else { "qsPea.stroke" })
+        assert settled.notes.len() == (if named { 0 } else { 1 })
+    }
+}
+
+/// The same of a record of the letter after. Its `when:` leaves out the ·Tea that ·Pea joins at the baseline, which the final tiebreak takes where the record leaves it alone.
+test "a follower's cell alone ranks above a candidate its when excludes" {
+    for named in [false, true] {
+        let given: Vec<(str, str)> = [sided("cell", "entry", "x-height"), when_left(condition_json([("joined_at", "\"x-height\"")]))]
+        if named { given.push(("stance", "\"hook\"")) }
+        let index = spec_of([
+            ruled("qsPea", [shape("stroke", [], ["x-height", "baseline"], [])], []),
+            ruled("qsTea", [shape("hook", ["x-height", "baseline"], [], [])], [("prefer", list_of([absolute_json("qsTea", 0, given)]))]),
+        ])
+        let settled = pea_settling(index, ["qsTea"])
+        assert settled.cell == (if named { "qsPea.stroke.ex-y0" } else { "qsPea.stroke.ex-y5" })
+        assert settled.notes.len() == (if named { 0 } else { 1 })
+    }
+}
+
 /// Before the end of the text the exit was never declined, so the drawing stands as it is.
 test "the declared order decides when nothing can join" {
     let settled = pea_settling(ranking_index([], []), [])
