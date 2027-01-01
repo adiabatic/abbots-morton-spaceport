@@ -435,9 +435,9 @@ def test_the_foot_of_a_grave_or_an_acute_stands_over_a_thin_letters_stem(path, t
 
 
 @pytest.mark.parametrize("path", PROPORTIONAL_FONTS, ids=lambda path: path.stem)
-@pytest.mark.parametrize("letter", "GHZ\u00der\u03c0" + "ABEoux")
+@pytest.mark.parametrize("letter", "DGHZ\u00der\u03c0" + "ABEoux")
 def test_a_breve_is_centered_over_a_letter_of_an_even_or_an_odd_width(path, letter):
-    """It is four pixels wide over the first six letters, which are an even number of pixels wide, and five over the others."""
+    """It is four pixels wide over the first seven letters, which are an even number of pixels wide, and five over the others."""
     ((_, plain),) = placed(path, letter)
     ((_, whole),) = placed(path, letter + "\u0306")
     height = max(y for _, y in plain)
@@ -445,7 +445,7 @@ def test_a_breve_is_centered_over_a_letter_of_an_even_or_an_odd_width(path, lett
     breve = {x for x, y in whole if y > height}
     assert min(letter_ink) + max(letter_ink) == min(breve) + max(breve)
     assert len(columns(whole, max(y for _, y in whole))) == 4
-    assert max(breve) + PIXEL // 2 - min(breve) == (4 if letter in "GHZ\u00der\u03c0" else 5) * PIXEL
+    assert max(breve) + PIXEL // 2 - min(breve) == (4 if letter in "DGHZ\u00der\u03c0" else 5) * PIXEL
 
 
 @pytest.mark.parametrize("path", PROPORTIONAL_FONTS, ids=lambda path: path.stem)

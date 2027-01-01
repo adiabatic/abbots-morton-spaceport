@@ -1004,7 +1004,12 @@ glyphs:
     base: Y
     top: tilde
 
-  # H, Z and Þ with a breve typed after them: the narrow breve is centered over a letter that is an even number of pixels wide.
+  # D, H, Z, Ð and Þ with a breve typed after them: the narrow breve is centered over a letter that is an even number of pixels wide, the end of Ð's bar aside.
+  D_uni0306.prop:
+    base: D
+    top: breve.narrow
+    typed_with: uni0306
+
   H_uni0306.prop:
     base: H
     top: breve.narrow
@@ -1012,6 +1017,11 @@ glyphs:
 
   Z_uni0306.prop:
     base: Z
+    top: breve.narrow
+    typed_with: uni0306
+
+  Eth_uni0306.prop:
+    base: Eth
     top: breve.narrow
     typed_with: uni0306
 
