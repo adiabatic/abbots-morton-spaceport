@@ -5,6 +5,8 @@
 The program loads the alphabet and the spec from the rune files, so no module of engine/pipeline that the walk reaches decides anything of the corpus; a test holds each to `PIPELINE_BYSTANDERS`.
 
 The walk expands engine/review and engine/pipeline, and records, without expanding, the modules the build reaches under engine/tools. Each must be in `WIDTH_AND_TELEMETRY_MODULES`, the set of engine/tools modules that cannot change a unit's output, or in `fingerprint.REVIEW_TOOL_MODULES`, the modules that have the program compiled and start it, which `review_code_paths` hashes. A test checks that, so a new import of a module that could change output fails, and another that the build reaches every module `REVIEW_TOOL_MODULES` names.
+
+The modules of engine/pipeline that only the tests import (`TEST_ONLY_PIPELINE`) are held out of every production module's imports.
 """
 
 from __future__ import annotations
@@ -45,6 +47,10 @@ PIPELINE_BYSTANDERS = frozenset(
         "engine/pipeline/table.py",
     }
 )
+
+
+# The modules of engine/pipeline that only the tests import: the Python spec, its loader and its dump, the kernel runs' shared parts and the draw of a spec's glyphs (`test_no_production_module_imports_a_test_only_one`).
+TEST_ONLY_PIPELINE = frozenset({"fixtures", "kernel_exec", "kernel_io", "minting", "model", "spec_load"})
 
 
 def _module_path(module: str) -> Path | None:
@@ -197,3 +203,32 @@ def test_every_module_in_width_and_telemetry_is_on_disk():
     assert (
         missing == []
     ), f"WIDTH_AND_TELEMETRY_MODULES names modules that are not on disk: {', '.join(missing)}"
+
+
+def test_no_production_module_imports_a_test_only_one():
+    """No module of engine/review or engine/tools, and no module of engine/pipeline outside `TEST_ONLY_PIPELINE`, imports one of `TEST_ONLY_PIPELINE`, itself or through the modules of engine/fixtures it imports, but `table`, which takes only `CellId` and `RIGHT_WINDOW_SLOTS` from `model`."""
+    only = {f"engine.pipeline.{name}" for name in TEST_ONLY_PIPELINE}
+    assert all(_module_path(name) is not None for name in only)
+    production = [
+        *(REPO_ROOT / "engine" / "review").rglob("*.py"),
+        *(REPO_ROOT / "engine" / "tools").rglob("*.py"),
+        *(path for path in PIPELINE_DIR.glob("*.py") if path.stem not in TEST_ONLY_PIPELINE),
+    ]
+    found: set[str] = set()
+    for path in production:
+        reached = _imports(path)
+        queue = [name for name in reached if name.startswith("engine.fixtures.")]
+        while queue:
+            fixture = _module_path(queue.pop())
+            if fixture is not None:
+                more = _imports(fixture) - reached
+                reached |= more
+                queue.extend(name for name in more if name.startswith("engine.fixtures."))
+        found.update(f"{path.relative_to(REPO_ROOT)} -> {name}" for name in reached & only)
+    assert found == {"engine/pipeline/table.py -> engine.pipeline.model"}
+    taken = {
+        name.removeprefix("engine.pipeline.model.")
+        for name in _imports(PIPELINE_DIR / "table.py")
+        if name.startswith("engine.pipeline.model.")
+    }
+    assert taken == {"CellId", "RIGHT_WINDOW_SLOTS"}
