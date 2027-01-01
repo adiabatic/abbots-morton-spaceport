@@ -1,4 +1,4 @@
-"""The glyph chain (`ams glyph-chain`, `engine/build-blood/glyph_chain.blood`) over specs made here, as the tests run it (`engine/fixtures/chain_runs.py`): the records, the texts, the resolution and the findings it answers, and each way its kern stage refuses, with each defect gate's findings in the answer. What the program mints, kerns and finds, and the texts of its messages, are held by its own tests (`engine/build-blood/glyph_chain_build_tests.blood` and its modules' tests). The Python stages that run beside a build's are held to the program's answer over the same builds: the minting and the kern resolution the review server's kern routes run (`engine/pipeline/minting.py`, `kern.resolve`), and that server's check of the breaks a kern edit moves (`defects.check_kerned_breaks`), so none of them describes a font other than the one a build compiles.
+"""The glyph chain (`ams glyph-chain`, `engine/build-blood/glyph_chain.blood`) over specs made here, as the tests run it (`engine/fixtures/chain_runs.py`): the records, the texts, the resolution and the findings it answers, and each way its kern stage refuses, with each defect gate's findings in the answer. What the program mints, kerns and finds, and the texts of its messages, are held by its own tests (`engine/build-blood/glyph_chain_build_tests.blood` and its modules' tests). The draw the tests take glyphs from (`engine/pipeline/minting.py`) is held to the program's minting over the same builds.
 
 The builds are kernel builds of the pipeline's mini fixture and of `engine/test_kern_glyphs.py`'s marked alphabet. The mini fixture's ·May draws its x-height exit's ink in its base drawing, so its isolated cell exits live and the kern stage refuses its ss10 copy; the other cases build the fixture with that exit declined `safe`. A case that varies what the dump leaves out (kern records, cosmetic records, variation sequences, the allow-list) or what the gates alone read (drawings, anchors, bands) reads the build it varies.
 """
@@ -8,14 +8,14 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
-from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
-from engine.fixtures import chain_runs, kern_tables, table_runs
-from engine.pipeline import defects, fixtures, kern, minting
+from engine.fixtures import chain_runs, table_runs
+from engine.pipeline import fixtures, kern, minting
 from engine.pipeline import table as table_module
 from engine.pipeline.model import (
     Bitmap,
@@ -29,6 +29,7 @@ from engine.pipeline.model import (
     ResolvedSpec,
     VariationSelector,
 )
+from engine.review.kern_changes import TSV_COLUMNS
 from engine.test_kern_glyphs import load as load_marked
 from engine.test_kern_glyphs import with_groups, with_kern
 from engine.tools import ams_program, pins_exec
@@ -95,38 +96,8 @@ def _chain(spec: ResolvedSpec, build: Path, **options: Any) -> chain_runs.GlyphC
     return chain_runs.glyph_chain(spec, build, STAMP, answered=chain_runs.ANSWERABLE, **options)
 
 
-def _resolves_as_the_review_server_does(
-    spec: ResolvedSpec, build: Path, chain: chain_runs.GlyphChain
-) -> kern.KernResolution:
-    """The answer's resolution, decoded (`chain_runs.kern_resolution`), is the one the kernel's `resolve-kern` gives over the same tables and the binary's minted cells (`kern.resolve`), and the answered `kern.tsv` and `kern-classes.json` are that resolution's, the second with the word space's sides and pairs (`_word_space_added`)."""
-    resolution = chain_runs.kern_resolution(spec, chain, table_runs.read_tables(build))
-    cells = chain.glyphs["cells"]
-    assert resolution == kern.resolve(spec, table_runs.read_tables(build), cells, chain.ss10_copies)
-    assert chain.texts["kern_tsv"] == kern_tables.kern_tsv(resolution)
-    selected = [record.name for record in chain.glyphs["variation"].values()]
-    _word_space_added(chain.texts["kern_classes"], kern.classes_document(resolution, cells), selected)
-    return resolution
-
-
-def _word_space_added(text: str, resolved: dict, selected: list[str]) -> None:
-    """`kern-classes.json`'s text is the resolution's document `resolved` with what no kern record decides after it (`set_word_space` in `engine/build-blood/kern_stage.blood`): a pixel less before the word space, after itself and after every Quikscript glyph, those that a variation selector picks among them, and nothing between it and what follows it."""
-    written = json.loads(text)
-    assert text == json.dumps(written, indent=1) + "\n"
-    leading = resolved["leading"] | {name: name for name in selected} | {"space": "space"}
-    following = resolved["following"] | {"space": "space"}
-    assert list(written["leading"].items()) == sorted(leading.items())
-    assert list(written["following"].items()) == sorted(following.items())
-    letters = {side for name, side in leading.items() if name.startswith(("qs", "uniE6"))}
-    count = len(resolved["values"])
-    assert written["values"][:count] == resolved["values"]
-    assert sorted(written["values"][count:]) == sorted(
-        [[side, "space", -1] for side in letters | {"space"}]
-        + [["space", side, 0] for side in set(resolved["following"].values())]
-    )
-
-
 def _draws_as_the_chain_mints(spec: ResolvedSpec, build: Path, chain: chain_runs.GlyphChain) -> None:
-    """A draw of the table's reachable cells (`minting.draw`, `engine/build-blood/draw.blood`), which the review server's kern routes and the tests that hand the kern stage cells of their own take their glyphs from, answers the chain's records group by group and in order, its overlay sources and its copies' substitutions and sequences: the namer dot's glyphs aside, which the chain alone draws."""
+    """A draw of the table's reachable cells (`minting.draw`, `engine/build-blood/draw.blood`), which the tests that need glyphs of their own take them from, answers the chain's records group by group and in order, its overlay sources and its copies' substitutions and sequences: the namer dot's glyphs aside, which the chain alone draws."""
     drawn = minting.draw(spec, minting.reachable_cells(spec, table_runs.read_tables(build)[0]))
     for group in ("cells", "bare", "copies", "cosmetic", "variation", "realized"):
         assert list(drawn.glyphs[group].items()) == list(chain.glyphs[group].items()), group
@@ -135,24 +106,6 @@ def _draws_as_the_chain_mints(spec: ResolvedSpec, build: Path, chain: chain_runs
     assert drawn.ss10_sources == chain.ss10_sources and drawn.cosmetic_sources == chain.cosmetic_sources
     assert drawn.cosmetic_substitutions == chain.cosmetic_substitutions
     assert list(drawn.variation_sequences.items()) == list(chain.variation_sequences.items())
-
-
-def _kerned_breaks_as_the_review_server_checks_them(
-    spec: ResolvedSpec, build: Path, chain: chain_runs.GlyphChain, allow: Collection[str] = ()
-) -> None:
-    """The findings the answer has at kerned breaks are the ones the review server's check gives over the same cells, join table and kerned breaks (`defects.check_kerned_breaks`, a draw's contact check), although the gates check a break that a join row records with the row and the draw checks every break alike. The binary's gates report a break that a join row records before the others, so the two are compared sorted."""
-    table = table_runs.read_tables(build)
-    resolution = chain_runs.kern_resolution(spec, chain, table)
-    (report,) = defects.check_kerned_breaks(
-        spec,
-        allow,
-        chain.glyphs["cells"],
-        [kern_tables.member_values(resolution)],
-        table_module.joins_path(build),
-    )
-    for answered, checked in ((chain.errors, report.errors), (chain.blessed, report.blessed)):
-        kerned = [defect for defect in answered if re.search(r":kern[+-]\d+$", defect.signature)]
-        assert sorted(_lines(kerned)) == sorted(_lines(checked))
 
 
 def _codes(chain: chain_runs.GlyphChain, kind: str = "errors") -> set[str]:
@@ -169,10 +122,9 @@ def test_the_kernable_mini_build_answers_the_records_texts_resolution_and_findin
     chain = _chain(spec, builds["kernable"])
     assert len(chain.glyphs["cells"]) > 100 and chain.glyphs["dots"]
     assert list(chain.texts) == list(chain_runs.ANSWERABLE)
-    assert chain.texts["kern_tsv"].startswith(kern_tables.TSV_COMMENT)
+    assert chain.texts["kern_tsv"].splitlines()[1] == "\t".join(TSV_COLUMNS)
     assert json.loads(chain.texts["glyph_facts"])["format"] == "ams-glyph-facts/1"
     _draws_as_the_chain_mints(spec, builds["kernable"], chain)
-    _resolves_as_the_review_server_does(spec, builds["kernable"], chain)
     assert {"E-CONTACT", "E-DANGLE"} <= _codes(chain)
     assert chain.summary["defect_errors"] == _lines(chain.errors)
     assert chain.summary["defect_flags"] == _lines(chain.flags)
@@ -208,7 +160,7 @@ def test_an_allow_list_blesses_what_it_names(builds):
     """An allow-list that names every finding of the mini fixture, beside the reviewed list's entries, which name findings of the real letters, blesses each and leaves no error. The fixture's own findings are taken from a run without a list: its letters' records are not the rune files', so the reviewed list need not name them."""
     spec = kernable_spec()
     found = {defect.signature for defect in _chain(spec, builds["kernable"]).errors}
-    reviewed = defects.read_allow(chain_runs.CONTACT_ALLOW_YAML)
+    reviewed = {entry["signature"] for entry in yaml.safe_load(chain_runs.CONTACT_ALLOW_YAML.read_text())}
     allow = found | reviewed
     assert reviewed - found
     chain = _chain(spec, builds["kernable"], allow=allow)
@@ -269,13 +221,7 @@ def test_cosmetic_sets_variation_sequences_and_kern_records_reach_the_answer(bui
     assert any(".ss06" in signature for signature in overlaps)
     assert any(".ss06" not in signature for signature in overlaps)
     _draws_as_the_chain_mints(spec, builds["kernable"], chain)
-    resolution = _resolves_as_the_review_server_does(spec, builds["kernable"], chain)
-    _kerned_breaks_as_the_review_server_checks_them(spec, builds["kernable"], chain)
-    allow = overlaps | {defect.signature for defect in chain.errors if ":touch:" in defect.signature}
-    _kerned_breaks_as_the_review_server_checks_them(
-        spec, builds["kernable"], _chain(spec, builds["kernable"], allow=allow), allow
-    )
-    assert {pair.by for pair in resolution.pairs} >= {-2, -1, 1}
+    assert {int(row.split("\t")[4]) for row in chain.texts["kern_tsv"].splitlines()[2:]} >= {-2, -1, 1}
 
 
 def test_the_marked_alphabet_s_marks_groups_and_inherited_records_reach_the_answer(builds, tmp_path):
@@ -297,7 +243,6 @@ def test_the_marked_alphabet_s_marks_groups_and_inherited_records_reach_the_answ
     chain = _chain(spec, builds["marked"], configs=MARKED_CONFIGS)
     assert "(inherited)" in chain.texts["kern_tsv"] and "kern_groups.both.kern[0]" in chain.texts["kern_tsv"]
     assert "period" in json.loads(chain.texts["kern_classes"])["leading"]
-    _resolves_as_the_review_server_does(spec, builds["marked"], chain)
 
 
 def _bands(spec: ResolvedSpec, band: tuple[int, int] | None) -> ResolvedSpec:

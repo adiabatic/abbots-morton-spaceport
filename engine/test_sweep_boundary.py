@@ -34,8 +34,9 @@ from engine.fixtures import (
     table_runs,
 )
 from engine.fixtures.inventory_check import SS10_COPY_SUFFIX
-from engine.pipeline import fixtures, kern, labels
+from engine.pipeline import fixtures, labels
 from engine.pipeline.model import Bitmap, CosmeticRecord, FeatureInfo, KernBlock, KernFollower, KernRecord
+from engine.review.kern_routes import KERN_CLASSES_FORMAT, KERN_CLASSES_JSON
 from engine.tools import ams_program, cycle_stop
 
 # The settlement configurations the leaky font's ordering fault is looked for in.
@@ -309,7 +310,7 @@ def build_mini(directory: Path) -> SimpleNamespace:
         ],
         directory / "SeniorUncosmetic.otf",
     )
-    classes = directory / kern.KERN_CLASSES_JSON
+    classes = directory / KERN_CLASSES_JSON
     classes.write_text(emission.chain.texts["kern_classes"])
     return SimpleNamespace(
         spec=spec,
@@ -470,7 +471,7 @@ def test_the_constants_the_programs_and_the_python_both_spell_are_equal():
     spelled = {what: _strings(path, name) for what, (path, name) in SPELLED.items()}
     assert spelled.pop("facts written") == spelled.pop("facts read") != []
     expected = {
-        "kern assignment": [kern.KERN_CLASSES_FORMAT],
+        "kern assignment": [KERN_CLASSES_FORMAT],
         "facts request": [sweep_facts.REQUEST_FORMAT],
         "facts answer": [sweep_facts.ANSWER_FORMAT],
         "cosmetic configurations": list(labels.COSMETIC_CONFIGS),

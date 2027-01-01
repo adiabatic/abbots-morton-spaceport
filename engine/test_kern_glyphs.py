@@ -1,6 +1,6 @@
 """Tests for the kern glyphs: the punctuation marks the registry lists, which kern against the letters.
 
-They follow one mark through every layer: the loader (`load_kern_glyphs` in `engine/spec-blood/kern.blood`), the kern stage's breaks and records (`kern.resolve`), the kern lookup's plan, the contact check, the conformance sweep's kern reading, the keys (`fingerprint`), the block writer (`kern_writer.locate_glyph`, `kern_writer.locate_group`) and the routes' edits, a kern group's among them; the inventory's texts of the marks are the build package's to test (the `marked` cases of `engine/build-blood/kern_inventory_cases_tests.blood`). The alphabet is engine/test_kern.py's, over a registry that lists the marks and a small glyph file written under `tmp_path`, and only the tests of the checked-in groups read glyph_data/punctuation.yaml.
+They follow one mark through every layer: the loader (`load_kern_glyphs` in `engine/spec-blood/kern.blood`), the kern stage's records, the kern lookup's plan and the contact check through `ams kern-check` (`engine/build-blood/kern_check.blood`), the conformance sweep's kern reading, the keys (`fingerprint`), the block writer (`kern_writer.locate_glyph`, `kern_writer.locate_group`) and the routes' edits, a kern group's among them; the inventory's texts of the marks are the build package's to test (the `marked` cases of `engine/build-blood/kern_inventory_cases_tests.blood`). The alphabet is engine/fixtures/kern_tree.py's, over a registry that lists the marks and a small glyph file written under `tmp_path`, and only the tests of the checked-in groups read glyph_data/punctuation.yaml. A test through the command writes a registry without the isolated overlay, so no ss10 break is reached. The marks' breaks beside each boundary are `engine/kernel-blood/kern_breaks_tests.blood`'s to test, and their sides in the classes document and what the kern lookup moves are `engine/build-blood/kern_check_tests.blood`'s.
 """
 
 from __future__ import annotations
@@ -13,27 +13,25 @@ from pathlib import Path
 import pytest
 import yaml
 
-from engine.fixtures import kern_payloads, kern_tables, kern_tree
-from engine.pipeline import defects, fingerprint, kern, spec_load
-from engine.pipeline import table as table_module
-from engine.pipeline.model import CellId, ResolvedSpec, kern_glyph_cell
-from engine.fixtures.settlement import cell_label
-from engine.review import kern_routes, kern_writer, store_lock
-from engine.test_kern import (
+from engine.fixtures import kern_payloads, kern_tree
+from engine.fixtures.kern_tree import (
     IT,
     LIGATURE_FULL,
-    NO_FLIPPED,
     NO_LOOP,
     REGISTRY_WITH_ZWNJ,
     TEA_FULL,
+    TEA_FULL_LOCKED,
     TEA_HALF,
-    _alphabet,
     cell,
-    kerning_of,
-    realized,
-    tables,
-    values,
 )
+from engine.fixtures.kern_tree import alphabet as _alphabet
+from engine.pipeline import fingerprint, spec_load
+from engine.pipeline import table as table_module
+from engine.pipeline.model import CellId, ResolvedSpec
+from engine.review import kern_routes, kern_writer, store_lock
+from engine.test_kern import KernError, KernInternalError, Resolution, Tree, values
+from engine.test_kern import checkout as alphabet_checkout
+from engine.test_kern import resolve as kern_checked
 
 MARKS = ("period", "periodcentered", "periodcentered.lowered", "quotedblleft", "qsAngleParenLeft")
 MARKED_REGISTRY = (
@@ -45,6 +43,10 @@ MARKED_REGISTRY = (
         "  can-enter-at-baseline: {can_enter_at: baseline}\n  shorts: {height_class: short}\n",
     )
     + "kern_glyphs: [MARKS]\n"
+)
+MARKED_REGISTRY_WITHOUT_OVERLAY = MARKED_REGISTRY.replace(
+    'features:\n  ss10: {kind: taste, description: "isolated forms overlay", overlay: isolated}\n',
+    "features: {}\n",
 )
 # The period and the quotation mark are drawn with a blank column on their right, so that a kern of -1 leaves a pixel between them and a letter.
 PUNCTUATION = textwrap.dedent("""\
@@ -88,11 +90,6 @@ PUNCTUATION = textwrap.dedent("""\
           - "# "
           - " #"
     """)
-QUOTE_CELL = kern_glyph_cell("quotedblleft")
-PERIOD = kern_glyph_cell("period")
-DOT = kern_glyph_cell("periodcentered")
-LOWERED = kern_glyph_cell("periodcentered.lowered")
-TEA_FULL_LOCKED = cell("qsTea", "full", None, None, "locked")
 BESIDE_CELLS = {
     "zwnj_before": [IT],
     "zwnj_after": [TEA_FULL_LOCKED],
@@ -151,23 +148,43 @@ def with_groups(groups: str, punctuation: str = PUNCTUATION) -> str:
     return "kern_groups:\n" + textwrap.indent(textwrap.dedent(groups), "  ") + punctuation
 
 
-def built_tables(spec: ResolvedSpec, rows, beside: dict[str, list[CellId]], config: str = "default"):
-    """The table (`test_kern.tables`) with one configuration's join rows and a head that lists `beside` under it, a map from a head key (`table.BESIDE_KEYS`) to the cells settled there. A key it leaves out lists the cells `BESIDE_CELLS` gives it: the registry has the ZWNJ and the namer dot as tokens, so the stage refuses a head with no cell beside a boundary."""
-    listed = {key: list(beside.get(key, BESIDE_CELLS[key])) for key in table_module.BESIDE_KEYS}
-    return tables(spec, {config: rows}, {config: listed})
-
-
 BREAK_ROWS = [(IT, TEA_FULL, "break")]
-CELLS = {IT, NO_LOOP, NO_FLIPPED, TEA_FULL, TEA_HALF, TEA_FULL_LOCKED, LIGATURE_FULL}
 EDGES = {"edge_before": [IT, NO_LOOP], "edge_after": [TEA_FULL, IT]}
 
 
-def resolve(spec: ResolvedSpec, beside=EDGES, rows=BREAK_ROWS, ss10=None) -> kern.KernResolution:
-    return kern.resolve(spec, built_tables(spec, rows, beside), realized(spec, CELLS), ss10)
+def checkout(
+    tmp_path: Path, kerns=None, punctuation: str = PUNCTUATION, marks: tuple[str, ...] = MARKS
+) -> Tree:
+    """A checkout under `tmp_path` of the test alphabet with `kerns`, a registry without the isolated overlay that lists `marks` as kern glyphs, and the glyph file `punctuation`, with no table yet."""
+    registry = MARKED_REGISTRY_WITHOUT_OVERLAY.replace("MARKS", ", ".join(marks))
+    tree = alphabet_checkout(tmp_path, kerns, registry_text=registry)
+    (tree.root / "glyph_data" / "punctuation.yaml").write_text(punctuation)
+    return tree
 
 
-def members(resolution: kern.KernResolution) -> set[tuple[CellId, CellId]]:
-    return {member for pair in resolution.pairs for member in pair.members}
+def listed_beside(beside: dict[str, list[CellId]]) -> dict[str, dict[str, list[CellId]]]:
+    """A head of one configuration that lists `beside`, a map from a head key (`table.BESIDE_KEYS`) to the cells settled there. A key it leaves out lists the cells `BESIDE_CELLS` gives it: the registry has the ZWNJ and the namer dot as tokens, so the stage refuses a head with no cell beside a boundary."""
+    return {"default": {key: list(beside.get(key, BESIDE_CELLS[key])) for key in table_module.BESIDE_KEYS}}
+
+
+def resolve(tree: Tree, beside=EDGES, rows=BREAK_ROWS) -> Resolution:
+    """What `ams kern-check` answers for `tree` over a table of `rows` with the cells `beside` lists beside each boundary (`listed_beside`)."""
+    return kern_checked(tree, {"default": rows}, listed_beside(beside))
+
+
+def base_records(tree: Tree, beside=EDGES, rows=BREAK_ROWS) -> list[dict]:
+    """The records of the base that `ams kern-check` answers for `tree` over the table `resolve` reads."""
+    resolve(tree, beside, rows)
+    code, answer, told = kern_tree.kern_check(tree.root, kern_tree.request())
+    assert code == 0 and answer is not None, told
+    return answer["base"]["records"]
+
+
+def unmatched(tree: Tree, beside=EDGES) -> list[str]:
+    """The messages of the `E-KERN-UNMATCHED` issues the command refuses `tree`'s records with."""
+    with pytest.raises(KernError) as caught:
+        resolve(tree, beside)
+    return [message for code, message in caught.value.issues if code == "E-KERN-UNMATCHED"]
 
 
 class TestTheLoader:
@@ -212,7 +229,11 @@ class TestTheLoader:
         spec = load(tmp_path, {"qsNo": [{"right": {"glyph": ["period", "quotedblleft"]}, "by": -1}]})
         (record,) = spec.runes["qsNo"].kern.records
         assert record.right.glyph == ("period", "quotedblleft") and record.right.family == ()
-        assert kern.describe(record) == "{right: {glyph: [period, quotedblleft]}, by: -1}"
+        tree = checkout(
+            tmp_path / "tree", {"qsNo": [{"right": {"glyph": ["period", "quotedblleft"]}, "by": -1}]}
+        )
+        (text,) = [record["text"] for record in base_records(tree) if record["owner"] == "qsNo"]
+        assert text == "{right: {glyph: [period, quotedblleft]}, by: -1}"
 
     def test_a_registry_that_lists_no_mark_never_opens_the_glyph_file(self, tmp_path):
         runes_dir, registry, glyphs_path = write_sources(tmp_path, marks=())
@@ -305,106 +326,31 @@ class TestTheLoader:
 
 
 class TestTheBreaks:
-    def test_a_mark_follows_every_cell_before_the_edge_and_leads_every_cell_after_it(self, tmp_path):
-        spec = load(tmp_path, marks=("period",))
-        found = members(resolve(spec))
-        assert {(IT, PERIOD), (NO_LOOP, PERIOD), (PERIOD, TEA_FULL), (PERIOD, IT)} <= found
-        assert (NO_FLIPPED, PERIOD) not in found and (PERIOD, TEA_HALF) not in found
-
-    def test_every_mark_meets_every_mark_but_the_lowered_dot_leads_none(self, tmp_path):
-        spec = load(tmp_path)
-        resolution = resolve(spec)
-        found = members(resolution)
-        marks = [kern_glyph_cell(name) for name in MARKS]
-        for lead in marks:
-            for follow in marks:
-                assert ((lead, follow) in found) == (lead != LOWERED), (lead.rune, follow.rune)
-        (pair,) = [
-            one
-            for one in resolution.pairs
-            if (one.leading.name, one.following.name) == ("period", "quotedblleft")
-        ]
-        assert pair.members == ((PERIOD, QUOTE_CELL),)
-        assert pair.configs == (
-            "default",
-            *kern.overlay_configs(spec),
-        ), "in every configuration, the overlay's too"
-
-    def test_a_zwnj_between_a_mark_and_a_letter_changes_neither_glyph(self, tmp_path):
-        spec = load(tmp_path, marks=("period",))
-        found = members(
-            resolve(spec, {**EDGES, "zwnj_before": [NO_FLIPPED], "zwnj_after": [TEA_FULL_LOCKED]})
-        )
-        assert {(NO_FLIPPED, PERIOD), (PERIOD, TEA_FULL_LOCKED)} <= found
-
-    def test_the_namer_dot_stands_beside_the_cells_settled_beside_it_not_the_edge_s(self, tmp_path):
-        spec = load(tmp_path)
-        beside = {**EDGES, "namer_dot_before": [NO_FLIPPED], "namer_dot_after": [IT, TEA_FULL]}
-        found = members(resolve(spec, beside))
-        assert {(NO_FLIPPED, DOT), (NO_FLIPPED, LOWERED), (DOT, IT), (DOT, TEA_FULL)} <= found
-        assert (NO_LOOP, DOT) not in found and (NO_LOOP, LOWERED) not in found
-
-    def test_the_lowered_dot_leads_only_the_runes_the_font_lowers_it_before(self, tmp_path):
-        spec = load(tmp_path)
-        assert "qsIt" in spec.registry.predicate_classes["shorts"]
-        assert "qsDay_qsUtter" not in spec.registry.predicate_classes["shorts"]
-        beside = {**EDGES, "namer_dot_after": [IT, LIGATURE_FULL], "zwnj_after": [TEA_FULL_LOCKED]}
-        found = members(resolve(spec, beside))
-        assert (LOWERED, IT) in found and (DOT, LIGATURE_FULL) in found
-        assert (LOWERED, LIGATURE_FULL) not in found, "the font lowers the dot before no ligature"
-        assert (LOWERED, TEA_FULL_LOCKED) not in found, "the dot keeps its height before a ZWNJ"
-        assert (DOT, TEA_FULL_LOCKED) in found
-
-    def test_under_the_overlay_every_letter_s_copy_meets_every_mark(self, tmp_path):
-        from engine.fixtures.inventory_check import ss10_copy_name
-
-        spec = load(tmp_path)
-        copies = {
-            name: ss10_copy_name(name) for name, rune in spec.runes.items() if rune.codepoint is not None
-        }
-        resolution = resolve(spec, ss10=copies)
-        found = members(resolution)
-        for source in resolution.ss10_sources.values():
-            assert (source, PERIOD) in found and (PERIOD, source) in found
-            assert ((LOWERED, source) in found) == (source.rune in spec.registry.predicate_classes["shorts"])
-
     def test_tables_whose_heads_list_no_edge_cells_are_refused(self, tmp_path):
-        spec = load(tmp_path, marks=("period",))
-        built = built_tables(spec, BREAK_ROWS, {"edge_before": [], "edge_after": []})
-        with pytest.raises(kern.KernInternalError, match="edge_before"):
-            kern.resolve(spec, built, realized(spec, CELLS))
+        tree = checkout(tmp_path, marks=("period",))
+        with pytest.raises(KernInternalError, match="edge_before"):
+            resolve(tree, {"edge_before": [], "edge_after": []})
 
     def test_a_cell_listed_before_the_edge_with_a_live_exit_is_refused(self, tmp_path):
-        spec = load(tmp_path, marks=("period",))
+        tree = checkout(tmp_path, marks=("period",))
         exiting = cell("qsIt", "sole", None, "baseline")
-        built = built_tables(spec, BREAK_ROWS, {"edge_before": [exiting]})
-        with pytest.raises(kern.KernInternalError, match="live exit"):
-            kern.resolve(spec, built, realized(spec, {*CELLS, exiting}))
-
-    def test_a_spec_with_no_mark_reads_no_edge_cells(self, tmp_path):
-        spec = load(tmp_path, marks=())
-        old = tables(
-            spec, {"default": BREAK_ROWS}, {"default": {"zwnj_before": [IT], "zwnj_after": [TEA_FULL_LOCKED]}}
-        )
-        assert members(kern.resolve(spec, old, realized(spec, CELLS))) == {
-            (IT, TEA_FULL),
-            (IT, TEA_FULL_LOCKED),
-        }
+        with pytest.raises(KernInternalError, match="live exit"):
+            resolve(tree, {"edge_before": [exiting]})
 
 
 class TestTheRecords:
     def test_a_rune_s_record_decides_its_letter_before_the_mark(self, tmp_path):
-        spec = load(tmp_path, {"qsNo": [{"right": {"glyph": "period"}, "by": -1}]}, marks=("period",))
-        found = values(resolve(spec))
+        tree = checkout(tmp_path, {"qsNo": [{"right": {"glyph": "period"}, "by": -1}]}, marks=("period",))
+        found = values(resolve(tree))
         assert found[("qsNo", "period")] == -1 and found[("qsIt", "period")] == 0
 
     def test_a_mark_s_record_decides_the_mark_before_its_letter(self, tmp_path):
-        spec = load(
+        tree = checkout(
             tmp_path,
             punctuation=with_kern("period", "- {right: {family: qsTea}, by: -2}\n"),
             marks=("period",),
         )
-        resolution = resolve(spec)
+        resolution = resolve(tree)
         found = values(resolution)
         assert found[("period", "qsTea")] == -2 and found[("period", "qsIt")] == 0
         (pair,) = [
@@ -415,19 +361,19 @@ class TestTheRecords:
         assert str(pair.deciders[0]).endswith("punctuation.yaml:glyphs.period.prop.kern[0]")
 
     def test_a_mark_s_record_decides_the_mark_before_another_mark(self, tmp_path):
-        spec = load(
+        tree = checkout(
             tmp_path,
             punctuation=with_kern(
                 "period", "- {right: {family: qsTea}, by: -2}\n- {right: {glyph: quotedblleft}, by: -1}\n"
             ),
             marks=("period", "quotedblleft"),
         )
-        found = values(resolve(spec))
+        found = values(resolve(tree))
         assert found[("period", "quotedblleft")] == -1 and found[("period", "qsTea")] == -2
         assert found[("period", "period")] == 0 and found[("quotedblleft", "period")] == 0
 
     def test_a_group_s_record_for_a_mark_decides_it_after_every_member(self, tmp_path):
-        spec = load(
+        tree = checkout(
             tmp_path,
             punctuation=with_groups(
                 BOTH.replace("{family: qsTea}, by: -2", "{glyph: period}, by: -1"),
@@ -435,25 +381,23 @@ class TestTheRecords:
             ),
             marks=("period", "quotedblleft"),
         )
-        found = values(resolve(spec))
+        found = values(resolve(tree))
         assert found[("period", "period")] == -1, "the group's record"
         assert found[("quotedblleft", "period")] == 0, "the mark's own record outranks its group's"
         assert found[("period", "quotedblleft")] == 0
 
     def test_a_record_without_glyph_matches_no_mark_however_broad(self, tmp_path):
-        spec = load(
+        tree = checkout(
             tmp_path,
             {"qsNo": [{"right": {"class": "can-enter-at-baseline"}, "by": -1}]},
             marks=("period",),
         )
-        resolution = kern.resolve(
-            spec, built_tables(spec, [(NO_LOOP, IT, "break")], EDGES), realized(spec, CELLS)
-        )
+        resolution = resolve(tree, EDGES, [(NO_LOOP, IT, "break")])
         assert values(resolution)[("qsNo", "qsIt")] == -1
         assert values(resolution)[("qsNo", "period")] == 0
 
     def test_a_mark_s_record_reads_the_follower_s_settled_stance(self, tmp_path):
-        spec = load(
+        tree = checkout(
             tmp_path,
             punctuation=with_kern(
                 "period",
@@ -461,36 +405,33 @@ class TestTheRecords:
             ),
             marks=("period",),
         )
-        found = values(resolve(spec, {"edge_after": [TEA_FULL, TEA_HALF]}))
+        found = values(resolve(tree, {"edge_after": [TEA_FULL, TEA_HALF]}))
         assert found[("period", "qsTea[full]")] == -1 and found[("period", "qsTea[half]")] == 0
 
     def test_a_ligature_takes_its_last_component_s_record_for_a_mark(self, tmp_path):
-        spec = load(tmp_path, {"qsUtter": [{"right": {"glyph": "period"}, "by": -1}]}, marks=("period",))
+        tree = checkout(tmp_path, {"qsUtter": [{"right": {"glyph": "period"}, "by": -1}]}, marks=("period",))
         utter = cell("qsUtter", "sole")
-        built = built_tables(spec, BREAK_ROWS, {"edge_before": [utter, LIGATURE_FULL]})
-        resolution = kern.resolve(spec, built, realized(spec, {*CELLS, utter, LIGATURE_FULL}))
+        resolution = resolve(tree, {"edge_before": [utter, LIGATURE_FULL]})
         found = values(resolution)
         assert found[("qsUtter", "period")] == -1 and found[("qsDay_qsUtter", "period")] == -1
 
     def test_a_record_for_a_mark_no_cell_meets_is_unmatched(self, tmp_path):
-        spec = load(tmp_path, {"qsTea": [{"right": {"glyph": "period"}, "by": -1}]}, marks=("period",))
-        with pytest.raises(kern.KernError, match="E-KERN-UNMATCHED.*glyph: period"):
-            resolve(spec)
+        tree = checkout(tmp_path, {"qsTea": [{"right": {"glyph": "period"}, "by": -1}]}, marks=("period",))
+        assert any("glyph: period" in message for message in unmatched(tree))
 
     def test_a_mark_s_record_for_a_letter_that_never_follows_it_is_unmatched(self, tmp_path):
-        spec = load(
+        tree = checkout(
             tmp_path,
             punctuation=with_kern("period", "- {right: {family: qsNo}, by: -1}\n"),
             marks=("period",),
         )
-        with pytest.raises(kern.KernError, match="E-KERN-UNMATCHED.*glyphs.period.prop.kern"):
-            resolve(spec)
+        assert any("glyphs.period.prop.kern" in message for message in unmatched(tree))
 
     def test_the_coverage_table_lists_the_marks_after_the_runes(self, tmp_path):
-        spec = load(
+        tree = checkout(
             tmp_path, {"qsNo": [{"right": {"glyph": "period"}, "by": -1}]}, marks=("period", "quotedblleft")
         )
-        leading = [line.split("\t")[0] for line in kern_tables.kern_tsv(resolve(spec)).splitlines()[2:]]
+        leading = [pair.leading.name for pair in resolve(tree).pairs]
         assert leading.index("period") > max(
             index for index, rune in enumerate(leading) if rune.startswith("qs")
         )
@@ -531,15 +472,15 @@ class TestTheGroups:
         assert load(tmp_path).kern_groups == {}
 
     def test_every_mark_of_a_group_takes_its_records(self, tmp_path):
-        spec = load(tmp_path, punctuation=with_groups(BOTH), marks=("period", "quotedblleft"))
-        resolution = resolve(spec)
+        tree = checkout(tmp_path, punctuation=with_groups(BOTH), marks=("period", "quotedblleft"))
+        resolution = resolve(tree)
         found = values(resolution)
         assert found[("period", "qsTea")] == -2 and found[("quotedblleft", "qsTea")] == -2
         assert found[("period", "qsIt")] == 0
         deciders = {
             str(decider)
             for pair in resolution.pairs
-            if pair.following.name == "qsTea" and pair.leading.rune in ("period", "quotedblleft")
+            if pair.following.name == "qsTea" and pair.leading.name in ("period", "quotedblleft")
             for decider in pair.deciders
         }
         (decider,) = deciders
@@ -555,13 +496,13 @@ class TestTheGroups:
             """,
             with_kern("period", "- {right: {family: qsTea}, by: -1}\n"),
         )
-        spec = load(tmp_path, punctuation=punctuation, marks=("period", "quotedblleft"))
-        found = values(resolve(spec, {"edge_after": [TEA_FULL, TEA_HALF]}))
+        tree = checkout(tmp_path, punctuation=punctuation, marks=("period", "quotedblleft"))
+        found = values(resolve(tree, {"edge_after": [TEA_FULL, TEA_HALF]}))
         assert found[("period", "qsTea[full]")] == -1 and found[("period", "qsTea[half]")] == -1
         assert found[("quotedblleft", "qsTea[full]")] == 0 and found[("quotedblleft", "qsTea[half]")] == -2
 
     def test_a_narrower_group_s_record_outranks_a_broader_group_s(self, tmp_path):
-        spec = load(
+        tree = checkout(
             tmp_path,
             punctuation=with_groups("""\
                 every:
@@ -575,18 +516,17 @@ class TestTheGroups:
                 """),
             marks=("period", "quotedblleft"),
         )
-        found = values(resolve(spec))
+        found = values(resolve(tree))
         assert found[("period", "qsTea")] == -3 and found[("period", "qsIt")] == -1
         assert found[("quotedblleft", "qsTea")] == -1 and found[("quotedblleft", "qsIt")] == -1
 
     def test_a_group_s_record_no_member_meets_is_unmatched(self, tmp_path):
-        spec = load(
+        tree = checkout(
             tmp_path,
             punctuation=with_groups(BOTH.replace("qsTea", "qsNo")),
             marks=("period", "quotedblleft"),
         )
-        with pytest.raises(kern.KernError, match="E-KERN-UNMATCHED.*kern_groups.both.kern"):
-            resolve(spec)
+        assert any("kern_groups.both.kern" in message for message in unmatched(tree))
 
     @pytest.mark.parametrize(
         "groups, message",
@@ -639,40 +579,40 @@ class TestTheGroups:
             assert set(group.glyphs) <= set(spec.kern_glyphs)
 
 
-class TestThePlanAndTheGates:
-    def _kerned(self, tmp_path):
-        spec = load(
+class TestTheGates:
+    def test_a_kerned_mark_is_placed_at_its_own_advance(self, tmp_path):
+        tree = checkout(
             tmp_path,
             {"qsNo": [{"right": {"glyph": "period"}, "by": -1}]},
-            punctuation=with_kern("quotedblleft", "- {right: {family: qsTea}, by: -1}\n"),
             marks=("period", "quotedblleft"),
         )
-        return spec, resolve(spec), realized(spec, CELLS)
-
-    def test_a_mark_sits_in_the_lookup_s_classes_under_its_glyph_name(self, tmp_path):
-        spec, resolution, cells = self._kerned(tmp_path)
-        moved = kerning_of(resolution, cells, tmp_path)
-        assert moved[(cell_label(spec, NO_LOOP), "period")] == -50
-        assert moved[("quotedblleft", cell_label(spec, TEA_FULL))] == -50
-        assert ("period", cell_label(spec, TEA_FULL)) not in moved
-
-    def test_the_classes_document_gives_each_mark_its_sides(self, tmp_path):
-        spec, resolution, cells = self._kerned(tmp_path)
-        document = kern.classes_document(resolution, cells)
-        assert document["leading"]["quotedblleft"] == "quotedblleft"
-        assert document["following"]["period"] == "period"
-        assert ["qsNo", "period", -1] in document["values"]
-
-    def test_a_kerned_mark_is_placed_at_its_own_advance(self, tmp_path):
-        spec, resolution, cells = self._kerned(tmp_path)
-        # The quotation mark is drawn three pixels wide with a blank column after it and its advance is 5, so the Tall ·Tea's bar stands one blank column from the mark's last column at -1, beside it at -2 and in it at -3.
-        for by, found in (
+        # The base gives the mark no record, so each candidate's record moves the break. No ·Tea stands after a ZWNJ, so of the breaks before ·Tea the record moves only the one after the run's edge.
+        beside = {**EDGES, "zwnj_after": [IT]}
+        resolve(tree, beside)
+        cases = (
             (-1, []),
             (-2, ["contact:quotedblleft:qsTea.full:touch:edges3:kern-2"]),
             (-3, ["contact:quotedblleft:qsTea.full:overlap:px3:kern-3"]),
-        ):
-            (report,) = defects.check_kerned_breaks(spec, (), cells, [{(QUOTE_CELL, TEA_FULL): by}])
-            assert [defect.signature for defect in report.errors] == found
+        )
+        candidates = [
+            {
+                "files": {
+                    "glyph_data/punctuation.yaml": with_kern(
+                        "quotedblleft", f"- {{right: {{family: qsTea}}, by: {by}}}\n"
+                    )
+                },
+                "check": "whole",
+                "reach": [],
+            }
+            for by, _found in cases
+        ]
+        code, answer, told = kern_tree.kern_check(tree.root, kern_tree.request(candidates))
+        assert code == 0 and answer is not None, told
+        # The quotation mark is drawn three pixels wide with a blank column after it and its advance is 5, so the Tall ·Tea's bar stands one blank column from the mark's last column at -1, beside it at -2 and in it at -3.
+        for (_by, found), outcome in zip(cases, answer["candidates"], strict=True):
+            refusal = outcome["refusal"]
+            issues = [] if refusal is None else refusal["issues"]
+            assert [text[1 : text.index("]")] for _code, text in issues] == found
 
 
 class TestTheKeys:
@@ -909,11 +849,10 @@ class MarkedTree:
 
     def __init__(self, tmp_path: Path, kerns=None, punctuation: str = PUNCTUATION, beside=EDGES) -> None:
         self.root = tmp_path
-        listed = {key: list(beside.get(key, BESIDE_CELLS[key])) for key in table_module.BESIDE_KEYS}
         kern_tree.write_tree(
             tmp_path,
             {"default": BREAK_ROWS},
-            {"default": listed},
+            listed_beside(beside),
             written=kern_tree.roomy_alphabet(),
             registry=MARKED_REGISTRY.replace("MARKS", "period, quotedblleft"),
             punctuation=punctuation,

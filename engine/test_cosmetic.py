@@ -1,4 +1,4 @@
-"""Cosmetic stylistic sets: a rune's `cosmetic:` block, which redraws a stance's unjoined cells under a set the registry marks `overlay: cosmetic` after settlement and never steers a join. The loader's rules, the emitted lookup and read-back's checks of it, and the kern sides a copy takes. The conformance sweep's cosmetic cases, a cosmetic configuration swept whole and a font without its cosmetic lookup among them, are engine/test_program_runs_units.py's."""
+"""Cosmetic stylistic sets: a rune's `cosmetic:` block, which redraws a stance's unjoined cells under a set the registry marks `overlay: cosmetic` after settlement and never steers a join. The loader's rules, and the emitted lookup and read-back's checks of it. The conformance sweep's cosmetic cases, a cosmetic configuration swept whole and a font without its cosmetic lookup among them, are engine/test_program_runs_units.py's."""
 
 import dataclasses
 import textwrap
@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from engine.fixtures import chain_runs, compile_runs, drawn_glyphs, readback_runs, table_runs
-from engine.pipeline import kern, kernel_io, model, spec_load
+from engine.pipeline import kernel_io, model, spec_load
 from engine.pipeline.spec_load import SpecError, SpecWarning, load_spec
 from engine.test_glyph_chain_exec import kernable_spec
 
@@ -188,18 +188,3 @@ class TestTheEmittedFont:
             next(iter(built.emission.plan["gsub"]["cosmetic_lines"].values()))
         )
         assert report["checked"]["cosmetic_registrations"] == report["checked"]["cosmetic_substitutions"]
-
-
-def test_a_cosmetic_copy_kerns_as_its_cell():
-    cell = model.CellId("qsIt", "sole", None, None, ())
-    lead, follow = kern.Side("qsIt", kern.LEADING), kern.Side("qsIt", kern.FOLLOWING)
-    resolution = kern.KernResolution(
-        leading={cell: lead},
-        following={cell: follow},
-        ss10_sources={},
-        pairs=(),
-        cosmetic_sources={"qsIt.sole.ss06": cell},
-    )
-    leading, following = resolution.glyph_sides({cell: model.GlyphRecord(name="qsIt.sole", bitmap=("#",))})
-    assert leading == {"qsIt.sole": lead, "qsIt.sole.ss06": lead}
-    assert following == {"qsIt.sole": follow, "qsIt.sole.ss06": follow}

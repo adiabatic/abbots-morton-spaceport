@@ -1,4 +1,4 @@
-"""The kern inventory's Python side: the digest of its pages and glyph-name map that the review server compares with the one the font builder stamps (`kern_inventory.sources_digest`), and the builder's table of HTML 4.01's named references, held to Python's. A build checks the inventory's positions with HarfBuzz in its own process (`engine/build-blood/inventory_gate_tests.blood`). When the inventory is kept and when it is written anew, the witness search, the document, its shape and the Manual's words are the build package's to test (`engine/build-blood/after_tables_tests.blood` and the `kern_inventory` tests beside it), and the position check's shaping is the sweep package's (`engine/sweep-blood/check_inventory_tests.blood` and the runs of the case folder `engine/sweep-blood/fixtures/runs/pins/`).
+"""The kern inventory's Python side: the digest of its pages and glyph-name map that the font builder stamps, held to the one `ams kern-check` answers the review server, and the builder's table of HTML 4.01's named references, held to Python's. A build checks the inventory's positions with HarfBuzz in its own process (`engine/build-blood/inventory_gate_tests.blood`). When the inventory is kept and when it is written anew, the witness search, the document, its shape and the Manual's words are the build package's to test (`engine/build-blood/after_tables_tests.blood` and the `kern_inventory` tests beside it), and the position check's shaping is the sweep package's (`engine/sweep-blood/check_inventory_tests.blood` and the runs of the case folder `engine/sweep-blood/fixtures/runs/pins/`).
 
 `head_line`, `write_head` and `write_tables` write a build directory of tables from tables in memory, as a build leaves them for the kern stage to read; the sweeps' session build (`engine/fixtures/sweep_cases.py`) uses them too.
 """
@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import gzip
-import hashlib
 import json
 import warnings
 from pathlib import Path
@@ -14,16 +13,20 @@ from typing import Any
 
 import pytest
 
-from engine.fixtures import chain_runs
-from engine.pipeline import fingerprint, fixtures, kern_inventory, kernel_exec, kernel_io, row_delta
+from engine.fixtures import chain_runs, kern_tree
+from engine.pipeline import fingerprint, fixtures, kernel_exec, kernel_io, row_delta
 from engine.pipeline import table as table_module
 from engine.pipeline.table import DecisionTable, JoinTable
+from engine.review.kern_routes import KERN_INVENTORY_JSON
 from engine.tools import ams_program
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 STAMP = "kern-inventory-boundary"
 
 ZWNJ = 0x200C
+# The pages whose Quikscript words the inventory settles, in a build's order (`MANUAL_PAGES` in `engine/build-blood/build_inputs.blood`), and the glyph-name map, which types each kern glyph.
+MANUAL_PAGES = ("site/the-manual.html", "site/index.html")
+GLYPH_NAMES = REPO_ROOT / "postscript_glyph_names.yaml"
 
 
 def head_line(decision: DecisionTable, stamp: str) -> str:
@@ -76,23 +79,6 @@ def write_tables(out_dir: Path, tables: tuple[DecisionTable, JoinTable], stamp: 
     table_module.joins_path(out_dir).write_text(table_module.join_tsv(joins))
 
 
-def test_the_stamp_names_the_tables_each_page_and_the_glyph_name_map_or_their_absence():
-    """The stamp's `manual` half is the digest of the inventory's sources besides the tables: a line for each Manual page and then one for the glyph-name map, each its sha256 or `missing`, so an edit to a page or to the map, or either going missing, moves it."""
-    missing = kern_inventory.sources_digest({}, None)
-    lines = "\n".join(
-        [f"{name}\tmissing" for name in kern_inventory.MANUAL_PAGES]
-        + ["postscript_glyph_names.yaml\tmissing"]
-    )
-    assert missing == hashlib.sha256(lines.encode()).hexdigest()
-    digests = {
-        missing,
-        kern_inventory.sources_digest({"site/the-manual.html": b"x"}, None),
-        kern_inventory.sources_digest({}, b"period: 0x2E\n"),
-        kern_inventory.sources_digest({}, b"period: 0x2F\n"),
-    }
-    assert len(digests) == 4
-
-
 def _echoed(spec, directory: Path, root: Path, names: Path, *, marks: bool) -> dict:
     """The inventory section of the kern request the binary builds over `spec` with no settled cell, the pages under `root` and the map `names`; without `marks`, from a kern payload with no kern glyph."""
     write_tables(
@@ -103,9 +89,9 @@ def _echoed(spec, directory: Path, root: Path, names: Path, *, marks: bool) -> d
     request = chain_runs.request_document(spec, directory, STAMP, configs=("default",))
     request["format"] = "ams-kern-inventory-request/2"
     request["inventory"] = {
-        "pages": [{"name": name, "path": str(root / name)} for name in kern_inventory.MANUAL_PAGES],
+        "pages": [{"name": name, "path": str(root / name)} for name in MANUAL_PAGES],
         "glyph_names": str(names),
-        "target": str(directory / kern_inventory.KERN_INVENTORY_JSON),
+        "target": str(directory / KERN_INVENTORY_JSON),
     }
     if not marks:
         request["kern"] = {**kernel_io.kern_payload(spec), "kern_glyphs": {}, "kern_groups": {}}
@@ -117,18 +103,20 @@ def _echoed(spec, directory: Path, root: Path, names: Path, *, marks: bool) -> d
     ]
 
 
-def test_the_live_pages_are_read_and_stamped_with_the_digest_the_review_server_computes(tmp_path):
-    """Over the Manual pages and the glyph-name map as they stand, with the live spec, the binary reads every reference the pages hold, and stamps them, with the glyph-name map, with the digest `sources_digest` gives, which the review server compares. With the kern glyphs' marks, `&zwnj;` joins the letters around it, and without them it splits them, so more words hold a ZWNJ with the marks. Each kern glyph is typed with its character's code point, a lowered form with its base's."""
+def test_the_live_pages_are_read_and_stamped_with_the_digest_kern_check_answers(tmp_path):
+    """Over the Manual pages and the glyph-name map as they stand, with the live spec, the binary reads every reference the pages hold, and stamps them, with the glyph-name map, with the digest `ams kern-check` answers as `manual`, which the review server compares. With the kern glyphs' marks, `&zwnj;` joins the letters around it, and without them it splits them, so more words hold a ZWNJ with the marks. Each kern glyph is typed with its character's code point, a lowered form with its base's."""
     from engine.pipeline import spec_load
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", spec_load.SpecWarning)
         spec = spec_load.load_default_spec()
-    with_marks = _echoed(spec, tmp_path / "marked", REPO_ROOT, kern_inventory.GLYPH_NAMES, marks=True)
-    without = _echoed(spec, tmp_path / "bare", REPO_ROOT, kern_inventory.GLYPH_NAMES, marks=False)
-    digest = kern_inventory.sources_digest(
-        kern_inventory.read_manual_pages(REPO_ROOT), kern_inventory.read_glyph_name_map()
+    with_marks = _echoed(spec, tmp_path / "marked", REPO_ROOT, GLYPH_NAMES, marks=True)
+    without = _echoed(spec, tmp_path / "bare", REPO_ROOT, GLYPH_NAMES, marks=False)
+    code, checked, told = kern_tree.kern_check(
+        REPO_ROOT, kern_tree.request(), f"--directory={tmp_path / 'none'}"
     )
+    assert code == 0 and checked is not None, told
+    digest = checked["manual"]
     assert with_marks["stamp"] == without["stamp"] == {"tables": STAMP, "manual": digest}
     assert with_marks["words"] and without["words"]
     assert sum(ZWNJ in word for word in with_marks["words"]) > sum(ZWNJ in word for word in without["words"])

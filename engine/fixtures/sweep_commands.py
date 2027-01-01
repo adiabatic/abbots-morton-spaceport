@@ -24,7 +24,7 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
-from engine.fixtures import kern_tables, program_runs as runs_module, rune_store, spec_dumps, table_readings
+from engine.fixtures import program_runs as runs_module, rune_store, spec_dumps, table_readings
 from engine.fixtures import sweep_cases, sweep_corpora
 from engine.fixtures.program_runs import ProgramRun
 from engine.pipeline import fingerprint
@@ -74,19 +74,16 @@ def without_the_refusal(document: dict) -> dict:
 
 
 def write_letters_build(directory: Path, document: dict) -> None:
-    """Write into `directory` the build of the spec dump `document` as a build leaves what a snapshot takes: the table the kernel builds, stamped `LETTERS_STAMP`, with its windows rows, `Senior-Regular.otf` compiled from the emission over it, and `kern.tsv`."""
-    from engine.fixtures import chain_runs, compile_runs, drawn_glyphs, table_runs
-    from engine.pipeline import kern, kernel_io
+    """Write into `directory` the build of the spec dump `document` as a build leaves what a snapshot takes: the table the kernel builds, stamped `LETTERS_STAMP`, with its windows rows, `Senior-Regular.otf` compiled from the emission over it, and the glyph chain's `kern.tsv`."""
+    from engine.fixtures import chain_runs, compile_runs, table_runs
+    from engine.review.kern_changes import KERN_TSV
 
     directory.mkdir(parents=True)
     spec = spec_dumps.spec_of(json.dumps(document))
-    tables, _digest = table_runs.build_tables(spec, directory, LETTERS_STAMP)
-    emission = chain_runs.emission(spec, directory, inputs=LETTERS_STAMP)
+    table_runs.build_tables(spec, directory, LETTERS_STAMP)
+    emission = chain_runs.emission(spec, directory, inputs=LETTERS_STAMP, answered=("kern_tsv",))
     compile_runs.build_font(emission.glyphs, emission.code(), directory / "Senior-Regular.otf")
-    resolution = kern.resolve(
-        spec, tables, drawn_glyphs.mint_cell_glyphs(spec, tables[0]), emission.chain.ss10_copies
-    )
-    (directory / kern.KERN_TSV).write_text(kern_tables.kern_tsv(resolution))
+    (directory / KERN_TSV).write_text(emission.chain.texts["kern_tsv"])
 
 
 def write_without_rules(source: Path, directory: Path, inputs: frozenset[str]) -> None:
