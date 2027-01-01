@@ -62,13 +62,11 @@ class TestTheProcess:
             (b"\xff", "the request is not UTF-8 text"),
             (
                 json.dumps({**kern_tree.request(), "format": "other"}).encode(),
-                "not an ams-kern-check-request/1",
+                "not an ams-kern-check-request/2",
             ),
             (
                 json.dumps(
-                    kern_tree.request(
-                        [{"files": {"glyph_data/runes/qsPea.yaml": ""}, "check": "whole", "reach": []}]
-                    )
+                    kern_tree.request([{"files": {"glyph_data/runes/qsPea.yaml": ""}, "reach": []}])
                 ).encode(),
                 "names glyph_data/runes/qsPea.yaml, which is neither a rune file of the store",
             ),

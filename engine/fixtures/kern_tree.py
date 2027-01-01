@@ -341,7 +341,7 @@ def request(
 ) -> dict:
     """A kern check request."""
     return {
-        "format": "ams-kern-check-request/1",
+        "format": "ams-kern-check-request/2",
         "candidates": list(candidates),
         "reach": list(reach),
         "probes": [list(probe) for probe in probes],

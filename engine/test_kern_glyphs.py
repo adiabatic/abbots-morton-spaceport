@@ -601,7 +601,6 @@ class TestTheGates:
                         "quotedblleft", f"- {{right: {{family: qsTea}}, by: {by}}}\n"
                     )
                 },
-                "check": "whole",
                 "reach": [],
             }
             for by, _found in cases

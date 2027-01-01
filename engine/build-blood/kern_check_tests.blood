@@ -31,10 +31,10 @@ priv fn check_request(candidates: [str], reach: [str], probes: [str], font: str)
 }
 
 /// A candidate with one file's text in place of the file's.
-priv fn one_file_candidate(label: str, text: str, check: str) -> str {
+priv fn one_file_candidate(label: str, text: str) -> str {
     let quoted = ""
     ams_kernel.push_json_str(mut quoted, text)
-    "{\"files\":{\"$label\":$quoted},\"check\":\"$check\",\"reach\":[]}"
+    "{\"files\":{\"$label\":$quoted},\"reach\":[]}"
 }
 
 /// The text of a file of the fixture with the first `old` in it replaced.
@@ -117,28 +117,32 @@ test "the base answers its records, its pairs with their deciders, and its spec"
     }
 }
 
-/// The program notes each file it reads with what it was before it read it: the schemas and the omissions ledger among them, and the allow-list where a probe or a whole check reads it, the list that is not there with no signature.
+/// The program notes each file it reads with what it was before it read it: the schemas and the omissions ledger among them, and the allow-list where a probe or a candidate reads it, the list that is not there with no signature.
 test "the files read are named with their signatures, a missing one with none" {
     provide { std.sys.Host, ams_sweep.Posix } {
         assert !answer_at(kc_check_answered(check_request([], [], [], "null"))?, ["read"]).contains("contact-allow.yaml")
         let read = answer_at(kc_check_answered(check_request([], [], ["[\"qsNo[loop]\",\"qsTea[full]\",-1]"], "null"))?, ["read"])
         for named in ["glyph_data/runes\",[", "engine/schema/rune.schema.json\",[", "engine/schema/script.schema.json\",[", "engine/ligature-omissions.yaml\",[", "glyph_data/runes/qsNo.yaml\",[", "engine/out/build/joins-every-set.tsv\",[", "[\"<root>/engine/contact-allow.yaml\",null]", "[\"<root>/site/the-manual.html\",null]"] { assert read.contains(named) }
+        let fixed = whole_text("$KERN_CHECK_FIXTURE/glyph_data/runes/qsNo.yaml")
+        assert answer_at(kc_check_answered(check_request([one_file_candidate("glyph_data/runes/qsNo.yaml", fixed)], [], [], "null"))?, ["read"]).contains("[\"<root>/engine/contact-allow.yaml\",null]")
     }
 }
 
-/// A candidate stands in for its file, and the base is the files on disk. A whole check refuses the moved breaks whose ink touches and names the facing pairs whose own breaks do, and a values check of the same text takes it; a text with its lines ended by CRLF loads as the same records.
-test "a candidate's moved breaks are checked for contact, and a values check resolves alone" {
+/// A candidate stands in for its file, and the base is the files on disk. A candidate is refused where its moved breaks' ink touches, naming the facing pairs whose own breaks do, and the same text on disk is a base that resolves, since the base is not checked for contact; a text with its lines ended by CRLF loads as the same records.
+test "a candidate's moved breaks are checked for contact, and the base resolves alone" {
     provide { std.sys.Host, ams_sweep.Posix } {
         let tighter = fixture_edited("glyph_data/runes/qsNo.yaml", "by: -1}\n", "by: -5}\n")
         let crlf = whole_text("$KERN_CHECK_FIXTURE/glyph_data/runes/qsNo.yaml").replace("\n", "\r\n")
-        let answer = kc_check_answered(check_request([one_file_candidate("glyph_data/runes/qsNo.yaml", tighter, "whole"), one_file_candidate("glyph_data/runes/qsNo.yaml", tighter, "values"), one_file_candidate("glyph_data/runes/qsNo.yaml", crlf, "whole")], [], [], "null"))?
+        let answer = kc_check_answered(check_request([one_file_candidate("glyph_data/runes/qsNo.yaml", tighter), one_file_candidate("glyph_data/runes/qsNo.yaml", crlf)], [], [], "null"))?
         assert answer.contains("\"stage\":\"contact\",\"kind\":\"DefectError\",\"message\":\"the defect gate refuses the result: kerned ink would touch, overlap or pass\",\"issues\":[[\"E-CONTACT\",\"[contact:qsNo.flipped:qsTea.full:")
         assert answer.contains("\"pairs\":[[\"qsNo[flipped]\",\"qsTea[full]\"],[\"qsNo[loop]\",\"qsTea[full]\"]]}")
         assert answer.contains("[\"qsNo[loop]\",\"qsTea[full]\",-5,[[0,false]]]")
         let doc = ams_kernel.parse_json(answer)?
         let candidates = request_field(doc, doc.root, "candidates")
-        assert doc.kind(request_field(doc, doc.item(candidates, 1), "refusal")) == .Null && doc.kind(request_field(doc, doc.item(candidates, 2), "refusal")) == .Null
-        assert answer_at(answer, ["base", "pairs"]) == value_at(doc, doc.item(candidates, 2), "pairs") && answer_at(answer, ["base", "records"]) == value_at(doc, doc.item(candidates, 2), "records")
+        assert doc.kind(request_field(doc, doc.item(candidates, 1), "refusal")) == .Null
+        assert answer_at(answer, ["base", "pairs"]) == value_at(doc, doc.item(candidates, 1), "pairs") && answer_at(answer, ["base", "records"]) == value_at(doc, doc.item(candidates, 1), "records")
+        let alone = kc_edited_answered([("glyph_data/runes/qsNo.yaml", tighter)], check_request([], [], [], "null"))?
+        assert answer_at(alone, ["base", "refusal"]) == "null" && answer_at(alone, ["base", "pairs"]).contains("[\"qsNo[loop]\",\"qsTea[full]\",-5,[[0,false]]]")
     }
 }
 
@@ -149,11 +153,11 @@ test "a cosmetic copy's ink is checked for contact with the moved breaks" {
         let copied = edited_once(unkerned, "kern:\n", "cosmetic:\n- feature: ss06\n  stance: loop\n  bitmap: ['### ', '  ##', '  ##', '  ##', '  ##', '  ##']\nkern:\n")
         let registry = fixture_edited("glyph_data/script.yaml", "features:\n", "features:\n  ss06: {kind: taste, description: \"an open loop\", overlay: cosmetic}\n")
         let kerned = edited_once(copied, "by: 0}", "by: -1}")
-        let answer = kc_edited_answered([("glyph_data/script.yaml", registry), ("glyph_data/runes/qsNo.yaml", copied)], check_request([one_file_candidate("glyph_data/runes/qsNo.yaml", kerned, "whole")], [], [], "null"))?
+        let answer = kc_edited_answered([("glyph_data/script.yaml", registry), ("glyph_data/runes/qsNo.yaml", copied)], check_request([one_file_candidate("glyph_data/runes/qsNo.yaml", kerned)], [], [], "null"))?
         let candidate = kc_candidates(answer)?[0].clone()
         assert candidate.contains("\"issues\":[[\"E-CONTACT\",\"[contact:qsNo.loop.ss06:qsTea.full:touch:edges5:kern-1]: ") && candidate.contains("\"pairs\":[[\"qsNo[loop]\",\"qsTea[full]\"]]}")
         assert candidate.contains("[\"qsNo[flipped]\",\"qsTea[full]\",-1,[[0,false]]]")
-        let plain = kc_edited_answered([("glyph_data/runes/qsNo.yaml", unkerned)], check_request([one_file_candidate("glyph_data/runes/qsNo.yaml", whole_text("$KERN_CHECK_FIXTURE/glyph_data/runes/qsNo.yaml"), "whole")], [], [], "null"))?
+        let plain = kc_edited_answered([("glyph_data/runes/qsNo.yaml", unkerned)], check_request([one_file_candidate("glyph_data/runes/qsNo.yaml", whole_text("$KERN_CHECK_FIXTURE/glyph_data/runes/qsNo.yaml"))], [], [], "null"))?
         assert kc_candidates(plain)?[0].starts_with("{\"refusal\":null,")
     }
 }
@@ -163,38 +167,35 @@ test "a candidate is checked over a base that does not resolve" {
     provide { std.sys.Host, ams_sweep.Posix } {
         let fixed = whole_text("$KERN_CHECK_FIXTURE/glyph_data/runes/qsNo.yaml")
         let clashing = "${fixed}- {right: {family: qsTea, class: can-enter-at-baseline}, by: -2}\n"
-        let answer = kc_edited_answered([("glyph_data/runes/qsNo.yaml", clashing)], check_request([one_file_candidate("glyph_data/runes/qsNo.yaml", fixed, "values"), one_file_candidate("glyph_data/runes/qsNo.yaml", fixed, "whole")], [], ["[\"qsNo[loop]\",\"qsTea[full]\",-1]"], "{\"source\":\"<nowhere>/R.otf\",\"output\":\"<nowhere>/out.otf\"}"))?
+        let answer = kc_edited_answered([("glyph_data/runes/qsNo.yaml", clashing)], check_request([one_file_candidate("glyph_data/runes/qsNo.yaml", fixed)], [], ["[\"qsNo[loop]\",\"qsTea[full]\",-1]"], "{\"source\":\"<nowhere>/R.otf\",\"output\":\"<nowhere>/out.otf\"}"))?
         assert answer_at(answer, ["base", "refusal", "stage"]) == "kern" && answer_at(answer, ["probes"]) == "[false]" && answer_at(answer, ["font"]) == "null"
         let candidates = kc_candidates(answer)?
-        assert candidates.len() == 2 && candidates[0].starts_with("{\"refusal\":null,") && candidates[0].contains("[\"qsNo[loop]\",\"qsTea[full]\",-1,[[0,false]]]")
-        // A base on disk that resolves takes this text whole; here the breaks it leaves as they were count as moved too.
-        assert candidates[1].contains("\"stage\":\"contact\"") && candidates[1].contains("[contact:periodcentered:qsTea.full.locked:touch:")
+        // A base on disk that resolves takes this text; here the breaks it leaves as they were count as moved too.
+        assert candidates.len() == 1 && candidates[0].contains("[\"qsNo[loop]\",\"qsTea[full]\",-1,[[0,false]]]")
+        assert candidates[0].contains("\"stage\":\"contact\"") && candidates[0].contains("[contact:periodcentered:qsTea.full.locked:touch:")
     }
 }
 
-/// A whole check refuses a kern lookup that would read a glyph with an entry anchor after one it moves, in the plan's own words; a pair of records that disagree is the kern stage's refusal; and a text the loader refuses, a byte it does not take among them, is the loader's, issue by issue.
+/// A candidate is refused for a kern lookup that would read a glyph with an entry anchor after one it moves, in the plan's own words; a pair of records that disagree is the kern stage's refusal; and a text the loader refuses, a byte it does not take among them, is the loader's, issue by issue.
 test "a candidate is refused at the stage that refuses it" {
     provide { std.sys.Host, ams_sweep.Posix } {
         let anchored = "${whole_text("$KERN_CHECK_FIXTURE/glyph_data/runes/qsIt.yaml")}kern:\n- right:\n    family: qsUtter\n  by: -1\n"
         let clashing = "${whole_text("$KERN_CHECK_FIXTURE/glyph_data/runes/qsNo.yaml")}- right:\n    family: qsTea\n    class: can-enter-at-baseline\n  by: -2\n"
         let answer = kc_check_answered(check_request([
-            one_file_candidate("glyph_data/runes/qsIt.yaml", anchored, "whole"), one_file_candidate("glyph_data/runes/qsIt.yaml", anchored, "values"), one_file_candidate("glyph_data/runes/qsNo.yaml", clashing, "values"),
-            one_file_candidate("glyph_data/runes/qsNo.yaml", fixture_edited("glyph_data/runes/qsNo.yaml", "rune: qsNo", "rune: 7"), "values"), one_file_candidate("glyph_data/runes/qsNo.yaml", fixture_edited("glyph_data/runes/qsNo.yaml", "rune: qsNo", "rune: qsNo\u{1}"), "values"),
+            one_file_candidate("glyph_data/runes/qsIt.yaml", anchored), one_file_candidate("glyph_data/runes/qsNo.yaml", clashing),
+            one_file_candidate("glyph_data/runes/qsNo.yaml", fixture_edited("glyph_data/runes/qsNo.yaml", "rune: qsNo", "rune: 7")), one_file_candidate("glyph_data/runes/qsNo.yaml", fixture_edited("glyph_data/runes/qsNo.yaml", "rune: qsNo", "rune: qsNo\u{1}")),
         ], [], [], "null"))?
         assert answer.contains("{\"refusal\":{\"stage\":\"plan\",\"kind\":\"KernPlanError\",\"message\":\"qsUtter.sole carries a cursive entry anchor at (0, 0) but follows a kerned break")
         assert answer.contains("\"stage\":\"kern\",\"kind\":\"KernError\",\"message\":\"the kern stage refuses the records\",\"issues\":[[\"E-KERN-INCOMPARABLE\",\"glyph_data/runes/qsNo.yaml:kern[0] {right: {family: qsTea}, by: -1} and glyph_data/runes/qsNo.yaml:kern[2]")
         assert answer.contains("{\"refusal\":{\"stage\":\"spec\",\"kind\":\"SpecError\",\"message\":\"glyph_data/runes/qsNo.yaml:1 at rune: expected string, got int (7)\",\"issues\":[[\"spec\",\"glyph_data/runes/qsNo.yaml:1 at rune: expected string, got int (7)\"]],\"pairs\":[]},\"spec\":null,\"records\":[],\"pairs\":[],\"reach\":[]}")
         assert answer.contains("\"issues\":[[\"spec\",\"glyph_data/runes/qsNo.yaml:1 at rune: 'qsNo\\\\x01' does not match required pattern")
-        let doc = ams_kernel.parse_json(answer)?
-        let candidates = request_field(doc, doc.root, "candidates")
-        assert doc.kind(request_field(doc, doc.item(candidates, 1), "refusal")) == .Null
     }
 }
 
 /// A join row that names no cell of the table is a broken invariant of the stage, a table that names a cell the store cannot draw is the base's refusal with its records, and a table that is not there or whose head records no stamp is the answer's `tables.error`, with no base.
 test "a broken table is the base's internal refusal, and a missing or unstamped one has no base" {
     provide { std.sys.Host, ams_sweep.Posix } {
-        let unfit = kc_edited_answered([("glyph_data/runes/qsNo.yaml", whole_text("$KERN_CHECK_FIXTURE/glyph_data/runes/qsNo.yaml").replace("flipped", "turned"))], check_request([one_file_candidate("glyph_data/runes/qsNo.yaml", "", "values")], [], [], "null"))?
+        let unfit = kc_edited_answered([("glyph_data/runes/qsNo.yaml", whole_text("$KERN_CHECK_FIXTURE/glyph_data/runes/qsNo.yaml").replace("flipped", "turned"))], check_request([one_file_candidate("glyph_data/runes/qsNo.yaml", "")], [], [], "null"))?
         assert answer_at(unfit, ["base", "refusal", "stage"]) == "internal" && answer_at(unfit, ["base", "refusal", "kind"]) == "BuildError" && answer_at(unfit, ["base", "refusal", "message"]).contains("unknown stance 'flipped'")
         assert answer_at(unfit, ["base", "records"]).starts_with("[{\"owner\":\"qsNo\"") && answer_at(unfit, ["candidates"]) == "[]"
         let .Ok(broken) = kern_checked([], "qsIt.sole.ex-y0\tqsTea.full\tbreak\t0\t1\n", .None, check_request([], [], [], "null"))? else { assert false }
@@ -204,7 +205,7 @@ test "a broken table is the base's internal refusal, and a missing or unstamped 
         let root = "${scratch.path()}/checkout"
         write_kern_tree(root, "", [])?
         std.sys.Fs.remove("$root/engine/out/build/windows-every-set.tsv.gz.head")?
-        let (answer, _) = kern_check_answer(Checkout.at(root, .None), .None, check_request([one_file_candidate("glyph_data/runes/qsNo.yaml", "", "values")], [], ["[\"qsNo[loop]\",\"qsTea[full]\",-1]"], "null"))?
+        let (answer, _) = kern_check_answer(Checkout.at(root, .None), .None, check_request([one_file_candidate("glyph_data/runes/qsNo.yaml", "")], [], ["[\"qsNo[loop]\",\"qsTea[full]\",-1]"], "null"))?
         assert answer_at(answer, ["tables", "stamp"]) == "null" && answer_at(answer, ["tables", "error"]).contains("windows-every-set.tsv.gz.head") && answer_at(answer, ["base"]) == "null"
         assert answer_at(answer, ["candidates"]) == "[]" && answer_at(answer, ["probes"]) == "[]" && answer_at(answer, ["font"]) == "null"
         for head in ["{}", "[1]", "{\"stamps\":[]}"] {
@@ -229,7 +230,7 @@ test "a group's reach names the pairs its record decides and those a mark's or a
         let wide = "{\"group\":\"all\",\"right\":[[\"family\",\"qsTea\"]]}"
         let half = "{\"group\":\"all\",\"right\":[[\"family\",\"qsTea\"],[\"stance\",\"half\"]]}"
         let unowned = fixture_edited("glyph_data/punctuation.yaml", "    kern:\n    - {right: {family: qsTea, stance: full}, by: 0}\n", "")
-        let candidate = "{\"files\":{\"glyph_data/punctuation.yaml\":${ams_kernel.json_str(unowned)}},\"check\":\"values\",\"reach\":[$wide]}"
+        let candidate = "{\"files\":{\"glyph_data/punctuation.yaml\":${ams_kernel.json_str(unowned)}},\"reach\":[$wide]}"
         let answer = kc_check_answered(check_request([candidate], [wide, half], [], "null"))?
         assert answer_at(answer, ["base", "reach"]) == "[{\"reached\":[\"periodcentered|qsTea[full]\",\"quotedblleft|qsTea[full]\"],\"exceptions\":[[\"period\",\"qsTea[full]\",0,\"period\",\"mark\"],[\"period\",\"qsTea[half]\",-2,\"pair\",\"group\"],[\"quotedblleft\",\"qsTea[half]\",-2,\"pair\",\"group\"]]},{\"reached\":[],\"exceptions\":[[\"period\",\"qsTea[half]\",-2,\"pair\",\"group\"],[\"quotedblleft\",\"qsTea[half]\",-2,\"pair\",\"group\"]]}]"
         assert answer.contains("\"reach\":[{\"reached\":[\"period|qsTea[full]\",\"periodcentered|qsTea[full]\",\"quotedblleft|qsTea[full]\"],")
@@ -292,7 +293,7 @@ test "a narrowed store resolves, checks its candidates, and keeps every family's
         let joins = ""
         for line in whole_text("$KERN_CHECK_FIXTURE/joins-every-set.tsv").lines() { if !line.contains("Utter") { joins.push("$line\n") } }
         let tighter = fixture_edited("glyph_data/runes/qsNo.yaml", "by: -1}\n", "by: -5}\n")
-        let .Ok(answer) = kern_checked([("joins-every-set.tsv", joins)], "", .Some("qsIt,qsNo,qsTea"), check_request([one_file_candidate("glyph_data/runes/qsNo.yaml", tighter, "whole")], [], [], "null"))? else { assert false }
+        let .Ok(answer) = kern_checked([("joins-every-set.tsv", joins)], "", .Some("qsIt,qsNo,qsTea"), check_request([one_file_candidate("glyph_data/runes/qsNo.yaml", tighter)], [], [], "null"))? else { assert false }
         assert answer_at(answer, ["base", "refusal"]) == "null" && answer_at(answer, ["base", "pairs"]).contains("[\"qsNo[loop]\",\"qsTea[full]\",-1,[[0,false]]]")
         assert answer_at(answer, ["base", "spec", "runes"]) == "[\"qsIt\",\"qsNo\",\"qsTea\"]" && answer_at(answer, ["base", "spec", "order", "qsDay"]) == "[58963]" && answer_at(answer, ["base", "spec", "order", "qsDay_qsUtter"]) == "[1114112]"
         let candidate = kc_candidates(answer)?[0].clone()
@@ -304,9 +305,9 @@ test "a narrowed store resolves, checks its candidates, and keeps every family's
 test "a request out of shape, or a label that names no file of the store, is refused" {
     provide { std.sys.Host, ams_sweep.Posix } {
         for (request, told) in [
-            (check_request([one_file_candidate("glyph_data/runes/qsPea.yaml", "", "values")], [], [], "null"), "candidates[0].files names glyph_data/runes/qsPea.yaml, which is neither a rune file of the store under glyph_data/runes/ nor glyph_data/punctuation.yaml"),
-            (check_request([one_file_candidate("glyph_data/script.yaml", "", "values")], [], [], "null"), "candidates[0].files names glyph_data/script.yaml"),
-            (check_request([one_file_candidate("glyph_data/runes/qsNo.yaml", "", "all")], [], [], "null"), "candidates[0].check is all, which is neither values nor whole"),
+            (check_request([one_file_candidate("glyph_data/runes/qsPea.yaml", "")], [], [], "null"), "candidates[0].files names glyph_data/runes/qsPea.yaml, which is neither a rune file of the store under glyph_data/runes/ nor glyph_data/punctuation.yaml"),
+            (check_request([one_file_candidate("glyph_data/script.yaml", "")], [], [], "null"), "candidates[0].files names glyph_data/script.yaml"),
+            (check_request(["{\"files\":{},\"check\":\"whole\",\"reach\":[]}"], [], [], "null"), "candidates[0] holds the fields"),
             ("{\"format\":\"$KERN_CHECK_REQUEST_FORMAT\",\"candidates\":[],\"reach\":[],\"probes\":[],\"probes\":[],\"font\":null}", "not an $KERN_CHECK_REQUEST_FORMAT request"),
             ("{\"format\":\"$KERN_CHECK_REQUEST_FORMAT\",\"candidates\":[],\"reach\":[],\"probes\":[]}", "the request holds the fields"),
             (check_request([], ["{\"group\":\"all\",\"right\":[[\"stance\",\"half\"]]}"], [], "null"), "reach[0].right does not name its follower first, by family or glyph"),

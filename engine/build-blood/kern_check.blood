@@ -6,7 +6,7 @@
 //
 // **The request** is one JSON object on standard input, no object of it holding a key twice, with exactly these fields:
 // - `format`: [`KERN_CHECK_REQUEST_FORMAT`].
-// - `candidates`: each `{"files", "check", "reach"}`. `files` maps a file's label, its path under the root, to the text that stands in for the file; a label names a rune file of `glyph_data/runes/` by its exact name, or `glyph_data/punctuation.yaml`. `check` is `values`, which loads and resolves, or `whole`, which also refuses a kern lookup that could move a join and checks for contact every break whose value differs from the base's. `reach`: scopes answered over the candidate.
+// - `candidates`: each `{"files", "reach"}`. `files` maps a file's label, its path under the root, to the text that stands in for the file; a label names a rune file of `glyph_data/runes/` by its exact name, or `glyph_data/punctuation.yaml`. `reach`: scopes answered over the candidate. A candidate is loaded and resolved, and then a kern lookup that could move a join is refused and every break whose value differs from the base's is checked for contact.
 // - `reach`: scopes answered over the base, each `{"group", "right"}`: a kern group and its `right` keys as `[key, value]` pairs, `family` or `glyph` first and then any of `stance`, `exit` and `bitmap`.
 // - `probes`: each `[leading side, following side, value]`: whether the breaks of that facing pair of the base, alone at that value, pass the contact check. A pair the base lacks does not.
 // - `font`: null, or `{"source", "output"}`: the font at `source` with its rune kern lookups recompiled from the base's resolution as a build writes them (`kern_compile.blood`), written to `output`.
@@ -16,7 +16,7 @@
 // - `tables`: `{"stamp", "error"}`, the head's `inputs` stamp, or why the table cannot be read. `base` is null exactly when `error` is set.
 // - `manual`: the digest of the Manual's pages and the glyph-name map that the kern inventory's stamp holds under `manual` (`kern_inventory.blood`).
 // - `base` and each of `candidates`: `{"refusal", "spec", "records", "pairs", "reach"}`.
-//   - `refusal`: null, or `{"stage", "kind", "message", "issues", "pairs"}`. `stage` is `spec` (the loader's refusal: `kind` `SpecError` with an issue `["spec", "<file>:<line> at <path>: <message>"]` for each of its issues, or the kind and message of a failure that is no issue), `kern` (the kern stage's authoring errors), `internal` (a broken invariant of the stage, `KernInternalError`, or a failure of its run, `BuildError`), and of a `whole` candidate `plan` (`KernPlanError`) or `contact` (each `E-CONTACT` finding over all the moved breaks as `[code, "[signature]: message"]`, and as `pairs` each facing pair `[lead, follow]` whose own moved breaks have one).
+//   - `refusal`: null, or `{"stage", "kind", "message", "issues", "pairs"}`. `stage` is `spec` (the loader's refusal: `kind` `SpecError` with an issue `["spec", "<file>:<line> at <path>: <message>"]` for each of its issues, or the kind and message of a failure that is no issue), `kern` (the kern stage's authoring errors), `internal` (a broken invariant of the stage, `KernInternalError`, or a failure of its run, `BuildError`), and of a candidate `plan` (`KernPlanError`) or `contact` (each `E-CONTACT` finding over all the moved breaks as `[code, "[signature]: message"]`, and as `pairs` each facing pair `[lead, follow]` whose own moved breaks have one).
 //   - `spec`: null under a `spec` refusal, and otherwise `{"runes", "kern_glyphs", "kern_groups", "order"}`: the store's runes, each kern glyph's entry `glyphs.<key>` in the glyph file, each kern group's marks, and the order key of every family of the registry and every kern glyph, the code points of its components (`rune_order_key` in `kern_pairs.blood`).
 //   - `records`: once the store loads, every kern record of the runes, the kern glyphs and the kern groups, in that order, each `{"owner", "kind", "file", "path", "by", "why", "text", "keys"}`: `owner` the rune, the kern glyph or `group:<name>`, `kind` `rune`, `glyph` or `group`, `text` the record as the kernel's messages quote it, and `keys` its keys as loaded, `{"stance", "entry", "bitmap", "right": {"family", "glyph", "class", "stance", "exit", "bitmap", "except"}}`.
 //   - `pairs`: once the kern stage passes, every facing pair in `kern.tsv`'s order, `[lead, follow, by, deciders]`, each decider `[record, inherited]` with `record` its place in `records`.
@@ -26,11 +26,11 @@
 //
 // `candidates` and `probes` are empty while there is no base or its store is refused before its kern stage runs (`spec`, or `internal` from minting its cells).
 //
-// A moved break is one whose value differs from the base's, a value the base lacks counting as 0, so that over a base whose kern stage refuses it every break with a value moves. A request out of shape, a label that names no file of the store, or an allow-list that does not read where a probe or a whole check reads it, ends the run with exit status 1 and a message, and a usage mistake with exit status 2.
+// A moved break is one whose value differs from the base's, a value the base lacks counting as 0, so that over a base whose kern stage refuses it every break with a value moves. A request out of shape, a label that names no file of the store, or an allow-list that does not read where a probe or a candidate reads it, ends the run with exit status 1 and a message, and a usage mistake with exit status 2.
 namespace ams_build
 
 /// The value of a kern check request's `format`.
-pub const KERN_CHECK_REQUEST_FORMAT: str = "ams-kern-check-request/1"
+pub const KERN_CHECK_REQUEST_FORMAT: str = "ams-kern-check-request/2"
 priv const KERN_CHECK_FORMAT: str = "ams-kern-check/1"
 priv const KERN_CHECK_FIELDS: [str; 5] = ["format", "candidates", "reach", "probes", "font"]
 /// Where a candidate's glyph file is, and its rune files, under the root.
@@ -101,7 +101,6 @@ priv struct ReachScope {
 priv struct CheckCandidate {
     /// Each file's path and the text that stands in for it.
     files: Vec<(str, str)>,
-    whole: bool,
     reach: Vec<ReachScope>,
 }
 
@@ -170,7 +169,7 @@ priv fn read_check_request(text: str, runes: [str], glyph_file: bool) -> CheckRe
     for at in 0..doc.len(listed) {
         let node = doc.item(listed, at)
         let what = "candidates[$at]"
-        check_fields(doc, node, what, ["files", "check", "reach"])?
+        check_fields(doc, node, what, ["files", "reach"])?
         let named = request_field(doc, node, "files")
         check_mapping(doc, named, "$what.files")?
         let files: Vec<(str, str)> = []
@@ -179,9 +178,7 @@ priv fn read_check_request(text: str, runes: [str], glyph_file: bool) -> CheckRe
             check_label(label, runes, glyph_file, "$what.files")?
             files.push((label.clone(), request_text(doc, doc.value(named, place), "$what.files.$label")?))
         }
-        let check = request_name(doc, request_field(doc, node, "check"), "$what.check")?
-        if check != "values" && check != "whole" { fail build_failure("$what.check is $check, which is neither values nor whole") }
-        candidates.push(CheckCandidate { files, whole: check == "whole", reach: read_reach(doc, request_field(doc, node, "reach"), "$what.reach")? })
+        candidates.push(CheckCandidate { files, reach: read_reach(doc, request_field(doc, node, "reach"), "$what.reach")? })
     }
     let reach = read_reach(doc, request_field(doc, top, "reach"), "reach")?
     let asked = request_field(doc, top, "probes")
@@ -836,7 +833,7 @@ priv fn answer_kern_check(checkout: Checkout, alphabet: Option<str>, text: str, 
         return answered
     }
     let .Some(spec) = std.mem.replace(mut loaded.spec, .None) else { assert false }
-    let contact = !request.probes.is_empty() || request.candidates.any({ candidate => candidate.whole })
+    let contact = !request.probes.is_empty() || !request.candidates.is_empty()
     let allow: Set<str> = Set.new()
     if contact { allow = checked_allow(checkout.allow_list())? }
     let made = try check_bench(spec, move found, paths, move allow)
@@ -861,7 +858,7 @@ priv fn answer_kern_check(checkout: Checkout, alphabet: Option<str>, text: str, 
         }
         let store = provide { CandidateFiles(texts) } { load_store(checkout, alphabet) }
         let checked = check_store(mut bench, move store, candidate.reach)
-        if candidate.whole && checked.resolved is .Some(after) { checked.refusal = check_whole(bench, after, outcome.resolved) }
+        if checked.resolved is .Some(after) { checked.refusal = check_whole(bench, after, outcome.resolved) }
         answered.candidates.push(move checked)
         timings.record("kern_check_candidate", since)
     }

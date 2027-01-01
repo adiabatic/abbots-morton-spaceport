@@ -74,7 +74,7 @@ KERN_INVENTORY_JSON = "kern-inventory.json"
 TABLE = "every-set"
 RUNES = Path("glyph_data") / "runes"
 GLYPH_FILE = Path("glyph_data") / "punctuation.yaml"
-KERN_CHECK_REQUEST_FORMAT = "ams-kern-check-request/1"
+KERN_CHECK_REQUEST_FORMAT = "ams-kern-check-request/2"
 KERN_CHECK_FORMAT = "ams-kern-check/1"
 PREVIEW_TIMEOUT_S = (
     5.0  # the longest the preview's round may take before it is killed and the After font is served as it is
@@ -1563,10 +1563,10 @@ class KernRoutes:
     def _round(
         self, candidates: Sequence[Mapping[str, str]], reach: Sequence[dict] = (), probes: Sequence = ()
     ) -> dict:
-        """Ask one round (`ask`) over each of `candidates`, a map from a file's label to the text that stands in for it, checked whole as the next build checks it, with the reach of `reach`'s scopes over each and over the base, and `probes` over the base. Raises `Refused` when the base's store is refused before its kern stage runs, so no candidate is checked."""
+        """Ask one round (`ask`) over each of `candidates`, a map from a file's label to the text that stands in for it, checked as the next build checks it, with the reach of `reach`'s scopes over each and over the base, and `probes` over the base. Raises `Refused` when the base's store is refused before its kern stage runs, so no candidate is checked."""
         answer = self.ask(
             kern_request(
-                [{"files": dict(files), "check": "whole", "reach": list(reach)} for files in candidates],
+                [{"files": dict(files), "reach": list(reach)} for files in candidates],
                 reach,
                 probes,
             )
