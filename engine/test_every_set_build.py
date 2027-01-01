@@ -1,4 +1,4 @@
-"""A build of the table `every-set` by `ams build` over the letters of `DEEP_LETTERS` with the real kernel: what it writes, and that the deep tools hold it to every combination. The build package's own tests hold the refusals, the reuse of the table and what goes wrong, over a stand-in for the kernel."""
+"""A build of the table `every-set` by `ams build` over the letters of `DEEP_LETTERS` with the real kernel: what it writes, the figures its read-back line gives the timings journal, and that the deep tools hold it to every combination. The build package's own tests hold the refusals, the reuse of the table and what goes wrong, over a stand-in for the kernel."""
 
 import itertools
 import json
@@ -15,11 +15,13 @@ from engine.fixtures import chain_runs, compile_runs, spec_dumps, spec_facts
 from engine.pipeline import labels, model, spec_load, table
 from engine.test_combined_sweep import _short, with_it_and_tea
 from engine.test_emission import edit_head
-from engine.tools import ams_program
+from engine.tools import ams_program, cycle_timings
 
 # Letters whose table has rules that read a letter before and four after, the ones the targeted sweep takes, the three letters the sets change and a ligature of one among them.
 DEEP_LETTERS = ("qsIt", "qsMay", "qsNo", "qsOwe", "qsOy", "qsTea", "qsTea_qsOy", "qsUtter")
 CONFIGS = list(labels.SETTLEMENT_CONFIGS)
+# The commit a build of the letters names in its read-back line, which a build into a directory of its caller's takes from `--commit` alone.
+COMMIT = "95521363"
 # Every combination of the four sets that is none of the configurations.
 COMBINATIONS = [
     "ss03+ss04",
@@ -114,16 +116,31 @@ def _ams(directory: Path, command: str, *flags: str) -> subprocess.CompletedProc
 
 
 @pytest.fixture(scope="module")
-def deep(tmp_path_factory) -> Path:
-    """A build of `DEEP_LETTERS` by `ams build`, whose stamps are the ones the checks of it look for. The pin gate comes after every file is made and refuses a font with a cursive lookup that attaches nothing, which so few letters leave, and the checks need nothing of it."""
+def deep_built(tmp_path_factory) -> tuple[Path, str]:
+    """A build of `DEEP_LETTERS` by `ams build` at the commit `COMMIT`, whose stamps are the ones the checks of it look for, and the lines it wrote to stderr. The pin gate comes after every file is made and refuses a font with a cursive lookup that attaches nothing, which so few letters leave, and the checks need nothing of it."""
     ams_program.ensure_built()
     directory = tmp_path_factory.mktemp("deep") / "build"
     directory.mkdir()
-    built = _ams(directory, "build", "--answer")
+    built = _ams(directory, "build", "--answer", f"--commit={COMMIT}")
     assert built.stdout, built.stderr
     red = json.loads(built.stdout)["red"]
     assert red is None or red["stage"] == "pins", red
-    return directory
+    return directory, built.stderr
+
+
+@pytest.fixture(scope="module")
+def deep(deep_built) -> Path:
+    """The directory of `deep_built`."""
+    return deep_built[0]
+
+
+def test_the_read_back_line_carries_the_commit_and_the_figures_the_timings_journal_reads(deep_built):
+    """The build's `[t] readback` line carries the commit the build names and exactly the figures the timings journal reads (`cycle_timings.READBACK_TOKENS`)."""
+    (readback,) = [
+        phase for phase in cycle_timings.parse_inner_timings(deep_built[1]) if phase["label"] == "readback"
+    ]
+    assert readback["commit"] == COMMIT and readback["rss_gb"] > 0
+    assert set(readback) == {*cycle_timings.READBACK_TOKENS, "label", "elapsed_s", "rss_gb"}
 
 
 def test_the_table_s_build_writes_its_rules_and_replays_every_combination(deep):

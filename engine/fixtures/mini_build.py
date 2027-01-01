@@ -1,4 +1,4 @@
-"""The small build of `engine/build-blood/fixtures/mini-build/` laid out as a run of `ams after-tables` or `glyph-chain` reads it, for `engine/test_after_tables_cli.py` and `engine/test_readback_cli.py`.
+"""The small build of `engine/build-blood/fixtures/mini-build/` laid out as a run of `ams after-tables` or `glyph-chain` reads it, for `engine/test_readback_cli.py`.
 
 `lay(directory)` copies the folder's files into `directory` and writes beside them the table as a build leaves it: the head file holding the line of the table the kernel builds over the folder's spec (`engine/build-blood/fixtures/kern-inventory/mini-kernable/head-every-set.txt`), and the windows head stamped `STAMP` over it (`engine/test_kern_inventory.py`'s `write_head`). The package's own tests lay the same table (`write_mini_table` in `engine/build-blood/after_tables_tests.blood`).
 

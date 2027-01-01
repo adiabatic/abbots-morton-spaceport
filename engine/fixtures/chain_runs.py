@@ -1,4 +1,4 @@
-"""What the program makes over a table a test has built (`table_runs.build_tables`), from a spec of the test's own: the glyph chain (`ams glyph-chain`, `engine/build-blood/glyph_chain.blood`), with the emission it answers when it is asked for one, and everything a build does once its table is written (`ams after-tables`, `engine/build-blood/after_tables.blood`). The opening comments of those files, and of `engine/build-blood/after_request.blood`, specify the requests, the files and the answers. A build of a checkout makes the same runs in its own process (`ams build`).
+"""What the program makes over a table a test has built (`table_runs.build_tables`), from a spec of the test's own: the glyph chain (`ams glyph-chain`, `engine/build-blood/glyph_chain.blood`, whose opening comment specifies the request and the answer), with the emission it answers when it is asked for one. A build of a checkout makes the same run in its own process (`ams build`).
 
 The kern stage's refusals come back as `kern.resolve` raises them: `kern.KernError` with the authoring errors and `kern.KernInternalError` with an invariant's message. A run that exits otherwise than 0 raises `ams_program.RunError` with its message. `emission` and `built_emission` give the substitutions, the joins, the kerning and the glyphs a build ships for a table, for the tests that compile a font of their own.
 """
@@ -15,8 +15,8 @@ from typing import Any
 
 import yaml
 
-from engine.fixtures import compile_runs, spec_facts, sweep_facts, table_runs
-from engine.pipeline import kern, kern_inventory, kernel_exec, labels, minting
+from engine.fixtures import spec_facts, sweep_facts, table_runs
+from engine.pipeline import kern, kernel_exec, labels, minting
 from engine.pipeline.defects import Defect
 from engine.pipeline.model import CellId, GlyphRecord, ResolvedSpec
 from engine.pipeline.table import DecisionTable, JoinTable
@@ -58,9 +58,8 @@ def request_document(
     answered: Sequence[str] = (),
     joins: Path | None = None,
     emit: Mapping[str, Any] | None = None,
-    compile: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The glyph chain's request over the table under `directory`, stamped `inputs`, which names no path for the program to write a file at: the contact allow-list's signatures `allow`; the combinations kern.tsv and the inventory report (`configs`), each a combination of the table's sets, or the spec's when None; the files of `ANSWERABLE` whose text the answer holds (`answered`); a join table in place of the build's (`joins`); and the emission and the compile, each left out where there is none."""
+    """The glyph chain's request over the table under `directory`, stamped `inputs`, which names no path for the program to write a file at: the contact allow-list's signatures `allow`; the combinations kern.tsv and the inventory report (`configs`), each a combination of the table's sets, or the spec's when None; the files of `ANSWERABLE` whose text the answer holds (`answered`); a join table in place of the build's (`joins`); and the emission, left out where there is none."""
     dots = [
         {"name": record.name, "bitmap": list(record.bitmap), "y_offset": record.y_offset}
         for record in namer_dot_glyphs().values()
@@ -77,9 +76,8 @@ def request_document(
         "outputs": dict.fromkeys(("kern_tsv", "kern_classes", "glyph_facts", "summary")),
         "answered": list(answered),
     }
-    for name, section in (("emit", emit), ("compile", compile)):
-        if section is not None:
-            document[name] = dict(section)
+    if emit is not None:
+        document["emit"] = dict(emit)
     return document
 
 
@@ -235,102 +233,3 @@ def built_emission(spec: ResolvedSpec, directory: Path, **options: Any) -> Emiss
     """`emission` over the table the kernel builds into `directory` first."""
     table_runs.build_tables(spec, directory)
     return emission(spec, directory, inputs=table_runs.UNNAMED_INPUTS, **options)
-
-
-class AfterTablesRefused(Exception):
-    """An after-tables run's refusal of the sources: the name of its class (`name`), its message, and a kern record error's issues."""
-
-    def __init__(self, name: str, message: str, issues: Sequence[Sequence[str]] = ()) -> None:
-        super().__init__(message)
-        self.name = name
-        self.issues = tuple((code, text) for code, text in issues)
-
-
-def after_tables_request(
-    spec: ResolvedSpec,
-    tables_dir: Path,
-    inputs: str,
-    out_dir: Path,
-    *,
-    allow: Collection[str],
-    commit: str | None,
-    ship: bool,
-    root: Path = REPO_ROOT,
-) -> dict[str, Any]:
-    """The request of an after-tables run over the table under `tables_dir`, stamped `inputs`, that writes every file of a build under `out_dir`, the kern inventory among them, from the glyph files, the glyph-name map and the Manual pages of the checkout `root`. With `ship` the emission answers the shipped order and the table's label context too, which a whole build hands to its walk in memory."""
-    glyph_files, names = compile_runs.font_data(root)
-
-    def at(name: str) -> str:
-        return str(out_dir / name)
-
-    chain = request_document(
-        spec,
-        tables_dir,
-        inputs,
-        allow=allow,
-        emit={
-            # Null, so the run takes the namer dot's mid-word glyphs from the compile's glyph files.
-            "midword": None,
-            "labels": feature_labels(spec),
-            "outputs": {**dict.fromkeys(EMITTED), "behavior_classes": at("behavior_classes.json")},
-            "answered": ["emitted_order", "plan"] if ship else ["plan"],
-            "context": ship,
-        },
-        compile={
-            "glyph_files": [str(path) for path in glyph_files],
-            "glyph_names": str(names),
-            "outputs": {"regular": at("Senior-Regular.otf"), "bold": at("Senior-Bold.otf")},
-        },
-    )
-    return {
-        "format": "ams-after-tables-request/2",
-        "chain": chain,
-        "outputs": {
-            "kern_tsv": at("kern.tsv"),
-            "readback_summary": at("readback_summary.json"),
-            "kern_classes": at("kern-classes.json"),
-            "glyph_facts": at("Senior.glyph-facts.json"),
-            "pipeline_summary": at("pipeline_summary.json"),
-        },
-        "leftover": at("Senior-Regular.layout-base.json"),
-        "ship": None,
-        "commit": commit,
-        "root": str(root),
-        "inventory": {
-            "pages": [{"name": name, "path": str(root / name)} for name in kern_inventory.MANUAL_PAGES],
-            "glyph_names": str(root / kern_inventory.GLYPH_NAMES.name),
-            "target": at(kern_inventory.KERN_INVENTORY_JSON),
-        },
-    }
-
-
-@dataclass(frozen=True)
-class AfterTables:
-    """What an after-tables run that wrote everything came to: the object `pipeline_summary.json` holds; each phase that ran, `{"name", "seconds", "resident", "footprint"}`; and the lines it printed."""
-
-    summary: dict[str, Any]
-    phases: list[dict[str, Any]]
-    lines: list[str]
-
-
-def after_tables(
-    spec: ResolvedSpec,
-    tables_dir: Path,
-    inputs: str,
-    out_dir: Path,
-    *,
-    allow: Collection[str] = (),
-    commit: str | None = None,
-    root: Path = REPO_ROOT,
-) -> AfterTables:
-    """Run what follows a build's table over the one under `tables_dir`, stamped `inputs`, into the directory `out_dir` (`after_tables_request`). Raises `AfterTablesRefused` for a refusal of the sources."""
-    request = after_tables_request(
-        spec, tables_dir, inputs, out_dir, allow=allow, commit=commit, ship=False, root=root
-    )
-    lines: list[str] = []
-    dump = str(kernel_exec._spec_dump(spec))
-    answer = table_runs.answer(["after-tables", "--timings", dump], request, say=lines.append)
-    if "refused" in answer:
-        refused = answer["refused"]
-        raise AfterTablesRefused(refused["class"], refused["message"], refused.get("issues", ()))
-    return AfterTables(answer["summary"], answer["phases"], lines)

@@ -34,14 +34,24 @@ test "a request in memory names no path for its order and answers it all the sam
     }
 }
 
-/// The refusal of the fixture's request laid out under `root`, with `from` changed to `to` and, where `dangles` names one, a link to no file at that path. `@` stands for `root`.
-priv fn distinct_refusal(root: str, from: str, to: str, dangles: str) -> str needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.os.Errno, std.sys.IoError, BuildError } {
+/// Lays out the files the fixture's request reads under `root`, in `in/`, each holding its own name, and its directory `out/`.
+priv fn lay_request_files(root: str) needs { std.sys.Host, ams_sweep.Posix } fails { std.os.Errno, std.sys.IoError } {
     ams_sweep.make_directories("$root/in/site")?
     ams_sweep.make_directories("$root/out")?
     for entry in std.sys.Fs.list(package_file(MINI_BUILD))? { if entry.name != "site" { put_text("$root/in/${entry.name}", entry.name)? } }
     for name in MINI_TABLE_FILES { put_text("$root/in/$name", name)? }
     put_text("$root/in/site/the-manual.html", "page")?
+}
+
+/// The refusal of the fixture's request laid out under `root`, with `from` changed to `to` and, where `dangles` names one, a link to no file at that path. `@` stands for `root`.
+priv fn distinct_refusal(root: str, from: str, to: str, dangles: str) -> str needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.os.Errno, std.sys.IoError, BuildError } {
+    lay_request_files(root)?
     if !dangles.is_empty() { std.sys.Fs.symlink("$root/gone", "$root/$dangles")? }
+    laid_refusal(root, from, to)?
+}
+
+/// The refusal of the fixture's request over the files laid out under `root`, with `from` changed to `to`, `@` standing for `root`, or an empty text.
+priv fn laid_refusal(root: str, from: str, to: str) -> str needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { BuildError } {
     let text = after_request_text().replace("@IN@", "$root/in").replace("@OUT@", "$root/out")
     let place = from.replace("@", root)
     assert text.contains(place)
@@ -66,10 +76,11 @@ test "a file the run writes is no other file of its own, whatever its spelling" 
 
 test "no other file of the run's is one it stages a file at, nor named as the compile names its own" {
     provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
-        let cases: [(str, str, str); 3] = [
+        let cases: [(str, str, str); 4] = [
             ("@/out/kern.tsv", "@/out/shipped-order.bin.partial", "outputs.kern_tsv names the file ship is staged at: "),
             ("@/in/glyph-names.yaml", "@/out/kern-inventory.json.partial", "inventory.glyph_names names the file inventory.target is staged at: "),
             ("@/out/kern.tsv", "@/out/.Senior-Regular.otf.ams-build-4242-0.tmp", "outputs.kern_tsv names @/out/.Senior-Regular.otf.ams-build-4242-0.tmp, a name the compile stages its files under in that directory"),
+            ("@/in/site/the-manual.html", "@/out/.Senior-Bold.otf.ams-build-4242-1.tmp", "inventory.pages[0].path names @/out/.Senior-Bold.otf.ams-build-4242-1.tmp, a name the compile stages its files under in that directory"),
         ]
         for case in cases {
             let dir = std.r#test.TempDir.with_prefix("ams-distinct")?
@@ -93,5 +104,63 @@ test "a path's own file is told with its count of names, and a link for itself" 
         let through = file_links("${dir.path()}/link")? ?? (true, 0)
         let above = file_links(dir.path())? ?? (true, 0)
         assert !through.0 && !above.0
+    }
+}
+
+test "a link where the compile stages a file is refused, and a plain file there is not" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        // Each font's first staging name and its second.
+        let fonts: [(str, str, u64); 2] = [("chain.compile.outputs.regular", "Senior-Regular.otf", 0), ("chain.compile.outputs.bold", "Senior-Bold.otf", 1)]
+        for (field, name, index) in fonts {
+            for hard in [false, true] {
+                let dir = std.r#test.TempDir.with_prefix("ams-distinct")?
+                defer std.r#test.TempDir.close_quiet(move dir)
+                let root = dir.path().clone()
+                lay_request_files(root)?
+                let staging = compile_staging_path("$root/out/$name", index)
+                if hard { std.sys.Fs.link_os(std.path.OsPath.from_str("$root/in/letters.yaml"), std.path.OsPath.from_str(staging))? } else { std.sys.Fs.symlink("$root/in/letters.yaml", staging)? }
+                assert laid_refusal(root, "@/out/kern.tsv", "@/out/kern.tsv")? == "$field is staged at ${staging.replace(root, "@")}, where a link or something other than a regular file stands, which the compile would write through"
+                assert std.sys.Fs.read_text("$root/in/letters.yaml")? == "letters.yaml"
+                std.sys.Fs.remove(staging)?
+                put_text(staging, "torn")?
+                assert laid_refusal(root, "@/out/kern.tsv", "@/out/kern.tsv")? == ""
+            }
+        }
+    }
+}
+
+test "a counts file that is a file of the run's is refused, and one in no directory is passed over" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let cases: [(str, str); 4] = [
+            ("out/pipeline_summary.json", "AMS_OUTPUT_COUNTS names the file outputs.pipeline_summary names: @/out/pipeline_summary.json and @/out/pipeline_summary.json are one file"),
+            ("in/./names.yaml", "AMS_OUTPUT_COUNTS names a file the run reads, chain.compile.glyph_names: @/in/./names.yaml and @/in/names.yaml are one file"),
+            ("out/kern-inventory.json.partial", "AMS_OUTPUT_COUNTS names the file inventory.target is staged at: @/out/kern-inventory.json.partial and @/out/kern-inventory.json.partial are one file"),
+            ("gone/counts.tsv", ""),
+        ]
+        for case in cases {
+            let dir = std.r#test.TempDir.with_prefix("ams-distinct")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let root = dir.path().clone()
+            lay_request_files(root)?
+            let refused = provide { std.sys.Env.Fixed(std.sys.EnvMap.from([(COUNTS_VARIABLE, "$root/${case.0}")])?) } { laid_refusal(root, "@/out/kern.tsv", "@/out/kern.tsv")? }
+            assert refused == case.1
+        }
+    }
+}
+
+test "an output reached through a linked directory is another spelling of its file, a page that links to no file is refused, and a name that stands or a leftover in no directory is not" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-distinct")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        lay_request_files(root)?
+        // A name that is not ASCII is told by the inode of a file that stands there, and a leftover in no directory is nothing to remove.
+        put_text("$root/out/k\u{e9}rn.tsv", "held")?
+        assert laid_refusal(root, "@/out/kern.tsv", "@/out/k\u{e9}rn.tsv")? == ""
+        assert laid_refusal(root, "@/out/Senior-Regular.layout-base.json", "@/gone/leftover.json")? == ""
+        std.sys.Fs.symlink("$root/out", "$root/linked")?
+        assert laid_refusal(root, "@/out/kern-classes.json", "@/linked/kern.tsv")? == "outputs.kern_classes names the file outputs.kern_tsv names: @/linked/kern.tsv and @/out/kern.tsv are one file"
+        std.sys.Fs.symlink("$root/out/kern-classes.json", "$root/in/page.html")?
+        assert laid_refusal(root, "@/in/site/index.html", "@/in/page.html")? == "inventory.pages[1].path names @/in/page.html, a symbolic link to no file, which could become a link to one the run writes"
     }
 }

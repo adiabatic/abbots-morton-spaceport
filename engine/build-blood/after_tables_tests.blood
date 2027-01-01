@@ -1,6 +1,6 @@
 // The tests of `after-tables` over `fixtures/mini-build`, the tables of a few runes with a request whose marks `@IN@` and `@OUT@` stand for its two directories: what a run writes and in which order, what it leaves when it ends early, and what it answers.
 //
-// The spec, the join tables, the Manual's page and the glyph-name map are those of `fixtures/kern-inventory/mini-kernable/`, and a run's folder holds the table as a build leaves it (`write_mini_table`): the head file holds the line of the table for every combination of its stylistic sets, which the kernel builds from that spec (`fixtures/kern-inventory/mini-kernable/head-every-set.txt`), and the windows head names it. The glyph files (`letters.yaml`, `metadata.yaml`, `names.yaml`) and the request are edited by hand. `engine/test_after_tables_cli.py` runs the program over the same build and holds it to what a run of each of its parts writes and to the files, phases and lines that a run is for.
+// The spec, the join tables, the Manual's page and the glyph-name map are those of `fixtures/kern-inventory/mini-kernable/`, and a run's folder holds the table as a build leaves it (`write_mini_table`): the head file holds the line of the table for every combination of its stylistic sets, which the kernel builds from that spec (`fixtures/kern-inventory/mini-kernable/head-every-set.txt`), and the windows head names it. The glyph files (`letters.yaml`, `metadata.yaml`, `names.yaml`) and the request are edited by hand.
 namespace ams_build
 
 priv const MINI_BUILD: str = "fixtures/mini-build"
@@ -10,9 +10,11 @@ priv const AFTER_LEFTOVER: str = "Senior-Regular.layout-base.json"
 /// The chain's own files.
 priv const AFTER_CHAIN_FILES: [str; 4] = ["Senior-Bold.otf", "Senior-Regular.otf", "behavior_classes.json", "kern.tsv"]
 
-/// Writes the fixture's table into `directory` as a build leaves it: the head file holding the line of the table the kernel builds over the fixture's spec, the windows head stamped `kern-inventory-cli` over it, and the join table.
-priv fn write_mini_table(directory: str) needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } {
-    write_chain_table(directory, whole_text("fixtures/kern-inventory/mini-kernable/head-every-set.txt"), whole_text("$MINI_BUILD/joins-every-set.tsv"), "kern-inventory-cli")?
+/// Writes the fixture's table into `directory` as a build leaves it: the head file holding the line of the table the kernel builds over the fixture's spec, with each edit of `head` made in it once, the windows head stamped `kern-inventory-cli` over it, and the join table.
+priv fn write_mini_table(directory: str, head: [(str, str)]) needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError } {
+    let line = whole_text("fixtures/kern-inventory/mini-kernable/head-every-set.txt")
+    for edit in head { line = edited_once(line, edit.0, edit.1) }
+    write_chain_table(directory, line, whole_text("$MINI_BUILD/joins-every-set.tsv"), "kern-inventory-cli")?
 }
 
 /// What a run under test did, and where it is told to end.
@@ -98,25 +100,45 @@ priv struct StagedRun {
 priv enum Doctor { Nothing, Plan, Facts { text: str }, Sidecar, Bold }
 
 /// Runs every phase over the fixture in `root`, with an inventory or without one, and with `doctor` between the chain and the rest.
-priv fn staged_run(root: str, inventory: bool, ends_at: str, doctor: Doctor) -> StagedRun needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.Malformed, BuildError, std.os.Errno } { asked_run(root, inventory, ends_at, doctor, NO_DAY_KERN, true)? }
+priv fn staged_run(root: str, inventory: bool, ends_at: str, doctor: Doctor) -> StagedRun needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.Malformed, BuildError, std.os.Errno } { asked_run(root, inventory, ends_at, doctor, no_edits(), true)? }
 
 /// The kern of ·Day in the fixture's request, which has none.
 priv const NO_DAY_KERN: str = "\"qsDay\":{\"records\":[],\"inherits\":{}}"
 
-/// [`staged_run`] with this kern of ·Day, and with `--timings` or without it.
-priv fn asked_run(root: str, inventory: bool, ends_at: str, doctor: Doctor, day_kern: str, timed: bool) -> StagedRun needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.Malformed, BuildError, std.os.Errno } {
+/// What a test changes of the fixture before a run: the request's text and the table's head line, each edit the first of its old text replaced by its new, and files under the run's folder, each by its path there, written whole after the fixture's. `locked` names a directory under the folder that is made and takes no new file while the run runs, or is empty.
+priv struct AfterEdits {
+    request: Vec<(str, str)>,
+    head: Vec<(str, str)>,
+    files: Vec<(str, str)>,
+    locked: str,
+}
+
+priv fn no_edits() -> AfterEdits { AfterEdits { request: [], head: [], files: [], locked: "" } }
+
+priv fn request_edits(edits: [(str, str)]) -> AfterEdits { AfterEdits { request: edits.to_vec(), head: [], files: [], locked: "" } }
+
+/// [`staged_run`] with these edits, and with `--timings` or without it.
+priv fn asked_run(root: str, inventory: bool, ends_at: str, doctor: Doctor, edits: AfterEdits, timed: bool) -> StagedRun needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.Malformed, BuildError, std.os.Errno } {
     let input = "$root/in"
     let out = "$root/out"
     ams_sweep.make_directories("$input/site")?
     ams_sweep.make_directories(out)?
     for entry in std.sys.Fs.list(package_file(MINI_BUILD))? { if entry.name != "site" { std.sys.Fs.write_atomic("$input/${entry.name}", std.sys.Fs.read("${package_file(MINI_BUILD)}/${entry.name}")?)? } }
-    write_mini_table(input)?
+    write_mini_table(input, edits.head)?
     let head = "$input/windows-every-set.tsv.gz.head"
     ams_sweep.rename_file(head, "$head.aside")?
     std.sys.Fs.write_atomic("$input/site/the-manual.html", std.sys.Fs.read("${package_file(MINI_BUILD)}/site/the-manual.html")?)?
     put_text("$out/$AFTER_LEFTOVER", "{}\n")?
-    let request = parse_after_request(edited_once(std.sys.Fs.read_text("${package_file(MINI_BUILD)}/request.json")?, NO_DAY_KERN, day_kern).replace("@IN@", input).replace("@OUT@", out))?
+    for file in edits.files { put_text("$root/${file.0}", file.1)? }
+    let text = std.sys.Fs.read_text("${package_file(MINI_BUILD)}/request.json")?
+    for edit in edits.request { text = edited_once(text, edit.0, edit.1) }
+    let request = parse_after_request(text.replace("@IN@", input).replace("@OUT@", out))?
     if !inventory { request.inventory = .None }
+    if !edits.locked.is_empty() {
+        ams_sweep.make_directories("$root/${edits.locked}")?
+        ams_sweep.set_mode("$root/${edits.locked}", 0o555)?
+    }
+    defer { if !edits.locked.is_empty() { let _ = try ams_sweep.set_mode("$root/${edits.locked}", 0o755) } }
     distinct_files("$input/spec.json", "$input/request.json", request)?
     let noted = std.sync.Shared.new_mutex(NotedRun { input: input.clone(), out: out.clone(), held: names_held(out), steps: [], lines: "", orders: [], ends_at: ends_at.clone(), given_up: false })
     defer std.sync.Shared.release_mutex(move noted)
@@ -191,6 +213,16 @@ priv fn chain_files_and(more: [str]) -> Vec<str> {
     out
 }
 
+/// Each of a run's lines by its first two words, a warning's by its first alone.
+priv fn line_labels(lines: str) -> str {
+    let labels: Vec<str> = []
+    for line in lines.lines() {
+        let words = line.split(" ")
+        labels.push(if words[0] == "[warn]" || words.len() < 2 { words[0].clone() } else { "${words[0]} ${words[1]}" })
+    }
+    std.text.join(labels, ", ")
+}
+
 test "a run asks its host before each step and writes its files in the build's order" {
     provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
         let dir = std.r#test.TempDir.with_prefix("ams-after-tables")?
@@ -204,7 +236,16 @@ test "a run asks its host before each step and writes its files in the build's o
         ]
         assert run.files == chain_files_and(["readback_summary.json", "kern-classes.json", "Senior.glyph-facts.json", "kern-inventory.json", "pipeline_summary.json"])
         assert run.phases == ["glyph_chain", "font_intent", "readback", "kern_inventory"]
-        assert run.orders.len() == 1 && run.orders[0].contexts.len() == 1 && run.orders[0].contexts[0].name == ams_kernel.EVERY_SET && run.lines.contains("\n[phase] kern_inventory\n")
+        assert run.orders.len() == 1 && run.orders[0].contexts.len() == 1 && run.orders[0].contexts[0].name == ams_kernel.EVERY_SET
+        // Each phase's lines and each of the chain's stages in order, and the warning for the records no window uses once the chain's files are written.
+        assert line_labels(run.lines) == "[t] glyph_chain_read, [t] glyph_minting, [t] kern, [t] defect_gates, [t] glyph_facts, [t] emission, [t] compile_font, [t] glyph_chain_total, [t] glyph_chain, [warn], [phase] font_intent, [t] font_intent, [phase] readback, [t] readback, [phase] kern_inventory, [t] kern_inventory"
+        // The warning names the summary's unused records, and the chain's and the inventory's lines carry the counts of the files the run wrote.
+        if run.ended is .Ok(made) {
+            assert run.lines.contains(unused_records_line(made.summary.gates.unused_records) ?? "no warning")
+            if made.summary.built is .Some(built) { assert made.summary.facing_pairs > 0 && run.lines.contains(" facing_pairs=${made.summary.facing_pairs} kern_rules=${built.kern_rules}") } else { assert false }
+            let doc = ams_kernel.parse_json(std.sys.Fs.read_text("${dir.path()}/out/kern-inventory.json")?)?
+            assert run.lines.contains(" facing_pairs=${doc.len(at_key(doc, doc.root, "pairs"))} texts=${doc.len(at_key(doc, doc.root, "texts"))} settled=")
+        }
     }
 }
 
@@ -215,6 +256,19 @@ test "a run with no inventory asks for none and passes" {
         let run = staged_run(dir.path(), false, "", .Nothing)?
         assert run.ended.is_ok() && run.files == chain_files_and(["readback_summary.json", "kern-classes.json", "Senior.glyph-facts.json", "pipeline_summary.json"])
         assert run.phases == ["glyph_chain", "font_intent", "readback"] && !run.lines.contains("kern_inventory")
+    }
+}
+
+test "a link where the inventory is staged is taken away and never written through" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-after-tables")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        ams_sweep.make_directories("$root/out")?
+        std.sys.Fs.symlink("$root/in/site/the-manual.html", "$root/out/kern-inventory.json.partial")?
+        let run = staged_run(root, true, "", .Nothing)?
+        assert run.ended.is_ok() && run.files == chain_files_and(["readback_summary.json", "kern-classes.json", "Senior.glyph-facts.json", "kern-inventory.json", "pipeline_summary.json"])
+        assert std.sys.Fs.read_text("$root/in/site/the-manual.html")? == whole_text("$MINI_BUILD/site/the-manual.html") && std.sys.Fs.lstat("$root/out/kern-inventory.json")?.kind == .File
     }
 }
 
@@ -236,14 +290,15 @@ priv fn day_record(by: i64, stance: str, at: u64) -> str {
     "{\"rune\":\"qsDay\",\"right\":$right,\"by\":$by,\"stance\":$stance,\"entry\":null,\"bitmap\":null,\"why\":null,\"provenance\":[\"qsDay.yaml\",\"kern[$at]\"]}"
 }
 
-test "a run without timings writes its warnings alone, one of them the kern records that decide nothing" {
+test "a run without timings writes its warnings alone, one of them the kern records that decide nothing unless the spec is narrowed" {
     provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
         let day = "\"qsDay\":{\"records\":[${day_record(-1, "null", 0)},${day_record(-2, "\"full\"", 1)},${day_record(-2, "\"half\"", 2)}],\"inherits\":{}}"
         let warned: Vec<str> = []
-        for kern in [NO_DAY_KERN, day] {
+        let asked: Vec<Vec<(str, str)>> = [[], [(NO_DAY_KERN, day.clone())], [(NO_DAY_KERN, day.clone()), ("\"narrowed\":false", "\"narrowed\":true")]]
+        for edits in asked {
             let dir = std.r#test.TempDir.with_prefix("ams-after-tables")?
             defer std.r#test.TempDir.close_quiet(move dir)
-            let run = asked_run(dir.path(), false, "", .Nothing, kern, false)?
+            let run = asked_run(dir.path(), false, "", .Nothing, request_edits(edits), false)?
             assert run.ended.is_ok()
             let told: Vec<str> = []
             for line in run.lines.split("\n") {
@@ -255,7 +310,7 @@ test "a run without timings writes its warnings alone, one of them the kern reco
         }
         assert !warned[0].contains("another record decides")
         let line = "[warn] another record decides every pair these kern records match, so they change nothing: qsDay.yaml:kern[0]"
-        assert warned[1] == (if warned[0].is_empty() { line.clone() } else { "${warned[0]}\n$line" })
+        assert warned[1] == (if warned[0].is_empty() { line.clone() } else { "${warned[0]}\n$line" }) && warned[2] == warned[0]
     }
 }
 
@@ -332,6 +387,109 @@ test "a refusal of read-back leaves the summary that names it" {
         assert class == "ReadbackRunError" && message == "the glyph-facts sidecar's glyphs are neither a mapping nor a list of names"
         assert run.files == chain_files_and(["readback_summary.json"]) && run.summary == failure_summary("${dir.path()}/out/Senior-Regular.otf", message)
         assert run.lines.ends_with("[phase] readback\n") && run.phases == ["glyph_chain", "font_intent"]
+    }
+}
+
+/// The kern of ·It in the fixture's request, which has none.
+priv const NO_IT_KERN: str = "\"qsIt\":{\"records\":[],\"inherits\":{}}"
+
+/// The kern of ·It with one record: a pixel closer to ·Tea where ·Tea exits at `exit`, or whatever its exit.
+priv fn it_kern(exit: str) -> str {
+    let right = "{\"family\":[\"qsTea\"],\"klass\":null,\"stance\":null,\"exit\":$exit,\"bitmap\":null,\"except_\":[],\"glyph\":[]}"
+    "\"qsIt\":{\"records\":[{\"rune\":\"qsIt\",\"right\":$right,\"by\":-1,\"stance\":null,\"entry\":null,\"bitmap\":null,\"why\":null,\"provenance\":[\"glyph_data/runes/qsIt.yaml\",\"kern[0]\"]}],\"inherits\":{}}"
+}
+
+/// The fixture's join table with its first row that joins made a break.
+priv fn joins_with_a_break() -> str needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let broken = false
+    let lines = whole_text("$MINI_BUILD/joins-every-set.tsv").lines()
+    for at in 0..lines.len() {
+        let cells = lines[at].split("\t")
+        if at >= 2 && !broken && cells[2] != "break" {
+            cells[2] = "break"
+            broken = true
+        }
+        out.push("${std.text.join(cells, "\t")}\n")
+    }
+    assert broken
+    std.text.join(out, "")
+}
+
+/// The fixture's spec with ·May preferring its grounded loop before two ·Mays more, which the tables do not hold.
+priv fn spec_with_a_grounded_may() -> str needs { std.sys.Fs } {
+    let may = "{\"family\":[\"qsMay\"],\"klass\":[],\"stance\":[],\"joined_at\":null,\"stroke\":null,\"is_token\":null,\"except_\":[]"
+    let record = "{\"kind\":\"prefer\",\"when\":{\"left\":null,\"right\":$may,\"then\":$may,\"then\":null}},\"self_entry\":null,\"self_exit\":null,\"word\":null,\"feature\":null},\"id\":null,\"stance\":\"grounded-loop\",\"entry\":null,\"exit\":null,\"cell\":null,\"over\":null,\"mode\":null,\"by\":null,\"ok\":null,\"bind\":null,\"trim\":null,\"split\":null,\"against\":null,\"pick\":null,\"why\":null,\"provenance\":[\"glyph_data/runes/qsMay.yaml\",\"policy.prefer[0]\"]}"
+    let refused = "\"provenance\":[\"glyph_data/runes/qsMay.yaml\",\"policy.refuse[0]\"]}],\"prefer\":["
+    edited_once(whole_text("$MINI_BUILD/spec.json"), "$refused]", "$refused$record]")
+}
+
+/// An input that a run refuses, and what the run comes to: the refusal's class, a text its message holds, the codes of its issues, the phases that ended, the names in the run's folder, whether the order was handed over, and, where they are not empty, the labels of the run's lines ([`line_labels`]) and a text they hold.
+priv struct RefusedInput {
+    label: str,
+    edits: AfterEdits,
+    class: str,
+    says: str,
+    issues: Vec<str>,
+    phases: Vec<str>,
+    files: Vec<str>,
+    shipped: bool,
+    lines: str,
+    told: str,
+}
+
+priv fn refused_input(label: str, move edits: AfterEdits, class: str, says: str, phases: [str], files: [str], shipped: bool) -> RefusedInput {
+    RefusedInput { label: label.clone(), edits, class: class.clone(), says: says.clone(), issues: [], phases: phases.to_vec(), files: files.to_vec(), shipped, lines: "", told: "" }
+}
+
+priv fn glyph_edits(added: str) -> AfterEdits needs { std.sys.Fs } { AfterEdits { request: [], head: [], files: [("in/letters.yaml", "${whole_text("$MINI_BUILD/letters.yaml")}$added")], locked: "" } }
+
+priv fn file_edits(files: [(str, str)]) -> AfterEdits { AfterEdits { request: [], head: [], files: files.to_vec(), locked: "" } }
+
+/// Each input the tests refuse, one of each class a refusal of the chain's, the intent's or the inventory's has, in the order of the run's phases.
+priv fn refused_inputs() -> Vec<RefusedInput> needs { std.sys.Fs } {
+    let chain = "[t] glyph_chain_read, [t] glyph_minting"
+    let read_back = ["readback_summary.json", "kern-classes.json", "Senior.glyph-facts.json"]
+    let out: Vec<RefusedInput> = [
+        refused_input("a stamp the head does not carry", request_edits([("\"inputs\":\"kern-inventory-cli\"", "\"inputs\":\"other\"")]), "GlyphChainError", "the head is stamped \"kern-inventory-cli\" where the build is stamped \"other\"", [], [AFTER_LEFTOVER], false),
+        refused_input("a glyph file with a document that holds no mapping", glyph_edits("---\n- glyphs:\n    b.prop:\n      bitmap: [\"#\"]\n"), "GlyphChainError", "/in/letters.yaml: a document is not a mapping of glyphs, kern_groups, kerning, letters_with_marks, metadata", [], [AFTER_LEFTOVER], false),
+        refused_input("a kern record that matches no break", request_edits([(NO_IT_KERN, it_kern("\"top\""))]), "KernError", "E-KERN-UNMATCHED: ", [], [AFTER_LEFTOVER], false),
+        refused_input("a break where the table joins", file_edits([("in/joins-every-set.tsv", joins_with_a_break())]), "KernInternalError", "exactly when", [], [AFTER_LEFTOVER], false),
+        refused_input("a kern record that would move a join", request_edits([(NO_IT_KERN, it_kern("null"))]), "KernPlanError", "`selectable: true`", ["glyph_chain"], ["kern.tsv", AFTER_LEFTOVER], false),
+        refused_input("a rule whose outcome the plan has no glyph for", AfterEdits { request: [], head: [("\"qsDay.half.en-y0\",[],false]", "\"qsZoo.sole\",[],false]")], files: [], locked: "" }, "EmitError", "rules name glyphs outside the planned glyph set: ['qsZoo.sole']", ["glyph_chain"], ["kern.tsv", AFTER_LEFTOVER], false),
+        refused_input("a composite whose accent no record draws", glyph_edits("  uniE000.prop:\n    base: A\n    top: undrawnaccent\n"), "FontCompileError", "Composite glyph 'uniE000' references top accent 'undrawnaccent' which doesn't exist", ["glyph_chain"], ["behavior_classes.json", "kern.tsv", AFTER_LEFTOVER], true),
+        refused_input("a glyph that advances past 16 bits", glyph_edits("  uniE000.prop:\n    advance_width: 2000\n"), "FontCompileError", "glyph 'uniE000': its advance 100000 does not fit its table field", ["glyph_chain"], ["behavior_classes.json", "kern.tsv", AFTER_LEFTOVER], true),
+        refused_input("a Bold whose directory takes no new file", AfterEdits { request: [("\"bold\":\"@OUT@/Senior-Bold.otf\"", "\"bold\":\"@OUT@/bold/Senior-Bold.otf\"")], head: [], files: [("out/Senior-Regular.otf", "an earlier font\n")], locked: "out/bold" }, "GlyphChainError", "/out/bold/Senior-Bold.otf: Permission denied", [], ["Senior-Regular.otf", "behavior_classes.json", "bold", AFTER_LEFTOVER], false),
+        refused_input("two proportional keys of one name", glyph_edits("  uniE000.alt.prop:\n    bitmap: [\"#\"]\n  uniE000.prop.alt:\n    bitmap: [\"##\"]\n"), "FontSourceError", "letters.yaml: glyph uniE000.alt.prop and letters.yaml: glyph uniE000.prop.alt both name uniE000.alt in the proportional fonts, of which the compile keeps only the later; rename one", ["glyph_chain"], AFTER_CHAIN_FILES, true),
+        refused_input("a Manual page's reference that no text holds", file_edits([("in/site/the-manual.html", "<p>&#1;</p>\n")]), "KernInventoryRefusal", "site/the-manual.html:1: the numeric character reference &#1; names no character a Manual text holds: a control character, a surrogate, a noncharacter or a value past U+10FFFF", ["glyph_chain", "font_intent", "readback"], chain_files_and(read_back), true),
+        refused_input("a Manual word that breaks where the tables hold no break", file_edits([("in/spec.json", spec_with_a_grounded_may()), ("in/site/the-manual.html", "<p>&#xE670;&#xE665;&#xE665;&#xE665;</p>\n")]), "KernInventoryError", "E670:E665:E665:E665 breaks between qsIt.sole and qsMay.grounded-loop.ex-y0 under default, which no facing pair holds", ["glyph_chain", "font_intent", "readback"], chain_files_and(read_back), true),
+    ]
+    out[2].issues = ["E-KERN-UNMATCHED"]
+    out[2].lines = chain.clone()
+    out[4].lines = "$chain, [t] kern, [t] defect_gates, [t] glyph_facts, [t] emission, [t] glyph_chain_total, [t] glyph_chain"
+    out[4].told = " kern_rules=0 "
+    out
+}
+
+test "each input the program refuses is refused as its class, and leaves the files its place in the run gives" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        for case in refused_inputs() {
+            let dir = std.r#test.TempDir.with_prefix("ams-after-refused")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let root = dir.path().clone()
+            let run = asked_run(root, true, "", .Nothing, case.edits, true)?
+            let (class, message) = refusal_of(run)
+            let codes: Vec<str> = []
+            if run.ended is .Err(refusal) { if refusal.issues is .Some(issues) { for issue in issues { codes.push(issue.code.clone()) } } }
+            let files = case.files.clone()
+            files.sort()
+            let seen = "${case.label}: $class ${std.text.join(codes, ",")} | ${std.text.join(run.phases, ",")} | ${std.text.join(run.files, ",")} | ${run.orders.len()}${run.failure}"
+            assert seen == "${case.label}: ${case.class} ${std.text.join(case.issues, ",")} | ${std.text.join(case.phases, ",")} | ${std.text.join(files, ",")} | ${if case.shipped { "1" } else { "0" }}"
+            assert "${case.label}: $message".contains(case.says)
+            if !case.lines.is_empty() { assert line_labels(run.lines) == case.lines }
+            assert run.lines.contains(case.told)
+            for file in case.edits.files { if file.0.starts_with("out/") { assert std.sys.Fs.read_text("$root/${file.0}")? == file.1 } }
+        }
     }
 }
 
@@ -434,7 +592,7 @@ test "the command removes an earlier run's shipped order first, and writes no fi
         defer std.r#test.TempDir.close_quiet(move dir)
         let root = dir.path()
         for entry in std.sys.Fs.list(package_file(MINI_BUILD))? { if entry.name != "site" { std.sys.Fs.write_atomic("$root/${entry.name}", std.sys.Fs.read("${package_file(MINI_BUILD)}/${entry.name}")?)? } }
-        write_mini_table(root)?
+        write_mini_table(root, [])?
         let request = whole_text("$MINI_BUILD/request.json").replace("@IN@", root).replace("@OUT@", root)
         put_text("$root/names.yaml", "[]\n")?
         put_text("$root/request.json", request)?

@@ -440,6 +440,10 @@ test "the files are checked before the outgoing check writes a line, takes the r
         // A run whose standard output is an earlier build's summary.
         let end = bench.run_after(bench.ask(), "exec >>'${bench.tables}/$PIPELINE_SUMMARY'")?
         assert end.status == 1 && end.errors.contains("names the run's own stdout") && bench.hashes()? == before && bench.begun_kernels() == ""
+        // One whose standard output is where the inventory is staged.
+        let staged = bench.run_after(bench.ask(), "exec >>'${bench.tables}/kern-inventory.json.partial'")?
+        assert staged.status == 1 && staged.errors.contains("inventory.target is staged at the run's own stdout") && bench.begun_kernels() == ""
+        std.sys.Fs.remove("${bench.tables}/kern-inventory.json.partial")?
         // One whose relink lock is named where a summary goes.
         std.sys.Fs.remove("${bench.tables}/$WITNESS_SUMMARY")?
         let without = bench.hashes()?
