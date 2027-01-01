@@ -117,7 +117,7 @@ PROGRAMS = (
 )
 
 
-# The audit event a call raises, with the name of a group of commands, when what it returns is an answer of that group's although the call may start no process, as `spec_load.read_yaml` does for a text an earlier call read; engine/conftest.py names the group on the item, as it does for a child the group's command runs in. `spec_load.PROGRAM_EVENT` is the same event.
+# The audit event a call raises, with the name of a group of commands, when what it returns is an answer of that group's although the call may start no process, as `kern_writer.read_yaml` does for a text an earlier call read; engine/conftest.py names the group on the item, as it does for a child the group's command runs in.
 PROGRAM_EVENT = "ams.program"
 
 

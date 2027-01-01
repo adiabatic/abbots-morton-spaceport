@@ -6,7 +6,9 @@
 
 **A kern group's block.** A kern group (`model.KernGroup`) keeps the pairs its marks lead in the `kern:` list of its own entry under `kern_groups:` in the same file. `locate_group` finds the entry by the group's name and cuts the file around the list as `locate_glyph` does, so the group's comments, its marks and every other list are bytes outside it. The list is a key the entry must have, so a list whose last record goes is left as `kern: []` (`Located.empty`), which reads as an empty block. An edit names the list's owner as `group:` and the group's name (`group_owner`), which no rune or mark is named.
 
-**The form.** `render_block` writes the editor's form, the one `tools/reflow_yaml.py` keeps for a rune's `kern:` key: a block list with one flow-style record per line, through ruamel with the reflow tool's settings, so a reflow pass leaves the writer's output as it is. A new string (a `why`, or a name a scope writes) is written plain only when it is a letter followed by letters, digits, spaces and a few punctuation marks that are plain text in a flow mapping to every YAML reader, and is no word YAML 1.1 reads as a boolean or null; any other is written double-quoted, with ruamel's escapes (`_scalar`). The spec loader's YAML 1.2 reader and PyYAML, with which the tests read glyph_data/punctuation.yaml for the namer dot (`chain_runs.namer_dot_glyphs`), then read everything the writer writes as the same string. Every rendered block is read back with the loader's reader (`spec_load.yaml_value`) to check that it says what the records say.
+**The form.** `render_block` writes the editor's form, the one `tools/reflow_yaml.py` keeps for a rune's `kern:` key: a block list with one flow-style record per line, through ruamel with the reflow tool's settings, so a reflow pass leaves the writer's output as it is. A new string (a `why`, or a name a scope writes) is written plain only when it is a letter followed by letters, digits, spaces and a few punctuation marks that are plain text in a flow mapping to every YAML reader, and is no word YAML 1.1 reads as a boolean or null; any other is written double-quoted, with ruamel's escapes (`_scalar`). The spec loader's YAML 1.2 reader and PyYAML, with which the tests read glyph_data/punctuation.yaml for the namer dot (`chain_runs.namer_dot_glyphs`), then read everything the writer writes as the same string. Every rendered block is read back with the loader's reader (`yaml_value`) to check that it says what the records say.
+
+**The loader's reader.** `read_yaml` reads texts with the spec loader's own YAML reader (`ams spec read-yaml`, `engine/spec-blood/yaml.blood`), so the writer and the routes read a `kern:` block as the loader does.
 
 **Reading a block back.** `parse_block` reads a block into its records, each a ruamel mapping that keeps its own key order and quoting, so a record the writer does not change is written back byte for byte: a hand-written record with a `class`, a family list, an `except`, a `bitmap` or an `entry` and its `why` among them. It refuses a block it cannot write back exactly, with a message that says what to fix by hand: a comment or a blank line inside the block, a multi-line string, anything after the list, a value the loader's YAML reader reads differently from ruamel or refuses (a number written with a leading zero, a tag), and a record not written as one flow mapping on a line of its own in the form `render_block` gives.
 
@@ -33,6 +35,7 @@ import json
 import os
 import re
 import stat
+import sys
 import tempfile
 import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -48,11 +51,14 @@ from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.error import YAMLError
 from ruamel.yaml.scalarstring import DoubleQuotedScalarString
 
-from engine.pipeline import kern, spec_load
+from engine.pipeline import kern
 from engine.pipeline.model import CellId, KernFollower, KernRecord, Provenance
 from engine.review import store_lock
+from engine.tools import ams_program, closure_record
 
 KERN_LINE = "kern:"
+# The format of the document `ams spec read-yaml` writes.
+YAML_FORMAT = "ams-spec-yaml/1"
 JOURNAL_NAME = "journal.ndjson"
 JOURNAL_LOCK_NAME = "journal.lock"
 JOURNAL_LOCK_TIMEOUT_S = 10.0
@@ -76,7 +82,9 @@ _PLAIN_SCALAR = re.compile(r"[^\W\d_][\w .'()/!;~\u00b7\"=+%&<>-]*")
 # The words a YAML 1.1 reader reads as a boolean or a null when written plain, compared lowercased.
 _PLAIN_WORDS = frozenset({"y", "n", "yes", "no", "on", "off", "true", "false", "null"})
 GLYPHS_LINE = "glyphs:"
-GROUPS_LINE = f"{spec_load.KERN_GROUPS_KEY}:"
+# The top-level key of the kern glyph file that holds the kern groups.
+KERN_GROUPS_KEY = "kern_groups"
+GROUPS_LINE = f"{KERN_GROUPS_KEY}:"
 GLYPH_ENTRY_INDENT = "  "  # the indent of an entry's key under a glyph file's `glyphs:` or `kern_groups:`
 GLYPH_KEY_INDENT = "    "  # the indent of an entry's own keys, its `kern:` list among them
 
@@ -94,6 +102,75 @@ class BlockRefused(ValueError):
 
 class JournalBusy(RuntimeError):
     """Another process kept the journal's lock past `JOURNAL_LOCK_TIMEOUT_S`."""
+
+
+class YamlRefused(ValueError):
+    """The loader's YAML reader refuses a text (`read_yaml`): a syntax error, or a construct it refuses, such as a key a mapping holds twice, a plain integer with a leading zero, a tag or a second document; or the text's value has a mapping key JSON cannot carry as it is. `line` is the line the reader names, or None."""
+
+    def __init__(self, message: str, line: int | None = None) -> None:
+        super().__init__(message if line is None else f"line {line}: {message}")
+        self.line = line
+
+
+# What `read_yaml` has read, by its text: the text's documents, or its refusal. The review server's kern routes read every block on every `GET /kern`, so a text already read costs no process. It is emptied when it would pass `_TEXTS_READ_CAP` texts.
+_TEXTS_READ: dict[str, list[Any] | YamlRefused] = {}
+_TEXTS_READ_CAP = 4096
+_TEXTS_READ_LOCK = threading.Lock()
+
+
+def _universal_newlines(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def read_yaml(texts: Sequence[str]) -> list[list[Any] | YamlRefused]:
+    """Read each text with the loader's YAML reader, as the loader reads a file, and return, in order, its documents as JSON values (none for a text that holds no document, one otherwise) or the reader's refusal (`YamlRefused`). The texts not read before in this process (`_TEXTS_READ`) are read in one `ams spec read-yaml` process. A mapping key reads as Python's `json.dumps` writes it: an integer key as its decimal digits, a boolean as `true` or `false`, null as `null`. The values are shared with every later caller that reads the same text, so a caller builds new containers instead of changing the ones it is given. Every call raises `closure_record.PROGRAM_EVENT`, since what it returns is the loader's answer whether or not this call started the process that gave it."""
+    sys.audit(closure_record.PROGRAM_EVENT, "spec")
+    texts = [_universal_newlines(text) for text in texts]
+    with _TEXTS_READ_LOCK:
+        known = {text: _TEXTS_READ[text] for text in texts if text in _TEXTS_READ}
+    unread = list(dict.fromkeys(text for text in texts if text not in known))
+    if unread:
+        ams_program.ensure_built()
+        answer = ams_program.invoke("spec", ["read-yaml"], stdin=json.dumps(unread).encode("utf-8"))
+        if answer.returncode != 0:
+            raise ams_program.RunError(
+                f"ams spec read-yaml exited {answer.returncode}: {answer.stderr.decode(errors='replace').strip()}"
+            )
+        document = json.loads(answer.stdout)
+        if not isinstance(document, dict) or document.get("format") != YAML_FORMAT:
+            raise ams_program.RunError(
+                f"ams spec read-yaml answered something other than an {YAML_FORMAT} document"
+            )
+        read = document["texts"]
+        if not isinstance(read, list) or len(read) != len(unread):
+            raise ams_program.RunError(
+                f"ams spec read-yaml answered for other texts than the {len(unread)} it was given"
+            )
+        for text, entry in zip(unread, read):
+            known[text] = (
+                YamlRefused(entry["error"], entry["line"]) if "error" in entry else entry["documents"]
+            )
+        with _TEXTS_READ_LOCK:
+            if len(_TEXTS_READ) + len(unread) > _TEXTS_READ_CAP:
+                _TEXTS_READ.clear()
+            _TEXTS_READ.update((text, known[text]) for text in unread)
+    return [known[text] for text in texts]
+
+
+def yaml_values(texts: Sequence[str]) -> list[Any]:
+    """Return the value of each text's document as the loader's YAML reader reads it (`read_yaml`, one process for the texts not read before), None for a text that holds none. Raises `YamlRefused` for the first text the reader refuses."""
+    values = []
+    for read in read_yaml(texts):
+        if isinstance(read, YamlRefused):
+            raise read
+        values.append(read[0] if read else None)
+    return values
+
+
+def yaml_value(text: str) -> Any:
+    """Return the value of `text`'s document as the loader's YAML reader reads it (`yaml_values`), None for a text that holds none. Raises `YamlRefused` for a text the reader refuses."""
+    (value,) = yaml_values([text])
+    return value
 
 
 def split_file(text: str) -> tuple[str, str]:
@@ -309,13 +386,13 @@ def _dump(records: Sequence[CommentedMap] | None) -> str:
 
 
 def render_block(records: Sequence[CommentedMap], newline: str = "\n") -> str:
-    """Return the block that holds `records` in their order, in the editor's form with each line ending in `newline`, or the empty string for none. The block is read back with the spec loader's YAML reader (`spec_load.yaml_value`), and one that does not say what the records say raises `BlockRefused`."""
+    """Return the block that holds `records` in their order, in the editor's form with each line ending in `newline`, or the empty string for none. The block is read back with the spec loader's YAML reader (`yaml_value`), and one that does not say what the records say raises `BlockRefused`."""
     if not records:
         return ""
     text = _dump(records)
     try:
-        back = spec_load.yaml_value(text)
-    except spec_load.YamlRefused as error:
+        back = yaml_value(text)
+    except YamlRefused as error:
         raise BlockRefused(f"the written kern block does not read back ({error})") from None
     if not isinstance(back, dict) or back.get("kern") != [plain(record) for record in records]:
         raise BlockRefused("the written kern block reads back as other records than the ones written")
@@ -359,8 +436,8 @@ def parse_block(block: str, file: str, newline: str = "\n") -> list[CommentedMap
             f"the kern block of {file} holds a multi-line string; make each record's why: one line by hand"
         )
     try:
-        loaded = spec_load.yaml_value(block)
-    except spec_load.YamlRefused:
+        loaded = yaml_value(block)
+    except YamlRefused:
         loaded = None
     if not isinstance(loaded, dict) or (loaded.get("kern") or []) != plain(records):
         raise BlockRefused(

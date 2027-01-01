@@ -78,6 +78,9 @@ from engine.review import kern_changes, kern_writer, snapshot, store_lock
 from engine.tools import ams_program
 
 VALUES_FORMAT = "ams-kern-values/1"
+# The document beside the built font that gives its kern values by their sides (`engine/build-blood/kern_stage.blood`).
+KERN_CLASSES_JSON = "kern-classes.json"
+KERN_CLASSES_FORMAT = "ams-kern-classes/2"
 APART_FORMAT = "ams-kern-apart/1"
 APART_NAME = "apart.json"
 FEED_FORMAT = "ams-kern-feed/1"
@@ -151,10 +154,10 @@ def _record_lines(block: str, count: int) -> list[str | None]:
 
 
 def _written_records(block: str, count: int) -> list[dict | None]:
-    """Return the block's records as written, read with the spec loader's YAML reader (`spec_load.yaml_value`), or Nones when they do not read as `count` records."""
+    """Return the block's records as written, read with the spec loader's YAML reader (`kern_writer.yaml_value`), or Nones when they do not read as `count` records."""
     try:
-        data = spec_load.yaml_value(block) if block else None
-    except spec_load.YamlRefused:
+        data = kern_writer.yaml_value(block) if block else None
+    except kern_writer.YamlRefused:
         data = None
     records = data.get("kern") if isinstance(data, dict) else None
     if not isinstance(records, list) or len(records) != count:
@@ -189,7 +192,7 @@ def _block_payload(owner: str, file: str, text: str, refusal: str | None, record
 def rune_blocks(
     spec: ResolvedSpec | None, runes_dir: Path, repo_root: Path, glyphs_path: Path | None = None
 ) -> dict[str, dict]:
-    """Return each rune file's `kern:` block by the rune's name, and each kern glyph's `kern:` list in the glyph file at `glyphs_path` by the glyph's name, as the module docstring lays it out. The records come from the loaded spec, so a spec that did not load gives none, and no kern glyph. The rune files' blocks are read with the loader's YAML reader in one process (`spec_load.read_yaml`) before any is checked, so the checks read none again."""
+    """Return each rune file's `kern:` block by the rune's name, and each kern glyph's `kern:` list in the glyph file at `glyphs_path` by the glyph's name, as the module docstring lays it out. The records come from the loaded spec, so a spec that did not load gives none, and no kern glyph. The rune files' blocks are read with the loader's YAML reader in one process (`kern_writer.read_yaml`) before any is checked, so the checks read none again."""
     blocks: dict[str, dict] = {}
     texts: dict[Path, tuple[str, str]] = {}
     for path in sorted(Path(runes_dir).glob("*.yaml")):
@@ -198,7 +201,7 @@ def rune_blocks(
             texts[path] = (whole, kern_block_text(whole))
         except OSError:
             continue
-    spec_load.read_yaml([text for _whole, text in texts.values() if text])
+    kern_writer.read_yaml([text for _whole, text in texts.values() if text])
     for path, (whole, text) in texts.items():
         rune = spec.runes.get(path.stem) if spec is not None else None
         try:
@@ -285,10 +288,10 @@ def live_values(resolution: kern.KernResolution) -> list[dict]:
 def built_values(build_out: Path) -> dict:
     """Return the built font's values from the `kern-classes.json` beside it: `present`, and each facing pair whose value is not 0 as `[leading side, following side, by]`."""
     try:
-        document = json.loads((Path(build_out) / kern.KERN_CLASSES_JSON).read_text(encoding="utf-8"))
+        document = json.loads((Path(build_out) / KERN_CLASSES_JSON).read_text(encoding="utf-8"))
     except OSError, ValueError:
         return {"present": False, "values": []}
-    if not isinstance(document, dict) or document.get("format") != kern.KERN_CLASSES_FORMAT:
+    if not isinstance(document, dict) or document.get("format") != KERN_CLASSES_FORMAT:
         return {"present": False, "values": []}
     return {
         "present": True,
@@ -723,7 +726,7 @@ def _glyph_file_where(owner: str, spec: ResolvedSpec) -> str | None:
     """Return the key path of the glyph file's entry whose `kern:` list `owner` names, a kern glyph's or a kern group's of `spec` (`kern_writer.group_owner`), or None for a rune, and for a name `spec` does not hold."""
     group = kern_writer.owner_group(owner)
     if group is not None:
-        return f"{spec_load.KERN_GROUPS_KEY}.{group}" if group in spec.kern_groups else None
+        return f"{kern_writer.KERN_GROUPS_KEY}.{group}" if group in spec.kern_groups else None
     return _glyph_where(spec.kern_glyphs[owner]) if owner in spec.kern_glyphs else None
 
 
@@ -770,7 +773,7 @@ def _record_key(record: KernRecord) -> tuple | None:
     if len(names) != 1 or right.klass is not None or right.except_:
         return None
     path = record.provenance.path if record.provenance is not None else ""
-    in_group = path.startswith(f"{spec_load.KERN_GROUPS_KEY}.")
+    in_group = path.startswith(f"{kern_writer.KERN_GROUPS_KEY}.")
     own = (("stance", record.stance), ("entry", record.entry), ("bitmap", record.bitmap))
     keys = (
         ("family" if right.family else "glyph", names[0]),
@@ -2004,7 +2007,7 @@ class KernRoutes:
             for decider in pair.deciders:
                 record = decider.record
                 path = record.provenance.path if record.provenance is not None else ""
-                if not path.startswith(f"{spec_load.KERN_GROUPS_KEY}."):
+                if not path.startswith(f"{kern_writer.KERN_GROUPS_KEY}."):
                     holder = {"owner": record.rune, "kind": "mark"}
                 elif len(spec.kern_groups[record.rune].glyphs) < len(group.glyphs) or (
                     record.rune == group.name and kern_writer.follower_narrowness(record.right) > narrowness

@@ -1,4 +1,4 @@
-"""Tests of `spec_load`, the Python side of the spec loader (`engine/spec-blood`, whose own tests pin its rules case by case under `fixtures/cases/` and in the tests beside its modules): the checked-in store loads through the binary into a spec whose predicate classes, groups, records and ligature expansions match a re-derivation from its rune files, and whose configuration-blind facts hold; `spec_load`'s helpers over a spec; and what crosses the boundary to the binary, the alphabet switch, a refused store's `SpecError` with every issue, the warnings, the failures that are not a `SpecError`, the dump the explain and probe command lines hand on, the exit status and the streams of the binary, and the loader's YAML reader (`read_yaml`). The stores other tests write load through `load_tmp_spec` and `load_tmp_error` here."""
+"""Tests of `spec_load`, the Python side of the spec loader (`engine/spec-blood`, whose own tests pin its rules case by case under `fixtures/cases/` and in the tests beside its modules): the checked-in store loads through the binary into a spec whose predicate classes, groups, records and ligature expansions match a re-derivation from its rune files, and whose configuration-blind facts hold; `spec_load`'s helpers over a spec; and what crosses the boundary to the binary, the alphabet switch, a refused store's `SpecError` with every issue, the warnings, the failures that are not a `SpecError`, the dump the explain and probe command lines hand on, the exit status and the streams of the binary. The stores other tests write load through `load_tmp_spec` and `load_tmp_error` here."""
 
 import itertools
 import json
@@ -17,6 +17,7 @@ from engine.fixtures import spec_facts
 from engine.pipeline import fixtures, labels, model, spec_load
 from engine.pipeline.model import Condition, PolicyRecord
 from engine.pipeline.spec_load import SpecError, SpecWarning, load_default_spec, load_spec
+from engine.review import kern_writer
 from engine.tools import ams_program
 
 MINI_SPEC = fixtures.mini_spec()
@@ -164,7 +165,7 @@ def _resolved_stance_satisfies(expression: dict, rune: model.Rune, stance: model
 
 
 def test_predicate_class_membership(spec):
-    declared = spec_load.yaml_value(spec_load.DEFAULT_REGISTRY_PATH.read_text())["predicate_classes"]
+    declared = kern_writer.yaml_value(spec_load.DEFAULT_REGISTRY_PATH.read_text())["predicate_classes"]
     assert set(spec.registry.predicate_classes) == set(declared)
     for class_name, expression in declared.items():
         derived = {
@@ -184,7 +185,7 @@ def test_kind_classes_cover_the_whole_alphabet(spec):
 
 def test_group_resolution(spec):
     for path in sorted(spec_load.DEFAULT_RUNES_DIR.glob("*.yaml")):
-        raw = spec_load.yaml_value(path.read_text())
+        raw = kern_writer.yaml_value(path.read_text())
         raw_groups = ((raw.get("policy") or {}).get("groups")) or {}
         resolved = spec.runes[raw["rune"]].policy.groups
         assert set(resolved) == set(raw_groups), raw["rune"]
@@ -459,7 +460,7 @@ class TestConfigurationBlindness:
 
     def test_predicate_class_membership_is_identical_under_every_configuration(self, spec):
         """The loader's predicate-class evaluation (`engine/spec-blood/resolve.blood`) reads only declared rows, never unlocks. This test checks that applying the active unlocks, under each acceptance configuration and each subset of the capability features, derives the same classes. A configuration can change one stance's surface (qsTea.full gains an x-height entry under ss03), but classes are sets of runes and qsTea.half already declares that row, so no rune's membership changes. The test fails if an unlock gives a rune a height that none of its stances declares."""
-        declared = spec_load.yaml_value(spec_load.DEFAULT_REGISTRY_PATH.read_text())["predicate_classes"]
+        declared = kern_writer.yaml_value(spec_load.DEFAULT_REGISTRY_PATH.read_text())["predicate_classes"]
         everything = frozenset(spec_facts.capability_features(spec))
         assert any(
             _unlocked(stance, everything) != stance
@@ -744,40 +745,3 @@ def test_an_argument_that_is_not_unicode_is_a_usage_mistake():
     )
     assert (ended.returncode, ended.stdout) == (2, b"")
     assert ended.stderr.startswith(b"ams spec: an argument is not valid Unicode\nusage: ")
-
-
-def test_read_yaml_reads_as_the_loader_reads():
-    """`read_yaml` gives each text's documents as the loader's reader reads them, YAML 1.2 forms as strings and keys as JSON writes them, or the reader's refusal with its line; `yaml_value` gives one text's value or raises the refusal."""
-    read = spec_load.read_yaml(
-        ["a: [1, 0x10, yes]\n", "", "a: 1\na: 2\n", "a: 010\n", "{1: a, 2: b}\n", "a: [1, 0x10, yes]\r\n"]
-    )
-    assert read[0] == [{"a": [1, 16, "yes"]}]
-    assert read[1] == []
-    assert isinstance(read[2], spec_load.YamlRefused) and read[2].line == 2
-    assert isinstance(read[3], spec_load.YamlRefused) and "leading zero" in str(read[3])
-    assert read[4] == [{"1": "a", "2": "b"}]
-    assert read[5] is read[0]
-    assert spec_load.yaml_value("a: b\r\n") == {"a": "b"}
-    assert spec_load.yaml_value("# nothing\n") is None
-    assert spec_load.yaml_values(["a: 1\n", "b: 2\n"]) == [{"a": 1}, {"b": 2}]
-    with pytest.raises(spec_load.YamlRefused):
-        spec_load.yaml_value("a: !!str 1\n")
-    with pytest.raises(spec_load.YamlRefused):
-        spec_load.yaml_values(["a: 1\n", "a: !!str 1\n"])
-
-
-def test_read_yaml_reads_the_texts_it_has_not_read_in_one_process(monkeypatch):
-    """The texts a process has not read before are read in one run of the binary, and a text read before costs none."""
-    runs: list[list[str]] = []
-    invoke = ams_program.invoke
-
-    def counting(group, arguments, **rest):
-        runs.append(list(arguments))
-        return invoke(group, arguments, **rest)
-
-    monkeypatch.setattr(ams_program, "invoke", counting)
-    fresh = [f"read_yaml_batch_{os.getpid()}_{index}: {index}\n" for index in range(3)]
-    spec_load.read_yaml(fresh)
-    assert runs == [["read-yaml"]]
-    spec_load.read_yaml(fresh[1:])
-    assert runs == [["read-yaml"]]

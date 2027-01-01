@@ -1206,10 +1206,10 @@ def test_dynamic_import():
 
 
 def test_reused_spec_reading():
-    from engine.pipeline import spec_load
+    from engine.review import kern_writer
 
-    spec_load._TEXTS_READ["a: 1\\n"] = [{{"a": 1}}]
-    assert spec_load.read_yaml(["a: 1\\n"]) == [[{{"a": 1}}]]
+    kern_writer._TEXTS_READ["a: 1\\n"] = [{{"a": 1}}]
+    assert kern_writer.read_yaml(["a: 1\\n"]) == [[{{"a": 1}}]]
 '''
 
 
@@ -1252,9 +1252,6 @@ class TestTheRecorderEndToEnd:
         assert "engine/tools/green_record.py" in tests["test_child.py::test_dynamic_import"]["reads"]
         assert tests["test_child.py::test_reused_spec_reading"]["programs"] == ["spec"]
         assert not tests["test_child.py::test_reused_spec_reading"]["untraced_inputs"]
-
-    def test_the_spec_loader_and_the_recorder_name_one_event(self):
-        assert spec_load.PROGRAM_EVENT == closure_record.PROGRAM_EVENT
 
     def test_a_selection_file_keeps_its_tests_off_and_they_stay_collected(
         self, pytester, monkeypatch, tmp_path

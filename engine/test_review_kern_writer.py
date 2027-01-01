@@ -1,8 +1,9 @@
-"""Tests for the kern editor's block writer and journal, `engine/review/kern_writer.py`: the bytes before a block are never touched, a block the writer writes is one `tools/reflow_yaml.py` leaves as it is, every record form the schema allows reads back and writes back exactly, the blocks it cannot write back are refused with a message, the block goes when its last record does, the canonical order, the scopes, and the journal's fold."""
+"""Tests for the kern editor's block writer and journal, `engine/review/kern_writer.py`: the bytes before a block are never touched, a block the writer writes is one `tools/reflow_yaml.py` leaves as it is, every record form the schema allows reads back and writes back exactly, the blocks it cannot write back are refused with a message, the block goes when its last record does, the canonical order, the scopes, the journal's fold, and the loader's YAML reader (`read_yaml`)."""
 
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import threading
 from pathlib import Path
@@ -11,10 +12,11 @@ import pytest
 import yaml
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
-from engine.pipeline import kern, spec_load
+from engine.pipeline import kern
 from engine.pipeline.model import Provenance
 from engine.review import kern_writer
 from engine.test_kern import load
+from engine.tools import ams_program
 from tools.reflow_yaml import reflow
 
 REPO = Path(__file__).resolve().parent.parent
@@ -138,7 +140,7 @@ class TestRoundTrips:
         records = kern_writer.parse_block(block, "f")
         assert [kern_writer.plain(record) for record in records] == EVERY_FORM
         assert kern_writer.render_block(records) == block
-        assert spec_load.yaml_value(block)["kern"] == EVERY_FORM
+        assert kern_writer.yaml_value(block)["kern"] == EVERY_FORM
         assert yaml.safe_load(block)["kern"] == EVERY_FORM
 
     def test_a_string_that_is_not_plain_text_to_every_reader_is_quoted_and_a_plain_one_is_not(self):
@@ -262,7 +264,7 @@ def test_what_the_writer_writes_reads_back_alike_in_both_readers():
         for record in (scope.record(-1, why), kern_writer.with_value(existing, -2, why))
     ]
     written = [kern_writer._dump([record]) for _why, record in records]
-    spec_load.read_yaml(written + [_in_a_glyph_file(text) for text in written])
+    kern_writer.read_yaml(written + [_in_a_glyph_file(text) for text in written])
     for why, record in records:
         try:
             block = kern_writer.render_block([record])
@@ -271,11 +273,11 @@ def test_what_the_writer_writes_reads_back_alike_in_both_readers():
             continue
         expected = [kern_writer.plain(record)]
         assert expected[0]["why"] == why
-        assert spec_load.yaml_value(block)["kern"] == expected, why
+        assert kern_writer.yaml_value(block)["kern"] == expected, why
         assert yaml.safe_load(block)["kern"] == expected, why
         glyph_file = _in_a_glyph_file(block)
         assert yaml.safe_load(glyph_file)["glyphs"]["period"]["kern"] == expected, why
-        assert spec_load.yaml_value(glyph_file)["glyphs"]["period"]["kern"] == expected, why
+        assert kern_writer.yaml_value(glyph_file)["glyphs"]["period"]["kern"] == expected, why
         assert kern_writer.render_block(kern_writer.parse_block(block, "f")) == block, why
 
 
@@ -311,7 +313,7 @@ def test_the_live_store_is_written_back_as_it_stands():
     """Every block of the checkout's store the editor can write back (a hand-written block it refuses it never writes) writes back byte for byte, and every record in it, rebuilt from its values as the writer builds a new one (`node`, through `kern_writer._scalar`), is written on the line it holds today, so the writer's quoting moves no record it does not change."""
     labels = []
     live = list(_live_blocks())
-    spec_load.read_yaml([block for _label, block, _newline in live])
+    kern_writer.read_yaml([block for _label, block, _newline in live])
     for label, block, newline in live:
         try:
             records = kern_writer.parse_block(block, label, newline)
@@ -566,3 +568,40 @@ def test_the_writer_is_safe_across_threads():
     for thread in threads:
         thread.join()
     assert failures == []
+
+
+def test_read_yaml_reads_as_the_loader_reads():
+    """`read_yaml` gives each text's documents as the loader's reader reads them, YAML 1.2 forms as strings and keys as JSON writes them, or the reader's refusal with its line; `yaml_value` gives one text's value or raises the refusal."""
+    read = kern_writer.read_yaml(
+        ["a: [1, 0x10, yes]\n", "", "a: 1\na: 2\n", "a: 010\n", "{1: a, 2: b}\n", "a: [1, 0x10, yes]\r\n"]
+    )
+    assert read[0] == [{"a": [1, 16, "yes"]}]
+    assert read[1] == []
+    assert isinstance(read[2], kern_writer.YamlRefused) and read[2].line == 2
+    assert isinstance(read[3], kern_writer.YamlRefused) and "leading zero" in str(read[3])
+    assert read[4] == [{"1": "a", "2": "b"}]
+    assert read[5] is read[0]
+    assert kern_writer.yaml_value("a: b\r\n") == {"a": "b"}
+    assert kern_writer.yaml_value("# nothing\n") is None
+    assert kern_writer.yaml_values(["a: 1\n", "b: 2\n"]) == [{"a": 1}, {"b": 2}]
+    with pytest.raises(kern_writer.YamlRefused):
+        kern_writer.yaml_value("a: !!str 1\n")
+    with pytest.raises(kern_writer.YamlRefused):
+        kern_writer.yaml_values(["a: 1\n", "a: !!str 1\n"])
+
+
+def test_read_yaml_reads_the_texts_it_has_not_read_in_one_process(monkeypatch):
+    """The texts a process has not read before are read in one run of the binary, and a text read before costs none."""
+    runs: list[list[str]] = []
+    invoke = ams_program.invoke
+
+    def counting(group, arguments, **rest):
+        runs.append(list(arguments))
+        return invoke(group, arguments, **rest)
+
+    monkeypatch.setattr(ams_program, "invoke", counting)
+    fresh = [f"read_yaml_batch_{os.getpid()}_{index}: {index}\n" for index in range(3)]
+    kern_writer.read_yaml(fresh)
+    assert runs == [["read-yaml"]]
+    kern_writer.read_yaml(fresh[1:])
+    assert runs == [["read-yaml"]]

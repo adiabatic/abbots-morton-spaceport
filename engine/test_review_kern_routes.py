@@ -100,8 +100,10 @@ class Tree:
         self.routes.table = lambda: (built, "the-stamp", None)  # pyright: ignore[reportAttributeAccessIssue]
 
     def classes(self, values: list) -> None:
-        (self.build_out / kern.KERN_CLASSES_JSON).write_text(
-            json.dumps({"format": kern.KERN_CLASSES_FORMAT, "leading": {}, "following": {}, "values": values})
+        (self.build_out / kern_routes.KERN_CLASSES_JSON).write_text(
+            json.dumps(
+                {"format": kern_routes.KERN_CLASSES_FORMAT, "leading": {}, "following": {}, "values": values}
+            )
         )
 
 

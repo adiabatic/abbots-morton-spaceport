@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from engine.pipeline import kern
 from engine.review import kern_changes, snapshot
 
 DEFAULT_NAME = "0123456789ab"
@@ -19,10 +18,10 @@ def kern_table(values: dict[tuple[str, str], int]) -> str:
     """Return a kern table's text with a row for each facing pair of `values`."""
     rows = []
     for (lead, follow), by in values.items():
-        cells = dict.fromkeys(kern.TSV_COLUMNS, "")
+        cells = dict.fromkeys(kern_changes.TSV_COLUMNS, "")
         cells |= {"leading_side": lead, "following_side": follow, "by": str(by)}
-        rows.append("\t".join(cells[column] for column in kern.TSV_COLUMNS))
-    return "\n".join(["# a kern table", "\t".join(kern.TSV_COLUMNS), *rows]) + "\n"
+        rows.append("\t".join(cells[column] for column in kern_changes.TSV_COLUMNS))
+    return "\n".join(["# a kern table", "\t".join(kern_changes.TSV_COLUMNS), *rows]) + "\n"
 
 
 def write_accepted(home: Path, values: dict[tuple[str, str], int], name: str = DEFAULT_NAME) -> Path:
@@ -92,7 +91,9 @@ class TestTheStanding:
         write_accepted(tmp_path / kern_changes.SNAPSHOT_HOME, {("a", "b"): 0, ("a", "c"): -1, ("a", "d"): 2})
         build_out = tmp_path / "build"
         build_out.mkdir()
-        (build_out / kern.KERN_TSV).write_text(kern_table({("a", "b"): -1, ("a", "c"): 0, ("a", "d"): 2}))
+        (build_out / kern_changes.KERN_TSV).write_text(
+            kern_table({("a", "b"): -1, ("a", "c"): 0, ("a", "d"): 2})
+        )
         if approvals is not None:
             path = tmp_path / kern_changes.APPROVED_RELATIVE
             path.parent.mkdir(parents=True)
@@ -117,7 +118,7 @@ class TestTheStanding:
 
     def test_a_build_with_the_accepted_values_has_no_change(self, tmp_path):
         build_out = self._tree(tmp_path)
-        (build_out / kern.KERN_TSV).write_text(kern_table({("a", "b"): 0, ("a", "c"): -1}))
+        (build_out / kern_changes.KERN_TSV).write_text(kern_table({("a", "b"): 0, ("a", "c"): -1}))
         found = kern_changes.standing(tmp_path, build_out)
         assert found == kern_changes.Standing()
         assert kern_changes.standing_text(found) == "No kern value differs from the accepted build's"
@@ -126,7 +127,7 @@ class TestTheStanding:
         build_out = self._tree(tmp_path, [{"lead": "a"}])
         assert "not a list of approved kern changes" in str(kern_changes.standing(tmp_path, build_out).error)
         (tmp_path / kern_changes.APPROVED_RELATIVE).unlink()
-        (build_out / kern.KERN_TSV).unlink()
+        (build_out / kern_changes.KERN_TSV).unlink()
         assert kern_changes.standing(tmp_path, build_out).error
         missing = kern_changes.standing(tmp_path, build_out, tmp_path / "none")
         assert kern_changes.standing_text(missing) == (

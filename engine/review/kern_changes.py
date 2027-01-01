@@ -14,7 +14,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from engine.pipeline import kern
 from engine.review import snapshot
 
 APPROVED_FORMAT = "ams-kern-approved/1"
@@ -23,6 +22,9 @@ APPROVED_RELATIVE = Path("var") / "kern" / APPROVED_NAME
 # Where a checkout keeps its snapshots, under its root.
 SNAPSHOT_HOME = snapshot.DEFAULT_HOME.relative_to(snapshot.REPO_ROOT)
 CHANGES_URL = "http://localhost:7294/#view=kern&changes=all"
+# The build's kern table, beside its fonts, and its columns (`engine/build-blood/kern_stage.blood`).
+KERN_TSV = "kern.tsv"
+TSV_COLUMNS = ("leading", "leading_side", "following", "following_side", "by", "record", "configs", "mixed")
 
 
 class TableUnreadable(ValueError):
@@ -32,9 +34,9 @@ class TableUnreadable(ValueError):
 def pair_values(text: str, name: str) -> dict[str, int]:
     """Return every facing pair's value in a kern table's text, by its `lead|follow` key. Raises `TableUnreadable`, naming the table `name`, for a text that is no kern table."""
     lines = text.splitlines()
-    if len(lines) < 2 or tuple(lines[1].split("\t")) != tuple(kern.TSV_COLUMNS):
+    if len(lines) < 2 or tuple(lines[1].split("\t")) != TSV_COLUMNS:
         raise TableUnreadable(f"{name} is not a kern table")
-    lead, follow, by = (kern.TSV_COLUMNS.index(column) for column in ("leading_side", "following_side", "by"))
+    lead, follow, by = (TSV_COLUMNS.index(column) for column in ("leading_side", "following_side", "by"))
     values: dict[str, int] = {}
     for number, line in enumerate(lines[2:], start=3):
         cells = line.split("\t")
@@ -127,7 +129,7 @@ def standing(repo_root: Path, build_out: Path, home: Path | None = None) -> Stan
     if not held.present:
         return Standing(error="this machine has no snapshot of the accepted build")
     try:
-        table = Path(build_out) / kern.KERN_TSV
+        table = Path(build_out) / KERN_TSV
         moved = changes(held.values, pair_values(table.read_text(encoding="utf-8"), str(table)))
         approvals = approved_pairs(root / APPROVED_RELATIVE)
     except (OSError, ValueError) as error:

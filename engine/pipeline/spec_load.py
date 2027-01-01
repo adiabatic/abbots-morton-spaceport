@@ -3,8 +3,6 @@
 A rune's `kern:` block becomes its `Rune.kern` (`model.KernBlock`), which the kernel's spec dump leaves out; the kern payload carries it, and the extras carry the other fields the dump leaves out, each rune's `cosmetic:` records and the registry's variation sequences and kern glyphs. Ligature outgoing inheritance records which trailing stance each ligature stance takes its kern records from (`KernBlock.inherits`); the kern stage applies them (`engine/kernel-blood/kern_records.blood`, **Tiers.**).
 
 The alphabet switch (`ams_program.RUNES_ENV`) narrows `load_default_spec` to a small alphabet: the whole store loads and resolves first, and the loader narrows it to the runes the switch names (`--runes=`, `narrowed` in `engine/spec-blood/load.blood`, which `narrowed` here restates for a spec already in memory). A spec the switch narrows to fewer runes than the store holds carries `model.ResolvedSpec.narrowed`, which the kern stage reads and no dump or stamp does, so the kern stage leaves stale records to the whole alphabet's build (`engine/kernel-blood/kern_records.blood`, **Precedence.**).
-
-`read_yaml` reads texts with the loader's own YAML reader (`ams spec read-yaml`), so the review server's kern block writer and routes (`engine/review/kern_writer.py`, `engine/review/kern_routes.py`) read a `kern:` block as the loader does.
 """
 
 from __future__ import annotations
@@ -12,8 +10,6 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import sys
-import threading
 import warnings
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -39,11 +35,8 @@ DEFAULT_SCHEMA_DIR = REPO_ROOT / "engine" / "schema"
 DEFAULT_KERN_GLYPHS_PATH = REPO_ROOT / "glyph_data" / "punctuation.yaml"
 # The ledger of right-facing ligature omissions the checkout's own rune store is held to.
 DEFAULT_LIGATURE_OMISSIONS_PATH = REPO_ROOT / "engine" / "ligature-omissions.yaml"
-# The top-level key of the kern glyph file that holds the kern groups.
-KERN_GROUPS_KEY = "kern_groups"
-# The formats of the documents `ams spec load` and `ams spec read-yaml` write.
+# The format of the document `ams spec load` writes.
 LOAD_FORMAT = "ams-spec-load/1"
-YAML_FORMAT = "ams-spec-yaml/1"
 
 
 @dataclass(frozen=True)
@@ -248,70 +241,3 @@ def narrowed(spec: ResolvedSpec, names: Iterable[str]) -> ResolvedSpec:
         )
     runes = {name: rune for name, rune in spec.runes.items() if name in wanted}
     return replace(spec, runes=runes, narrowed=spec.narrowed or len(runes) < len(spec.runes))
-
-
-class YamlRefused(ValueError):
-    """The loader's YAML reader refuses a text (`read_yaml`): a syntax error, or a construct it refuses, such as a key a mapping holds twice, a plain integer with a leading zero, a tag or a second document; or the text's value has a mapping key JSON cannot carry as it is. `line` is the line the reader names, or None."""
-
-    def __init__(self, message: str, line: int | None = None) -> None:
-        super().__init__(message if line is None else f"line {line}: {message}")
-        self.line = line
-
-
-# What `read_yaml` has read, by its text: the text's documents, or its refusal. The review server's kern routes read every block on every `GET /kern`, so a text already read costs no process. It is emptied when it would pass `_TEXTS_READ_CAP` texts.
-_TEXTS_READ: dict[str, list[Any] | YamlRefused] = {}
-_TEXTS_READ_CAP = 4096
-_TEXTS_READ_LOCK = threading.Lock()
-# The audit event a call raises, with the program's name, when what it returns is the program's answer although an earlier call in this process may have started the process that gave it (`read_yaml`, `fingerprint._data_digests`), so a recorder of what a call depends on (engine/conftest.py's) credits the spec loader to every caller. engine/tools/closure_record.py's `PROGRAM_EVENT` names the same event, and engine/test_contracts_closure.py holds the two equal.
-PROGRAM_EVENT = "ams.program"
-
-
-def _universal_newlines(text: str) -> str:
-    return text.replace("\r\n", "\n").replace("\r", "\n")
-
-
-def read_yaml(texts: Sequence[str]) -> list[list[Any] | YamlRefused]:
-    """Read each text with the loader's YAML reader, as the loader reads a file, and return, in order, its documents as JSON values (none for a text that holds no document, one otherwise) or the reader's refusal (`YamlRefused`). The texts not read before in this process (`_TEXTS_READ`) are read in one `ams spec read-yaml` process. A mapping key reads as Python's `json.dumps` writes it: an integer key as its decimal digits, a boolean as `true` or `false`, null as `null`. The values are shared with every later caller that reads the same text, so a caller builds new containers instead of changing the ones it is given. Every call raises `PROGRAM_EVENT`."""
-    sys.audit(PROGRAM_EVENT, "spec")
-    texts = [_universal_newlines(text) for text in texts]
-    with _TEXTS_READ_LOCK:
-        known = {text: _TEXTS_READ[text] for text in texts if text in _TEXTS_READ}
-    unread = list(dict.fromkeys(text for text in texts if text not in known))
-    if unread:
-        ams_program.ensure_built()
-        answer = ams_program.invoke("spec", ["read-yaml"], stdin=json.dumps(unread).encode("utf-8"))
-        if answer.returncode != 0:
-            raise SpecRunError(f"ams spec read-yaml exited {answer.returncode}: {_said(answer)}")
-        document = json.loads(answer.stdout)
-        if not isinstance(document, dict) or document.get("format") != YAML_FORMAT:
-            raise SpecRunError(f"ams spec read-yaml answered something other than an {YAML_FORMAT} document")
-        read = document["texts"]
-        if not isinstance(read, list) or len(read) != len(unread):
-            raise SpecRunError(
-                f"ams spec read-yaml answered for other texts than the {len(unread)} it was given"
-            )
-        for text, entry in zip(unread, read):
-            known[text] = (
-                YamlRefused(entry["error"], entry["line"]) if "error" in entry else entry["documents"]
-            )
-        with _TEXTS_READ_LOCK:
-            if len(_TEXTS_READ) + len(unread) > _TEXTS_READ_CAP:
-                _TEXTS_READ.clear()
-            _TEXTS_READ.update((text, known[text]) for text in unread)
-    return [known[text] for text in texts]
-
-
-def yaml_values(texts: Sequence[str]) -> list[Any]:
-    """Return the value of each text's document as the loader's YAML reader reads it (`read_yaml`, one process for the texts not read before), None for a text that holds none. Raises `YamlRefused` for the first text the reader refuses."""
-    values = []
-    for read in read_yaml(texts):
-        if isinstance(read, YamlRefused):
-            raise read
-        values.append(read[0] if read else None)
-    return values
-
-
-def yaml_value(text: str) -> Any:
-    """Return the value of `text`'s document as the loader's YAML reader reads it (`yaml_values`), None for a text that holds none. Raises `YamlRefused` for a text the reader refuses."""
-    (value,) = yaml_values([text])
-    return value
