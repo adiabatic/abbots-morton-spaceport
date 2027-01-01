@@ -9,6 +9,11 @@ priv const RECOMPILED_EDITED: str = r#"[{"lookup":"qs_kern_value_m100","statemen
 /// Kern code of class rules, pairs and plain values, which the splice copies part by part.
 priv const RECOMPILED_MIXED: str = r#"[{"lookup":"a","statements":[{"pos":[["qsPea","qsTea"]],"value":[0,0,-10,0]},{"pos":["qsOy"],"value":[0,0,5,0]}]},{"lookup":"b","statements":[{"pos":["qsPea","qsOy"],"value":[1,2,3,4]},{"pos":[["qsPea","qsTea"],["qsTea","qsOy"]],"value":[0,0,-7,0]}]},{"lookup":"c","statements":[{"chain":"pos","before":[],"at":[["qsPea","a"]],"after":["qsOy"]},{"chain":"pos","before":[],"at":[["qsTea","a"]],"after":["qsOy"]},{"chain":"pos","before":["qsPea"],"at":[[["qsTea","qsOy"],"b"]],"after":["qsPea"]}]},{"feature":"kern","statements":[{"use":"c"},{"use":"b"}]}]"#
 
+/// Latin code that leaves a GSUB and class definitions in the font: substitutions, an extension lookup, a chained substitution that reads three glyphs, positionings of two more features in an extension lookup, a lookup that skips marks and a plain one, and two class pairs of the `kern` feature, the first of whose class definitions holds more than one class.
+priv const RECOMPILED_RICH: str = r#"[{"class":"@runes","glyphs":["qsPea","qsTea","qsOy"]},{"lookup":"swap","statements":[{"sub":["qsPea"],"by":"qsTea"}]},{"feature":"ss01","statements":[{"sub":["qsPea"],"by":"qsOy"}]},{"feature":"salt","statements":[{"lookup":"far","statements":[{"sub":["qsTea"],"by":"qsPea"}],"extension":true}]},{"feature":"calt","statements":[{"chain":"sub","before":[],"at":[["qsPea","swap"]],"after":["qsOy","qsTea"]}]},{"feature":"dist","statements":[{"lookup":"distant","statements":[{"pos":["qsOy"],"value":[0,0,25,0]}],"extension":true},{"lookup":"skipping","skips_marks":true,"statements":[{"pos":["qsTea","qsOy"],"value":[0,0,-5,0]}]}]},{"feature":"cpsp","statements":[{"pos":["@runes"],"value":[5,0,10,0]}]},{"feature":"kern","statements":[{"pos":[["qsTea","qsOy"],["qsPea","qsTea"]],"value":[0,0,-20,0]},{"pos":[["qsPea"],["qsOy"]],"value":[0,0,-10,0]}]}]"#
+/// A mark class, which gives the font a GDEF, and the `mark` feature.
+priv const RECOMPILED_MARK: str = r#"[{"mark_class":"@above","glyphs":"qsOy","anchor":[0,0]},{"feature":"mark","statements":[{"lookup":"above","statements":[{"base":"qsPea","anchors":[[0,0,"@above"]]}]}]}]"#
+
 /// Bold's Latin code where it is not Regular's: two lookups where Regular has one, so that every rune kern lookup of Bold has another index, and a chained rule of three glyphs.
 priv const RECOMPILED_BOLD_LATIN: str = r#"[{"lookup":"stay","statements":[{"pos":["qsPea"],"value":[0,0,-30,0]}]},{"feature":"kern","statements":[{"lookup":"one","statements":[{"pos":["qsTea","qsPea"],"value":[0,0,-40,0]}]},{"lookup":"two","statements":[{"chain":"pos","before":[],"at":[["qsPea","stay"]],"after":["qsTea","qsTea","qsTea"]}]}]}]"#
 
@@ -105,12 +110,83 @@ test "each weight keeps its own Latin lookups in a recompile" {
     }
 }
 
+/// Regular and Bold compiled whole with the rich Latin code and a mark.
+priv fn recompiled_rich(kern: str) -> Vec<Vec<u8>> needs { std.sys.Clock } fails { BuildError } { recompiled_fonts([RECOMPILED_RICH, RECOMPILED_MARK, RECOMPILED_CURSIVE, kern.clone()])? }
+
+test "a recompile of a font with a GSUB, a GDEF and class definitions writes the whole compile's fonts" {
+    provide { std.sys.Clock = std.sys.Clock.Fixed } {
+        let base = recompiled_rich(RECOMPILED_KERN)?
+        let edited = recompiled_rich(RECOMPILED_EDITED)?
+        let font = ams_sweep.FontFile.open(base[0].clone())?
+        assert font.find_table("GSUB").is_some() && font.find_table("GDEF").is_some()
+        // The chained substitution reads as many glyphs as the first kern code, and more than the edited.
+        assert recompiled_context(edited[0])? == 3
+        assert recompiled(base, RECOMPILED_EDITED)? == edited
+        assert recompiled(edited, RECOMPILED_KERN)? == base
+        assert recompiled(base, RECOMPILED_MIXED)? == recompiled_rich(RECOMPILED_MIXED)?
+        assert recompiled(base, "[]")? == recompiled_rich("[]")?
+    }
+}
+
+/// A resolution whose sides are classes of two runes, so that its code is chained rules of classes.
+priv const KERN_CLASSES_RESOLVED: str = "{\"classes\":{\"format\":\"ams-kern-classes/2\",\"leading\":{\"qsPea\":\"qsTea\",\"qsTea\":\"qsPea\"},\"following\":{\"qsPea\":\"qsPea\",\"qsTea\":\"qsPea\"},\"values\":[[\"qsPea\",\"qsPea\",-3],[\"qsTea\",\"qsPea\",-3],[\"qsTea\",\"qsOy\",1]]},\"anchors\":{\"qsOy\":[null,[4,5]]}}"
+
+test "a resolution of class contexts recompiles to the whole compile of its code" {
+    let code = requested_kern(recompile_request(KERN_CLASSES_RESOLVED))
+    assert code.contains(r#"{"class":"@qs_kern_follow_0_0","glyphs":["qsPea","qsTea"]}"#)
+    provide { std.sys.Clock = std.sys.Clock.Fixed } {
+        assert recompiled(recompiled_whole(RECOMPILED_KERN)?, code)? == recompiled_whole(code)?
+        assert recompiled(recompiled_rich(RECOMPILED_KERN)?, code)? == recompiled_rich(code)?
+    }
+}
+
+/// The lookups of each `kern` feature record of a font's GPOS.
+priv fn kern_records(font: Vec<u8>) -> Vec<Vec<u64>> fails { ams_sweep.FontFault, BuildError } {
+    let file = ams_sweep.FontFile.open(font.clone())?
+    let .Some(span) = file.find_table("GPOS") else { fail build_failure("the font has no GPOS") }
+    let gpos = ot_read_table(kern_bytes(file, span), true)?
+    let out: Vec<Vec<u64>> = []
+    for feature in 0..gpos.features.len() { if gpos.features[feature].tag == ot_tag("kern") { out.push(kern_feature_lookups(gpos, feature)) } }
+    out
+}
+
+/// Regular compiled whole, with a second `kern` record, of the language `TRK ` of the script `latn`, that names the last lookup of the first.
+priv fn recompiled_twice_kerned(kern: str) -> Vec<u8> needs { std.sys.Clock } fails { ams_sweep.FontFault, BuildError } {
+    let font = ams_sweep.FontFile.open(recompiled_whole(kern)?[0].clone())?
+    let .Some(span) = font.find_table("GPOS") else { fail build_failure("the font has no GPOS") }
+    let gpos = ot_read_table(kern_bytes(font, span), true)?
+    assert gpos.features.len() == 2 && gpos.features[1].tag == ot_tag("kern")
+    let first = kern_feature_lookups(gpos, 1)
+    let last = first[first.len() - 1].to_u16()
+    let lookups = gpos.pool.add_words([last])
+    gpos.features.push(OtFeature { tag: ot_tag("kern"), params: .None, lookups })
+    let language = gpos.languages.len()
+    let features = gpos.pool.add_words([0, 2])
+    gpos.languages.push(OtLanguage { tag: ot_tag("TRK "), required: 0xFFFF, features })
+    gpos.scripts.push(OtScript { tag: ot_tag("latn"), default_language: OT_NONE, languages: OtRun.new(language, 1) })
+    let LayoutTable { bytes, .. } = layout_written("GPOS", gpos)?
+    let more: [FontTable; 1] = [FontTable { tag: "GPOS", data: std.bytes.Bytes.into_vec(move bytes) }]
+    font_file(kern_kept_tables(font, 0, 0)?, more).bytes
+}
+
+test "a recompile gives every `kern` record the new rune kern lookups after its own" {
+    provide { std.sys.Clock = std.sys.Clock.Fixed } {
+        let base = recompiled_twice_kerned(RECOMPILED_KERN)?
+        let edited = recompiled_twice_kerned(RECOMPILED_EDITED)?
+        let whole = kern_records(recompiled_whole(RECOMPILED_EDITED)?[0].clone())?
+        assert whole.len() == 1 && whole[0].len() == 2
+        assert kern_records(edited.clone())? == [whole[0].clone(), [whole[0][1]]]
+        assert recompiled([base.clone()], RECOMPILED_EDITED)? == [edited.clone()]
+        assert recompiled([edited], RECOMPILED_KERN)? == [base]
+    }
+}
+
 test "what a recompile cannot splice is refused" {
     provide { std.sys.Clock = std.sys.Clock.Fixed } {
         let base = recompiled_whole(RECOMPILED_KERN)?
         assert recompile_refusal(recompiled_fonts([RECOMPILED_LATIN, RECOMPILED_KERN])?, RECOMPILED_KERN) == "the source font's GPOS has no `curs` feature, after whose lookups the rune kern lookups sit"
         // A substitution moves Bold's GSUB, and a mark's class its GDEF.
-        for part in [r#"[{"feature":"ss01","statements":[{"sub":["qsPea"],"by":"qsTea"}]}]"#, r#"[{"mark_class":"@above","glyphs":"qsOy","anchor":[0,0]},{"feature":"mark","statements":[{"lookup":"above","statements":[{"base":"qsPea","anchors":[[0,0,"@above"]]}]}]}]"#] {
+        for part in [r#"[{"feature":"ss01","statements":[{"sub":["qsPea"],"by":"qsTea"}]}]"#, RECOMPILED_MARK] {
             assert recompile_refusal([base[0].clone(), recompiled_fonts([RECOMPILED_LATIN, part.clone(), RECOMPILED_CURSIVE, RECOMPILED_KERN])?[1].clone()], RECOMPILED_KERN) == "source font 1 does not hold the first's glyph order, GDEF and GSUB, and a kern recompile takes the weights of one build"
         }
         assert recompile_refusal(base, r#"[{"feature":"dist","statements":[{"pos":["qsPea"],"value":[0,0,10,0]}]}]"#) == "the kern code registers the feature `dist`, and a kern recompile splices the `kern` feature alone"
@@ -118,6 +194,7 @@ test "what a recompile cannot splice is refused" {
             assert recompile_refusal(base, code) == "the feature code does not compile: $place: a kern recompile takes classes, and lookups of single, pair and chained positionings, and would leave this statement out of the font"
         }
         assert recompile_refusal(base, r#"[{"feature":"kern","statements":[{"pos":["qsPea","zed"],"value":[0,0,-10,0]}]}]"#) == "the feature code does not compile: statement 1 of the feature `kern`: the font has no glyph `zed`"
+        assert recompile_refusal(recompiled_fonts([])?, RECOMPILED_KERN) == "the source font has no GPOS, whose rune kern lookups a kern recompile replaces"
         assert recompile_refusal(recompiled_fonts([RECOMPILED_CURSIVE])?, RECOMPILED_KERN) == "the source font's GPOS has no `kern` feature for the rune kern lookups to join"
         // A chained rule of the `curs` feature names lookup 1, and then lookup 4, the first after the feature's own.
         let strayed = recompiled_fonts([RECOMPILED_LATIN, r#"[{"lookup":"stray","statements":[{"pos":["qsTea"],"value":[0,0,-20,0]}]},{"feature":"curs","statements":[{"lookup":"qs_curs_0","statements":[{"cursive":"qsPea","entry":null,"exit":[150,0]},{"cursive":"qsTea","entry":[0,0],"exit":null}]},{"chain":"pos","before":[],"at":[["qsTea","stray"]],"after":["qsPea"]}]}]"#, RECOMPILED_KERN])?
@@ -218,17 +295,24 @@ test "a lookup of extensions is refused, as no kind a recompile splices" {
 
 test "a recompile leaves every table but the layout, the context and the checksum as it was" {
     provide { std.sys.Clock = std.sys.Clock.Fixed } {
-        let base = recompiled_whole(RECOMPILED_KERN)?
-        let before = ams_sweep.FontFile.open(base[0].clone())?
-        let after = ams_sweep.FontFile.open(recompiled(base, RECOMPILED_EDITED)?[0].clone())?
-        let changed: Vec<str> = []
-        for tag in ["CFF ", "GDEF", "GPOS", "GSUB", "OS/2", "cmap", "gasp", "head", "hhea", "hmtx", "maxp", "name", "post"] {
-            let was = before.find_table(tag)
-            let is = after.find_table(tag)
-            assert was.is_some() == is.is_some()
-            if was is .Some(old) && is is .Some(new) { if before.data.view_of()[old.start..old.end] != after.data.view_of()[new.start..new.end] { changed.push(tag.clone()) } }
+        // The rich font's GSUB reads as long a context as the first kern code, so its OS/2 stays.
+        let cases: Vec<(Vec<Vec<u8>>, u64, Vec<str>)> = [(recompiled_whole(RECOMPILED_KERN)?, 11, ["GPOS", "OS/2", "head"]), (recompiled_rich(RECOMPILED_KERN)?, 13, ["GPOS", "head"])]
+        for (base, tables, changes) in cases {
+            let before = ams_sweep.FontFile.open(base[0].clone())?
+            let after = ams_sweep.FontFile.open(recompiled(base, RECOMPILED_EDITED)?[0].clone())?
+            let changed: Vec<str> = []
+            let found: u64 = 0
+            for tag in ["CFF ", "GDEF", "GPOS", "GSUB", "OS/2", "cmap", "gasp", "head", "hhea", "hmtx", "maxp", "name", "post"] {
+                let was = before.find_table(tag)
+                let is = after.find_table(tag)
+                assert was.is_some() == is.is_some()
+                if was is .Some(old) && is is .Some(new) {
+                    found += 1
+                    if before.data.view_of()[old.start..old.end] != after.data.view_of()[new.start..new.end] { changed.push(tag.clone()) }
+                }
+            }
+            assert found == tables && changed == changes
         }
-        assert changed == ["GPOS", "OS/2", "head"]
     }
 }
 

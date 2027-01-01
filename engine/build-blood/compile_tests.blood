@@ -108,6 +108,28 @@ test "a path that names no file to write, and two spellings of one, are refused 
     }
 }
 
+test "a write that fails, or two paths of one file, leave every file as it was and no temporary file" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let scratch = std.r#test.TempDir.with_prefix("ams-build-unwritten")?
+        defer scratch.close()?
+        let at = scratch.path().clone()
+        std.sys.Fs.write("$at/R.otf", [1])?
+        let files = [OutputFile { path: "$at/R.otf", bytes: [2] }, OutputFile { path: "$at/closed/B.otf", bytes: [3] }]
+        let missing = try write_files(files)
+        assert missing is .Err(error) && error.message == "$at/closed/B.otf: No such file or directory (os error 2)"
+        std.sys.Fs.make_dir_all("$at/closed")?
+        ams_sweep.set_mode("$at/closed", 0o555)?
+        defer { let _ = try ams_sweep.set_mode("$at/closed", 0o755) }
+        let closed = try write_files(files)
+        assert closed is .Err(error) && error.message == "$at/closed/B.otf: Permission denied (os error 13)"
+        assert std.sys.Fs.read("$at/R.otf")? == [1] && std.sys.Fs.list(at)?.len() == 2 && std.sys.Fs.list("$at/closed")?.is_empty()
+        std.sys.Fs.link_os(std.path.OsPath.from_str("$at/R.otf"), std.path.OsPath.from_str("$at/H.otf"))?
+        let linked = try write_files([OutputFile { path: "$at/R.otf", bytes: [2] }, OutputFile { path: "$at/H.otf", bytes: [3] }])
+        assert linked is .Err(error) && error.message == "$at/R.otf and $at/H.otf name one file"
+        assert std.sys.Fs.read("$at/R.otf")? == [1] && std.sys.Fs.list(at)?.len() == 3
+    }
+}
+
 test "a record keyed with two proportional suffixes loses one, and a kern rule names it by the rest" {
     provide { std.sys.Host } {
         let text = "glyphs:\n  space.prop: {advance_width: 7}\n  a.prop.prop: {bitmap: [\"#\"]}\n  b: {bitmap: [\"#\"]}\nkerning:\n  k: {left: [a.prop], right: [b], value: -1}\n"

@@ -1,6 +1,6 @@
 """Runs of `ams compile` held to what they are for: every run of the case folders under `engine/build-blood/fixtures/compile-runs/` (read by `engine/fixtures/program_runs.py`) and the layouts past 64 KB that `engine/fixtures/large_layouts.py` generates, each run through the release binary and held to its hand-written `expect`.
 
-`expect` holds `status`; `refused`, a phrase of the one line a refusal says on stderr, for every refusal, which also writes no file; `wrote`, the names of the files a run writes; `printed`, phrases of its stdout, with `@AT@` for the run's folder; `same`, files of the run's folder, each with the bytes of a file that an earlier run of the case writes, named as `made` names one, which holds a kern recompile to the fonts a whole compile of the same code writes; `spliced`, by the name of a font the run writes, the `source` font of the run's folder that it recompiles and `kern`, the font of a whole compile, named as `made` names one, whose rune kern lookups it takes, or null for none, which holds a kern recompile of a source whose layout tables the project's code does not compile to what it keeps and what it replaces (`spliced`); `reading`, the case of `engine/fixtures/make_compile_readings.py` that compiles the same run, which `engine/test_compile_readings.py` holds to its fontTools reading; and `tables`, by the name of a font the run writes, facts that fontTools and HarfBuzz read in it, which share no code with the compile (`FACTS`). A success answers one line of JSON that names each font it wrote, at its path in the run's folder, with its size, its glyph count and its table directory, each of which fontTools reads in the font too.
+`expect` holds `status`; `refused`, a phrase of the one line a refusal says on stderr, for every refusal, which also writes no file; `wrote`, the names of the files a run writes; `printed`, phrases of its stdout, with `@AT@` for the run's folder; `same`, files of the run's folder, each with the bytes of a file that an earlier run of the case writes, named as `made` names one; `reading`, the case of `engine/fixtures/make_compile_readings.py` that compiles the same run, which `engine/test_compile_readings.py` holds to its fontTools reading; and `tables`, by the name of a font the run writes, facts that fontTools and HarfBuzz read in it, which share no code with the compile (`FACTS`). A success answers one line of JSON that names each font it wrote, at its path in the run's folder, with its size, its glyph count and its table directory, each of which fontTools reads in the font too.
 
 `shapes` in `tables` are texts HarfBuzz shapes, each given as glyph names that the font's cmap maps, with the features it turns on, and what it gives: each glyph's name, and after it `dx=` for the change to its advance, `ox=` and `oy=` for its offsets, in font units, each left out where it is 0.
 
@@ -10,18 +10,14 @@ The fonts' bytes are no test's: `make blood-compare ARGS=--runs` compares them b
 from __future__ import annotations
 
 import functools
-import io
 import itertools
 import json
 import logging
-import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from fontTools.misc.testTools import getXML
-from fontTools.otlLib.maxContextCalc import maxCtxFont
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTFont
 
@@ -494,88 +490,6 @@ def read_facts(path: Path, stated: Mapping[str, Any]) -> dict[str, Any]:
         }
 
 
-# What a kern recompile keeps of a font and what it replaces.
-
-# Where `head` holds its checksum adjustment and `OS/2` its `usMaxContext`, which a recompile writes anew.
-HEAD_CHECKSUM = slice(8, 12)
-OS2_CONTEXT = slice(94, 96)
-
-
-def _xml(part: Any, font: TTFont) -> str:
-    return "\n".join(getXML(part.toXML, font))
-
-
-def _cut(gpos: Any) -> int:
-    """The index of the first rune kern lookup: the one after the last that the `curs` feature names."""
-    return 1 + max(
-        index
-        for record in gpos.FeatureList.FeatureRecord
-        if record.FeatureTag == "curs"
-        for index in record.Feature.LookupListIndex
-    )
-
-
-def _kern_lookups(font: TTFont) -> tuple[list[str], list[int]]:
-    """The rune kern lookups of a font's GPOS, each as fontTools writes it in XML with every lookup index in it counted from the first of them, and the lookups of them that the `kern` feature names, counted so too, which every `kern` record names after its other lookups."""
-    gpos = cast(Any, font["GPOS"]).table
-    cut = _cut(gpos)
-    lookups = [
-        re.sub(
-            r'<LookupListIndex value="(\d+)"/>',
-            lambda found: f'<LookupListIndex value="{int(found[1]) - cut}"/>',
-            _xml(lookup, font),
-        )
-        for lookup in gpos.LookupList.Lookup[cut:]
-    ]
-    named = [
-        [index - cut for index in record.Feature.LookupListIndex if index >= cut]
-        for record in gpos.FeatureList.FeatureRecord
-        if record.FeatureTag == "kern"
-    ]
-    assert named and all(roots == named[0] for roots in named), named
-    return lookups, named[0]
-
-
-def _table_bytes(font: TTFont, tag: str) -> bytes:
-    data = bytearray(cast(Any, font.reader)[tag])
-    if tag == "head":
-        data[HEAD_CHECKSUM] = bytes(4)
-    if tag == "OS/2":
-        data[OS2_CONTEXT] = bytes(2)
-    return bytes(data)
-
-
-def spliced(out: Path, source: Path, kern: bytes | None) -> None:
-    """Holds the font `out` to what a kern recompile of `source` with the rune kern lookups of the font `kern` (none where it is None) makes, as fontTools reads both: every table but GPOS has the source's bytes, but for the checksum adjustment of `head` and `usMaxContext`, which is what fontTools reckons of the font's layout tables; the GPOS lookups before the cut, the script list and every feature but `kern` read as the source's; the lookups after the cut read as the rune kern lookups of `kern`, moved past the kept ones; and each `kern` record names the source record's lookups before the cut and then the rune kern lookups that the `kern` feature of `kern` names."""
-    with TTFont(out, lazy=False) as made, TTFont(source, lazy=False) as was:
-        assert sorted(cast(Any, made.reader).keys()) == sorted(cast(Any, was.reader).keys())
-        for tag in cast(Any, was.reader).keys():
-            if tag != "GPOS":
-                assert _table_bytes(made, tag) == _table_bytes(was, tag), tag
-        assert cast(Any, made["OS/2"]).usMaxContext == maxCtxFont(made)
-        new, old = cast(Any, made["GPOS"]).table, cast(Any, was["GPOS"]).table
-        cut = _cut(old)
-        assert [_xml(lookup, made) for lookup in new.LookupList.Lookup[:cut]] == [
-            _xml(lookup, was) for lookup in old.LookupList.Lookup[:cut]
-        ]
-        assert _xml(new.ScriptList, made) == _xml(old.ScriptList, was)
-        if kern is None:
-            lookups, roots = [], []
-        else:
-            with TTFont(io.BytesIO(kern), lazy=False) as whole:
-                lookups, roots = _kern_lookups(whole)
-        assert _kern_lookups(made)[0] == lookups and len(new.LookupList.Lookup) == cut + len(lookups)
-        records = list(zip(new.FeatureList.FeatureRecord, old.FeatureList.FeatureRecord, strict=True))
-        assert any(old_record.FeatureTag == "kern" for _new, old_record in records)
-        for new_record, old_record in records:
-            assert new_record.FeatureTag == old_record.FeatureTag
-            if old_record.FeatureTag != "kern":
-                assert _xml(new_record, made) == _xml(old_record, was), old_record.FeatureTag
-                continue
-            kept = [index for index in old_record.Feature.LookupListIndex if index < cut]
-            assert list(new_record.Feature.LookupListIndex) == kept + [root + cut for root in roots]
-
-
 def _directory(path: Path) -> tuple[int, list[list[Any]]]:
     """The font's glyph count, and its table directory as `[tag, length]` pairs in the order the tables come in the file, as the answer states them."""
     with TTFont(path) as font:
@@ -614,9 +528,6 @@ def check(run: program_runs.ProgramRun, at: Path, done: Any, laid: frozenset[str
         assert phrase.replace(program_runs.AT, str(at)) in done.stdout.decode()
     for file, other in expect.get("same", {}).items():
         assert (at / file).read_bytes() == _made(run, root, other), f"{file} is not {other}"
-    for file, kept in expect.get("spliced", {}).items():
-        kern = None if kept["kern"] is None else _made(run, root, kept["kern"])
-        spliced(at / file, at / kept["source"], kern)
     if "reading" in expect:
         assert make_compile_readings.CASES[expect["reading"]] == (
             run.case.rpartition("/")[2],

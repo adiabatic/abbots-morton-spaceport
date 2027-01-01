@@ -1,1 +1,0 @@
-[{"lookup":"qs_kern_value_m30","statements":[{"pos":["qsPea"],"value":[0,0,-30,0]}]},{"lookup":"qs_kern","statements":[{"chain":"pos","before":[["qsTea","qsOy"],["uni200C","qsPea"]],"at":[[["qsPea","qsTea"],"qs_kern_value_m30"]],"after":[["qsOy","qsTea"],["uni200C","qsPea"]]}]},{"feature":"kern","statements":[{"use":"qs_kern"}]}]

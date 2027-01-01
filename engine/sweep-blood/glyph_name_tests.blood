@@ -28,6 +28,7 @@ test "a raw glyph and its copies have no stance, and a glyph of no letter is its
     assert name_parts("qsTea.ss03_ss05.noentry") == parts_json("qsTea", "null", ("null", "null"), "", "\"ss03\",\"ss05\"", true)
     assert name_parts("uni200C") == parts_json("uni200C", "null", ("null", "null"), "", "", false)
     assert name_parts("periodcentered.lowered") == parts_json("periodcentered", "null", ("null", "null"), "", "", false)
+    assert name_parts(".notdef") == parts_json("", "null", ("null", "null"), "", "", false)
 }
 
 test "a name whose parts are out of order is refused" {

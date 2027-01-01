@@ -96,3 +96,86 @@ test "a stance drawn for a variation sequence alone has its cell's label and no 
     assert c.pool.resolve(record.name) == "qsNo.bare" && pool_texts(c.pool, record.bitmap) == ["   ", "   ", "   ", "   ", "   ", "###"]
     assert record.entry.is_none() && record.exit.is_none()
 }
+
+/// The parse a cell's glyph of this name should have: its rune, stance, heights and adjustments, locked where one is `locked`, and the set of a cosmetic copy or none.
+priv fn parse_of(index: ams_kernel.Index, pool: ams_kernel.Interner, cell: ams_kernel.KernCell, name: str, set: Option<str>) -> ams_sweep.GlyphName {
+    let heights: Vec<Option<str>> = []
+    for side in [cell.entry, cell.exit] {
+        let y: Option<str> = .None
+        if side is .Some(height) && height_y(index, height) is .Some(at) { y = .Some("$at") }
+        heights.push(y)
+    }
+    let adjustments = pool_texts(pool, cell.adjustments)
+    let features: Vec<str> = []
+    if set is .Some(held) { features.push(held.clone()) }
+    let locked = adjustments.contains(ams_sweep.LOCKED_ADJUSTMENT)
+    ams_sweep.GlyphName { name: name.clone(), base: pool.resolve(cell.rune).to_owned(), stance: .Some(pool.resolve(cell.stance).to_owned()), entry: heights[0].clone(), exit: heights[1].clone(), adjustments, features, locked }
+}
+
+/// The parse a raw glyph of this name should have: the rune, no stance, the sets it stands for, and whether it is locked.
+priv fn raw_parse_of(rune: str, name: str, sets: [str], locked: bool) -> ams_sweep.GlyphName {
+    ams_sweep.GlyphName { name: name.clone(), base: rune.clone(), stance: .None, entry: .None, exit: .None, adjustments: [], features: sets.to_vec(), locked }
+}
+
+test "every glyph the chain mints parses back to its cell, or to its rune and the sets it stands for" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let adjustment_lists: [[str]] = [[], ["en-ext-1"], ["locked"], ["ex-con-2", "locked", "ex-ext-1"], ["ex-bind-padded-left-1"], ["en-bind-low-bend", "en-con-1"]]
+        let marked: u64 = 0
+        for fixture in [letters_chain(), marked_chain()] {
+            let index = ams_kernel.index_of_dump(whole_text(fixture.dump))
+            let read = read_build(fixture, index)?
+            let pool = read.pool
+            let minted = read.minted
+            assert minted.cells.len() > 10 && !minted.cosmetic.glyphs.is_empty() == (fixture.name == "letters")
+            for glyphs in [minted.cells.clone(), minted.variation.glyphs.clone()] {
+                for glyph in glyphs {
+                    let name = pool.resolve(glyph.record.name).to_owned()
+                    assert ams_sweep.GlyphName.parse(name)? == parse_of(index, pool, glyph.cell, name, .None)
+                }
+            }
+            // Each settled cell labeled with other adjustments.
+            for glyph in minted.cells {
+                for list in adjustment_lists {
+                    let cell = glyph.cell.clone()
+                    cell.adjustments = []
+                    for token in list { cell.adjustments.push(pool.intern(token)) }
+                    let label = chain_label(index, pool, cell)?
+                    assert ams_sweep.GlyphName.parse(label)? == parse_of(index, pool, cell, label, .None)
+                }
+            }
+            for set in minted.cosmetic.substitutions {
+                for pair in set.1 {
+                    let copy = pool.resolve(pair.1).to_owned()
+                    let sources = minted.cosmetic.sources.filter { source => source.0 == pair.1 }
+                    assert sources.len() == 1
+                    assert ams_sweep.GlyphName.parse(copy)? == parse_of(index, pool, sources[0].1, copy, .Some(pool.resolve(set.0).to_owned()))
+                }
+            }
+            // The raw glyphs: each rune, its ss10 copy, its marker copies, and the locked copy of each but the ss10 copy.
+            let markers = Markers.new(index)
+            let expected: Vec<ams_sweep.GlyphName> = []
+            for at in 0..markers.runes.len() {
+                let rune = markers.runes[at].clone()
+                expected.push(raw_parse_of(rune, rune, [], false))
+                expected.push(raw_parse_of(rune, locked_name(rune), [], true))
+                for copy in minted.raw.ss10_copies { if pool.resolve(copy.0) == rune { expected.push(raw_parse_of(rune, pool.resolve(copy.1).to_owned(), ["ss10"], false)) } }
+                for state in marker_states(rune, markers.sets[at]) {
+                    expected.push(raw_parse_of(rune, state.glyph, state.sets, false))
+                    expected.push(raw_parse_of(rune, locked_name(state.glyph), state.sets, true))
+                }
+            }
+            let names: Vec<str> = []
+            for glyphs in [minted.raw.bare.clone(), minted.raw.copies.clone()] { for glyph in glyphs { names.push(pool.resolve(glyph.record.name).to_owned()) } }
+            names.sort()
+            let wanted: Vec<str> = []
+            for parse in expected {
+                wanted.push(parse.name.clone())
+                assert ams_sweep.GlyphName.parse(parse.name)? == parse
+            }
+            wanted.sort()
+            assert names == wanted
+            marked += markers.sets.filter { sets => !sets.is_empty() }.len()
+        }
+        assert marked > 0
+    }
+}

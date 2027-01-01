@@ -801,7 +801,7 @@ print(json.dumps([sorted(named), sorted(named - program_runs.EDITS.keys())]))
         [sys.executable, "-c", program], cwd=REPO_ROOT, capture_output=True, text=True, check=True
     )
     named, unknown = json.loads(ran.stdout)
-    assert "foreign-layout" in named
+    assert "departure-flags" in named
     assert unknown == []
 
 

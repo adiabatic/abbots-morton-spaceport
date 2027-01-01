@@ -1,4 +1,4 @@
-// The tests of the kern inventory's position check as a run makes it: an inventory that agrees with the font beside it, texts that do not, and an inventory or a font that cannot be checked.
+// The tests of the kern inventory's position check as a run makes it: an inventory that agrees with the font beside it, texts that do not, an inventory or a font that cannot be checked, and how the check shapes a text.
 namespace ams_build
 
 /// An inventory of ·Pea alone, once under each configuration of `configs`, at `x` pixels.
@@ -64,4 +64,35 @@ test "the letters with a code point have copies, and the ligatures none" {
     let copies = letter_copies(inputs.spec)
     assert copies.len() == 1 && copies.lookup("qsPea") == .Some("qsPea.ss10")
     assert overlay_configs(inputs.spec) == ["ss10"]
+}
+
+test "the position check shapes each text with its configuration's sets and the joins, and with the kern off" {
+    provide { std.sys.Host, ams_sweep.Posix, ams_sweep.Harfbuzz } {
+        let dir = std.r#test.TempDir.with_prefix("ams-inventory-shaped")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let font = "${dir.path()}/R.otf"
+        // ·Tea kerns before ·Pea, ·Pea before ·Oy, ·Pea joins ·Tea, and ss10 makes ·Pea ·Oy.
+        let fonts: Vec<Vec<u8>> = []
+        provide { std.sys.Clock = std.sys.Clock.Fixed } { fonts = recompiled_fonts([RECOMPILED_LATIN, RECOMPILED_CURSIVE, RECOMPILED_KERN, r#"[{"feature":"ss10","statements":[{"sub":["qsPea"],"by":"qsOy"}]}]"#])? }
+        std.sys.Fs.write(font, fonts[0].clone())?
+        let texts: Vec<str> = []
+        for (cp, config, glyphs, x) in [("58962,58960", "0", "1,0", "0,4"), ("58960,59001", "0", "0,2", "0,4"), ("58960,59001", "0", "0,2", "0,3"), ("58960,58962", "0", "0,1", "0,3"), ("58960,58962", "0", "0,1", "0,4"), ("58960", "1", "0", "0")] {
+            texts.push("{\"cp\":[$cp],\"config\":$config,\"glyphs\":[$glyphs],\"x\":[$x],\"zwnj\":[],\"notation\":\"text ${texts.len()}\"}")
+        }
+        let inventory = "{\"configs\":[\"default\",\"ss10\"],\"runes\":[{\"name\":\"qsPea\"},{\"name\":\"qsTea\"},{\"name\":\"qsOy\"}],\"glyphs\":[{\"name\":\"qsPea\",\"rune\":0},{\"name\":\"qsTea\",\"rune\":1},{\"name\":\"qsOy\",\"rune\":2}],\"texts\":[${std.text.join(texts, ",")}]}"
+        let copies: Map<str, str> = Map.new()
+        copies.insert("qsPea", "qsOy")
+        let told: Vec<Vec<str>> = []
+        let overlays: Vec<Vec<str>> = [["ss10"], []]
+        for overlay in overlays {
+            let doc = ams_kernel.parse_json(inventory)?
+            let checked = ams_sweep.check_positions(move doc, "i.json", copies, overlay, font)?
+            assert checked.texts == 6
+            told.push(checked.problems)
+        }
+        let kerned = "texts[2] text 2 under default: HarfBuzz gives [('qsPea', 0), ('qsOy', 4)], the inventory [(['qsPea'], 0), (['qsOy'], 3)]"
+        let unjoined = "texts[4] text 4 under default: HarfBuzz gives [('qsPea', 0), ('qsTea', 3)], the inventory [(['qsPea'], 0), (['qsTea'], 4)]"
+        // Without the overlay, a text under ss10 expects the letter and not its copy.
+        assert told == [[kerned.clone(), unjoined.clone()], [kerned, unjoined, "texts[5] text 5 under ss10: HarfBuzz gives [('qsOy', 0)], the inventory [(['qsPea'], 0)]"]]
+    }
 }
