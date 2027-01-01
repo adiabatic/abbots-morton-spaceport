@@ -12,6 +12,7 @@ Much of what goes in a FONTLOG file — other than the changelog — is in the R
 - In Senior and Junior, a capital L is a pixel narrower, and so is Ł.
 - In Senior and Junior, a capital D is a pixel wider, and so is Ð.
 - In Senior and Junior, a capital N is a pixel narrower, and so are Ñ, Ń, Ņ and Ǹ. The tilde of Ñ is a pixel higher, clear of the N’s corners. Under the dot of Ṅ, and under a circumflex, macron, diaeresis, ring or double acute typed after it, the N is a pixel wider than that, so that the accent is centered.
+- The fonts in the release zip are in folders: `otf` and `woff2`, each with `mono`, `sans/junior` and `sans/senior` in it.
 
 ### 19.000
 

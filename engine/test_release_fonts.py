@@ -25,6 +25,7 @@ from engine.tools import (
     release_fonts,
 )
 from engine.tools.release_fonts import Completed, FontFile
+from engine.tools.suite_fonts import FILE_PREFIXES, STYLES
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 VERSION = "16.001"
@@ -841,8 +842,8 @@ def test_each_job_of_the_workflow_may_do_only_its_own_part():
 
 
 class TestTheReleaseZip:
-    def test_the_zip_holds_the_fonts_the_notes_and_both_licenses_side_by_side(self, tmp_path):
-        """Runs the workflow's zip step over the files its upload step names, laid out as the download step leaves them. The Open Font License asks that each copy of the fonts carry its text, and Mono bundles Departure Mono, whose copyright notice is its own."""
+    def test_the_zip_holds_the_fonts_in_folders_and_the_notes_and_both_licenses_beside_them(self, tmp_path):
+        """Runs the workflow's zip step over the files its upload step names, laid out as the download step leaves them. The fonts are in folders by format, then family. The Open Font License asks that each copy of the fonts carry its text, and Mono bundles Departure Mono, whose copyright notice is its own."""
         fonts = [
             name
             for otf in release_fonts.release_font_names()
@@ -865,8 +866,15 @@ class TestTheReleaseZip:
         )
         with zipfile.ZipFile(tmp_path / f"abbots-morton-spaceport-{VERSION}.zip") as archive:
             held = [name for name in archive.namelist() if not name.endswith("/")]
+        folders = {"mono": "mono", "junior": "sans/junior", "senior": "sans/senior"}
+        filed = [
+            f"{extension}/{folders[font]}/{prefix}-{style}.{extension}"
+            for extension in ("otf", "woff2")
+            for font, prefix in FILE_PREFIXES.items()
+            for style in STYLES
+        ]
         assert sorted(held) == sorted(
-            [*fonts, "README.md", "FONTLOG.md", "LICENSE-OFL-1.1.txt", "LICENSE.DepartureMono.txt"]
+            [*filed, "README.md", "FONTLOG.md", "LICENSE-OFL-1.1.txt", "LICENSE.DepartureMono.txt"]
         )
 
 

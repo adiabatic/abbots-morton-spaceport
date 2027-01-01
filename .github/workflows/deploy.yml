@@ -243,7 +243,13 @@ jobs:
       - name: Create release zip
         run: |
           cd release-contents
-          mv fonts/* reference/* .
+          for format in otf woff2; do
+            mkdir -p "$format/mono" "$format/sans/junior" "$format/sans/senior"
+            mv fonts/AbbotsMortonSpaceportMono-*."$format" "$format/mono/"
+            mv fonts/AbbotsMortonSpaceportSansJunior-*."$format" "$format/sans/junior/"
+            mv fonts/AbbotsMortonSpaceportSansSenior-*."$format" "$format/sans/senior/"
+          done
+          mv reference/* .
           rmdir fonts reference
           zip -r "../abbots-morton-spaceport-$VERSION.zip" .
 
