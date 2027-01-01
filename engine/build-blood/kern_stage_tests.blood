@@ -202,6 +202,11 @@ priv fn tree_stage(edits: [(str, str)], rows: [str], beside: [(str, [str])]) -> 
     let build = "$root/engine/out/build"
     std.sys.Fs.make_dir_all(build)?
     write_chain_table(build, stage_head(rows, beside), stage_joins(rows), "kern-tree")?
+    checkout_stage(root)?
+}
+
+/// What the kern stage makes of the checkout at `root`, as `ams kern-check` loads, mints and resolves a base: what it is resolved against, and the outcome.
+priv fn checkout_stage(root: str) -> (CheckBench, StoreOutcome) needs { std.sys.Host, ams_sweep.Posix } fails { BuildError } {
     let checkout = Checkout.at(root, .None)
     let paths = gate_table_paths(checkout.directory)
     let found = read_table(paths, head_stamp(paths)?)?

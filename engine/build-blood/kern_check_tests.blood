@@ -76,13 +76,7 @@ priv fn kc_candidates(answer: str) -> Vec<str> fails { ams_kernel.JsonError } {
 
 /// A font of the glyphs minted for the checkout at `root` and of its kern glyphs, its layout compiled whole from a `curs` lookup and the kern code of the checkout's base.
 priv fn kc_whole_font(root: str) -> Vec<u8> needs { std.sys.Host, ams_sweep.Posix } fails { BuildError } {
-    let checkout = Checkout.at(root, .None)
-    let paths = gate_table_paths(checkout.directory)
-    let found = read_table(paths, head_stamp(paths)?)?
-    let loaded = load_store(checkout, .None)
-    let .Some(spec) = std.mem.replace(mut loaded.spec, .None) else { assert false }
-    let bench = check_bench(spec, move found, paths, Set.new())?
-    let outcome = check_store(mut bench, move loaded, [])
+    let (bench, outcome) = checkout_stage(root)?
     let .Some(base) = outcome.resolved else { assert false }
     let runes: Vec<RuneGlyph> = []
     for place in minted_places(bench.minted, 6) {
@@ -316,6 +310,58 @@ test "a request out of shape, or a label that names no file of the store, is ref
             let ran = kern_checked([], "", .None, request)?
             let .Err(error) = move ran else { assert false }
             assert error.message.contains(told)
+        }
+    }
+}
+
+/// The fixture's files with no kern record of a rune, a mark or a group, its registry listing the kern glyphs `marks` and without the isolated overlay, over a table of `rows` and `beside` (`stage_head`), as edits of `write_kern_tree`.
+priv fn unkerned_edits(marks: str, rows: [str], beside: [(str, [str])]) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let registry = fixture_edited("glyph_data/script.yaml", "kern_glyphs: [period, periodcentered, periodcentered.lowered, quotedblleft, qsAngleParenLeft]", "kern_glyphs: [$marks]")
+    registry = edited_once(registry, "features:\n  ss10: {kind: taste, description: \"isolated forms overlay\", overlay: isolated}\n", "features: {}\n")
+    let glyphs = whole_text("$KERN_CHECK_FIXTURE/glyph_data/punctuation.yaml")
+    let at = (glyphs.find("\nglyphs:\n") ?? 0) + 1
+    let edits: Vec<(str, str)> = [
+        ("glyph_data/script.yaml", registry),
+        ("glyph_data/punctuation.yaml", edited_once(glyphs[at..glyphs.len()], "    kern:\n    - {right: {family: qsTea, stance: full}, by: 0}\n", "")),
+        ("head-every-set.txt", stage_head(rows, beside)),
+        ("joins-every-set.tsv", stage_joins(rows)),
+    ]
+    for rune in ["qsDay", "qsDay_qsUtter", "qsIt", "qsNo", "qsTea", "qsUtter"] {
+        let name = "glyph_data/runes/$rune.yaml"
+        let text = whole_text("$KERN_CHECK_FIXTURE/$name")
+        let cut = (text.find("\nkern:\n") ?? (text.len() - 1)) + 1
+        edits.push((name, text[0..cut].clone()))
+    }
+    edits
+}
+
+/// A letter's record for a mark and a mark's own record: the classes document gives each mark its glyph name as its side on both faces, with the letter's value before it, and the kern lookup moves the letter's cell before the mark and the mark before the letter's cell by their values, and the mark before a letter no record names not at all.
+test "a mark is kerned under its own glyph name" {
+    provide { std.sys.Host, ams_sweep.Posix, ams_sweep.Harfbuzz } {
+        provide { std.sys.Clock = std.sys.Clock.Fixed } {
+            let unkerned = unkerned_edits("period, quotedblleft", ["qsIt.sole qsTea.full break"], [("zwnj_before", ["qsIt.sole"]), ("zwnj_after", ["qsTea.full.locked"]), ("edge_before", ["qsIt.sole", "qsNo.loop"]), ("edge_after", ["qsTea.full", "qsIt.sole"]), ("namer_dot_before", ["qsIt.sole"]), ("namer_dot_after", ["qsIt.sole"])])
+            let edits: Vec<(str, str)> = []
+            for edit in unkerned {
+                if edit.0 == "glyph_data/runes/qsNo.yaml" {
+                    edits.push((edit.0.clone(), "${edit.1}kern:\n- {right: {glyph: period}, by: -1}\n"))
+                } else if edit.0 == "glyph_data/punctuation.yaml" {
+                    edits.push((edit.0.clone(), edited_once(edit.1, "      - \" ## \"\n", "      - \" ## \"\n    kern:\n    - {right: {family: qsTea}, by: -1}\n")))
+                } else {
+                    edits.push(edit.clone())
+                }
+            }
+            let scratch = std.r#test.TempDir.with_prefix("ams-kern-check")?
+            defer scratch.close()?
+            let root = "${scratch.path()}/checkout"
+            write_kern_tree(root, "", edits)?
+            let (bench, outcome) = checkout_stage(root)?
+            let .Some(store) = outcome.resolved else { assert false }
+            let doc = ams_kernel.parse_json(store.resolved.classes)?
+            assert answer_at(store.resolved.classes, ["leading", "quotedblleft"]) == "quotedblleft" && answer_at(store.resolved.classes, ["following", "period"]) == "period"
+            assert facing_value(doc, "qsNo.loop", "period") == .Some(-1)
+            let moves = kerned_moves(bench, store.resolved, store.kern_records, [])?
+            assert moves.contains("qsNo.loop period -50") && moves.contains("quotedblleft qsTea.full -50")
+            for one in moves { assert !one.starts_with("period qsTea.full ") }
         }
     }
 }
