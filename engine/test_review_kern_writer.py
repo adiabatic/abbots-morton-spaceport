@@ -12,10 +12,7 @@ import pytest
 import yaml
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
-from engine.pipeline import kern
-from engine.pipeline.model import Provenance
 from engine.review import kern_writer
-from engine.test_kern import load
 from engine.tools import ams_program
 from tools.reflow_yaml import reflow
 
@@ -27,10 +24,6 @@ CODEPOINTS = {
     "qsGay": (0xE655,),
     "qsNo": (0xE666,),
 }
-
-
-def order(rune: str) -> tuple[int, ...]:
-    return CODEPOINTS.get(rune, (0x110000,))
 
 
 # Every key a record and its follower may carry, and each scalar shape a `why` takes.
@@ -158,19 +151,6 @@ class TestRoundTrips:
             kern_writer.render_block([changed])
             == "kern:\n- {by: -2, right: {family: 'qsTea'}, why: 'single quoted'}\n"
         )
-
-    def test_the_writer_builds_the_records_the_loader_builds(self, tmp_path):
-        records = [
-            {"right": {"family": "qsTea"}, "by": -1},
-            {"stance": "flipped", "right": {"family": "qsTea", "stance": "half"}, "by": -2, "why": "note"},
-        ]
-        spec = load(tmp_path, {"qsNo": records})
-        loaded = spec.runes["qsNo"].kern.records
-        built = tuple(
-            kern_writer.kern_record("qsNo", node(data), record.provenance or Provenance("", ""))
-            for data, record in zip(records, loaded)
-        )
-        assert built == loaded
 
 
 # Whys the writer must write so that both readers read them back as written: question marks and colons anywhere, every indicator first, the YAML 1.1 words and numbers, leading zeros, blanks at either end, line separators and unprintable characters, and plain prose.
@@ -376,7 +356,7 @@ class TestOrderAndScopes:
         ]
         ordered = [
             kern_writer.plain(record)
-            for record in kern_writer.canonical([node(data) for data in shuffled], order)
+            for record in kern_writer.canonical([node(data) for data in shuffled], CODEPOINTS)
         ]
         assert ordered == [
             {"right": {"class": "can-enter-at-baseline"}, "by": -1},
@@ -451,7 +431,7 @@ class TestOrderAndScopes:
     )
     def test_a_name_that_is_not_a_leading_side_is_refused(self, name):
         with pytest.raises(ValueError):
-            kern_writer.parse_side(name, kern.LEADING)
+            kern_writer.parse_side(name, kern_writer.LEADING)
 
     def test_a_value_change_keeps_a_note_unless_it_brings_one(self):
         record = node({"right": {"family": "qsTea"}, "by": -1, "why": "kept"})

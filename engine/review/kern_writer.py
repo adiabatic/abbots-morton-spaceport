@@ -4,7 +4,7 @@
 
 **A kern glyph's block.** A punctuation mark the registry lists as a kern glyph keeps the pairs it leads in a `kern:` list on its own entry of `glyph_data/punctuation.yaml`, a hand-kept file of many entries. `locate_glyph` finds the entry by its key under `glyphs:` (`<name>.prop`, or `<name>` where the file holds no such record) and cuts the file around the list, which must be the entry's last key, as a rune's is its file's: `Located` holds the text before it, the block as a rune file would write it (the entry's four-space indent taken off), and the text after it, and `Located.with_block` puts a new block back with that indent, so every byte outside the list is the file's own. An entry with no list gets one after its last line, and a list whose last record goes takes its `kern:` key with it. Everything below reads and writes a block in the unindented form, a rune's and a kern glyph's alike, and the journal holds it so.
 
-**A kern group's block.** A kern group (`model.KernGroup`) keeps the pairs its marks lead in the `kern:` list of its own entry under `kern_groups:` in the same file. `locate_group` finds the entry by the group's name and cuts the file around the list as `locate_glyph` does, so the group's comments, its marks and every other list are bytes outside it. The list is a key the entry must have, so a list whose last record goes is left as `kern: []` (`Located.empty`), which reads as an empty block. An edit names the list's owner as `group:` and the group's name (`group_owner`), which no rune or mark is named.
+**A kern group's block.** A kern group keeps the pairs its marks lead in the `kern:` list of its own entry under `kern_groups:` in the same file. `locate_group` finds the entry by the group's name and cuts the file around the list as `locate_glyph` does, so the group's comments, its marks and every other list are bytes outside it. The list is a key the entry must have, so a list whose last record goes is left as `kern: []` (`Located.empty`), which reads as an empty block. An edit names the list's owner as `group:` and the group's name (`group_owner`), which no rune or mark is named.
 
 **The form.** `render_block` writes the editor's form, the one `tools/reflow_yaml.py` keeps for a rune's `kern:` key: a block list with one flow-style record per line, through ruamel with the reflow tool's settings, so a reflow pass leaves the writer's output as it is. A new string (a `why`, or a name a scope writes) is written plain only when it is a letter followed by letters, digits, spaces and a few punctuation marks that are plain text in a flow mapping to every YAML reader, and is no word YAML 1.1 reads as a boolean or null; any other is written double-quoted, with ruamel's escapes (`_scalar`). The spec loader's YAML 1.2 reader and PyYAML, with which the tests read glyph_data/punctuation.yaml for the namer dot (`chain_runs.namer_dot_glyphs`), then read everything the writer writes as the same string. Every rendered block is read back with the loader's reader (`yaml_value`) to check that it says what the records say.
 
@@ -12,9 +12,9 @@
 
 **Reading a block back.** `parse_block` reads a block into its records, each a ruamel mapping that keeps its own key order and quoting, so a record the writer does not change is written back byte for byte: a hand-written record with a `class`, a family list, an `except`, a `bitmap` or an `entry` and its `why` among them. It refuses a block it cannot write back exactly, with a message that says what to fix by hand: a comment or a blank line inside the block, a multi-line string, anything after the list, a value the loader's YAML reader reads differently from ruamel or refuses (a number written with a leading zero, a tag), and a record not written as one flow mapping on a line of its own in the form `render_block` gives.
 
-**Canonical order.** `canonical` sorts a block's records by follower, then from broader to narrower: a record naming no family (a `class` alone, or nothing) first, then by the code points of the first follower it names, so a ligature comes after its lead (`kern.rune_order_key`); within one follower, by how many keys narrow it (own-side `stance`, `entry` and `bitmap`, follower `stance`, `exit` and `bitmap`, and an `except`), a family list before a single family, and then by the record's own line.
+**Canonical order.** `canonical` sorts a block's records by follower, then from broader to narrower: a record naming no family (a `class` alone, or nothing) first, then by the code points of the first follower it names, so a ligature comes after its lead (`rune_order_key` in `engine/kernel-blood/kern_pairs.blood`, which `ams kern-check` answers as `spec.order`); within one follower, by how many keys narrow it (own-side `stance`, `entry` and `bitmap`, follower `stance`, `exit` and `bitmap`, and an `except`), a family list before a single family, and then by the record's own line.
 
-**Scopes.** An edit names one record by its scope (`Scope`): the letters scope of a leading rune and a following rune is the record whose keys are only `right: {family: <following rune>}`, or `right: {glyph: <following kern glyph>}` once the scope is bound to the spec's kern glyphs (`Scope.bound`), and a facing pair's scope is the record whose own-side keys and `right` keys are exactly the two sides' keys, read from the side names `kern.Side.name` spells (`parse_side`): a leading side's stance, `entry` state and bound drawing, and a following side's rune as `family`, its stance, `exit` state and bound drawing. A record with a `class`, a family list or an `except` is never a scope's record, so the editor never rewrites one. When a facing pair's two sides are whole runes, its scope and the letters scope are one record. A group's scope (`group_scope`) is the record of the group's list whose `right` keys are exactly the following side's keys, a whole rune's or a mark's name among them.
+**Scopes.** An edit names one record by its scope (`Scope`): the letters scope of a leading rune and a following rune is the record whose keys are only `right: {family: <following rune>}`, or `right: {glyph: <following kern glyph>}` once the scope is bound to the spec's kern glyphs (`Scope.bound`), and a facing pair's scope is the record whose own-side keys and `right` keys are exactly the two sides' keys, read from the side names the kernel spells (`side_name`, `parse_side`): a leading side's stance, `entry` state and bound drawing, and a following side's rune as `family`, its stance, `exit` state and bound drawing. A record with a `class`, a family list or an `except` is never a scope's record, so the editor never rewrites one. When a facing pair's two sides are whole runes, its scope and the letters scope are one record. A group's scope (`group_scope`) is the record of the group's list whose `right` keys are exactly the following side's keys, a whole rune's or a mark's name among them.
 
 **The journal** (`Journal`) is `var/kern/journal.ndjson` beside `var/kern/journal.lock`, which every append holds. Each line is one event, numbered by `seq`:
 
@@ -38,7 +38,7 @@ import stat
 import sys
 import tempfile
 import threading
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -51,8 +51,6 @@ from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.error import YAMLError
 from ruamel.yaml.scalarstring import DoubleQuotedScalarString
 
-from engine.pipeline import kern
-from engine.pipeline.model import CellId, KernFollower, KernRecord, Provenance
 from engine.review import store_lock
 from engine.tools import ams_program, closure_record
 
@@ -71,6 +69,10 @@ SETTLING_EVENTS = (
     "cancelled",
 )  # the events that close a pending request
 OWN_KEYS = ("stance", "entry", "bitmap")
+LEADING = "leading"
+FOLLOWING = "following"
+# The order key of a name with no code point: past Unicode, as `rune_order_key` in `engine/kernel-blood/kern_pairs.blood` gives it.
+PAST_UNICODE = 0x110000
 NARROWING_FOLLOWER_KEYS = ("stance", "exit", "bitmap")
 LETTERS = "letters"
 FACING = "facing"
@@ -450,12 +452,12 @@ def parse_block(block: str, file: str, newline: str = "\n") -> list[CommentedMap
     return records
 
 
-def _follower_order(data: Mapping[str, Any], order_key: Callable[[str], tuple[int, ...]]) -> tuple:
+def _follower_order(data: Mapping[str, Any], order: Mapping[str, Sequence[int]]) -> tuple:
     family = _named_followers(data)
     families = [family] if isinstance(family, str) else list(family or ())
     if not families:
         return (0,)
-    return (1, order_key(families[0]))
+    return (1, tuple(order.get(families[0], (PAST_UNICODE,))))
 
 
 def _named_followers(data: Mapping[str, Any]) -> Any:
@@ -471,16 +473,14 @@ def _narrowness(data: Mapping[str, Any]) -> int:
     return count + ("except" in right)
 
 
-def canonical(
-    records: Iterable[CommentedMap], order_key: Callable[[str], tuple[int, ...]]
-) -> list[CommentedMap]:
-    """Return `records` in the block's canonical order, as the module docstring says. `order_key` gives a rune's code-point key (`kern.rune_order_key`)."""
+def canonical(records: Iterable[CommentedMap], order: Mapping[str, Sequence[int]]) -> list[CommentedMap]:
+    """Return `records` in the block's canonical order, as the module docstring says. `order` gives each family's and kern glyph's code-point key, as `ams kern-check` answers it (`spec.order`); a name it lacks sorts past Unicode."""
 
     def key(record: CommentedMap) -> tuple:
         data = plain(record)
         family = _named_followers(data)
         single = isinstance(family, str)
-        return (_follower_order(data, order_key), _narrowness(data), single, record_line(record))
+        return (_follower_order(data, order), _narrowness(data), single, record_line(record))
 
     return sorted(records, key=key)
 
@@ -491,9 +491,19 @@ def _scalar(value: str) -> str:
     return value if plain else DoubleQuotedScalarString(value)
 
 
+def side_name(rune: str, facing: str, stance: str | None, state: str | None, bitmap: str | None) -> str:
+    """Return the name of the side of `rune` on the `facing` side (`LEADING` or `FOLLOWING`) that the keys given narrow it to, as the kernel names it (`engine/kernel-blood/kern_sides.blood`): `qsNo`, `qsNo[flipped]`, `qsGay[sole entry=baseline]`, `qsTea[half exit=x-height bitmap=padded-left-1]`. `state` is a leading side's entry state and a following side's exit state."""
+    keys = [] if stance is None else [stance]
+    if state is not None:
+        keys.append(f"{'entry' if facing == LEADING else 'exit'}={state}")
+    if bitmap is not None:
+        keys.append(f"bitmap={bitmap}")
+    return f"{rune}[{' '.join(keys)}]" if keys else rune
+
+
 @dataclass(frozen=True)
 class Side:
-    """One side as a side name spells it (`kern.Side.name`): its rune and the keys that narrow it."""
+    """One side as a side name spells it (`side_name`): its rune and the keys that narrow it."""
 
     rune: str
     stance: str | None = None
@@ -502,12 +512,12 @@ class Side:
 
 
 def parse_side(name: str, facing: str) -> Side:
-    """Read a side name, `qsNo`, `qsNo[flipped]`, `qsGay[sole entry=baseline]`, or `qsTea[half exit=x-height bitmap=padded-left-1]`, on the `facing` (`kern.LEADING` or `kern.FOLLOWING`) side. Raises `ValueError` for a name that is not one."""
+    """Read a side name, `qsNo`, `qsNo[flipped]`, `qsGay[sole entry=baseline]`, or `qsTea[half exit=x-height bitmap=padded-left-1]`, on the `facing` (`LEADING` or `FOLLOWING`) side. Raises `ValueError` for a name that is not one."""
     match = _SIDE_NAME.match(name)
     if match is None:
         raise ValueError(f"{name!r} is not a side name")
     rune, inside = match.group(1), match.group(2)
-    state_key = "entry" if facing == kern.LEADING else "exit"
+    state_key = "entry" if facing == LEADING else "exit"
     stance = state = bitmap = None
     for index, token in enumerate((inside or "").split()):
         key, has_value, value = token.partition("=")
@@ -548,13 +558,13 @@ class Scope:
     @property
     def label(self) -> str:
         own = dict(self.own)
-        lead = kern.Side(
-            self.group or self.rune, kern.LEADING, own.get("stance"), own.get("entry"), own.get("bitmap")
-        ).name
+        lead = side_name(
+            self.group or self.rune, LEADING, own.get("stance"), own.get("entry"), own.get("bitmap")
+        )
         right = dict(self.right)
-        follow = kern.Side(
-            self.follow_rune, kern.FOLLOWING, right.get("stance"), right.get("exit"), right.get("bitmap")
-        ).name
+        follow = side_name(
+            self.follow_rune, FOLLOWING, right.get("stance"), right.get("exit"), right.get("bitmap")
+        )
         return f"{lead} | {follow}"
 
     def bound(self, kern_glyphs: Iterable[str]) -> "Scope":
@@ -563,18 +573,6 @@ class Scope:
         if right.get("family") not in set(kern_glyphs):
             return self
         return Scope(self.kind, self.rune, self.own, (("glyph", right["family"]),))
-
-    def fits(self, cell: CellId) -> bool:
-        """Return whether the scope's `right` keys fit a following cell, as the kern stage reads them (`KernAtom.fits` in `engine/kernel-blood/kern_records.blood`): its rune or its mark, its stance, its exit state, and the drawing its last `bind` adjustment names."""
-        right = dict(self.right)
-        bound = None
-        for adjustment in cell.adjustments:
-            if adjustment.startswith(("en-bind-", "ex-bind-")):
-                bound = adjustment[len("en-bind-") :]
-        return cell.rune == self.follow_rune and all(
-            right.get(key) in (None, state)
-            for key, state in (("stance", cell.stance), ("exit", cell.exit or "none"), ("bitmap", bound))
-        )
 
     def matches(self, record: Mapping[str, Any]) -> bool:
         data = plain(record)
@@ -603,7 +601,7 @@ def letters_scope(lead: str, follow: str) -> Scope:
 
 def facing_scope(lead: str, follow: str) -> Scope:
     """Return the scope of the facing pair whose sides are named `lead` and `follow`. Raises `ValueError` when either is not a side name."""
-    leading = parse_side(lead, kern.LEADING)
+    leading = parse_side(lead, LEADING)
     own = tuple(
         (key, value)
         for key, value in (("stance", leading.stance), ("entry", leading.state), ("bitmap", leading.bitmap))
@@ -612,9 +610,9 @@ def facing_scope(lead: str, follow: str) -> Scope:
     return Scope(FACING, leading.rune, own, _follower_keys(follow))
 
 
-def kerned_by_itself(pair: kern.FacingPair) -> bool:
-    """Whether the pair's break has a shape on either side that is kerned by itself for the letter joined to it: one its side names by its drawing, such as a `kern_apart` or `pad_left` record's copy."""
-    return pair.following.bitmap is not None or pair.leading.bitmap is not None
+def kerned_by_itself(lead: str, follow: str) -> bool:
+    """Whether the facing pair of the sides named `lead` and `follow` has a shape on either side that is kerned by itself for the letter joined to it: one its side names by its drawing, such as a `kern_apart` or `pad_left` record's copy. Raises `ValueError` when either is not a side name."""
+    return parse_side(lead, LEADING).bitmap is not None or parse_side(follow, FOLLOWING).bitmap is not None
 
 
 def group_scope(name: str, follow: str) -> Scope:
@@ -624,7 +622,7 @@ def group_scope(name: str, follow: str) -> Scope:
 
 def _follower_keys(name: str) -> tuple[tuple[str, str], ...]:
     """Return the `right` keys that name the following side `name`, or raise `ValueError` when it is not a side name."""
-    following = parse_side(name, kern.FOLLOWING)
+    following = parse_side(name, FOLLOWING)
     return tuple(
         (key, value)
         for key, value in (
@@ -665,42 +663,13 @@ def with_value(record: CommentedMap, by: int, why: str | None) -> CommentedMap:
     return node
 
 
-def _follower(raw: Mapping[str, Any]) -> KernFollower:
-    family = raw.get("family")
-    glyph = raw.get("glyph")
-    return KernFollower(
-        family=(family,) if isinstance(family, str) else tuple(family or ()),
-        klass=raw.get("class"),
-        stance=raw.get("stance"),
-        exit=raw.get("exit"),
-        bitmap=raw.get("bitmap"),
-        except_=tuple(_follower(item) for item in raw.get("except", ())),
-        glyph=(glyph,) if isinstance(glyph, str) else tuple(glyph or ()),
-    )
-
-
-def kern_record(rune: str, record: Mapping[str, Any], provenance: Provenance) -> KernRecord:
-    """Return the `KernRecord` the spec loader builds from one record of `rune`'s block, so the routes can resolve a block before it is written."""
-    data = plain(record)
-    return KernRecord(
-        rune=rune,
-        right=_follower(data["right"]),
-        by=data["by"],
-        stance=data.get("stance"),
-        entry=data.get("entry"),
-        bitmap=data.get("bitmap"),
-        why=data.get("why"),
-        provenance=provenance,
-    )
-
-
 def record_sides(rune: str, record: Mapping[str, Any]) -> list[str] | None:
     """Return the two side names whose facing pair's scope is this record of `rune`'s block, as written, or None for a record with a `class`, a family list or a glyph list (one of one name among them) or an `except`, which is no scope's."""
     data = plain(record)
     right = data.get("right") if isinstance(data, dict) else None
     if isinstance(right, dict) and isinstance(right.get("glyph"), str) and list(right) == ["glyph"]:
         return [
-            kern.Side(rune, kern.LEADING, data.get("stance"), data.get("entry"), data.get("bitmap")).name,
+            side_name(rune, LEADING, data.get("stance"), data.get("entry"), data.get("bitmap")),
             right["glyph"],
         ]
     if (
@@ -711,24 +680,16 @@ def record_sides(rune: str, record: Mapping[str, Any]) -> list[str] | None:
     ):
         return None
     return [
-        kern.Side(rune, kern.LEADING, data.get("stance"), data.get("entry"), data.get("bitmap")).name,
-        kern.Side(
-            right["family"], kern.FOLLOWING, right.get("stance"), right.get("exit"), right.get("bitmap")
-        ).name,
+        side_name(rune, LEADING, data.get("stance"), data.get("entry"), data.get("bitmap")),
+        side_name(right["family"], FOLLOWING, right.get("stance"), right.get("exit"), right.get("bitmap")),
     ]
 
 
-def follower_narrowness(right: KernFollower) -> int:
-    """Return how many of `stance`, `exit` and `bitmap` narrow a record's follower."""
-    return sum(value is not None for value in (right.stance, right.exit, right.bitmap))
-
-
-def record_narrow(record: KernRecord) -> bool:
-    """Return whether the record names any key that narrows it below the two letters: an own-side `stance`, `entry` or `bitmap`, or a follower's `stance`, `exit` or `bitmap`."""
-    right = record.right
-    return any(
-        value is not None
-        for value in (record.stance, record.entry, record.bitmap, right.stance, right.exit, right.bitmap)
+def record_narrow(keys: Mapping[str, Any]) -> bool:
+    """Return whether a loaded record, by its keys as `ams kern-check` answers them (`records[].keys`), names any key that narrows it below the two letters: an own-side `stance`, `entry` or `bitmap`, or a follower's `stance`, `exit` or `bitmap`."""
+    right = keys["right"]
+    return any(keys[key] is not None for key in OWN_KEYS) or any(
+        right[key] is not None for key in NARROWING_FOLLOWER_KEYS
     )
 
 

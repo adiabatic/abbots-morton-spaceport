@@ -612,6 +612,7 @@ ROUTE_IMPORTS_OUTSIDE_THE_DIGEST = {
     "engine/review/snapshot.py": "the snapshot's reader, which the digest covers by `STATUS_MODULES`",
     "engine/review/store_lock.py": "a land-protocol module, which the digest covers by `PROTOCOL_MODULES`",
     "engine/tools/ams_program.py": "the program's start, which the digest covers by `STATUS_TOOL_MODULES`",
+    "engine/tools/closure_record.py": "the name of the audit event the loader's YAML reader raises (`kern_writer.read_yaml`), which no answer reads",
 }
 
 
@@ -660,8 +661,7 @@ def test_the_code_digest_covers_every_module_the_kerning_routes_run():
     assert {
         review / "kern_routes.py",
         review / "kern_writer.py",
-        root / "engine" / "pipeline" / "kern.py",
-        root / "engine" / "pipeline" / "table.py",
+        root / "engine" / "pipeline" / "output_sink.py",
     } <= served
     outside = _walk_outside([review / name for name in landing.SERVED_MODULES], served, root)
     assert outside == set(ROUTE_IMPORTS_OUTSIDE_THE_DIGEST)

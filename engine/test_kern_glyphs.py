@@ -13,8 +13,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from engine.fixtures import kern_payloads, kern_tables
-from engine.pipeline import defects, fingerprint, kern, minting, spec_load
+from engine.fixtures import kern_payloads, kern_tables, kern_tree
+from engine.pipeline import defects, fingerprint, kern, spec_load
 from engine.pipeline import table as table_module
 from engine.pipeline.model import CellId, ResolvedSpec, kern_glyph_cell
 from engine.fixtures.settlement import cell_label
@@ -28,7 +28,6 @@ from engine.test_kern import (
     TEA_FULL,
     TEA_HALF,
     _alphabet,
-    roomy_alphabet,
     cell,
     kerning_of,
     realized,
@@ -872,22 +871,9 @@ class TestTheWriter:
                 back = kern_writer.locate_group(written, name, self.FILE)
                 assert back.with_block(located.block, self.FILE) == whole
 
-    def test_a_group_s_scope_fits_the_cells_its_follower_s_keys_name(self):
-        half = cell("qsTea", "half", None, "x-height", "ex-bind-padded-left-1")
-        for follow, fits in (
-            ("qsTea", True),
-            ("qsTea[half]", True),
-            ("qsTea[full]", False),
-            ("qsTea[half exit=x-height]", True),
-            ("qsTea[half exit=none]", False),
-            ("qsTea[half exit=x-height bitmap=padded-left-1]", True),
-            ("qsTea[half exit=x-height bitmap=other]", False),
-            ("qsIt", False),
-        ):
-            assert kern_writer.group_scope("quotes", follow).fits(half) == fits, follow
-        assert kern_writer.group_scope("quotes", "qsTea[full exit=none]").fits(TEA_FULL)
+    def test_a_group_s_scope_names_the_group_and_a_mark_once_bound(self):
         mark = kern_writer.group_scope("quotes", "period").bound(["period"])
-        assert mark.right == (("glyph", "period"),) and mark.fits(PERIOD) and not mark.fits(DOT)
+        assert mark.right == (("glyph", "period"),)
         assert (mark.label, mark.group, mark.rune) == ("quotes | period", "quotes", "group:quotes")
 
     def test_a_scope_names_a_mark_as_a_follower_once_bound_and_as_a_side(self):
@@ -910,32 +896,38 @@ class TestTheWriter:
         ) == ["period", "qsTea[full]"]
 
     def test_a_block_s_records_for_marks_sort_after_its_records_for_runes(self, tmp_path):
-        spec = load(tmp_path)
+        order = MarkedTree(tmp_path).routes.context().spec["order"]
         records = kern_writer.parse_block(
             "kern:\n- {right: {glyph: period}, by: -1}\n- {right: {family: qsTea}, by: -1}\n", "qsNo.yaml"
         )
-        ordered = kern_writer.canonical(records, lambda rune: kern.rune_order_key(spec, rune))
+        ordered = kern_writer.canonical(records, order)
         assert [list(kern_writer.plain(record)["right"]) for record in ordered] == [["family"], ["glyph"]]
 
 
 class MarkedTree:
-    """A repository tree under `tmp_path` holding the test alphabet with room after ·No (`roomy_alphabet`), the marked registry and the glyph file, and the routes over it, handed tables whose head lists `EDGES`."""
+    """A checkout under `tmp_path` of the test alphabet with room after ·No (`kern_tree.roomy_alphabet`), the marked registry listing the period and the quotation mark, and the glyph file, whose build's table holds `BREAK_ROWS` with the cells `beside` lists beside each boundary (`EDGES` and `BESIDE_CELLS`), and the routes over it."""
 
-    def __init__(self, tmp_path: Path, kerns=None, punctuation: str = PUNCTUATION) -> None:
+    def __init__(self, tmp_path: Path, kerns=None, punctuation: str = PUNCTUATION, beside=EDGES) -> None:
         self.root = tmp_path
-        runes_dir, registry, self.glyphs_path = write_sources(
-            tmp_path, kerns, punctuation, ("period", "quotedblleft"), roomy_alphabet()
+        listed = {key: list(beside.get(key, BESIDE_CELLS[key])) for key in table_module.BESIDE_KEYS}
+        kern_tree.write_tree(
+            tmp_path,
+            {"default": BREAK_ROWS},
+            {"default": listed},
+            written=kern_tree.roomy_alphabet(),
+            registry=MARKED_REGISTRY.replace("MARKS", "period, quotedblleft"),
+            punctuation=punctuation,
         )
-        self.build_out = tmp_path / "engine" / "out" / "build"
-        self.build_out.mkdir(parents=True)
+        self.runes_dir = tmp_path / kern_routes.RUNES
+        for name, document in kern_tree.roomy_alphabet().items():
+            records = (kerns or {}).get(name)
+            body = {**document, "kern": records} if records else document
+            (self.runes_dir / f"{name}.yaml").write_text(yaml.safe_dump(body, sort_keys=False))
+        self.glyphs_path = tmp_path / kern_routes.GLYPH_FILE
+        self.build_out = tmp_path / kern_tree.BUILD
         self.routes = kern_routes.KernRoutes(
-            tmp_path, self.build_out, tables_inputs=lambda: "the-stamp", runes_dir=runes_dir
+            tmp_path, self.build_out, tables_inputs=lambda: kern_tree.TREE_STAMP
         )
-        self.routes.registry = registry
-        self.routes.schema_dir = spec_load.DEFAULT_SCHEMA_DIR
-        spec = load(tmp_path / "scratch", kerns, punctuation, ("period", "quotedblleft"), roomy_alphabet())
-        built = built_tables(spec, BREAK_ROWS, EDGES)
-        self.routes.table = lambda: (built, "the-stamp", None)  # pyright: ignore[reportAttributeAccessIssue]
 
     def base(self, owner: str) -> str:
         if owner.startswith("group:"):
@@ -944,7 +936,7 @@ class MarkedTree:
         elif owner in ("period", "quotedblleft"):
             block = kern_writer.locate_glyph(self.glyphs_path.read_text(), owner, "punctuation.yaml").block
         else:
-            block = kern_writer.split_file((self.routes.runes_dir / f"{owner}.yaml").read_text())[1]
+            block = kern_writer.split_file((self.runes_dir / f"{owner}.yaml").read_text())[1]
         return kern_writer.block_sha(block)
 
     def set(
@@ -957,18 +949,10 @@ class MarkedTree:
         )
 
 
-@pytest.fixture
-def minted(monkeypatch):
-    """Draw the test's cells, since the handed tables' heads list no reachable cells."""
-
-    monkeypatch.setattr(minting, "reachable_cells", lambda spec, _built: list(CELLS))
-
-
 def live(reply: dict) -> dict[tuple[str, str], int]:
     return {(value["lead"], value["follow"]): value["by"] for value in reply["values"]["live"]["values"]}
 
 
-@pytest.mark.usefixtures("minted")
 class TestTheRoutes:
     def test_the_answer_lists_each_mark_s_list_beside_the_runes_blocks(self, tmp_path):
         tree = MarkedTree(
@@ -992,7 +976,7 @@ class TestTheRoutes:
         glyph_file = tree.glyphs_path.read_text()
         status, reply = tree.set("qsNo", "period", -1)
         assert (status, reply["status"]) == (200, "applied"), reply
-        rune_file = (tree.routes.runes_dir / "qsNo.yaml").read_text()
+        rune_file = (tree.runes_dir / "qsNo.yaml").read_text()
         assert rune_file.endswith("kern:\n- {right: {glyph: period}, by: -1}\n")
         assert tree.glyphs_path.read_text() == glyph_file
         assert live(reply)[("qsNo", "period")] == -1
@@ -1000,7 +984,7 @@ class TestTheRoutes:
 
     def test_a_mark_before_a_letter_is_written_to_the_mark_s_entry_and_undone_byte_for_byte(self, tmp_path):
         tree = MarkedTree(tmp_path)
-        rune_file = (tree.routes.runes_dir / "qsTea.yaml").read_text()
+        rune_file = (tree.runes_dir / "qsTea.yaml").read_text()
         status, reply = tree.set("quotedblleft", "qsTea", -1, why="Tucked under the mark")
         assert (status, reply["status"]) == (200, "applied"), reply
         assert reply["file"].endswith("glyph_data/punctuation.yaml")
@@ -1008,7 +992,7 @@ class TestTheRoutes:
         assert written == with_kern(
             "quotedblleft", "- {right: {family: qsTea}, by: -1, why: Tucked under the mark}\n"
         )
-        assert (tree.routes.runes_dir / "qsTea.yaml").read_text() == rune_file
+        assert (tree.runes_dir / "qsTea.yaml").read_text() == rune_file
         assert live(reply)[("quotedblleft", "qsTea")] == -1
         (event,) = [json.loads(line) for line in tree.routes.journal.path.read_text().splitlines()]
         assert (event["rune"], event["before"]) == ("quotedblleft", "")
@@ -1120,7 +1104,6 @@ NESTED = """\
     """
 
 
-@pytest.mark.usefixtures("minted")
 class TestTheGroupEdits:
     """A set of scope `group` on the routes: one record in the group's own list, which each mark takes below its own records and a narrower group's."""
 
@@ -1245,15 +1228,23 @@ class TestTheGroupEdits:
         assert any("contact:quotedblleft:qsTea.full:overlap" in text for _code, text in reply["issues"])
         assert tree.glyphs_path.read_text() == original and not tree.routes.journal.path.exists()
 
-    def test_a_group_s_edit_is_checked_for_joins(self, tmp_path, monkeypatch):
-        tree = self._tree(tmp_path)
-
-        def refuse(_self, _glyphs):
-            raise kern.KernPlanError("a join would move")
-
-        monkeypatch.setattr(kern.KernResolution, "check_joins", refuse)
-        status, reply = tree.set("every", "qsTea", -1, "group")
-        assert (status, reply["issues"]) == (422, [["KernPlanError", "a join would move"]])
+    def test_a_group_s_edit_is_checked_for_joins(self, tmp_path):
+        """·Utter's entry at the baseline is coverage-only, so a kern value of a mark before it could move the join, and the kern lookup's plan refuses one."""
+        root = tmp_path / "tree"
+        tree = MarkedTree(
+            root,
+            punctuation=with_groups(NESTED),
+            beside={**EDGES, "edge_after": [TEA_FULL, IT, kern_tree.UTTER]},
+        )
+        utter = tree.runes_dir / "qsUtter.yaml"
+        written = yaml.safe_load(utter.read_text())
+        written["stances"]["sole"]["surface"]["entries"]["baseline"]["selectable"] = False
+        utter.write_text(yaml.safe_dump(written, sort_keys=False))
+        status, reply = tree.set("every", "qsUtter", -1, "group")
+        assert status == 422, reply
+        assert [code for code, _text in reply["issues"]] == ["KernPlanError"] and "qsUtter" in reply[
+            "issues"
+        ][0][1]
 
     def test_a_stale_base_is_a_conflict_that_carries_the_group_s_list(self, tmp_path):
         tree = self._tree(tmp_path)
@@ -1302,10 +1293,11 @@ class TestTheGroupEdits:
         assert reply["reaches"] == ["period|period", "quotedblleft|period"]
 
     def test_the_group_s_own_record_for_one_stance_stays_and_is_listed(self, tmp_path):
-        tree = self._tree(tmp_path)
-        spec = tree.routes._load(tree.routes.runes_dir)
-        built = built_tables(spec, BREAK_ROWS, {**EDGES, "edge_after": [TEA_FULL, TEA_HALF, IT]})
-        tree.routes.table = lambda: (built, "the-stamp", None)  # pyright: ignore[reportAttributeAccessIssue]
+        tree = MarkedTree(
+            tmp_path,
+            punctuation=with_groups(NESTED),
+            beside={**EDGES, "edge_after": [TEA_FULL, TEA_HALF, IT]},
+        )
         status, reply = tree.set("every", "qsTea[half]", 1, "group")
         assert (status, reply["reaches"]) == (200, ["period|qsTea[half]", "quotedblleft|qsTea[half]"]), reply
         status, reply = tree.set("every", "qsTea", 2, "group")

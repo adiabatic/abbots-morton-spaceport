@@ -413,10 +413,6 @@ HEAD_NAME_READERS = {
         "_read_whole",
     ): "the plain payloads of a build into its own scratch directory",
     (
-        "engine/review/kern_routes.py",
-        "KernRoutes._table_paths",
-    ): "the head file whose signature says whether to read the tables again",
-    (
         "engine/fixtures/sweep_facts.py",
         "table_field",
     ): "the head file it names to the program's sweep facts and glyph chain, which check it against its head's stamps as `_head_file_bytes` does",

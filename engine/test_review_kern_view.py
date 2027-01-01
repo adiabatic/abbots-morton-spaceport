@@ -1,4 +1,4 @@
-"""Runs engine/test_review_kern_view.mjs, the tests of what the kerning view sends to the review server and undoes (engine/review/static/kern-writes.js), against the server's own code: `engine/test_review_kern_routes.py`'s real server on a port of its own, over a copy of the test alphabet under `tmp_path`."""
+"""Runs engine/test_review_kern_view.mjs, the tests of what the kerning view sends to the review server and undoes (engine/review/static/kern-writes.js), against the server's own code: `engine/test_review_kern_routes.py`'s real server on a port of its own, over a checkout of the test alphabet under `tmp_path`."""
 
 from __future__ import annotations
 
@@ -14,13 +14,13 @@ from contextlib import suppress
 import pytest
 
 from engine.review import kern_changes, kern_routes
-from engine.test_kern import load, roomy_alphabet
 from engine.test_review_autosave import REPO, free_port
 from engine.test_review_kern_changes import write_accepted
 from engine.test_review_kern_routes import (
     FLIPPED_HALF_PAIR,
     LOOP_FULL,
     REAL_SERVER_CHILD,
+    Tree,
     get,
 )
 
@@ -41,15 +41,13 @@ def test_the_view_s_writes_and_undos_against_a_real_server(tmp_path):
     node = shutil.which("node")
     if node is None:
         pytest.skip("node is not installed on this machine")
+    Tree(tmp_path)
     corpus = tmp_path / "engine" / "out" / "review"
     corpus.mkdir(parents=True)
     (corpus / "manifest.json").write_text(
         json.dumps({"generated_at": "2026-11-20T00:00:00Z", "human_unit_ids": []})
     )
-    (tmp_path / "engine" / "out" / "build").mkdir(parents=True)
     (tmp_path / "var" / "cycle").mkdir(parents=True)
-    (tmp_path / "alphabet").mkdir()
-    load(tmp_path / "alphabet", alphabet=roomy_alphabet())
     # The accepted build's one value, which the approvals of the changes from it name.
     write_accepted(tmp_path / kern_changes.SNAPSHOT_HOME, {LOOP_FULL: 1, FLIPPED_HALF_PAIR: 0})
     port = free_port()
@@ -78,7 +76,7 @@ def test_the_view_s_writes_and_undos_against_a_real_server(tmp_path):
                 **environment,
                 "KERN_SERVER": f"http://127.0.0.1:{port}",
                 "KERN_PAIRS": json.dumps(["|".join(pair) for pair in (LOOP_FULL, FLIPPED_HALF_PAIR)]),
-                "KERN_RUNE": str(tmp_path / "alphabet" / "runes" / "qsNo.yaml"),
+                "KERN_RUNE": str(tmp_path / "glyph_data" / "runes" / "qsNo.yaml"),
                 "KERN_ROUTES": kern_routes.__file__,
                 "KERN_HOLD": json.dumps(
                     [sys.executable, "-c", HOLD_LOCK, str(tmp_path / "var" / "cycle" / "pass.lock")]

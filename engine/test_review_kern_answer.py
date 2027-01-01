@@ -13,23 +13,12 @@ from pathlib import Path
 
 import pytest
 
-from engine.fixtures import kern_payloads
-from engine.pipeline import kern, minting
+from engine.fixtures import kern_payloads, kern_tree
+from engine.fixtures.kern_tree import LIGATURE_FULL, NO_FLIPPED, NO_LOOP, TEA_FULL, TEA_HALF, UTTER
 from engine.review import kern_routes, kern_writer, store_lock
-from engine.test_kern import (
-    LIGATURE_FULL,
-    NO_FLIPPED,
-    NO_LOOP,
-    TEA_FULL,
-    TEA_HALF,
-    UTTER,
-    load,
-    realized,
-    roomy_alphabet,
-)
-from engine.test_kern_glyphs import CELLS, MarkedTree, with_groups
+from engine.test_kern_glyphs import MarkedTree, with_groups
 from engine.test_review_autosave import REPO, free_port
-from engine.test_review_kern_routes import REAL_SERVER_CHILD, Tree, block, facing, get, letters, post, reached
+from engine.test_review_kern_routes import REAL_SERVER_CHILD, Tree, block, facing, get, letters, post
 
 ROWS = [
     (LIGATURE_FULL, TEA_FULL, "break"),
@@ -51,12 +40,6 @@ GROUPS = """\
       glyphs: [period]
       kern: []
     """
-
-
-@pytest.fixture(autouse=True)
-def minted(monkeypatch):
-    """Mint the test's cells the way engine/test_kern.py realizes them, since the handed tables have no decision table to read reachable cells from."""
-    monkeypatch.setattr(minting, "reachable_cells", reached)
 
 
 def pair(names: tuple[str, str], was: int, to: int) -> dict:
@@ -96,7 +79,7 @@ def key(names: tuple[str, str]) -> str:
 
 def disk(tree) -> dict[str, bytes]:
     """Every file an answer can change, and the journal, by its path."""
-    held = [*tree.routes.runes_dir.iterdir(), tree.routes.glyphs_path, tree.routes.feed_path]
+    held = [*tree.runes_dir.iterdir(), tree.root / kern_routes.GLYPH_FILE, tree.routes.feed_path]
     return {str(path): path.read_bytes() for path in [*held, tree.routes.journal.path] if path.exists()}
 
 
@@ -107,18 +90,15 @@ def sources(tree) -> dict[str, bytes]:
 
 def values(tree) -> dict[str, int]:
     """Every facing pair's live value, 0 among them, by its key, from the files on disk alone."""
-    fresh = kern_routes.KernRoutes(
-        tree.root,
-        tree.build_out,
-        tables_inputs=lambda: "the-stamp",
-        runes_dir=tree.routes.runes_dir,
-        glyphs_path=tree.routes.glyphs_path,
-    )
-    fresh.registry, fresh.schema_dir = tree.routes.registry, tree.routes.schema_dir
-    fresh.table = tree.routes.table  # pyright: ignore[reportAttributeAccessIssue]
+    fresh = kern_routes.KernRoutes(tree.root, tree.build_out, tables_inputs=lambda: kern_tree.TREE_STAMP)
     before = fresh.context().before
     assert before is not None
-    return {key(names): by for names, by in kern_routes._pair_values(before).items()}
+    return {key(names): by for names, by in before.items()}
+
+
+def label(tree, path: Path) -> str:
+    """The name the routes give a file of the tree in a message: its path under the tree's root."""
+    return str(Path(path).relative_to(tree.root))
 
 
 def events(tree) -> list[dict]:
@@ -162,7 +142,7 @@ class TestTheWhole:
 
     def test_an_undo_is_refused_whole_when_one_block_changed_since(self, tree):
         reply = tree.routes.post_answer(four())[1]
-        rune = tree.routes.runes_dir / "qsIt.yaml"
+        rune = tree.runes_dir / "qsIt.yaml"
         rune.write_text(rune.read_text().replace("by: 1}", "by: 3}"))
         held = disk(tree)
         status, undone = tree.routes.post_undo({"undoes": reply["seq"]})
@@ -315,15 +295,16 @@ class TestTheRefusals:
 
     def test_a_rune_file_saved_while_an_answer_is_checked_keeps_what_was_saved(self, tree, monkeypatch):
         """Even one the answer does not write: the values it was checked over came from that file too."""
-        rune = tree.routes.runes_dir / "qsDay.yaml"
-        check = tree.routes.check
+        rune = tree.runes_dir / "qsDay.yaml"
+        ask = tree.routes.ask
 
-        def saved_meanwhile(*arguments):
-            checked = check(*arguments)
-            rune.write_text("# saved in an editor\n" + rune.read_text())
-            return checked
+        def saved_meanwhile(request, **options):
+            answer = ask(request, **options)
+            if request["candidates"]:
+                rune.write_text("# saved in an editor\n" + rune.read_text())
+            return answer
 
-        monkeypatch.setattr(tree.routes, "check", saved_meanwhile)
+        monkeypatch.setattr(tree.routes, "ask", saved_meanwhile)
         status, reply = tree.routes.post_answer(four())
         assert (status, reply["status"]) == (409, "conflict") and "try again" in reply["message"]
         assert rune.read_text().startswith("# saved in an editor\n")
@@ -397,7 +378,7 @@ class TestAWriteThatFails:
 
         monkeypatch.setattr(tree.routes, "_replace", replaces)
         status, reply = tree.routes.post_answer(four())
-        assert status == 500 and f"{written[0]} could not be put back" in reply["message"]
+        assert status == 500 and f"{label(tree, written[0])} could not be put back" in reply["message"]
         assert tree.routes.unfinished_path.exists() and sources(tree) != held
         assert tree.routes.post_delta({"sets": []})[1]["status"] == "refused"
         monkeypatch.setattr(tree.routes, "_replace", real)
@@ -419,9 +400,7 @@ class TestAWriteThatFails:
 HELD_SERVER_CHILD = """
 import sys, time
 from pathlib import Path
-from engine import test_review_kern_answer, test_review_kern_routes
 from engine.review import kern_routes, kern_writer
-test_review_kern_routes.ROWS = test_review_kern_routes.RowDecision.rows = test_review_kern_answer.ROWS
 point, marker = int(sys.argv[3]), Path(sys.argv[4])
 steps, committing = [], []
 def holding(owner, name):
@@ -495,15 +474,13 @@ def spoil(record: Path, odd: str, root: Path) -> None:
 
 
 def served(root: Path) -> None:
-    """Make the tree a real server runs over: a corpus manifest, a build directory and the test alphabet's runes."""
+    """Make the tree a real server runs over: a checkout of the test alphabet whose table holds `ROWS`, and a corpus manifest."""
+    Tree(root, rows=ROWS)
     corpus = root / "engine" / "out" / "review"
     corpus.mkdir(parents=True)
     (corpus / "manifest.json").write_text(
         json.dumps({"generated_at": "2026-11-20T00:00:00Z", "human_unit_ids": []})
     )
-    (root / "engine" / "out" / "build").mkdir(parents=True)
-    (root / "alphabet").mkdir()
-    load(root / "alphabet", alphabet=roomy_alphabet())
 
 
 class HeldServer:
@@ -554,7 +531,7 @@ class TestAServerThatIsKilled:
         kept = tmp_path / "var" / "kern"
 
         def files() -> dict[str, bytes]:
-            held = [*(tmp_path / "alphabet" / "runes").iterdir(), kept / "feed.json"]
+            held = [*(tmp_path / "glyph_data" / "runes").iterdir(), kept / "feed.json"]
             return {path.name: path.read_bytes() for path in held if path.exists()}
 
         def journaled() -> list[str]:
@@ -584,7 +561,7 @@ class TestAServerThatIsKilled:
                         sent.result()
                 assert server.marker.read_text() == name and (kept / "unfinished.json").exists()
                 assert (files() == before) == (name == "_record_unfinished")
-                by_hand = tmp_path / "alphabet" / "runes" / "qsNo.yaml"
+                by_hand = tmp_path / "glyph_data" / "runes" / "qsNo.yaml"
                 written = by_hand.read_bytes()
                 if name == "append":
                     # The change is written, so a file put back by hand since is the author's to keep.
@@ -667,8 +644,8 @@ class TestAWriteCutShort:
         stands, record = disk(tree), tree.routes.unfinished_path.read_bytes()
         for status, reply in self.posts(tree):
             assert (status, reply["status"]) == (409, "refused")
-            assert str(path) in reply["message"]
-            assert f"delete {tree.routes.unfinished_path}" in reply["message"]
+            assert label(tree, path) in reply["message"]
+            assert f"delete {label(tree, tree.routes.unfinished_path)}" in reply["message"]
         tree.routes.drain()
         assert disk(tree) == stands and tree.routes.unfinished_path.read_bytes() == record
         tree.routes.unfinished_path.unlink()
@@ -691,7 +668,7 @@ class TestAWriteCutShort:
         stands = disk(tree)
         for status, reply in self.posts(tree):
             assert (status, reply["status"]) == (409, "refused") and "cannot be read" in reply["message"]
-            assert f"delete {tree.routes.unfinished_path}" in reply["message"]
+            assert f"delete {label(tree, tree.routes.unfinished_path)}" in reply["message"]
         tree.routes.drain()
         assert disk(tree) == stands and os.path.lexists(tree.routes.unfinished_path)
 
@@ -706,7 +683,9 @@ class TestAWriteCutShort:
             try:
                 server.wait(server.answers)
                 status, reply, _seconds = post(server.port, "/kern/answer", four(odd.replace(" ", "-")))
-                assert (status, reply["status"]) == (409, "refused") and str(record) in reply["message"], odd
+                assert (status, reply["status"]) == (409, "refused") and "var/kern/unfinished.json" in reply[
+                    "message"
+                ], odd
                 if record.is_dir():
                     record.rmdir()
                 else:
@@ -871,9 +850,7 @@ class TestARepeatedId:
 
     @pytest.mark.parametrize("queued", ["while the other writes it", "twice while a pass runs"])
     def test_an_id_two_servers_took_at_once_is_answered_as_written(self, tree, monkeypatch, queued):
-        other = kern_routes.KernRoutes(
-            tree.root, tree.build_out, tables_inputs=lambda: "the-stamp", runes_dir=tree.routes.runes_dir
-        )
+        other = kern_routes.KernRoutes(tree.root, tree.build_out, tables_inputs=lambda: kern_tree.TREE_STAMP)
         if queued == "while the other writes it":
             record = tree.routes._record_unfinished
 
@@ -1023,8 +1000,7 @@ class TestTheMarks:
     """Answers over marks, whose own lists and whose groups' lists lie in one file."""
 
     @pytest.fixture
-    def marked(self, tmp_path, monkeypatch) -> MarkedTree:
-        monkeypatch.setattr(minting, "reachable_cells", lambda spec, _built: list(CELLS))
+    def marked(self, tmp_path) -> MarkedTree:
         return MarkedTree(tmp_path, punctuation=with_groups(GROUPS))
 
     def test_a_group_s_record_and_a_mark_s_hold_go_into_one_file_together(self, marked):
@@ -1068,22 +1044,23 @@ class TestTheMarks:
 
 
 def test_the_records_an_answer_does_not_need_go_and_the_ones_it_needs_stay(tree, monkeypatch):
-    """The records are taken out together and put back by what moves without them, so the resolutions do not grow with the sets."""
+    """The records are taken out together and put back by what moves without them, so the rounds do not grow with the sets: one round checks the answer's records, one the texts without those it does not need, and the reply and the next read ask none."""
     resolved: list[int] = []
-    real = kern.resolve
+    real = tree.routes.ask
     monkeypatch.setattr(
-        kern, "resolve", lambda *args, **options: resolved.append(1) or real(*args, **options)
+        tree.routes, "ask", lambda *args, **options: resolved.append(1) or real(*args, **options)
     )
     tree.routes.values_payload()
     resolved.clear()
     assert tree.routes.post_answer(four())[0] == 200
-    assert len(resolved) <= 4
+    tree.routes.values_payload()
+    assert len(resolved) == 2
 
 
 def test_an_answer_on_a_real_server_is_written_once_however_often_it_is_sent(tmp_path):
-    """Four requests with one `id` at once, on a server of the test's own over a copy of the test alphabet's runes, write one answer; the undo gives the file back."""
+    """Four requests with one `id` at once, on a server of the test's own over a checkout of the test alphabet, write one answer; the undo gives the file back."""
     served(tmp_path)
-    rune = tmp_path / "alphabet" / "runes" / "qsNo.yaml"
+    rune = tmp_path / "glyph_data" / "runes" / "qsNo.yaml"
     original = rune.read_bytes()
     port = free_port()
     server = subprocess.Popen(

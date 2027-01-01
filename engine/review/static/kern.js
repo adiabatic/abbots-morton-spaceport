@@ -1,4 +1,4 @@
-// The kerning view's model (`#view=kern`) as pure functions over the build's inventory (`kern-inventory.json`, engine/pipeline/kern_inventory.py) and the server's values (`GET /kern`, engine/review/kern_routes.py). Nothing here shapes text or touches the DOM: a value is a whole-pixel shift of every glyph after its junction, applied to the inventory's pen positions.
+// The kerning view's model (`#view=kern`) as pure functions over the build's inventory (`kern-inventory.json`, engine/build-blood/kern_inventory.blood) and the server's values (`GET /kern`, engine/review/kern_routes.py). Nothing here shapes text or touches the DOM: a value is a whole-pixel shift of every glyph after its junction, applied to the inventory's pen positions.
 
 import { formatCount } from './render.js';
 

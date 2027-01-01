@@ -4,7 +4,7 @@ The app saves its verdicts to the server through /autosave, and the server keeps
 
 The server keeps running through every artifact-cycle pass. A pass builds its corpus beside the served one and lands it, carrying the store onto it by unit id, in one short section under the store's lock (engine.review.landing), after which it tells the open tabs to move; every request first reloads the store when its file moved (`VerdictStore.refresh_if_changed`). /capabilities names the land protocol the server speaks, the digest of its protocol and freshness modules as it loaded them (`landing.code_digest`), its repo root and its store (`capabilities_payload`); the cycle keeps the server running only when that root is its own checkout and that digest is the working tree's, and restarts a server whose code is older.
 
-The kerning view (`#view=kern`) reads `GET /kern/inventory` and `GET /kern` and writes the rune files under `RUNES_DIR` through `POST /kern` and `POST /kern/undo`, the routes of `engine.review.kern_routes`, which this module imports only inside `main`, so no tool that imports it for its store helpers reaches the kern stage.
+The kerning view (`#view=kern`) reads `GET /kern/inventory` and `GET /kern` and writes the rune files under glyph_data/runes/ and the glyph file glyph_data/punctuation.yaml through `POST /kern` and `POST /kern/undo`, the routes of `engine.review.kern_routes`, which this module imports only inside `main`, so no tool that imports it for its store helpers reaches the kern stage.
 
 The app's fonts come from /fonts/browser/before.otf and /fonts/browser/after.otf, not from the corpus's fonts/ copies: the server serves each corpus font with a private-use stand-in for the namer dot mapped beside the dot (`namer_dot_stand_in_font`), and the app writes the stand-in where a sample has the dot, so Chromium shapes a sample as one run. Behind each stands /fonts/browser/before-missing.otf or after-missing.otf, which draws a character only the other side's font has as the build's own shaping does, as `.notdef` (`missing_character_font`), where the browser would take it from a font of the system. The corpus copies stay byte-identical to the fonts the units were built from. The preview box draws with /fonts/browser/after-live-kern.otf, the After font with its rune kern lookup rebuilt from the kern values the rune files on disk resolve to (`KernRoutes.live_font`), so a kern edit shows there before a cycle pass builds it.
 
@@ -48,7 +48,6 @@ __all__ = [
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 REVIEW_DIR = REPO_ROOT / "engine" / "out" / "review"
 BUILD_OUT = REPO_ROOT / "engine" / "out" / "build"
-RUNES_DIR = REPO_ROOT / "glyph_data" / "runes"
 CYCLE_SUMMARY_PATH = REPO_ROOT / "engine" / "out" / "cycle_summary.json"
 AUTOSAVE_PATH = REPO_ROOT / AUTOSAVE_NAME
 PORT = 7294
@@ -338,7 +337,7 @@ def main() -> None:
             self.finish(json.dumps(capabilities_payload(code)))
 
     browser_fonts: dict[str, tuple[tuple[int, int, int], bytes]] = {}
-    kern = kern_routes.KernRoutes(REPO_ROOT, BUILD_OUT, runes_dir=RUNES_DIR)
+    kern = kern_routes.KernRoutes(REPO_ROOT, BUILD_OUT)
 
     class BrowserFontHandler(RequestHandler):
         """Serve the corpus's fonts/<side>.otf with the namer dot's stand-in mapped (`namer_dot_stand_in_font`). The bytes are derived in the executor once per font file, keyed by its inode, mtime and size, so the font a land moves into place replaces the cached one."""

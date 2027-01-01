@@ -407,7 +407,6 @@ root = Path(sys.argv[1])
 serve.REPO_ROOT = root
 serve.REVIEW_DIR = root / "engine" / "out" / "review"
 serve.BUILD_OUT = root / "engine" / "out" / "build"
-serve.RUNES_DIR = root / "glyph_data" / "runes"
 serve.CYCLE_SUMMARY_PATH = root / "engine" / "out" / "cycle_summary.json"
 serve.AUTOSAVE_PATH = root / "verdicts-autosave.json"
 serve.PORT = int(sys.argv[2])
