@@ -1,4 +1,4 @@
-// The tests of the kern recompile.
+// The tests of the kern recompile, and of what the kern code a build writes for a resolution moves when HarfBuzz shapes it.
 namespace ams_build
 
 priv const RECOMPILED_LATIN: str = r#"[{"feature":"kern","statements":[{"pos":["qsTea","qsPea"],"value":[0,0,-20,0]}]}]"#
@@ -233,3 +233,109 @@ test "a recompile leaves every table but the layout, the context and the checksu
 }
 
 test "a kern request without a Regular is refused" { assert requested_kern(recompile_request("null").replace("{\"source\":\"R.otf\",\"output\":\"r.otf\"}", "null")).starts_with("fonts.regular is") }
+
+/// The breaks of the kern lookup's tests: ·No's two stances before ·It, the looped one before ·Tea, and ·It before ·Tea and before the looped ·No.
+priv const LOOKUP_ROWS: [str; 5] = ["qsNo.loop qsIt.sole break", "qsNo.flipped qsIt.sole break", "qsNo.loop qsTea.full break", "qsIt.sole qsTea.full break", "qsIt.sole qsNo.loop break"]
+
+/// Each break of a resolution with a value, as `left right units`, its value in font units, in label order.
+priv fn kerned_breaks(bench: CheckBench, found: KernResolved) -> Vec<str> fails { BuildError } {
+    let out: Vec<str> = []
+    for member in found.member_values { out.push("${chain_label(bench.index, bench.pool, found.cells[member.0.0])?} ${chain_label(bench.index, bench.pool, found.cells[member.0.1])?} ${member.1 * 50}") }
+    out.sort()
+    out
+}
+
+/// Gives a settled cell's glyph these anchors.
+priv fn anchored(mut bench: CheckBench, glyph: str, entry: Option<(i64, i64)>, exit: Option<(i64, i64)>) {
+    for at in 0..bench.minted.cells.len() {
+        if bench.pool.resolve(bench.minted.cells[at].record.name) == glyph {
+            bench.minted.cells[at].record.entry = entry
+            bench.minted.cells[at].record.exit = exit
+        }
+    }
+}
+
+/// What the kern feature of a Regular font of the bench's glyphs and the stage's realized ones, whose layout is the kern code of the resolution over those cells' anchors, adds to the first glyph's advance for each ordered pair of the cells it moves, with `between` typed between the two: each as `left right units`, in label order. Each settled cell's glyph is typed by a code point of its own.
+priv fn kerned_moves(bench: CheckBench, found: KernResolved, between: [u32]) -> Vec<str> needs { std.sys.Host, std.sys.Clock, ams_sweep.Harfbuzz } fails { BuildError, std.sys.IoError, ams_sweep.SweepError } {
+    let runes: Vec<RuneGlyph> = []
+    let typed: Vec<(str, u32)> = []
+    let names = "space: 32\nuni200C: 8204\n"
+    for place in minted_places(bench.minted, 6) {
+        let record = minted_group(bench.minted, place.0)[place.1].record.clone()
+        let name = bench.pool.resolve(record.name).to_owned()
+        runes.push(RuneGlyph { name: name.clone(), bitmap: pool_texts(bench.pool, record.bitmap), y_offset: record.y_offset, advance_width: record.advance_width })
+        if place.0 > 0 { continue }
+        let point = 0xE000 + typed.len().to_u32()
+        names.push("$name: $point\n")
+        typed.push((name, point))
+    }
+    for glyph in found.realized { runes.push(RuneGlyph { name: bench.pool.resolve(glyph.record.name).to_owned(), bitmap: pool_texts(bench.pool, glyph.record.bitmap), y_offset: glyph.record.y_offset, advance_width: glyph.record.advance_width }) }
+    let font = assemble(.Senior, runes, .None, parse_glyph_names(names)?, false, .None)?
+    let order: Vec<str> = []
+    for glyph in font.glyphs { order.push(glyph.name.clone()) }
+    let CompiledLayout { tables, max_context, .. } = compile_layout(order, resolved_kern_code(found.sides, kern_ends(bench.pool, bench.minted.cells))?)?
+    let layout = Layout.none()
+    layout.max_context = max_context
+    for LayoutTable { tag, bytes } in move tables { layout.tables.push(FontTable { tag, data: std.bytes.Bytes.into_vec(move bytes) }) }
+    let scratch = std.r#test.TempDir.with_prefix("ams-kern-lookup")?
+    defer scratch.close()?
+    let path = "${scratch.path()}/kerned.otf"
+    std.sys.Fs.write(path, write_font(.Senior, false, font, [], layout)?.bytes)?
+    let shaper = ams_sweep.Shaper.open(path, .MonotoneCharacters)?
+    let on = ams_sweep.features_of([], [])?
+    let off = ams_sweep.features_of([], ["kern"])?
+    let shaped: Vec<ams_sweep.Glyph> = []
+    let out: Vec<str> = []
+    for left in typed {
+        for right in typed {
+            let text: Vec<u32> = [left.1]
+            for point in between { text.push(point) }
+            text.push(right.1)
+            shaper.shape(text, on, mut shaped)?
+            let kerned = shaped[0].x_advance
+            shaper.shape(text, off, mut shaped)?
+            if kerned != shaped[0].x_advance { out.push("${left.0} ${right.0} ${kerned - shaped[0].x_advance}") }
+        }
+    }
+    shaper.close()
+    out.sort()
+    out
+}
+
+/// The kern code that a build writes for a resolution moves the first glyph of each break with a value by that value, beside the next glyph and across a ZWNJ, and moves no other pair: ·No's two stances before ·It by a pixel less, and ·It before ·Tea by two more.
+test "the kern code of a resolution moves each break with a value by it, beside and across a ZWNJ, and no other" {
+    provide { std.sys.Host, ams_sweep.Posix, ams_sweep.Harfbuzz } {
+        provide { std.sys.Clock = std.sys.Clock.Fixed } {
+            let (bench, outcome) = tree_stage([stage_kern("qsNo", .None, ["{right: {family: qsIt}, by: -1}"]), stage_kern("qsIt", .None, ["{right: {family: qsTea}, by: 2}"])], LOOKUP_ROWS, [])?
+            let found = resolved_stage(outcome)
+            let kerned = kerned_breaks(bench, found)?
+            assert kerned == ["qsIt.sole qsTea.full 100", "qsNo.flipped qsIt.sole -50", "qsNo.loop qsIt.sole -50"]
+            assert kerned_moves(bench, found, [])? == kerned && kerned_moves(bench, found, [0x200C])? == kerned
+        }
+    }
+}
+
+test "with no break kerned the kern code moves no cell before another" {
+    provide { std.sys.Host, ams_sweep.Posix, ams_sweep.Harfbuzz } {
+        provide { std.sys.Clock = std.sys.Clock.Fixed } {
+            let (bench, outcome) = tree_stage([], LOOKUP_ROWS, [])?
+            let found = resolved_stage(outcome)
+            assert found.facing_pairs > 0 && found.member_values.is_empty()
+            assert kerned_moves(bench, found, [])?.is_empty()
+        }
+    }
+}
+
+/// ·Tea follows breaks whose value is 0 alone, and ·No leads one with a value, so only an exit of ·No or an entry of ·It could meet the kern lookup: an entry and an exit on ·Tea and an entry on ·No are let be, and the lookup moves ·No before ·It alone among the cells.
+test "an anchor on a side that no value moves is let be" {
+    provide { std.sys.Host, ams_sweep.Posix, ams_sweep.Harfbuzz } {
+        provide { std.sys.Clock = std.sys.Clock.Fixed } {
+            let (bench, outcome) = tree_stage([stage_kern("qsNo", .None, ["{right: {family: qsIt}, by: -1}"])], LOOKUP_ROWS, [])?
+            let found = resolved_stage(outcome)
+            anchored(mut bench, "qsTea.full", .Some((0, 0)), .Some((3, 0)))
+            anchored(mut bench, "qsNo.loop", .Some((0, 0)), .None)
+            assert (try kern_plan(found.sides, kern_ends(bench.pool, bench.minted.cells))).is_ok()
+            assert kerned_moves(bench, found, [])? == ["qsNo.flipped qsIt.sole -50", "qsNo.loop qsIt.sole -50"]
+        }
+    }
+}

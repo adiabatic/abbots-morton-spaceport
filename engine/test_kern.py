@@ -1,4 +1,4 @@
-"""Tests of the kern stage through `ams kern-check` (`engine/build-blood/kern_check.blood`): each test writes a checkout of the small alphabet of `engine/fixtures/kern_tree.py` with the kern records it names, and a table of the break and join rows it names, and reads the values, the deciders or the refusal that the command answers for the checkout's rune files. A test without the isolated overlay writes a registry that declares no `ss10`, so no ss10 configuration or ss10 break is reached, and `--runes` narrows the alphabet as `ams build --runes` does.
+"""Tests of the kern stage through `ams kern-check` (`engine/build-blood/kern_check.blood`): each test writes a checkout of the small alphabet of `engine/fixtures/kern_tree.py` with the kern records it names, and a table of the break and join rows it names, and reads the values, the deciders or the refusal that the command answers for the checkout's rune files. A test without the isolated overlay writes a registry that declares no `ss10`, so no ss10 configuration or ss10 break is reached, and `--runes` narrows the alphabet as `ams build --runes` does. The stage's sides, breaks, configurations and ss10 copies, `kern.tsv` and the classes document are `engine/build-blood/kern_stage_tests.blood`'s to test, over a checkout of the same alphabet, and what the kern lookup moves is `engine/build-blood/kern_compile_tests.blood`'s.
 
 `load`, `tables`, `values`, `realized` and `kerning_of` are what other modules' kern tests take from this one: they load the alphabet through the Python loader and hand the stage tables built in the test, the glyphs realized from those cells as `drawn_glyphs.mint_cell_glyphs` realizes them, named by their cell labels.
 """
@@ -16,18 +16,9 @@ from typing import Any, cast
 import pytest
 import yaml
 
-from engine.fixtures import compile_runs, drawn_glyphs, kern_tables, kern_tree, spec_dumps
-from engine.fixtures.inventory_check import ss10_copy_name
-from engine.pipeline import compile_exec, fixtures, kern, kernel_exec, kernel_io, spec_load
-from engine.pipeline.model import (
-    CellId,
-    GlyphRecord,
-    KernBlock,
-    KernFollower,
-    KernRecord,
-    Provenance,
-    ResolvedSpec,
-)
+from engine.fixtures import compile_runs, drawn_glyphs, kern_tree
+from engine.pipeline import compile_exec, kern, spec_load
+from engine.pipeline.model import CellId, GlyphRecord, ResolvedSpec
 from engine.pipeline.labels import features_for_config
 from engine.fixtures.settlement import cell_label
 from engine.pipeline.table import (
@@ -112,29 +103,51 @@ def tables(
     return decision, joins
 
 
-def glyphs(spec: ResolvedSpec, rows: dict[str, list[tuple[CellId, CellId, str]]]):
-    cells = {
-        side
-        for config_rows in rows.values()
-        for left, right, _junction in config_rows
-        for side in (left, right)
-    }
+def realized(spec: ResolvedSpec, cells) -> dict:
     return drawn_glyphs.realized(spec, cells)
+
+
+def kerning_of(
+    resolution: kern.KernResolution, cells, directory: Path, between: str = ""
+) -> dict[tuple[str, str], int]:
+    """What the kern lookup the font builder writes for `resolution` adds to the first of two glyphs, in font units, for each ordered pair it moves, over every glyph the resolution puts on a side and the settled cells `cells`, with the text `between` between the two. The font is one of those glyphs alone, with the features a kern request splices a lookup into, and each glyph is typed by a code point of its own."""
+    from fontTools.ttLib import TTFont
+
+    from engine.test_shaper import Shaper
+
+    leading, following = resolution.glyph_sides(cells)
+    records = {name: GlyphRecord(name=name, bitmap=("#",)) for name in (*leading, *following)}
+    records |= {record.name: record for record in cells.values()}
+    first = min(records)
+    bare = compile_runs.build_font(
+        records,
+        [
+            {"feature": "kern", "statements": [{"pos": ["space", "space"], "value": [0, 0, -10, 0]}]},
+            {"feature": "curs", "statements": [{"cursive": first, "entry": None, "exit": [0, 0]}]},
+        ],
+        directory / "bare.otf",
+    )
+    path = directory / "kerned.otf"
+    ams_program.ensure_built()
+    path.write_bytes(compile_exec.with_kern(bare.read_bytes(), kern.lookup_document(resolution, cells)))
+    font = TTFont(str(path))
+    typed = {name: chr(0xE000 + at) for at, name in enumerate(sorted(records))}
+    for subtable in font["cmap"].tables:
+        if subtable.isUnicode():
+            subtable.cmap |= {ord(character): name for name, character in typed.items()}
+    font.save(str(path))
+    shaper = Shaper(path)
+    moved = {}
+    for left, right in itertools.product(typed, repeat=2):
+        text = typed[left] + between + typed[right]
+        kerned, plain = (shaper.shape(text, frozenset(), kern=on)[0]["x_advance"] for on in (True, False))
+        if kerned != plain:
+            moved[(left, right)] = kerned - plain
+    return moved
 
 
 def breaks(*pairs: tuple[CellId, CellId], config: str = "default") -> Rows:
     return {config: [(left, right, "break") for left, right in pairs]}
-
-
-def resolve_spec(
-    spec: ResolvedSpec, rows: dict[str, list[tuple[CellId, CellId, str]]], ss10: bool = False
-) -> kern.KernResolution:
-    copies = (
-        {name: ss10_copy_name(name) for name, rune in spec.runes.items() if rune.codepoint is not None}
-        if ss10
-        else None
-    )
-    return kern.resolve(spec, tables(spec, rows), glyphs(spec, rows), copies)
 
 
 class KernError(Exception):
@@ -274,6 +287,20 @@ def unmatched(tree: Tree, rows: Rows) -> list[str]:
     return [message for code, message in caught.value.issues if code == "E-KERN-UNMATCHED"]
 
 
+KERN_STAGE = ams_program.REPO_ROOT / "engine" / "build-blood" / "fixtures" / "kern-stage"
+
+
+def test_the_blood_kern_stage_fixture_is_this_alphabet_over_the_registry_without_the_overlay(tmp_path):
+    """`kern_stage_tests.blood` tests the stage over `fixtures/kern-stage/`, so its files are the ones `checkout` writes by default."""
+    tree = checkout(tmp_path)
+    written = sorted(
+        path.relative_to(tree.root) for path in tree.root.rglob("*.yaml") if "schema" not in path.parts
+    )
+    assert written == sorted(path.relative_to(KERN_STAGE) for path in KERN_STAGE.rglob("*") if path.is_file())
+    for path in written:
+        assert (KERN_STAGE / path).read_bytes() == (tree.root / path).read_bytes(), path
+
+
 class TestTheBreakInvariant:
     def test_a_break_row_whose_left_cell_has_a_live_exit_is_refused(self, tmp_path):
         tree = checkout(tmp_path)
@@ -289,78 +316,6 @@ class TestTheBreakInvariant:
         tree = checkout(tmp_path)
         with pytest.raises(KernInternalError, match="qsTea.nope"):
             resolve(tree, breaks((IT, TEA_FULL)), joins=[("qsIt.sole", "qsTea.nope", "break")])
-
-
-class TestBreakOnlyMatching:
-    def test_a_record_kerns_the_break_and_never_the_join_of_the_same_two_runes(self, tmp_path):
-        spec = load(tmp_path, {"qsIt": [{"right": {"family": "qsTea"}, "by": -1}]})
-        joined = (cell("qsIt", "sole", None, "baseline"), cell("qsTea", "full", "baseline"), "baseline")
-        rows = {"default": [(IT, TEA_FULL, "break"), joined]}
-        resolution = resolve_spec(spec, rows)
-        assert values(resolution) == {("qsIt", "qsTea"): -1}
-        members = {member for pair in resolution.pairs for member in pair.members}
-        assert members == {(IT, TEA_FULL)}
-        assert joined[0] not in resolution.leading and joined[1] not in resolution.following
-
-
-class TestSides:
-    def test_a_rune_whose_cells_share_one_edge_is_one_side_named_by_the_family(self, tmp_path):
-        spec = load(tmp_path)
-        resolution = resolve_spec(spec, breaks((IT, TEA_FULL), (cell("qsIt", "sole", "baseline"), TEA_FULL)))
-        assert {side.name for side in resolution.leading.values()} == {"qsIt"}
-
-    def test_stances_with_different_edges_are_sides_named_by_stance(self, tmp_path):
-        spec = load(tmp_path)
-        resolution = resolve_spec(
-            spec, breaks((NO_LOOP, IT), (NO_FLIPPED, IT), (IT, NO_LOOP), (IT, NO_FLIPPED))
-        )
-        assert {resolution.leading[NO_LOOP].name, resolution.leading[NO_FLIPPED].name} == {
-            "qsNo[loop]",
-            "qsNo[flipped]",
-        }
-        assert {resolution.following[NO_LOOP].name, resolution.following[NO_FLIPPED].name} == {
-            "qsNo[loop]",
-            "qsNo[flipped]",
-        }
-
-    def test_a_state_that_redraws_the_facing_edge_names_its_side(self, tmp_path):
-        spec = load(tmp_path)
-        entered = cell("qsDay", "sole", "baseline")
-        resolution = resolve_spec(spec, breaks((cell("qsDay", "sole"), IT), (entered, IT)))
-        assert resolution.leading[cell("qsDay", "sole")].name == "qsDay[sole entry=none]"
-        assert resolution.leading[entered].name == "qsDay[sole entry=baseline]"
-
-    def test_a_bound_drawing_that_redraws_the_facing_edge_names_its_side(self, tmp_path):
-        spec = load(tmp_path)
-        bound = cell("qsDay", "sole", "baseline", None, "en-bind-low")
-        resolution = resolve_spec(
-            spec, breaks((cell("qsDay", "sole"), IT), (cell("qsDay", "sole", "baseline"), IT), (bound, IT))
-        )
-        assert resolution.leading[bound].name == "qsDay[sole entry=baseline bitmap=low]"
-        assert resolution.leading[cell("qsDay", "sole", "baseline")].name == "qsDay[sole entry=baseline]"
-
-    def test_a_padded_copy_names_a_following_side_by_its_bound_drawing(self, tmp_path):
-        spec = load(tmp_path)
-        padded = cell("qsTea", "half", None, "x-height", "ex-bind-padded-left-1")
-        plain = cell("qsTea", "half", None, "x-height")
-        resolution = resolve_spec(spec, breaks((IT, TEA_FULL), (IT, TEA_HALF), (IT, plain), (IT, padded)))
-        names = {one: resolution.following[one].name for one in (TEA_FULL, TEA_HALF, plain, padded)}
-        assert names == {
-            TEA_FULL: "qsTea[full]",
-            TEA_HALF: "qsTea[half exit=none]",
-            plain: "qsTea[half exit=x-height]",
-            padded: "qsTea[half exit=x-height bitmap=padded-left-1]",
-        }
-
-    def test_cells_that_differ_only_by_a_trim_are_one_mixed_side(self, tmp_path):
-        spec = load(tmp_path)
-        entered = cell("qsIt", "sole", "baseline")
-        trimmed = cell("qsIt", "sole", "baseline", None, "en-trim-1")
-        resolution = resolve_spec(spec, breaks((IT, TEA_FULL), (entered, TEA_FULL), (trimmed, TEA_FULL)))
-        side = resolution.leading[trimmed]
-        assert side == resolution.leading[entered] and side.name == "qsIt[sole entry=baseline]" and side.mixed
-        assert not resolution.leading[IT].mixed
-        assert [pair.mixed for pair in resolution.pairs if pair.leading == side] == ["leading"]
 
 
 class TestPrecedence:
@@ -819,25 +774,6 @@ class TestLigatureInheritance:
         assert values(resolution)[("qsUtter", "qsTea")] == -2
         assert values(resolution)[("qsDay_qsUtter", "qsTea")] == 0
 
-    def test_a_bitmap_record_of_the_component_decides_nothing_for_the_ligature(self, tmp_path):
-        """A ligature takes an inherited record on its `right:` alone, so a record for one drawing of ·Utter would reach every ·Day+Utter if the ligature took it."""
-        alphabet = _alphabet()
-        alphabet["qsUtter"]["stances"]["sole"]["bitmaps"] = {"low": {"bitmap": ["## "] * 6}}
-        records = [*self.UTTER_KERN, {"bitmap": "low", "right": {"family": ["qsTea", "qsIt"]}, "by": -4}]
-        spec = load(tmp_path, {"qsUtter": records}, alphabet=alphabet)
-        low = cell("qsUtter", "sole", "baseline", None, "en-bind-low")
-        rows = breaks(
-            (UTTER, NO_LOOP),
-            (UTTER, TEA_FULL),
-            (low, TEA_FULL),
-            (LIGATURE_FULL, IT),
-            (LIGATURE_FULL, TEA_FULL),
-        )
-        found = {member: pair.by for pair in resolve_spec(spec, rows).pairs for member in pair.members}
-        assert found[(low, TEA_FULL)] == -4
-        assert found[(LIGATURE_FULL, IT)] == -1
-        assert found[(LIGATURE_FULL, TEA_FULL)] == 0
-
     def test_an_opted_out_stance_inherits_nothing(self, tmp_path):
         tree = checkout(tmp_path, {"qsUtter": self.UTTER_KERN})
         rows = breaks(
@@ -873,43 +809,6 @@ class TestLigatureInheritance:
 
 
 class TestTheIsolatedOverlay:
-    def test_two_letters_that_always_join_get_a_facing_pair_only_ss10_reaches(self, tmp_path):
-        spec = load(tmp_path, {"qsIt": [{"right": {"family": "qsTea"}, "by": -1}]})
-        joined = (cell("qsIt", "sole", None, "baseline"), cell("qsTea", "full", "baseline"), "baseline")
-        resolution = resolve_spec(spec, {"default": [joined, (IT, NO_LOOP, "break")]}, ss10=True)
-        (pair,) = [
-            pair for pair in resolution.pairs if (pair.leading.name, pair.following.name) == ("qsIt", "qsTea")
-        ]
-        assert pair.configs == ("ss10",) and pair.by == -1 and pair.members == ((IT, TEA_FULL),)
-
-    def test_an_ss10_pair_joins_the_facing_pair_its_source_cells_already_meet_in(self, tmp_path):
-        spec = load(tmp_path)
-        resolution = resolve_spec(spec, breaks((IT, NO_LOOP)), ss10=True)
-        (pair,) = [
-            pair for pair in resolution.pairs if (pair.leading.name, pair.following.name) == ("qsIt", "qsNo")
-        ]
-        assert pair.configs == ("default", "ss10")
-
-    def test_ss10_covers_every_ordered_pair_of_letters_and_no_ligature(self, tmp_path):
-        spec = load(tmp_path)
-        resolution = resolve_spec(spec, {}, ss10=True)
-        letters = [name for name, rune in spec.runes.items() if rune.codepoint is not None]
-        reached = {(left.rune, right.rune) for pair in resolution.pairs for left, right in pair.members}
-        assert reached == {(left, right) for left in letters for right in letters}
-
-    def test_each_copy_takes_the_sides_of_the_cell_it_copies(self, tmp_path):
-        spec = load(tmp_path)
-        rows = breaks((NO_FLIPPED, IT), (NO_LOOP, IT))
-        copies = {
-            name: ss10_copy_name(name) for name, rune in spec.runes.items() if rune.codepoint is not None
-        }
-        realized = glyphs(spec, rows)
-        resolution = kern.resolve(spec, tables(spec, rows), realized, copies)
-        assert resolution.ss10_sources["qsNo.ss10"] == NO_LOOP
-        leading, following = resolution.glyph_sides(realized)
-        assert leading["qsNo.ss10"] == resolution.leading[NO_LOOP]
-        assert following["qsNo.ss10"] == resolution.following[NO_LOOP]
-        assert leading["qsNo.flipped"].name == "qsNo[flipped]"
 
     def test_a_record_whose_only_matches_are_ss10_pairs_is_not_unmatched(self, tmp_path):
         tree = checkout(
@@ -920,59 +819,11 @@ class TestTheIsolatedOverlay:
 
 
 class TestTheCoverageTable:
-    def test_rows_follow_code_point_order_with_the_ligature_after_its_lead(self, tmp_path):
-        spec = load(tmp_path, {"qsUtter": [{"right": {"family": "qsIt"}, "by": -1}]})
-        rows = breaks(
-            (LIGATURE_FULL, IT), (cell("qsDay", "sole"), IT), (UTTER, IT), (NO_LOOP, TEA_FULL), (IT, NO_LOOP)
-        )
-        resolution = kern.resolve(spec, tables(spec, rows), glyphs(spec, rows))
-        lines = kern_tables.kern_tsv(resolution).splitlines()
-        assert lines[0] == kern_tables.TSV_COMMENT
-        assert lines[1].split("\t") == list(kern.TSV_COLUMNS)
-        assert [line.split("\t")[0] for line in lines[2:]] == [
-            "qsDay",
-            "qsDay_qsUtter",
-            "qsNo",
-            "qsIt",
-            "qsUtter",
-        ]
-        assert [line.split("\t")[0] for line in lines[2:]] == [pair.leading.rune for pair in resolution.pairs]
-        inherited = next(line.split("\t") for line in lines[2:] if line.startswith("qsDay_qsUtter"))
-        assert inherited[4] == "-1" and inherited[5].endswith("qsUtter.yaml:kern[0]" + kern.INHERITED_MARK)
-        assert inherited[6] == "default" and inherited[7] == ""
 
     def test_the_rune_order_puts_each_ligature_after_its_lead(self, tmp_path):
         spec = resolve(checkout(tmp_path), {}).spec
         ordered = sorted(spec["runes"], key=lambda name: spec["order"][name])
         assert ordered == ["qsTea", "qsDay", "qsDay_qsUtter", "qsNo", "qsIt", "qsUtter"]
-
-
-class TestKerningStaysOutOfTheKernel:
-    def test_a_kern_block_leaves_the_spec_dump_byte_for_byte(self, tmp_path):
-        bare = load(tmp_path)
-        kerned = load(
-            tmp_path,
-            {
-                "qsNo": [{"stance": "flipped", "right": {"family": "qsTea", "stance": "half"}, "by": -1}],
-                "qsUtter": [{"right": {"family": "qsIt"}, "by": -1}],
-            },
-        )
-        assert kerned.runes["qsNo"].kern.records and not bare.runes["qsNo"].kern.records
-        assert kernel_io.spec_bytes(kerned) == kernel_io.spec_bytes(bare)
-
-    def test_the_kern_records_reach_the_kernel_in_the_kern_request(self, tmp_path):
-        """The kern records are in the kern request's payload (`kernel_io.kern_payload`), which a record moves."""
-        bare = kernel_io.kern_payload(load(tmp_path))
-        kerned = kernel_io.kern_payload(
-            load(tmp_path, {"qsUtter": [{"right": {"family": "qsIt"}, "by": -1}]})
-        )
-        assert kerned != bare and kerned["runes"]["qsUtter"]["records"][0]["by"] == -1
-
-    def test_a_parsed_dump_carries_no_kern_records(self, tmp_path):
-        kerned = load(tmp_path, {"qsIt": [{"right": {"family": "qsTea"}, "by": -1}]})
-        parsed = spec_dumps.spec_of(kernel_io.spec_json(kerned))
-        assert parsed.runes["qsIt"].kern.records == ()
-        assert kernel_io.spec_json(parsed) == kernel_io.spec_json(kerned)
 
 
 def zwnj_beside(
@@ -985,37 +836,7 @@ def zwnj_beside(
     }
 
 
-def zwnj_tables(
-    spec: ResolvedSpec,
-    rows: dict[str, list[tuple[CellId, CellId, str]]],
-    before: dict[str, list[CellId]],
-    after: dict[str, list[CellId]],
-) -> tuple[DecisionTable, JoinTable]:
-    """The table (`tables`) whose head lists `before` and `after`, by configuration, as the cells settled beside a ZWNJ."""
-    return tables(spec, rows, zwnj_beside(before, after))
-
-
-def realized(spec: ResolvedSpec, cells) -> dict:
-    return drawn_glyphs.realized(spec, cells)
-
-
 class TestTheZwnjPairs:
-    def test_every_cell_before_a_zwnj_meets_every_cell_after_one(self, tmp_path):
-        spec = load(tmp_path, {"qsNo": [{"right": {"family": "qsTea"}, "by": -1}]})
-        rows = breaks((IT, TEA_FULL))
-        built = zwnj_tables(spec, rows, {"default": [NO_LOOP, IT]}, {"default": [TEA_FULL_LOCKED]})
-        resolution = kern.resolve(spec, built, realized(spec, {IT, TEA_FULL, NO_LOOP, TEA_FULL_LOCKED}))
-        members = {member for pair in resolution.pairs for member in pair.members}
-        assert {(NO_LOOP, TEA_FULL_LOCKED), (IT, TEA_FULL_LOCKED), (IT, TEA_FULL)} <= members
-        assert values(resolution)[("qsNo", "qsTea")] == -1
-        (pair,) = [pair for pair in resolution.pairs if pair.leading.rune == "qsNo"]
-        assert pair.configs == ("default",) and pair.members == ((NO_LOOP, TEA_FULL_LOCKED),)
-
-    def test_a_locked_follower_takes_the_side_of_its_twin(self, tmp_path):
-        spec = load(tmp_path)
-        built = zwnj_tables(spec, breaks((IT, TEA_FULL)), {"default": [IT]}, {"default": [TEA_FULL_LOCKED]})
-        resolution = kern.resolve(spec, built, realized(spec, {IT, TEA_FULL, TEA_FULL_LOCKED}))
-        assert resolution.following[TEA_FULL_LOCKED] == resolution.following[TEA_FULL]
 
     @pytest.mark.parametrize("empty", ["before", "after", "both"])
     def test_a_head_that_lists_no_cell_on_one_side_of_a_zwnj_is_refused_when_a_letter_can_settle_there(
@@ -1032,249 +853,9 @@ class TestTheZwnjPairs:
         with pytest.raises(KernInternalError, match="lists no cell"):
             resolve(tree, rows, zwnj_beside(before, after))
 
-    def test_an_empty_zwnj_list_stands_when_the_registry_has_no_zwnj_token(self, tmp_path):
-        """The test registry has no ZWNJ token, so no letter can settle beside one, and a head with no ZWNJ cells adds no breaks and raises nothing."""
-        spec = load(tmp_path)
-        assert "zwnj" not in spec.registry.boundary_tokens
-        rows = breaks((IT, TEA_FULL))
-        built = zwnj_tables(spec, rows, {"default": []}, {"default": []})
-        resolution = kern.resolve(spec, built, realized(spec, {IT, TEA_FULL}))
-        assert {member for pair in resolution.pairs for member in pair.members} == {(IT, TEA_FULL)}
-
     def test_a_cell_beside_a_zwnj_with_a_live_side_facing_it_is_refused(self, tmp_path):
         tree = checkout(tmp_path)
         exiting = cell("qsIt", "sole", None, "baseline")
         beside = zwnj_beside({"default": [exiting]}, {"default": [TEA_FULL]})
         with pytest.raises(KernInternalError, match="live exit"):
             resolve(tree, breaks((IT, TEA_FULL)), beside)
-
-    def test_member_values_hold_each_kerned_break(self, tmp_path):
-        spec = load(tmp_path, {"qsNo": [{"right": {"family": "qsTea"}, "by": -1}]})
-        built = zwnj_tables(
-            spec, breaks((IT, TEA_FULL)), {"default": [NO_LOOP]}, {"default": [TEA_FULL_LOCKED]}
-        )
-        resolution = kern.resolve(spec, built, realized(spec, {IT, TEA_FULL, NO_LOOP, TEA_FULL_LOCKED}))
-        assert kern_tables.member_values(resolution) == {(NO_LOOP, TEA_FULL_LOCKED): -1}
-
-
-def kerning_of(
-    resolution: kern.KernResolution, cells, directory: Path, between: str = ""
-) -> dict[tuple[str, str], int]:
-    """What the kern lookup the font builder writes for `resolution` adds to the first of two glyphs, in font units, for each ordered pair it moves, over every glyph the resolution puts on a side and the settled cells `cells`, with the text `between` between the two. The font is one of those glyphs alone, with the features a kern request splices a lookup into, and each glyph is typed by a code point of its own."""
-    from fontTools.ttLib import TTFont
-
-    from engine.test_shaper import Shaper
-
-    leading, following = resolution.glyph_sides(cells)
-    records = {name: GlyphRecord(name=name, bitmap=("#",)) for name in (*leading, *following)}
-    records |= {record.name: record for record in cells.values()}
-    first = min(records)
-    bare = compile_runs.build_font(
-        records,
-        [
-            {"feature": "kern", "statements": [{"pos": ["space", "space"], "value": [0, 0, -10, 0]}]},
-            {"feature": "curs", "statements": [{"cursive": first, "entry": None, "exit": [0, 0]}]},
-        ],
-        directory / "bare.otf",
-    )
-    path = directory / "kerned.otf"
-    ams_program.ensure_built()
-    path.write_bytes(compile_exec.with_kern(bare.read_bytes(), kern.lookup_document(resolution, cells)))
-    font = TTFont(str(path))
-    typed = {name: chr(0xE000 + at) for at, name in enumerate(sorted(records))}
-    for subtable in font["cmap"].tables:
-        if subtable.isUnicode():
-            subtable.cmap |= {ord(character): name for name, character in typed.items()}
-    font.save(str(path))
-    shaper = Shaper(path)
-    moved = {}
-    for left, right in itertools.product(typed, repeat=2):
-        text = typed[left] + between + typed[right]
-        kerned, plain = (shaper.shape(text, frozenset(), kern=on)[0]["x_advance"] for on in (True, False))
-        if kerned != plain:
-            moved[(left, right)] = kerned - plain
-    return moved
-
-
-class TestTheKernLookup:
-    """The kern lookup the font builder plans and writes from this module's resolution (`kern.lookup_document`), and the check the review server makes of it in its own process (`KernResolution.check_joins`), whose words are the binary's."""
-
-    def _resolution(self, tmp_path, kerns):
-        spec = load(tmp_path, kerns)
-        rows = breaks((NO_LOOP, IT), (NO_FLIPPED, IT), (NO_LOOP, TEA_FULL), (IT, TEA_FULL), (IT, NO_LOOP))
-        cells = realized(spec, {IT, NO_LOOP, NO_FLIPPED, TEA_FULL})
-        return kern.resolve(spec, tables(spec, rows), cells), cells
-
-    @pytest.mark.parametrize("between", ["", "\u200c"])
-    def test_it_moves_every_member_pair_by_its_value_adjacent_and_across_a_zwnj(self, tmp_path, between):
-        resolution, cells = self._resolution(
-            tmp_path,
-            {
-                "qsNo": [{"right": {"family": "qsIt"}, "by": -1}],
-                "qsIt": [{"right": {"family": "qsTea"}, "by": 2}],
-            },
-        )
-        members = {
-            (cells[left].name, cells[right].name): value * 50
-            for (left, right), value in kern_tables.member_values(resolution).items()
-        }
-        assert set(members.values()) == {-50, 100}
-        assert {left for left, right in members if right == cells[IT].name} == {
-            cells[NO_LOOP].name,
-            cells[NO_FLIPPED].name,
-        }
-        assert kerning_of(resolution, cells, tmp_path, between) == members
-
-    def test_with_no_kerned_pair_it_moves_nothing(self, tmp_path):
-        resolution, cells = self._resolution(tmp_path, {})
-        assert resolution.pairs and kern.lookup_document(resolution, cells)["classes"]["values"] == []
-        assert kerning_of(resolution, cells, tmp_path) == {}
-
-    @pytest.mark.parametrize(
-        "anchored, anchor, message",
-        [
-            (IT, {"entry": (0, 5)}, "carries a cursive entry anchor at (0, 5) but follows a kerned break"),
-            (IT, {"entry_curs_only": (0, 0)}, "or give the stance's entry row `selectable: true`"),
-            (NO_LOOP, {"exit": (3, 0)}, "exits at (3, 0) but a kern record adjusts it"),
-        ],
-    )
-    def test_the_binary_and_the_check_refuse_a_lookup_that_could_move_a_join_in_the_same_words(
-        self, tmp_path, anchored, anchor, message
-    ):
-        resolution, cells = self._resolution(tmp_path, {"qsNo": [{"right": {"family": "qsIt"}, "by": -1}]})
-        resolution.check_joins(cells)
-        cells = {**cells, anchored: dataclasses.replace(cells[anchored], **anchor)}
-        with pytest.raises(kern.KernPlanError) as held:
-            resolution.check_joins(cells)
-        assert message in str(held.value)
-        with pytest.raises(compile_exec.FontCompileError) as refused:
-            kerning_of(resolution, cells, tmp_path)
-        assert str(refused.value) == str(held.value)
-
-    def test_an_anchor_on_a_side_no_value_moves_is_let_be(self, tmp_path):
-        """·Tea follows breaks whose value is 0 alone, and ·No leads one with a value, so only an exit on ·No or an entry on ·It could meet the lookup."""
-        resolution, cells = self._resolution(tmp_path, {"qsNo": [{"right": {"family": "qsIt"}, "by": -1}]})
-        cells[TEA_FULL] = dataclasses.replace(cells[TEA_FULL], entry=(0, 0), exit=(3, 0))
-        cells[NO_LOOP] = dataclasses.replace(cells[NO_LOOP], entry=(0, 0))
-        resolution.check_joins(cells)
-        assert set(kerning_of(resolution, cells, tmp_path).values()) == {-50}
-
-
-def _facing_value(document: dict, left: str, right: str) -> int | None:
-    """The kern `document` (`kern.classes_document`) gives `left` before `right` in font units, as the sweep's facts read it (`read_facts_kern` in engine/build-blood/sweep_facts.blood): the value of the facing pair of `left`'s leading side and `right`'s following side, or None when either glyph has no side on that face or the two sides never face."""
-    lead, follow = document["leading"].get(left), document["following"].get(right)
-    values = {(leading, following): by * fixtures.PIXEL for leading, following, by in document["values"]}
-    return None if lead is None or follow is None else values.get((lead, follow))
-
-
-class TestTheClassesDocument:
-    def test_the_document_names_every_glyph_s_sides_and_each_kerned_pair(self, tmp_path):
-        spec = load(tmp_path, {"qsNo": [{"right": {"family": "qsIt"}, "by": -1}]})
-        rows = breaks((NO_LOOP, IT), (IT, NO_LOOP))
-        cells = realized(spec, {IT, NO_LOOP})
-        resolution = kern.resolve(spec, tables(spec, rows), cells)
-        document = kern.classes_document(resolution, cells)
-        assert document["format"] == kern.KERN_CLASSES_FORMAT
-        assert document["leading"] == {"qsIt.sole": "qsIt", "qsNo.loop": "qsNo"}
-        assert document["values"] == [["qsNo", "qsIt", -1], ["qsIt", "qsNo", 0]]
-        assert _facing_value(document, "qsNo.loop", "qsIt.sole") == -50
-        assert _facing_value(document, "qsIt.sole", "qsNo.loop") == 0
-        assert _facing_value(document, "qsIt.sole", "qsTea.full") is None
-
-    def test_a_break_missing_from_the_stage_s_list_leaves_two_sides_that_never_face(self, tmp_path):
-        """The stage is handed `·No ·It` and `·It ·No` but not `·It ·It`, so ·It has a leading side and a following side, each from another break, and the two never face: the assignment gives the pair no value, so HarfBuzz shaping `·It ·It` reaches a break the conformance sweep reports as `kern-side` (`engine/sweep-blood/sweep.blood`'s `check_break_advances`) instead of reading it as an unkerned facing pair, while `·It ·No` is a facing pair with no kern."""
-        spec = load(tmp_path, {"qsNo": [{"right": {"family": "qsIt"}, "by": -1}]})
-        rows = breaks((NO_LOOP, IT), (IT, NO_LOOP))
-        cells = realized(spec, {IT, NO_LOOP})
-        document = kern.classes_document(kern.resolve(spec, tables(spec, rows), cells), cells)
-        assert "qsIt.sole" in document["leading"] and "qsIt.sole" in document["following"]
-        assert _facing_value(document, "qsIt.sole", "qsIt.sole") is None
-        assert _facing_value(document, "qsIt.sole", "qsNo.loop") == 0
-
-
-class TestTheKernelResolution:
-    """How `kern.resolve` decodes the kernel's `resolve-kern` answer (`kernel_exec.resolve_kern`) into a `KernResolution`; every test above holds what the kernel resolves, and these hold the decoding itself."""
-
-    def test_each_side_is_one_object_and_each_decider_is_the_spec_s_record(self, tmp_path):
-        spec = load(tmp_path, {"qsIt": [{"right": {"family": "qsTea"}, "by": -1}]})
-        entered = cell("qsIt", "sole", "baseline")
-        rows = breaks((IT, TEA_FULL), (entered, TEA_FULL))
-        resolution = kern.resolve(spec, tables(spec, rows), glyphs(spec, rows))
-        (pair,) = resolution.pairs
-        assert pair.leading is resolution.leading[IT] is resolution.leading[entered]
-        assert pair.following is resolution.following[TEA_FULL]
-        (decider,) = pair.deciders
-        assert decider.record is spec.runes["qsIt"].kern.records[0] and not decider.inherited
-        assert pair.configs == ("default",) and pair.members == ((IT, TEA_FULL), (entered, TEA_FULL))
-
-    def test_the_binarys_errors_are_raised_in_resolve_s_order(self, tmp_path, monkeypatch):
-        """An internal error comes first, then configurations the kernel names otherwise than the stage, then the authoring errors: the configurations are the break collection's, which comes before any record is matched."""
-        spec = load(tmp_path)
-        rows = breaks((IT, TEA_FULL))
-        issues = (("E-KERN-UNMATCHED", "x"),)
-
-        def answering(answer: kernel_exec.ResolvedKern) -> kern.KernResolution:
-            monkeypatch.setattr(kernel_exec, "resolve_kern", lambda *_args, **_kwargs: answer)
-            return kern.resolve(spec, tables(spec, rows), glyphs(spec, rows))
-
-        with pytest.raises(kern.KernInternalError, match="^a broken row$"):
-            answering(kernel_exec.ResolvedKern(internal="a broken row"))
-        with pytest.raises(
-            kern.KernInternalError,
-            match="names the configurations default where the stage names default, every-set, ss10",
-        ):
-            answering(
-                kernel_exec.ResolvedKern(breaks=kernel_exec.KernBreaks(configs=("default",)), issues=issues)
-            )
-        with pytest.raises(kern.KernError) as caught:
-            answering(
-                kernel_exec.ResolvedKern(
-                    breaks=kernel_exec.KernBreaks(configs=("default", TABLE, "ss10")), issues=issues
-                )
-            )
-        assert caught.value.issues == issues
-
-
-def with_records(spec: ResolvedSpec, rune: str, records: tuple[KernRecord, ...]) -> ResolvedSpec:
-    """The spec with `rune`'s kern records replaced by `records`, built by hand as engine/test_mini_fonts.py builds its records, with no provenance."""
-    block = KernBlock(records=records, inherits=spec.runes[rune].kern.inherits)
-    return dataclasses.replace(
-        spec, runes={**spec.runes, rune: dataclasses.replace(spec.runes[rune], kern=block)}
-    )
-
-
-class TestRecordsBuiltByHand:
-    """Records built by hand with no provenance (`with_records`), which reach orderings no loaded alphabet above reaches."""
-
-    def test_value_equal_records_are_one_record(self, tmp_path):
-        """Two records built equal in every field are one record (`KernRecords` in `engine/kernel-blood/kern_records.blood`): listed twice, a deciding record is named twice in an `E-KERN-NARROWER` message, and an unmatched one is reported once."""
-        spec = load(tmp_path)
-        entered = KernRecord(rune="qsIt", right=KernFollower(family=("qsTea",)), by=-1, entry="baseline")
-        rows = breaks((IT, TEA_FULL), (cell("qsIt", "sole", "baseline"), TEA_FULL))
-        with pytest.raises(kern.KernError) as caught:
-            resolve_spec(with_records(spec, "qsIt", (entered, entered)), rows)
-        ((code, message),) = caught.value.issues
-        assert (
-            code == "E-KERN-NARROWER"
-            and "qsIt.sole.en-y0 | qsTea.full (default, every-set) = -1 by None, None)" in message
-        )
-        day = KernRecord(rune="qsIt", right=KernFollower(family=("qsDay",)), by=-2)
-        with pytest.raises(kern.KernError) as caught:
-            resolve_spec(with_records(spec, "qsIt", (entered, day, entered, day)), rows)
-        assert caught.value.issues == (
-            (
-                "E-KERN-UNMATCHED",
-                "None {right: {family: qsDay}, by: -2} matches no break in any configuration: every pair it names joins, or the two never meet; remove it or correct what it names",
-            ),
-        )
-
-    def test_two_deciders_whose_text_is_equal_come_in_record_order(self, tmp_path):
-        """Two records with no provenance both write `None`, so their texts tie, and the two deciders come in the order the block lists the records."""
-        records = (
-            KernRecord(rune="qsIt", right=KernFollower(family=("qsTea", "qsNo")), by=-1),
-            KernRecord(rune="qsIt", right=KernFollower(family=("qsTea",)), by=-1),
-        )
-        spec = with_records(load(tmp_path), "qsIt", records)
-        (pair,) = resolve_spec(spec, breaks((IT, TEA_FULL))).pairs
-        assert [str(decider) for decider in pair.deciders] == ["None", "None"]
-        assert [decider.record for decider in pair.deciders] == list(records)

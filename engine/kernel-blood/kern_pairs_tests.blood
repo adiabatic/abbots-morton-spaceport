@@ -58,3 +58,20 @@ test "an error's text is written as JSON" {
     assert issues_answer(["default"], [KernIssue { code: "E-KERN-UNMATCHED", message: "a \"b\"\tc" }]) == "{\"configs\":[\"default\"],\"issues\":[[\"E-KERN-UNMATCHED\",\"a \\\"b\\\"\\tc\"]]}"
     assert internal_answer("a \"b\"") == "{\"internal\":\"a \\\"b\\\"\"}"
 }
+
+/// Two records equal in every field are one record: a deciding one listed twice is named twice, and an unmatched one listed twice is reported once, alone, with no narrower pair beside it.
+test "a record listed twice is named twice where it is narrower than its facing pair, and reported once where it is unmatched" {
+    let entered = kern_record_json("qsIt", r#"family=["qsTea"]"#, -1, "entry=baseline", 0)
+    let rows: Vec<str> = ["qsIt.sole qsTea.full break", "qsIt.sole.en-y0 qsTea.full break"]
+    let out = answer_of(pair_sketch(false, [entered.clone(), entered.clone()], [], rows))?
+    assert out.split("E-KERN-NARROWER").len() == 2 && out.contains("qsIt.sole.en-y0 | qsTea.full (default, every-set) = -1 by qsIt.yaml:kern[0], qsIt.yaml:kern[0]): a kern record tells apart")
+    let day = kern_record_json("qsIt", r#"family=["qsDay"]"#, -2, "", 1)
+    let unmatched = answer_of(pair_sketch(false, [entered.clone(), day.clone(), entered.clone(), day.clone()], [], rows))?
+    assert !unmatched.contains("E-KERN-NARROWER") && unmatched.split("E-KERN-UNMATCHED").len() == 2
+}
+
+/// Two records of one place write the same text, so they tie where a facing pair's deciders sort by text, and the one the block lists first comes first, though the other one's text as a record sorts before it.
+test "deciders whose text is the same come in the order their block lists them" {
+    let out = answer_of(pair_sketch(false, [kern_record_json("qsIt", r#"family=["qsTea"]"#, -1, "", 0), kern_record_json("qsIt", r#"family=["qsTea","qsNo"]"#, -1, "", 0)], [], ["qsIt.sole qsTea.full break"]))?
+    assert out.contains(r#""pairs":[[0,2,-1,[[0,false],[1,false]],1,[0]],"#)
+}

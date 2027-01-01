@@ -1,0 +1,40 @@
+rune: qsDay
+codepoint: 58963
+ductus:
+  sole: The sole motion.
+stances:
+  sole:
+    bitmap:
+    - '#'
+    - '#'
+    - '#'
+    - '#'
+    - '#'
+    - '#'
+    bitmaps:
+      reach:
+        bitmap:
+        - '# '
+        - '# '
+        - '# '
+        - '# '
+        - '# '
+        - '##'
+      low:
+        bitmap:
+        - '##'
+        - '##'
+        - '##'
+        - '##'
+        - '##'
+        - '##'
+    surface:
+      entries:
+        baseline:
+          x: 0
+          joined: reach
+      exits:
+        baseline:
+          x: 1
+          unjoined: safe
+    motion: sole

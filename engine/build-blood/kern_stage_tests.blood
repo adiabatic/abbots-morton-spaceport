@@ -1,4 +1,4 @@
-// Tests of the kern stage, over the letters and the isolated overlays of `overlay_index`.
+// Tests of the kern stage: over the letters and the isolated overlays of `overlay_index`, and over the checkout of `fixtures/kern-stage/`, the alphabet of `engine/fixtures/kern_tree.py` with a registry that declares no overlay, which a test writes with any of its files edited and a table of the rows it names, and loads, mints and resolves as `ams kern-check` does its base.
 namespace ams_build
 
 /// One kern record of ·Tea before ·It.
@@ -95,4 +95,328 @@ test "a table that lists no cell beside a ZWNJ where a letter settles is refused
     let (_pool, stage) = staged([stage_record(-2, "null", 0)], false)?
     let .Internal(message) = stage else { assert false }
     assert message.contains("windows head lists no cell before and after a ZWNJ")
+}
+
+priv const STAGE_TREE: str = "fixtures/kern-stage"
+priv const STAGE_TREE_FILES: [str; 8] = [
+    "glyph_data/script.yaml", "engine/ligature-omissions.yaml", "glyph_data/runes/qsDay.yaml", "glyph_data/runes/qsDay_qsUtter.yaml",
+    "glyph_data/runes/qsIt.yaml", "glyph_data/runes/qsNo.yaml", "glyph_data/runes/qsTea.yaml", "glyph_data/runes/qsUtter.yaml",
+]
+/// The head keys of the cells beside a boundary, in the head's order.
+priv const STAGE_BESIDE: [str; 6] = ["zwnj_before", "zwnj_after", "edge_before", "edge_after", "namer_dot_before", "namer_dot_after"]
+
+/// The fixture's text of a file, or the one `edits` gives it by its name.
+priv fn stage_tree_text(name: str, edits: [(str, str)]) -> str needs { std.sys.Fs } {
+    for edit in edits { if edit.0 == name { return edit.1.clone() } }
+    whole_text("$STAGE_TREE/$name")
+}
+
+/// A rune file of the fixture, its text `base` or the fixture's, with a `kern:` block of these records, each a flow mapping.
+priv fn stage_kern(rune: str, base: Option<str>, records: [str]) -> (str, str) needs { std.sys.Fs } {
+    let name = "glyph_data/runes/$rune.yaml"
+    let text = if base is .Some(given) { given.clone() } else { whole_text("$STAGE_TREE/$name") }
+    text.push("kern:\n")
+    for record in records { text.push("- $record\n") }
+    (name, text)
+}
+
+/// The fixture's registry with the isolated overlay `ss10`.
+priv fn overlay_registry() -> (str, str) needs { std.sys.Fs } {
+    ("glyph_data/script.yaml", edited_once(whole_text("$STAGE_TREE/glyph_data/script.yaml"), "features: {}\n", "features:\n  ss10: {kind: taste, description: \"isolated forms overlay\", overlay: isolated}\n"))
+}
+
+/// A cell of the head by its label: the rune, the stance, the height that an `en-y<n>` or an `ex-y<n>` names among the registry's, and the other words as its adjustments.
+priv fn stage_cell(label: str) -> str {
+    let words = label.split(".")
+    let entry = "null"
+    let exit = "null"
+    let adjustments: Vec<str> = []
+    for word in words[2..words.len()] {
+        if word.starts_with("en-y") {
+            entry = stage_height(word)
+        } else if word.starts_with("ex-y") {
+            exit = stage_height(word)
+        } else {
+            adjustments.push("\"$word\"")
+        }
+    }
+    "[\"${words[0]}\",\"${words[1]}\",$entry,$exit,[${std.text.join(adjustments, ",")}]]"
+}
+
+priv fn stage_height(word: str) -> str {
+    match word[4..word.len()] {
+        "0" => "\"baseline\"",
+        "5" => "\"x-height\"",
+        "6" => "\"y6\"",
+        _ => "\"top\"",
+    }
+}
+
+/// The head line of a table `every-set` of `default` alone: its cells are those that `rows`, each `left right junction` by label, and `beside` name, in the order first named, and its cells beside a boundary those that `beside` lists under each head key, in label order.
+priv fn stage_head(rows: [str], beside: [(str, [str])]) -> str {
+    let named: Vec<str> = []
+    for row in rows {
+        let words = row.split(" ")
+        named.push(words[0].clone())
+        named.push(words[1].clone())
+    }
+    for listed in beside { for label in listed.1 { named.push(label.clone()) } }
+    let cells: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for label in named { if seen.insert(label.clone()) { cells.push(stage_cell(label)) } }
+    let lists: Vec<str> = []
+    let masks: Vec<str> = []
+    for key in STAGE_BESIDE {
+        let labels: Vec<str> = []
+        for listed in beside { if listed.0 == key { for label in listed.1 { labels.push(label.clone()) } } }
+        labels.sort()
+        let quoted: Vec<str> = []
+        let ones: Vec<str> = []
+        for label in labels {
+            quoted.push("\"$label\"")
+            ones.push("1")
+        }
+        lists.push("\"$key\":[${std.text.join(quoted, ",")}]")
+        masks.push("\"$key\":[${std.text.join(ones, ",")}]")
+    }
+    "$WINDOWS_LINE_MARKER{\"config\":\"every-set\",\"inputs\":\"kern-tree\",\"identity_guard_rules\":0,\"cited_provenance\":[],\"cells\":[${std.text.join(cells, ",")}],\"deep_classes\":[],\"rules\":[],${std.text.join(lists, ",")},\"combinations\":{\"sets\":[],\"beside\":{${std.text.join(masks, ",")}},\"rules\":[]}}\n"
+}
+
+/// The join table of `rows`, each under `default`.
+priv fn stage_joins(rows: [str]) -> str {
+    let out = "# join table, config every-set, sets \nleft\tright\tjunction\textension\tunder\n"
+    for row in rows { out.push("${row.replace(" ", "\t")}\t0\t1\n") }
+    out
+}
+
+/// What the kern stage makes of the fixture's checkout, with the files that `edits` names in place of the fixture's, over a table of `rows` and `beside` (`stage_head`), as `ams kern-check` loads, mints and resolves a base: what it is resolved against, and the outcome.
+priv fn tree_stage(edits: [(str, str)], rows: [str], beside: [(str, [str])]) -> (CheckBench, StoreOutcome) needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, BuildError } {
+    let scratch = std.r#test.TempDir.with_prefix("ams-kern-stage")?
+    defer scratch.close()?
+    let root = "${scratch.path()}/checkout"
+    for name in STAGE_TREE_FILES {
+        std.sys.Fs.make_dir_all(ams_sweep.parent_path("$root/$name") ?? root)?
+        put_text("$root/$name", stage_tree_text(name, edits))?
+    }
+    std.sys.Fs.symlink(std.sys.Fs.resolve(package_file("../schema"))?, "$root/engine/schema")?
+    let build = "$root/engine/out/build"
+    std.sys.Fs.make_dir_all(build)?
+    write_chain_table(build, stage_head(rows, beside), stage_joins(rows), "kern-tree")?
+    let checkout = Checkout.at(root, .None)
+    let paths = gate_table_paths(checkout.directory)
+    let found = read_table(paths, head_stamp(paths)?)?
+    let loaded = load_store(checkout, .None)
+    let .Some(spec) = std.mem.replace(mut loaded.spec, .None) else { assert false }
+    let bench = check_bench(spec, move found, paths, Set.new())?
+    let outcome = check_store(mut bench, move loaded, [])
+    (move bench, move outcome)
+}
+
+/// The resolution of an outcome, which has to be there.
+priv fn resolved_stage(outcome: StoreOutcome) -> KernResolved {
+    let .Some(store) = outcome.resolved else { assert false }
+    store.resolved.clone()
+}
+
+/// Each facing pair as `lead | follow by`, in the stage's order.
+priv fn stage_values(found: KernResolved) -> Vec<str> {
+    let out: Vec<str> = []
+    for pair in found.sides.pairs[0..found.facing_pairs] { out.push("${found.sides.names[pair.0]} | ${found.sides.names[pair.1]} ${pair.2}") }
+    out
+}
+
+/// The side of a glyph on a face, by the side's index.
+priv fn stage_side(found: KernResolved, leading: bool, glyph: str) -> Option<u32> {
+    for entry in if leading { found.sides.leading } else { found.sides.following } { if entry.0 == glyph { return .Some(entry.1) } }
+    .None
+}
+
+/// The name of a glyph's side on a face, or `none`.
+priv fn side_named(found: KernResolved, leading: bool, glyph: str) -> str {
+    if stage_side(found, leading, glyph) is .Some(side) { found.sides.names[side].clone() } else { "none" }
+}
+
+/// The breaks of the facing pair whose sides are named `lead` and `follow`, each as `left right`, or, where both are empty, of every facing pair, each as `left right by`.
+priv fn stage_members(bench: CheckBench, found: KernResolved, lead: str, follow: str) -> Vec<str> fails { BuildError } {
+    let every = lead.is_empty() && follow.is_empty()
+    let out: Vec<str> = []
+    for at in 0..found.facing_pairs {
+        let pair = found.sides.pairs[at]
+        if !every && (found.sides.names[pair.0] != lead || found.sides.names[pair.1] != follow) { continue }
+        for member in found.members[at] {
+            let text = "${chain_label(bench.index, bench.pool, found.cells[member.0])?} ${chain_label(bench.index, bench.pool, found.cells[member.1])?}"
+            out.push(if every { "$text ${pair.2}" } else { text })
+        }
+    }
+    out
+}
+
+/// The row of `kern.tsv` for the facing pair whose sides are named `lead` and `follow`, split at its tabs.
+priv fn tsv_row(found: KernResolved, lead: str, follow: str) -> Vec<str> {
+    for line in found.tsv.lines() {
+        let columns = line.split("\t")
+        if columns.len() == 8 && columns[1] == lead && columns[3] == follow { return columns }
+    }
+    []
+}
+
+/// A break and the join of the same two runes: a record kerns the break alone, and the join's cells are on no side.
+test "a record kerns a break and never the join of the same two runes" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let (bench, outcome) = tree_stage([stage_kern("qsIt", .None, ["{right: {family: qsTea}, by: -1}"])], ["qsIt.sole qsTea.full break", "qsIt.sole.ex-y0 qsTea.full.en-y0 baseline"], [])?
+        let found = resolved_stage(outcome)
+        assert stage_values(found) == ["qsIt | qsTea -1"]
+        assert stage_members(bench, found, "", "")? == ["qsIt.sole qsTea.full -1"]
+        assert stage_side(found, true, "qsIt.sole.ex-y0").is_none() && stage_side(found, false, "qsTea.full.en-y0").is_none()
+    }
+}
+
+/// A rune whose cells share one edge is one side named by the family, and stances with other edges are sides named by their stances, on both faces.
+test "cells that share an edge are one side, named by what tells them from the rune's other cells" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let (_bench, outcome) = tree_stage([], ["qsIt.sole qsTea.full break", "qsIt.sole.en-y0 qsTea.full break"], [])?
+        let found = resolved_stage(outcome)
+        assert side_named(found, true, "qsIt.sole") == "qsIt" && side_named(found, true, "qsIt.sole.en-y0") == "qsIt"
+        let (_bench, outcome) = tree_stage([], ["qsNo.loop qsIt.sole break", "qsNo.flipped qsIt.sole break", "qsIt.sole qsNo.loop break", "qsIt.sole qsNo.flipped break"], [])?
+        let found = resolved_stage(outcome)
+        for leading in [true, false] { assert side_named(found, leading, "qsNo.loop") == "qsNo[loop]" && side_named(found, leading, "qsNo.flipped") == "qsNo[flipped]" }
+    }
+}
+
+/// ·Day entered at the baseline is drawn from its `reach` binding, and its `low` drawing is bound, so each has a right-hand edge of its own; ·Tea's half stance exiting at the x-height has the left edge of the one exiting nowhere, and its padded copy one of its own.
+test "a state, a bound drawing or a padded copy that redraws the facing edge names its side" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let (_bench, outcome) = tree_stage([], ["qsDay.sole qsIt.sole break", "qsDay.sole.en-y0 qsIt.sole break"], [])?
+        let found = resolved_stage(outcome)
+        assert side_named(found, true, "qsDay.sole") == "qsDay[sole entry=none]" && side_named(found, true, "qsDay.sole.en-y0") == "qsDay[sole entry=baseline]"
+        let (_bench, outcome) = tree_stage([], ["qsDay.sole qsIt.sole break", "qsDay.sole.en-y0 qsIt.sole break", "qsDay.sole.en-y0.en-bind-low qsIt.sole break"], [])?
+        let found = resolved_stage(outcome)
+        assert side_named(found, true, "qsDay.sole.en-y0.en-bind-low") == "qsDay[sole entry=baseline bitmap=low]" && side_named(found, true, "qsDay.sole.en-y0") == "qsDay[sole entry=baseline]"
+        let (_bench, outcome) = tree_stage([], ["qsIt.sole qsTea.full break", "qsIt.sole qsTea.half break", "qsIt.sole qsTea.half.ex-y5 break", "qsIt.sole qsTea.half.ex-y5.ex-bind-padded-left-1 break"], [])?
+        let found = resolved_stage(outcome)
+        let names: Vec<str> = []
+        for glyph in ["qsTea.full", "qsTea.half", "qsTea.half.ex-y5", "qsTea.half.ex-y5.ex-bind-padded-left-1"] { names.push(side_named(found, false, glyph)) }
+        assert names == ["qsTea[full]", "qsTea[half exit=none]", "qsTea[half exit=x-height]", "qsTea[half exit=x-height bitmap=padded-left-1]"]
+    }
+}
+
+/// A trim redraws no edge that a record can tell apart, so the trimmed ·It and the one it trims are one side, which `kern.tsv` marks mixed on its leading face, and the ·It not entered is a side of its own that is not.
+test "cells that differ by a trim alone are one mixed side" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let (_bench, outcome) = tree_stage([], ["qsIt.sole qsTea.full break", "qsIt.sole.en-y0 qsTea.full break", "qsIt.sole.en-y0.en-trim-1 qsTea.full break"], [])?
+        let found = resolved_stage(outcome)
+        assert stage_side(found, true, "qsIt.sole.en-y0.en-trim-1") == stage_side(found, true, "qsIt.sole.en-y0") && side_named(found, true, "qsIt.sole.en-y0") == "qsIt[sole entry=baseline]"
+        assert tsv_row(found, "qsIt[sole entry=baseline]", "qsTea")[7] == "leading" && tsv_row(found, side_named(found, true, "qsIt.sole"), "qsTea")[7] == ""
+    }
+}
+
+/// A ligature takes an inherited record on its `right:` alone, so a record for one drawing of ·Utter would reach every ·Day+Utter if the ligature took it: the bound ·Utter takes it, and the ligature takes the records of ·Utter's stance.
+test "a bitmap record of a component decides nothing for the ligature" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let drawn = edited_once(whole_text("$STAGE_TREE/glyph_data/runes/qsUtter.yaml"), "    surface:\n", "    bitmaps:\n      low:\n        bitmap: ['## ', '## ', '## ', '## ', '## ', '## ']\n    surface:\n")
+        let records = ["{right: {family: qsIt}, by: -1}", "{stance: sole, right: {family: qsNo}, by: -3}", "{entry: none, right: {family: qsTea}, by: -2}", "{bitmap: low, right: {family: [qsTea, qsIt]}, by: -4}"]
+        let (bench, outcome) = tree_stage([stage_kern("qsUtter", .Some(drawn), records)], ["qsUtter.sole qsNo.loop break", "qsUtter.sole qsTea.full break", "qsUtter.sole.en-y0.en-bind-low qsTea.full break", "qsDay_qsUtter.full qsIt.sole break", "qsDay_qsUtter.full qsTea.full break"], [])?
+        let breaks = stage_members(bench, resolved_stage(outcome), "", "")?
+        for wanted in ["qsUtter.sole.en-y0.en-bind-low qsTea.full -4", "qsDay_qsUtter.full qsIt.sole -1", "qsDay_qsUtter.full qsTea.full 0"] { assert breaks.contains(wanted) }
+    }
+}
+
+/// ·It and ·Tea always join, so only ss10's copies meet in a break, and its facing pair is reached under ss10 alone, at the record's value, with the two source cells' break as its member; ·It before ·No breaks in `default` too, and its ss10 break is of the same facing pair.
+test "two letters that always join meet in a facing pair that ss10 alone reaches" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let (bench, outcome) = tree_stage([overlay_registry(), stage_kern("qsIt", .None, ["{right: {family: qsTea}, by: -1}"])], ["qsIt.sole.ex-y0 qsTea.full.en-y0 baseline", "qsIt.sole qsNo.loop break"], [])?
+        let found = resolved_stage(outcome)
+        let row = tsv_row(found, "qsIt", "qsTea")
+        assert row[4] == "-1" && row[6] == "ss10"
+        assert stage_members(bench, found, "qsIt", "qsTea")? == ["qsIt.sole qsTea.full"]
+        let (_bench, outcome) = tree_stage([overlay_registry()], ["qsIt.sole qsNo.loop break"], [])?
+        assert tsv_row(resolved_stage(outcome), "qsIt", "qsNo")[6] == "default,ss10"
+    }
+}
+
+/// Over a table with no break, ss10 alone has every ordered pair of letters break, and no ligature; each copy is of the cell that settles in isolation, whose sides it takes on both faces.
+test "ss10 reaches every ordered pair of letters, and each copy takes its source's sides" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let (bench, outcome) = tree_stage([overlay_registry()], [], [])?
+        let found = resolved_stage(outcome)
+        let reached: Set<str> = Set.new()
+        for at in 0..found.facing_pairs { for member in found.members[at] { reached.insert("${bench.pool.resolve(found.cells[member.0].rune)} ${bench.pool.resolve(found.cells[member.1].rune)}") } }
+        let letters = ["qsTea", "qsDay", "qsNo", "qsIt", "qsUtter"]
+        assert reached.len() == 25
+        for left in letters { for right in letters { assert reached.contains("$left $right") } }
+        let (bench, outcome) = tree_stage([overlay_registry()], ["qsNo.flipped qsIt.sole break", "qsNo.loop qsIt.sole break"], [])?
+        let found = resolved_stage(outcome)
+        let sources: Vec<str> = []
+        for source in found.ss10_sources { sources.push("${bench.pool.resolve(source.0)}=${chain_label(bench.index, bench.pool, source.1)?}") }
+        assert sources.contains("qsNo.ss10=qsNo.loop")
+        for leading in [true, false] { assert stage_side(found, leading, "qsNo.ss10").is_some() && stage_side(found, leading, "qsNo.ss10") == stage_side(found, leading, "qsNo.loop") }
+        assert side_named(found, true, "qsNo.flipped") == "qsNo[flipped]"
+    }
+}
+
+/// `kern.tsv` has its comment, its columns, then a row for each facing pair in the stage's order, by the leading rune's code point with ·Day+Utter after ·Day; the ligature's row names ·Utter's record as inherited.
+test "kern.tsv lists the facing pairs by the leading rune's code point, each ligature after its lead" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let (_bench, outcome) = tree_stage([stage_kern("qsUtter", .None, ["{right: {family: qsIt}, by: -1}"])], ["qsDay_qsUtter.full qsIt.sole break", "qsDay.sole qsIt.sole break", "qsUtter.sole qsIt.sole break", "qsNo.loop qsTea.full break", "qsIt.sole qsNo.loop break"], [])?
+        let found = resolved_stage(outcome)
+        let lines = found.tsv.lines()
+        assert lines[0] == TSV_COMMENT && lines[1] == TSV_COLUMNS
+        let leads: Vec<str> = []
+        for line in lines[2..lines.len()] { leads.push(line.split("\t")[0].clone()) }
+        assert leads == ["qsDay", "qsDay_qsUtter", "qsNo", "qsIt", "qsUtter"]
+        let runes: Vec<str> = []
+        for pair in found.sides.pairs[0..found.facing_pairs] { runes.push(found.side_runes[pair.0].clone()) }
+        assert leads == runes
+        let inherited = tsv_row(found, "qsDay_qsUtter", "qsIt")
+        assert inherited[4] == "-1" && inherited[5].ends_with("qsUtter.yaml:kern[0] (inherited)") && inherited[6] == "default" && inherited[7] == ""
+    }
+}
+
+/// The head's cells before a ZWNJ each meet its cells after one in a break, and the facing pair of ·No and ·Tea holds that break alone; the locked ·Tea after the ZWNJ takes the side of the ·Tea it locks, and the one break with a value is ·No before it.
+test "every cell before a ZWNJ meets every cell after one, and a locked follower takes its twin's side" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let (bench, outcome) = tree_stage([stage_kern("qsNo", .None, ["{right: {family: qsTea}, by: -1}"])], ["qsIt.sole qsTea.full break"], [("zwnj_before", ["qsNo.loop", "qsIt.sole"]), ("zwnj_after", ["qsTea.full.locked"])])?
+        let found = resolved_stage(outcome)
+        let breaks = stage_members(bench, found, "", "")?
+        for wanted in ["qsNo.loop qsTea.full.locked -1", "qsIt.sole qsTea.full.locked 0", "qsIt.sole qsTea.full 0"] { assert breaks.contains(wanted) }
+        assert stage_values(found).contains("qsNo | qsTea -1")
+        assert tsv_row(found, "qsNo", "qsTea")[6] == "default" && stage_members(bench, found, "qsNo", "qsTea")? == ["qsNo.loop qsTea.full.locked"]
+        assert stage_side(found, false, "qsTea.full.locked").is_some() && stage_side(found, false, "qsTea.full.locked") == stage_side(found, false, "qsTea.full")
+        let kerned: Vec<str> = []
+        for member in found.member_values { kerned.push("${chain_label(bench.index, bench.pool, found.cells[member.0.0])?} ${chain_label(bench.index, bench.pool, found.cells[member.0.1])?} ${member.1}") }
+        assert kerned == ["qsNo.loop qsTea.full.locked -1"]
+    }
+}
+
+/// The fixture's registry has no ZWNJ token, so no letter can settle beside one, and a head with no cell beside a ZWNJ adds no break.
+test "a head with no cell beside a ZWNJ adds no break where the registry has no ZWNJ token" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let (bench, outcome) = tree_stage([], ["qsIt.sole qsTea.full break"], [])?
+        assert outcome.refusal.is_none() && stage_members(bench, resolved_stage(outcome), "", "")? == ["qsIt.sole qsTea.full 0"]
+    }
+}
+
+/// The value in pixels that a classes document gives the leading side of `left` before the following side of `right`, or none where either glyph has no side on that face or the two sides never face.
+priv fn facing_value(doc: ams_kernel.Json, left: str, right: str) -> Option<i64> {
+    let .Some(lead) = doc.field(request_field(doc, doc.root, "leading"), left) else { return .None }
+    let .Some(follow) = doc.field(request_field(doc, doc.root, "following"), right) else { return .None }
+    let listed = request_field(doc, doc.root, "values")
+    for at in 0..doc.len(listed) {
+        let value = doc.item(listed, at)
+        if doc.text(doc.item(value, 0)) == doc.text(lead) && doc.text(doc.item(value, 1)) == doc.text(follow) { return .Some(std.num.parse_i64(ams_sweep.json_value_text(doc, doc.item(value, 2))) ?? 0) }
+    }
+    .None
+}
+
+/// The classes document names each glyph's sides, the letters' copies and the word space among them, and each facing pair's value, the word space's after the letters'. The stage is handed `·No ·It` and `·It ·No` but not `·It ·It`, so ·It has a leading side and a following side, each from another break, that never face: HarfBuzz shaping `·It ·It` reaches a break the conformance sweep reports as `kern-side` (`engine/sweep-blood/sweep.blood`'s `check_break_advances`), while `·It ·No` is a facing pair with no kern.
+test "the classes document names each glyph's sides and each facing pair's value" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let (_bench, outcome) = tree_stage([stage_kern("qsNo", .None, ["{right: {family: qsIt}, by: -1}"])], ["qsNo.loop qsIt.sole break", "qsIt.sole qsNo.loop break"], [])?
+        let doc = ams_kernel.parse_json(resolved_stage(outcome).classes)?
+        assert doc.text(request_field(doc, doc.root, "format")) == "ams-kern-classes/2"
+        assert ams_sweep.json_value_text(doc, request_field(doc, doc.root, "leading")) == "{\"qsIt.sole\":\"qsIt\",\"qsIt.ss10\":\"qsIt\",\"qsNo.loop\":\"qsNo\",\"qsNo.ss10\":\"qsNo\",\"space\":\"space\"}"
+        assert ams_sweep.json_value_text(doc, request_field(doc, doc.root, "values")) == "[[\"qsNo\",\"qsIt\",-1],[\"qsIt\",\"qsNo\",0],[\"qsNo\",\"space\",-1],[\"qsIt\",\"space\",-1],[\"space\",\"qsIt\",0],[\"space\",\"qsNo\",0],[\"space\",\"space\",-1]]"
+        assert facing_value(doc, "qsNo.loop", "qsIt.sole") == .Some(-1) && facing_value(doc, "qsIt.sole", "qsNo.loop") == .Some(0)
+        assert facing_value(doc, "qsIt.sole", "qsIt.sole").is_none() && facing_value(doc, "qsIt.sole", "qsTea.full").is_none()
+    }
 }
