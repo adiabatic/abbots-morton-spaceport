@@ -1,8 +1,6 @@
-"""Tests for the kern stage, `engine/pipeline/kern.py`.
+"""Tests of the kern stage through `ams kern-check` (`engine/build-blood/kern_check.blood`): each test writes a checkout of the small alphabet of `engine/fixtures/kern_tree.py` with the kern records it names, and a table of the break and join rows it names, and reads the values, the deciders or the refusal that the command answers for the checkout's rune files. A test without the isolated overlay writes a registry that declares no `ss10`, so no ss10 configuration or ss10 break is reached, and `--runes` narrows the alphabet as `ams build --runes` does.
 
-Every test loads a small hand-written alphabet through the real loader (`spec_load.load_spec` over YAML written under `tmp_path`) and hands the stage join tables built in the test, so the stage's inputs are exactly the cells each test names and no test reads a live artifact. The glyphs are realized from those cells as `drawn_glyphs.mint_cell_glyphs` realizes them, named by their cell labels.
-
-The alphabet and the cells are `engine/fixtures/kern_tree.py`'s.
+`load`, `tables`, `values`, `realized` and `kerning_of` are what other modules' kern tests take from this one: they load the alphabet through the Python loader and hand the stage tables built in the test, the glyphs realized from those cells as `drawn_glyphs.mint_cell_glyphs` realizes them, named by their cell labels.
 """
 
 from __future__ import annotations
@@ -10,12 +8,15 @@ from __future__ import annotations
 import dataclasses
 import itertools
 import warnings
+from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 import yaml
 
-from engine.fixtures import compile_runs, drawn_glyphs, kern_tables, spec_dumps
+from engine.fixtures import compile_runs, drawn_glyphs, kern_tables, kern_tree, spec_dumps
 from engine.fixtures.inventory_check import ss10_copy_name
 from engine.pipeline import compile_exec, fixtures, kern, kernel_exec, kernel_io, spec_load
 from engine.pipeline.model import (
@@ -29,7 +30,15 @@ from engine.pipeline.model import (
 )
 from engine.pipeline.labels import features_for_config
 from engine.fixtures.settlement import cell_label
-from engine.pipeline.table import BESIDE_KEYS, TABLE, Combinations, DecisionTable, JoinRow, JoinTable
+from engine.pipeline.table import (
+    BESIDE_KEYS,
+    TABLE,
+    Combinations,
+    DecisionTable,
+    JoinRow,
+    JoinTable,
+    join_tsv,
+)
 from engine.tools import ams_program
 from engine.fixtures.kern_tree import (
     IT,
@@ -39,6 +48,7 @@ from engine.fixtures.kern_tree import (
     NO_LOOP,
     REGISTRY,
     REGISTRY_WITH_ZWNJ,
+    REGISTRY_WITHOUT_OVERLAY,
     TEA_FULL,
     TEA_FULL_LOCKED,
     TEA_HALF,
@@ -47,6 +57,10 @@ from engine.fixtures.kern_tree import (
     roomy_alphabet,
 )
 from engine.fixtures.kern_tree import alphabet as _alphabet
+
+Rows = dict[str, list[tuple[CellId, CellId, str]]]
+
+INHERITED_MARK = " (inherited)"
 
 
 def load(
@@ -108,13 +122,11 @@ def glyphs(spec: ResolvedSpec, rows: dict[str, list[tuple[CellId, CellId, str]]]
     return drawn_glyphs.realized(spec, cells)
 
 
-def breaks(
-    *pairs: tuple[CellId, CellId], config: str = "default"
-) -> dict[str, list[tuple[CellId, CellId, str]]]:
+def breaks(*pairs: tuple[CellId, CellId], config: str = "default") -> Rows:
     return {config: [(left, right, "break") for left, right in pairs]}
 
 
-def resolve(
+def resolve_spec(
     spec: ResolvedSpec, rows: dict[str, list[tuple[CellId, CellId, str]]], ss10: bool = False
 ) -> kern.KernResolution:
     copies = (
@@ -125,40 +137,158 @@ def resolve(
     return kern.resolve(spec, tables(spec, rows), glyphs(spec, rows), copies)
 
 
-def values(resolution: kern.KernResolution) -> dict[tuple[str, str], int]:
+class KernError(Exception):
+    """The kern stage's authoring errors over the rune files, each `(code, message)` in `issues`, in the order the command answers them."""
+
+    def __init__(self, issues: list[list[str]]):
+        self.issues = tuple((code, message) for code, message in issues)
+        super().__init__("\n".join(message for _code, message in self.issues))
+
+
+class KernInternalError(AssertionError):
+    """A broken invariant of the kern stage, or a table cell the rune files cannot draw."""
+
+
+@dataclass(frozen=True)
+class SpecIssue:
+    path: str
+    message: str
+
+
+class SpecError(Exception):
+    """The loader's refusal of the rune files: each issue by the path and the message the command answers it with, `<file>:<line> at <path>: <message>`."""
+
+    def __init__(self, refusal: dict[str, Any]):
+        self.issues = tuple(
+            SpecIssue(*text.split(" at ", 1)[1].split(": ", 1)) for _code, text in refusal["issues"]
+        )
+        super().__init__(refusal["message"])
+
+
+@dataclass(frozen=True)
+class Side:
+    name: str
+
+
+@dataclass(frozen=True)
+class Pair:
+    """A facing pair of the command's answer: its sides, its value and its deciders, each `<file>:<path>` with `INHERITED_MARK` after one that a ligature inherits."""
+
+    leading: Side
+    following: Side
+    by: int
+    deciders: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Resolution:
+    pairs: tuple[Pair, ...]
+    # The answer's `spec`: the store's runes, and the order key of every family of the registry.
+    spec: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class Tree:
+    """A checkout at `root`, and the runes `--runes` narrows its alphabet to, or None for the whole store."""
+
+    root: Path
+    narrowed_to: tuple[str, ...] | None = None
+
+
+def checkout(
+    tmp_path: Path,
+    kerns: dict[str, list[dict]] | None = None,
+    registry_text: str = REGISTRY_WITHOUT_OVERLAY,
+) -> Tree:
+    """Write a checkout of the test alphabet under `tmp_path`, each named rune's `kern:` block set to the records `kerns` gives it, over `registry_text` (the test registry without the isolated overlay by default), with no table yet."""
+    root = tmp_path / "checkout"
+    kern_tree.rune_files(root / "glyph_data" / "runes", kerns)
+    (root / "glyph_data" / "script.yaml").write_text(registry_text)
+    (root / "engine").mkdir()
+    (root / "engine" / "schema").symlink_to(spec_load.DEFAULT_SCHEMA_DIR, target_is_directory=True)
+    (root / "engine" / "ligature-omissions.yaml").write_text("[]\n")
+    return Tree(root)
+
+
+def narrowed(tree: Tree, names: Iterable[str]) -> Tree:
+    """The tree with its alphabet narrowed to `names`, as `ams build --runes` narrows one."""
+    return dataclasses.replace(tree, narrowed_to=tuple(names))
+
+
+def resolve(
+    tree: Tree,
+    rows: Rows,
+    beside: dict[str, dict[str, list[CellId]]] | None = None,
+    joins: list[tuple[str, str, str]] | None = None,
+) -> Resolution:
+    """What `ams kern-check` answers for the rune files of `tree` over a table of `rows`, each configuration's join rows, and `beside`, each configuration's cells beside a boundary by head key, with the rows of `joins`, each `(left, right, junction)` by label, in the join table in place of those of `rows` where it is given. A refusal is raised as `SpecError`, `KernError` or `KernInternalError`."""
+    spec = kern_tree.tree_spec(tree.root) if rows or beside else cast(ResolvedSpec, None)
+    joined = (
+        kern_tree.join_table(spec, rows, beside)
+        if joins is None
+        else join_tsv(JoinTable(TABLE, (), tuple(JoinRow(*row, 0, 1) for row in joins)))
+    )
+    kern_tree.write_table(tree.root / kern_tree.BUILD, kern_tree.table_line(spec, rows, beside), joined)
+    flags = () if tree.narrowed_to is None else (f"--runes={','.join(tree.narrowed_to)}",)
+    code, answer, told = kern_tree.kern_check(tree.root, kern_tree.request(), *flags)
+    assert code == 0 and answer is not None, told
+    base = answer["base"]
+    assert base is not None, answer["tables"]
+    refusal = base["refusal"]
+    if refusal is not None:
+        if refusal["stage"] == "spec":
+            raise SpecError(refusal)
+        if refusal["stage"] == "kern":
+            raise KernError(refusal["issues"])
+        raise KernInternalError(refusal["message"])
+    records = base["records"]
+    pairs = tuple(
+        Pair(
+            Side(lead),
+            Side(follow),
+            by,
+            tuple(
+                f"{records[at]['file']}:{records[at]['path']}{INHERITED_MARK if inherited else ''}"
+                for at, inherited in deciders
+            ),
+        )
+        for lead, follow, by, deciders in base["pairs"]
+    )
+    return Resolution(pairs, base["spec"])
+
+
+def values(resolution: kern.KernResolution | Resolution) -> dict[tuple[str, str], int]:
     return {(pair.leading.name, pair.following.name): pair.by for pair in resolution.pairs}
 
 
-def deciders(resolution: kern.KernResolution) -> dict[tuple[str, str], list[str]]:
+def deciders(resolution: kern.KernResolution | Resolution) -> dict[tuple[str, str], list[str]]:
     return {
         (pair.leading.name, pair.following.name): [str(decider) for decider in pair.deciders]
         for pair in resolution.pairs
     }
 
 
-def unmatched(spec: ResolvedSpec, rows) -> list[str]:
-    with pytest.raises(kern.KernError) as caught:
-        resolve(spec, rows)
+def unmatched(tree: Tree, rows: Rows) -> list[str]:
+    with pytest.raises(KernError) as caught:
+        resolve(tree, rows)
     return [message for code, message in caught.value.issues if code == "E-KERN-UNMATCHED"]
 
 
 class TestTheBreakInvariant:
     def test_a_break_row_whose_left_cell_has_a_live_exit_is_refused(self, tmp_path):
-        spec = load(tmp_path)
-        with pytest.raises(kern.KernInternalError, match="qsIt.sole.ex-y0"):
-            resolve(spec, breaks((cell("qsIt", "sole", None, "baseline"), TEA_FULL)))
+        tree = checkout(tmp_path)
+        with pytest.raises(KernInternalError, match="qsIt.sole.ex-y0"):
+            resolve(tree, breaks((cell("qsIt", "sole", None, "baseline"), TEA_FULL)))
 
     def test_a_join_row_with_a_declined_facing_side_is_refused(self, tmp_path):
-        spec = load(tmp_path)
-        with pytest.raises(kern.KernInternalError, match="exactly when"):
-            resolve(spec, {"default": [(cell("qsIt", "sole", None, "baseline"), TEA_FULL, "baseline")]})
+        tree = checkout(tmp_path)
+        with pytest.raises(KernInternalError, match="exactly when"):
+            resolve(tree, {"default": [(cell("qsIt", "sole", None, "baseline"), TEA_FULL, "baseline")]})
 
     def test_a_join_row_naming_no_minted_cell_is_refused(self, tmp_path):
-        spec = load(tmp_path)
-        decision, _joins = tables(spec, {})
-        table = (decision, JoinTable(TABLE, (), (JoinRow("qsIt.sole", "qsTea.nope", "break", 0, 1),)))
-        with pytest.raises(kern.KernInternalError, match="qsTea.nope"):
-            kern.resolve(spec, table, glyphs(spec, breaks((IT, TEA_FULL))))
+        tree = checkout(tmp_path)
+        with pytest.raises(KernInternalError, match="qsTea.nope"):
+            resolve(tree, breaks((IT, TEA_FULL)), joins=[("qsIt.sole", "qsTea.nope", "break")])
 
 
 class TestBreakOnlyMatching:
@@ -166,7 +296,7 @@ class TestBreakOnlyMatching:
         spec = load(tmp_path, {"qsIt": [{"right": {"family": "qsTea"}, "by": -1}]})
         joined = (cell("qsIt", "sole", None, "baseline"), cell("qsTea", "full", "baseline"), "baseline")
         rows = {"default": [(IT, TEA_FULL, "break"), joined]}
-        resolution = resolve(spec, rows)
+        resolution = resolve_spec(spec, rows)
         assert values(resolution) == {("qsIt", "qsTea"): -1}
         members = {member for pair in resolution.pairs for member in pair.members}
         assert members == {(IT, TEA_FULL)}
@@ -176,12 +306,14 @@ class TestBreakOnlyMatching:
 class TestSides:
     def test_a_rune_whose_cells_share_one_edge_is_one_side_named_by_the_family(self, tmp_path):
         spec = load(tmp_path)
-        resolution = resolve(spec, breaks((IT, TEA_FULL), (cell("qsIt", "sole", "baseline"), TEA_FULL)))
+        resolution = resolve_spec(spec, breaks((IT, TEA_FULL), (cell("qsIt", "sole", "baseline"), TEA_FULL)))
         assert {side.name for side in resolution.leading.values()} == {"qsIt"}
 
     def test_stances_with_different_edges_are_sides_named_by_stance(self, tmp_path):
         spec = load(tmp_path)
-        resolution = resolve(spec, breaks((NO_LOOP, IT), (NO_FLIPPED, IT), (IT, NO_LOOP), (IT, NO_FLIPPED)))
+        resolution = resolve_spec(
+            spec, breaks((NO_LOOP, IT), (NO_FLIPPED, IT), (IT, NO_LOOP), (IT, NO_FLIPPED))
+        )
         assert {resolution.leading[NO_LOOP].name, resolution.leading[NO_FLIPPED].name} == {
             "qsNo[loop]",
             "qsNo[flipped]",
@@ -194,14 +326,14 @@ class TestSides:
     def test_a_state_that_redraws_the_facing_edge_names_its_side(self, tmp_path):
         spec = load(tmp_path)
         entered = cell("qsDay", "sole", "baseline")
-        resolution = resolve(spec, breaks((cell("qsDay", "sole"), IT), (entered, IT)))
+        resolution = resolve_spec(spec, breaks((cell("qsDay", "sole"), IT), (entered, IT)))
         assert resolution.leading[cell("qsDay", "sole")].name == "qsDay[sole entry=none]"
         assert resolution.leading[entered].name == "qsDay[sole entry=baseline]"
 
     def test_a_bound_drawing_that_redraws_the_facing_edge_names_its_side(self, tmp_path):
         spec = load(tmp_path)
         bound = cell("qsDay", "sole", "baseline", None, "en-bind-low")
-        resolution = resolve(
+        resolution = resolve_spec(
             spec, breaks((cell("qsDay", "sole"), IT), (cell("qsDay", "sole", "baseline"), IT), (bound, IT))
         )
         assert resolution.leading[bound].name == "qsDay[sole entry=baseline bitmap=low]"
@@ -211,7 +343,7 @@ class TestSides:
         spec = load(tmp_path)
         padded = cell("qsTea", "half", None, "x-height", "ex-bind-padded-left-1")
         plain = cell("qsTea", "half", None, "x-height")
-        resolution = resolve(spec, breaks((IT, TEA_FULL), (IT, TEA_HALF), (IT, plain), (IT, padded)))
+        resolution = resolve_spec(spec, breaks((IT, TEA_FULL), (IT, TEA_HALF), (IT, plain), (IT, padded)))
         names = {one: resolution.following[one].name for one in (TEA_FULL, TEA_HALF, plain, padded)}
         assert names == {
             TEA_FULL: "qsTea[full]",
@@ -224,7 +356,7 @@ class TestSides:
         spec = load(tmp_path)
         entered = cell("qsIt", "sole", "baseline")
         trimmed = cell("qsIt", "sole", "baseline", None, "en-trim-1")
-        resolution = resolve(spec, breaks((IT, TEA_FULL), (entered, TEA_FULL), (trimmed, TEA_FULL)))
+        resolution = resolve_spec(spec, breaks((IT, TEA_FULL), (entered, TEA_FULL), (trimmed, TEA_FULL)))
         side = resolution.leading[trimmed]
         assert side == resolution.leading[entered] and side.name == "qsIt[sole entry=baseline]" and side.mixed
         assert not resolution.leading[IT].mixed
@@ -233,7 +365,7 @@ class TestSides:
 
 class TestPrecedence:
     def test_the_narrower_record_decides_and_a_zero_cancels_the_broader_one(self, tmp_path):
-        spec = load(
+        tree = checkout(
             tmp_path,
             {
                 "qsNo": [
@@ -244,7 +376,7 @@ class TestPrecedence:
             },
         )
         resolution = resolve(
-            spec, breaks((NO_LOOP, TEA_FULL), (NO_FLIPPED, TEA_FULL), (NO_FLIPPED, TEA_HALF))
+            tree, breaks((NO_LOOP, TEA_FULL), (NO_FLIPPED, TEA_FULL), (NO_FLIPPED, TEA_HALF))
         )
         assert values(resolution) == {
             ("qsNo[loop]", "qsTea[full]"): -2,
@@ -254,7 +386,7 @@ class TestPrecedence:
         assert deciders(resolution)[("qsNo[flipped]", "qsTea[full]")][0].endswith("qsNo.yaml:kern[1]")
 
     def test_overlapping_records_that_do_not_nest_and_disagree_are_incomparable(self, tmp_path):
-        spec = load(
+        tree = checkout(
             tmp_path,
             {
                 "qsNo": [
@@ -263,14 +395,14 @@ class TestPrecedence:
                 ]
             },
         )
-        with pytest.raises(kern.KernError) as caught:
-            resolve(spec, breaks((NO_LOOP, TEA_FULL), (NO_FLIPPED, TEA_FULL), (NO_FLIPPED, IT)))
+        with pytest.raises(KernError) as caught:
+            resolve(tree, breaks((NO_LOOP, TEA_FULL), (NO_FLIPPED, TEA_FULL), (NO_FLIPPED, IT)))
         (issue,) = caught.value.issues
         assert issue[0] == "E-KERN-INCOMPARABLE"
         assert "kern[0]" in issue[1] and "kern[1]" in issue[1] and "qsNo.flipped | qsTea.full" in issue[1]
 
     def test_records_with_the_same_match_set_and_different_values_are_incomparable(self, tmp_path):
-        spec = load(
+        tree = checkout(
             tmp_path,
             {
                 "qsIt": [
@@ -279,11 +411,11 @@ class TestPrecedence:
                 ]
             },
         )
-        with pytest.raises(kern.KernError, match="exactly the same breaks"):
-            resolve(spec, breaks((IT, TEA_FULL)))
+        with pytest.raises(KernError, match="exactly the same breaks"):
+            resolve(tree, breaks((IT, TEA_FULL)))
 
     def test_overlapping_records_that_agree_never_conflict(self, tmp_path):
-        spec = load(
+        tree = checkout(
             tmp_path,
             {
                 "qsNo": [
@@ -292,33 +424,49 @@ class TestPrecedence:
                 ]
             },
         )
-        resolution = resolve(spec, breaks((NO_LOOP, TEA_FULL), (NO_FLIPPED, TEA_FULL), (NO_FLIPPED, IT)))
+        resolution = resolve(tree, breaks((NO_LOOP, TEA_FULL), (NO_FLIPPED, TEA_FULL), (NO_FLIPPED, IT)))
         assert set(values(resolution).values()) == {-1}
         assert len(deciders(resolution)[("qsNo[flipped]", "qsTea")]) == 2
 
+    def test_deciders_sort_by_their_text(self, tmp_path):
+        """A facing pair's deciders sort by their text, so `kern[10]` comes before `kern[2]`: eleven records of one value, each naming ·Tea among other families, decide the one break."""
+        others = ("qsDay", "qsNo", "qsIt", "qsUtter")
+        families = [
+            ["qsTea", *more]
+            for count in range(len(others) + 1)
+            for more in itertools.combinations(others, count)
+        ][:11]
+        tree = checkout(tmp_path, {"qsIt": [{"right": {"family": family}, "by": -1} for family in families]})
+        (pair,) = resolve(tree, breaks((IT, TEA_FULL))).pairs
+        assert [str(decider).rsplit(":", 1)[1] for decider in pair.deciders] == [
+            "kern[0]",
+            "kern[10]",
+            *(f"kern[{index}]" for index in range(1, 10)),
+        ]
+
     def test_an_except_entry_carves_its_followers_out(self, tmp_path):
-        spec = load(
+        tree = checkout(
             tmp_path,
             {"qsIt": [{"right": {"family": "qsTea", "except": [{"stance": "half"}]}, "by": -1}]},
         )
-        resolution = resolve(spec, breaks((IT, TEA_FULL), (IT, TEA_HALF)))
+        resolution = resolve(tree, breaks((IT, TEA_FULL), (IT, TEA_HALF)))
         assert values(resolution) == {("qsIt", "qsTea[full]"): -1, ("qsIt", "qsTea[half]"): 0}
 
     def test_a_record_narrower_than_a_side_is_refused(self, tmp_path):
-        spec = load(tmp_path, {"qsIt": [{"entry": "baseline", "right": {"family": "qsTea"}, "by": -1}]})
-        with pytest.raises(kern.KernError, match="never narrower") as caught:
-            resolve(spec, breaks((IT, TEA_FULL), (cell("qsIt", "sole", "baseline"), TEA_FULL)))
+        tree = checkout(tmp_path, {"qsIt": [{"entry": "baseline", "right": {"family": "qsTea"}, "by": -1}]})
+        with pytest.raises(KernError, match="never narrower") as caught:
+            resolve(tree, breaks((IT, TEA_FULL), (cell("qsIt", "sole", "baseline"), TEA_FULL)))
         assert [code for code, _message in caught.value.issues] == ["E-KERN-NARROWER"]
 
 
 class TestUnmatched:
     def test_a_record_whose_only_pairs_join_is_unmatched(self, tmp_path):
-        spec = load(
+        tree = checkout(
             tmp_path,
             {"qsIt": [{"right": {"family": "qsTea"}, "by": -1}, {"right": {"family": "qsNo"}, "by": -1}]},
         )
         joined = (cell("qsIt", "sole", None, "baseline"), cell("qsTea", "full", "baseline"), "baseline")
-        (message,) = unmatched(spec, {"default": [joined, (IT, NO_LOOP, "break")]})
+        (message,) = unmatched(tree, {"default": [joined, (IT, NO_LOOP, "break")]})
         assert "qsIt.yaml:kern[0]" in message and "{right: {family: qsTea}, by: -1}" in message
 
     # ·Day is a rune the narrowed alphabet drops, and ·Tea one it keeps whose half stance meets no break, as fault-kit row 01's alphabet keeps ·Pea but never settles a half ·Pea exiting at the x-height.
@@ -335,17 +483,17 @@ class TestUnmatched:
     SMALL_ALPHABET_BREAKS = ((IT, NO_LOOP), (NO_FLIPPED, TEA_FULL))
 
     def test_a_narrowed_alphabet_reports_no_record_unmatched(self, tmp_path):
-        spec = spec_load.narrowed(load(tmp_path, self.STALE_ON_A_SMALL_ALPHABET), ["qsIt", "qsNo", "qsTea"])
-        assert spec.narrowed
-        assert values(resolve(spec, breaks(*self.SMALL_ALPHABET_BREAKS))) == {
+        tree = narrowed(checkout(tmp_path, self.STALE_ON_A_SMALL_ALPHABET), ["qsIt", "qsNo", "qsTea"])
+        resolution = resolve(tree, breaks(*self.SMALL_ALPHABET_BREAKS))
+        assert sorted(resolution.spec["runes"]) == ["qsIt", "qsNo", "qsTea"]
+        assert values(resolution) == {
             ("qsIt", "qsNo"): 0,
             ("qsNo", "qsTea"): 0,
         }
 
     def test_the_whole_alphabet_reports_the_same_records_unmatched(self, tmp_path):
-        spec = load(tmp_path, self.STALE_ON_A_SMALL_ALPHABET)
-        assert not spec.narrowed
-        messages = unmatched(spec, breaks(*self.SMALL_ALPHABET_BREAKS))
+        tree = checkout(tmp_path, self.STALE_ON_A_SMALL_ALPHABET)
+        messages = unmatched(tree, breaks(*self.SMALL_ALPHABET_BREAKS))
         assert len(messages) == 2
         assert any("qsIt.yaml:kern[0]" in message for message in messages)
         assert any(
@@ -355,56 +503,53 @@ class TestUnmatched:
         )
 
     def test_a_narrowed_alphabet_leaves_incomparable_records_to_the_whole_alphabets_build(self, tmp_path):
-        """The first two records overlap at `·It | ·Tea` and neither nests in the other, by their keys or by the breaks; the third names ·Tea, which the narrowed alphabet keeps, and matches no break. The narrowed spec reports none of them and kerns the overlap with the record listed first, and the same spec unmarked reports the two incomparable records and the unmatched one."""
-        spec = spec_load.narrowed(
-            load(
-                tmp_path,
-                {
-                    "qsIt": [
-                        {"right": {"family": ["qsTea", "qsNo"]}, "by": -1},
-                        {"right": {"family": ["qsTea", "qsIt"]}, "by": -2},
-                        {"right": {"family": "qsTea", "stance": "half"}, "by": -1},
-                    ]
-                },
-            ),
-            ["qsIt", "qsNo", "qsTea"],
+        """The first two records overlap at `·It | ·Tea` and neither nests in the other, by their keys or by the breaks; the third names ·Tea, which the narrowed alphabet keeps, and matches no break. The narrowed store reports none of them and kerns the overlap with the record listed first, and the whole store over the same breaks reports the two incomparable records and the unmatched one."""
+        tree = checkout(
+            tmp_path,
+            {
+                "qsIt": [
+                    {"right": {"family": ["qsTea", "qsNo"]}, "by": -1},
+                    {"right": {"family": ["qsTea", "qsIt"]}, "by": -2},
+                    {"right": {"family": "qsTea", "stance": "half"}, "by": -1},
+                ]
+            },
         )
         rows = breaks((IT, TEA_FULL), (IT, NO_LOOP), (IT, IT))
-        assert values(resolve(spec, rows)) == {
+        assert values(resolve(narrowed(tree, ["qsIt", "qsNo", "qsTea"]), rows)) == {
             ("qsIt", "qsTea"): -1,
             ("qsIt", "qsNo"): -1,
             ("qsIt", "qsIt"): -2,
         }
-        with pytest.raises(kern.KernError) as caught:
-            resolve(dataclasses.replace(spec, narrowed=False), rows)
+        with pytest.raises(KernError) as caught:
+            resolve(tree, rows)
         assert [code for code, _message in caught.value.issues] == ["E-KERN-INCOMPARABLE", "E-KERN-UNMATCHED"]
         assert "qsIt.yaml:kern[2]" in caught.value.issues[1][1]
 
     # No stance of the alphabet enters at the x-height, so this class of the registry has no member.
-    REGISTRY_WITH_AN_EMPTY_CLASS = REGISTRY.replace(
+    REGISTRY_WITH_AN_EMPTY_CLASS = REGISTRY_WITHOUT_OVERLAY.replace(
         "  can-enter-at-baseline: {can_enter_at: baseline}\n",
         "  can-enter-at-baseline: {can_enter_at: baseline}\n  can-enter-at-x-height: {can_enter_at: x-height}\n",
     )
 
     def test_a_family_outside_the_class_beside_it_is_refused_at_load(self, tmp_path):
-        with pytest.raises(spec_load.SpecError) as caught:
-            load(
-                tmp_path,
-                {"qsIt": [{"right": {"family": "qsTea", "class": "can-enter-at-x-height"}, "by": -1}]},
-                registry_text=self.REGISTRY_WITH_AN_EMPTY_CLASS,
-            )
+        tree = checkout(
+            tmp_path,
+            {"qsIt": [{"right": {"family": "qsTea", "class": "can-enter-at-x-height"}, "by": -1}]},
+            registry_text=self.REGISTRY_WITH_AN_EMPTY_CLASS,
+        )
+        with pytest.raises(SpecError) as caught:
+            resolve(tree, {})
         (issue,) = caught.value.issues
         assert issue.path == "kern[0].right.family"
         assert "'qsTea' is not in the class 'can-enter-at-x-height' beside it" in issue.message
 
     def test_a_record_whose_class_has_no_member_is_unmatched_on_the_whole_alphabet(self, tmp_path):
-        spec = load(
+        tree = checkout(
             tmp_path,
             {"qsIt": [{"right": {"class": "can-enter-at-x-height"}, "by": -1}]},
             registry_text=self.REGISTRY_WITH_AN_EMPTY_CLASS,
         )
-        assert not spec.narrowed
-        (message,) = unmatched(spec, breaks((IT, TEA_FULL)))
+        (message,) = unmatched(tree, breaks((IT, TEA_FULL)))
         assert "qsIt.yaml:kern[0]" in message
 
 
@@ -417,11 +562,11 @@ class TestNarrowedSides:
     TEA_HALF_PADDED = cell("qsTea", "half", None, "x-height", "ex-bind-padded-left-1")
 
     def test_the_whole_alphabet_kerns_the_side_a_stance_and_exit_name(self, tmp_path):
-        spec = load(tmp_path, self.HALF_EXITING)
+        tree = checkout(tmp_path, self.HALF_EXITING)
         rows = breaks(
             *((IT, one) for one in (TEA_FULL, TEA_HALF, self.TEA_HALF_EXITING, self.TEA_HALF_PADDED))
         )
-        assert values(resolve(spec, rows)) == {
+        assert values(resolve(tree, rows)) == {
             ("qsIt", "qsTea[full]"): 0,
             ("qsIt", "qsTea[half exit=none]"): 0,
             ("qsIt", "qsTea[half exit=x-height]"): -1,
@@ -439,33 +584,33 @@ class TestNarrowedSides:
     def test_a_narrowed_alphabet_splits_a_side_a_record_tells_apart_where_the_whole_alphabet_would_refuse(
         self, tmp_path, followers, sides
     ):
-        """Without the padded copy, ·Tea's two half cells share one side, the half stance's beside the full one's, or the rune's when no full ·Tea is reached. The narrowed spec splits that side, and only it, down to the exit states the record names, and kerns them as the whole alphabet does; the same spec unmarked refuses the record as narrower than the side."""
-        spec = spec_load.narrowed(load(tmp_path, self.HALF_EXITING), ["qsIt", "qsNo", "qsTea"])
+        """Without the padded copy, ·Tea's two half cells share one side, the half stance's beside the full one's, or the rune's when no full ·Tea is reached. The narrowed store splits that side, and only it, down to the exit states the record names, and kerns them as the whole alphabet does; the whole store over the same breaks refuses the record as narrower than the side."""
+        tree = checkout(tmp_path, self.HALF_EXITING)
         rows = breaks(*((IT, one) for one in followers))
-        assert values(resolve(spec, rows)) == {
+        assert values(resolve(narrowed(tree, ["qsIt", "qsNo", "qsTea"]), rows)) == {
             ("qsIt", "qsTea[half exit=none]"): 0,
             ("qsIt", "qsTea[half exit=x-height]"): -1,
             **{("qsIt", side): by for side, by in sides.items()},
         }
-        with pytest.raises(kern.KernError, match="never narrower") as caught:
-            resolve(dataclasses.replace(spec, narrowed=False), rows)
+        with pytest.raises(KernError, match="never narrower") as caught:
+            resolve(tree, rows)
         assert [code for code, _message in caught.value.issues] == ["E-KERN-NARROWER"]
 
     def test_a_narrowed_alphabet_splits_no_side_that_no_record_tells_apart(self, tmp_path):
-        spec = spec_load.narrowed(load(tmp_path), ["qsIt", "qsNo", "qsTea"])
-        assert values(resolve(spec, breaks((IT, TEA_HALF), (IT, self.TEA_HALF_EXITING)))) == {
+        tree = narrowed(checkout(tmp_path), ["qsIt", "qsNo", "qsTea"])
+        assert values(resolve(tree, breaks((IT, TEA_HALF), (IT, self.TEA_HALF_EXITING)))) == {
             ("qsIt", "qsTea"): 0
         }
 
     def test_a_narrowed_alphabet_leaves_a_record_narrower_than_a_whole_alphabet_side_to_that_build(
         self, tmp_path
     ):
-        """The record tells apart two leading cells of ·It that share one edge, as no alphabet's sides do: the whole alphabet refuses it, and a narrowed spec splits the leading side down to the entry states and reports nothing."""
-        spec = load(tmp_path, {"qsIt": [{"entry": "baseline", "right": {"family": "qsTea"}, "by": -1}]})
+        """The record tells apart two leading cells of ·It that share one edge, as no alphabet's sides do: the whole alphabet refuses it, and a narrowed store splits the leading side down to the entry states and reports nothing."""
+        tree = checkout(tmp_path, {"qsIt": [{"entry": "baseline", "right": {"family": "qsTea"}, "by": -1}]})
         rows = breaks((IT, TEA_FULL), (cell("qsIt", "sole", "baseline"), TEA_FULL))
-        with pytest.raises(kern.KernError, match="never narrower"):
-            resolve(spec, rows)
-        narrow = spec_load.narrowed(spec, ["qsIt", "qsNo", "qsTea"])
+        with pytest.raises(KernError, match="never narrower"):
+            resolve(tree, rows)
+        narrow = narrowed(tree, ["qsIt", "qsNo", "qsTea"])
         assert values(resolve(narrow, rows)) == {
             ("qsIt[sole entry=none]", "qsTea"): 0,
             ("qsIt[sole entry=baseline]", "qsTea"): -1,
@@ -473,7 +618,7 @@ class TestNarrowedSides:
 
 
 class TestNarrowedPrecedence:
-    """A narrowed alphabet's breaks are not the whole alphabet's, so two records whose match sets nest over the whole alphabet can match the same breaks over a small one, or stop nesting, and a narrowed spec orders two records by their keys before its own breaks (`engine/kernel-blood/kern_records.blood`'s **Precedence.** paragraph). Each test hands the whole alphabet's breaks to the spec as loaded and a small alphabet's to the same spec narrowed to ·It, ·No and ·Tea."""
+    """A narrowed alphabet's breaks are not the whole alphabet's, so two records whose match sets nest over the whole alphabet can match the same breaks over a small one, or stop nesting, and a narrowed store orders two records by their keys before its own breaks (`engine/kernel-blood/kern_records.blood`'s **Precedence.** paragraph). Each test asks over the whole alphabet's breaks for the store as written, and over a small alphabet's for the store narrowed to ·It, ·No and ·Tea and for the whole store, which does not know the breaks are a small alphabet's."""
 
     SMALL = ["qsIt", "qsNo", "qsTea"]
     DAY = cell("qsDay", "sole")
@@ -552,18 +697,18 @@ class TestNarrowedPrecedence:
     def test_records_whose_keys_nest_resolve_as_over_the_whole_alphabet_where_a_small_one_ties_them(
         self, tmp_path, kerns, whole_rows, small_rows, whole, small
     ):
-        """The second record's keys hold the first's, so its breaks lie inside the first's on every alphabet. Over the small alphabet's breaks the two match the same ones: the narrowed spec kerns them as the whole alphabet does, and the same spec unmarked refuses them as incomparable."""
-        spec = load(tmp_path, kerns)
-        assert values(resolve(spec, breaks(*whole_rows))) == whole
-        narrow = spec_load.narrowed(spec, self.SMALL)
+        """The second record's keys hold the first's, so its breaks lie inside the first's on every alphabet. Over the small alphabet's breaks the two match the same ones: the narrowed store kerns them as the whole alphabet does, and the whole store over the same breaks refuses them as incomparable."""
+        tree = checkout(tmp_path, kerns)
+        assert values(resolve(tree, breaks(*whole_rows))) == whole
+        narrow = narrowed(tree, self.SMALL)
         assert values(resolve(narrow, breaks(*small_rows))) == small
-        with pytest.raises(kern.KernError, match="exactly the same breaks") as caught:
-            resolve(dataclasses.replace(narrow, narrowed=False), breaks(*small_rows))
+        with pytest.raises(KernError, match="exactly the same breaks") as caught:
+            resolve(tree, breaks(*small_rows))
         assert [code for code, _message in caught.value.issues] == ["E-KERN-INCOMPARABLE"]
 
     def test_records_a_ligature_inherits_resolve_by_their_keys_as_well(self, tmp_path):
-        """·Day+Utter's full stance takes ·Utter's two records, and the small alphabet brings it only before a half ·Tea, where the two match the same breaks: the narrowed spec kerns the inherited pair as the whole alphabet does, and the same spec unmarked refuses the two as incomparable."""
-        spec = load(
+        """·Day+Utter's full stance takes ·Utter's two records, and the small alphabet brings it only before a half ·Tea, where the two match the same breaks: the narrowed store kerns the inherited pair as the whole alphabet does, and the whole store over the same breaks refuses the two as incomparable."""
+        tree = checkout(
             tmp_path,
             {
                 "qsUtter": [
@@ -573,26 +718,26 @@ class TestNarrowedPrecedence:
             },
         )
         whole_rows = breaks((LIGATURE_FULL, TEA_FULL), (LIGATURE_FULL, TEA_HALF))
-        assert values(resolve(spec, whole_rows)) == {
+        assert values(resolve(tree, whole_rows)) == {
             ("qsDay_qsUtter", "qsTea[full]"): -1,
             ("qsDay_qsUtter", "qsTea[half]"): -2,
         }
-        narrow = spec_load.narrowed(spec, ["qsTea", "qsDay", "qsDay_qsUtter", "qsUtter"])
+        narrow = narrowed(tree, ["qsTea", "qsDay", "qsDay_qsUtter", "qsUtter"])
         small_rows = breaks((LIGATURE_FULL, TEA_HALF))
         resolution = resolve(narrow, small_rows)
         assert values(resolution) == {("qsDay_qsUtter", "qsTea"): -2}
         assert deciders(resolution)[("qsDay_qsUtter", "qsTea")] == [
-            str(spec.runes["qsUtter"].kern.records[1].provenance) + kern.INHERITED_MARK
+            "glyph_data/runes/qsUtter.yaml:kern[1]" + INHERITED_MARK
         ]
-        with pytest.raises(kern.KernError, match="through ligature inheritance"):
-            resolve(dataclasses.replace(narrow, narrowed=False), small_rows)
+        with pytest.raises(KernError, match="through ligature inheritance"):
+            resolve(tree, small_rows)
 
     def test_records_whose_keys_do_not_nest_are_ordered_by_the_narrowed_alphabets_breaks(self, tmp_path):
         """The small alphabet reaches the whole alphabet's breaks, so its own breaks nest the two records as the whole alphabet's do, and it kerns them alike."""
-        spec = load(tmp_path, {"qsNo": [self.FLIPPED_BEFORE_TEA, self.BEFORE_HALF_TEA]})
+        tree = checkout(tmp_path, {"qsNo": [self.FLIPPED_BEFORE_TEA, self.BEFORE_HALF_TEA]})
         kerned = {("qsNo[loop]", "qsTea"): -2, ("qsNo[flipped]", "qsTea"): -1}
-        assert values(resolve(spec, breaks(*self.WHOLE_FLIPPED_ROWS))) == kerned
-        narrow = spec_load.narrowed(spec, self.SMALL)
+        assert values(resolve(tree, breaks(*self.WHOLE_FLIPPED_ROWS))) == kerned
+        narrow = narrowed(tree, self.SMALL)
         assert values(resolve(narrow, breaks(*self.WHOLE_FLIPPED_ROWS))) == kerned
 
     @pytest.mark.parametrize(
@@ -603,38 +748,38 @@ class TestNarrowedPrecedence:
     def test_records_neither_the_keys_nor_the_narrowed_breaks_nest_take_the_record_listed_first(
         self, tmp_path, listed, by
     ):
-        """The small alphabet never settles a loop ·No, so the two records match the same breaks there, and nothing the narrowed spec holds says which one the whole alphabet's breaks put inside the other: it reports no conflict and kerns with the record listed first, which is the whole alphabet's pick only when that one is listed first. The same spec unmarked refuses the two as incomparable."""
-        spec = load(tmp_path, {"qsNo": list(listed)})
-        assert values(resolve(spec, breaks(*self.WHOLE_FLIPPED_ROWS)))[("qsNo[flipped]", "qsTea")] == -1
-        narrow = spec_load.narrowed(spec, self.SMALL)
+        """The small alphabet never settles a loop ·No, so the two records match the same breaks there, and nothing the narrowed store holds says which one the whole alphabet's breaks put inside the other: it reports no conflict and kerns with the record listed first, which is the whole alphabet's pick only when that one is listed first. The whole store over the same breaks refuses the two as incomparable."""
+        tree = checkout(tmp_path, {"qsNo": list(listed)})
+        assert values(resolve(tree, breaks(*self.WHOLE_FLIPPED_ROWS)))[("qsNo[flipped]", "qsTea")] == -1
+        narrow = narrowed(tree, self.SMALL)
         small_rows = breaks((NO_FLIPPED, TEA_HALF))
         assert values(resolve(narrow, small_rows)) == {("qsNo", "qsTea"): by}
-        with pytest.raises(kern.KernError, match="exactly the same breaks"):
-            resolve(dataclasses.replace(narrow, narrowed=False), small_rows)
+        with pytest.raises(KernError, match="exactly the same breaks"):
+            resolve(tree, small_rows)
 
     def test_records_whose_narrowed_breaks_stop_nesting_take_the_record_listed_first(self, tmp_path):
-        """The small alphabet settles a half ·Tea exiting at the x-height after ·It, which the whole alphabet never does, so neither record's breaks lie inside the other's there. The narrowed spec reports no conflict and kerns with the record listed first, here the whole alphabet's pick; the same spec unmarked refuses the two as incomparable."""
-        spec = load(tmp_path, self.HALF_OR_UNEXITED)
-        assert values(resolve(spec, breaks(*self.WHOLE_HALF_ROWS))) == {
+        """The small alphabet settles a half ·Tea exiting at the x-height after ·It, which the whole alphabet never does, so neither record's breaks lie inside the other's there. The narrowed store reports no conflict and kerns with the record listed first, here the whole alphabet's pick; the whole store over the same breaks refuses the two as incomparable."""
+        tree = checkout(tmp_path, self.HALF_OR_UNEXITED)
+        assert values(resolve(tree, breaks(*self.WHOLE_HALF_ROWS))) == {
             ("qsIt", "qsTea[full]"): -1,
             ("qsIt", "qsTea[half]"): -2,
         }
-        narrow = spec_load.narrowed(spec, self.SMALL)
+        narrow = narrowed(tree, self.SMALL)
         small_rows = breaks(*self.WHOLE_HALF_ROWS, (IT, self.TEA_HALF_EXITING))
         assert values(resolve(narrow, small_rows)) == {
             ("qsIt", "qsTea[full]"): -1,
             ("qsIt", "qsTea[half]"): -2,
         }
-        with pytest.raises(kern.KernError, match="neither one's breaks lie inside the other's"):
-            resolve(dataclasses.replace(narrow, narrowed=False), small_rows)
+        with pytest.raises(KernError, match="neither one's breaks lie inside the other's"):
+            resolve(tree, small_rows)
 
     def test_a_narrowed_alphabet_that_reaches_a_break_the_whole_one_never_does_can_order_records_the_keys_leave_unordered_the_other_way(
         self, tmp_path
     ):
-        """The small alphabet settles a half ·Tea exiting at the x-height after ·It and never a full ·Tea, so over its breaks the second record's lie inside the first's, the reverse of the whole alphabet's order. Neither record's keys hold the other's, so nothing the narrowed spec holds tells it the whole alphabet's order: it kerns the half ·Tea that exits nowhere with the second record, as its own breaks order them, where the whole alphabet kerns it with the first."""
-        spec = load(tmp_path, self.HALF_OR_UNEXITED)
-        assert values(resolve(spec, breaks(*self.WHOLE_HALF_ROWS)))[("qsIt", "qsTea[half]")] == -2
-        narrow = spec_load.narrowed(spec, self.SMALL)
+        """The small alphabet settles a half ·Tea exiting at the x-height after ·It and never a full ·Tea, so over its breaks the second record's lie inside the first's, the reverse of the whole alphabet's order. Neither record's keys hold the other's, so nothing the narrowed store holds tells it the whole alphabet's order: it kerns the half ·Tea that exits nowhere with the second record, as its own breaks order them, where the whole alphabet kerns it with the first."""
+        tree = checkout(tmp_path, self.HALF_OR_UNEXITED)
+        assert values(resolve(tree, breaks(*self.WHOLE_HALF_ROWS)))[("qsIt", "qsTea[half]")] == -2
+        narrow = narrowed(tree, self.SMALL)
         assert values(resolve(narrow, breaks((IT, TEA_HALF), (IT, self.TEA_HALF_EXITING)))) == {
             ("qsIt", "qsTea[half exit=none]"): -1,
             ("qsIt", "qsTea[half exit=x-height]"): -2,
@@ -649,8 +794,8 @@ class TestLigatureInheritance:
     ]
 
     def test_the_mapped_stance_takes_the_records_naming_its_source_stance_or_none(self, tmp_path):
-        spec = load(tmp_path, {"qsUtter": self.UTTER_KERN})
-        assert dict(spec.runes["qsDay_qsUtter"].kern.inherits) == {"full": "sole"}
+        tree = checkout(tmp_path, {"qsUtter": self.UTTER_KERN})
+        assert dict(kern_tree.tree_spec(tree.root).runes["qsDay_qsUtter"].kern.inherits) == {"full": "sole"}
         rows = breaks(
             (UTTER, IT),
             (UTTER, NO_LOOP),
@@ -659,17 +804,17 @@ class TestLigatureInheritance:
             (LIGATURE_FULL, NO_LOOP),
             (LIGATURE_FULL, TEA_FULL),
         )
-        resolution = resolve(spec, rows)
+        resolution = resolve(tree, rows)
         assert values(resolution)[("qsDay_qsUtter", "qsIt")] == -1
         assert values(resolution)[("qsDay_qsUtter", "qsNo")] == -3
         assert deciders(resolution)[("qsDay_qsUtter", "qsIt")] == [
-            str(spec.runes["qsUtter"].kern.records[0].provenance) + kern.INHERITED_MARK
+            "glyph_data/runes/qsUtter.yaml:kern[0]" + INHERITED_MARK
         ]
 
     def test_entry_and_bitmap_records_stay_with_the_component(self, tmp_path):
-        spec = load(tmp_path, {"qsUtter": self.UTTER_KERN})
+        tree = checkout(tmp_path, {"qsUtter": self.UTTER_KERN})
         resolution = resolve(
-            spec, breaks((UTTER, IT), (UTTER, NO_LOOP), (UTTER, TEA_FULL), (LIGATURE_FULL, TEA_FULL))
+            tree, breaks((UTTER, IT), (UTTER, NO_LOOP), (UTTER, TEA_FULL), (LIGATURE_FULL, TEA_FULL))
         )
         assert values(resolution)[("qsUtter", "qsTea")] == -2
         assert values(resolution)[("qsDay_qsUtter", "qsTea")] == 0
@@ -688,22 +833,22 @@ class TestLigatureInheritance:
             (LIGATURE_FULL, IT),
             (LIGATURE_FULL, TEA_FULL),
         )
-        found = {member: pair.by for pair in resolve(spec, rows).pairs for member in pair.members}
+        found = {member: pair.by for pair in resolve_spec(spec, rows).pairs for member in pair.members}
         assert found[(low, TEA_FULL)] == -4
         assert found[(LIGATURE_FULL, IT)] == -1
         assert found[(LIGATURE_FULL, TEA_FULL)] == 0
 
     def test_an_opted_out_stance_inherits_nothing(self, tmp_path):
-        spec = load(tmp_path, {"qsUtter": self.UTTER_KERN})
+        tree = checkout(tmp_path, {"qsUtter": self.UTTER_KERN})
         rows = breaks(
             (UTTER, IT), (UTTER, NO_LOOP), (UTTER, TEA_FULL), (LIGATURE_FULL, IT), (LIGATURE_BARE, IT)
         )
-        found = values(resolve(spec, rows))
+        found = values(resolve(tree, rows))
         assert found[("qsDay_qsUtter[full]", "qsIt")] == -1
         assert found[("qsDay_qsUtter[bare]", "qsIt")] == 0
 
     def test_every_record_of_the_ligatures_own_block_outranks_every_inherited_one(self, tmp_path):
-        spec = load(
+        tree = checkout(
             tmp_path,
             {
                 "qsUtter": self.UTTER_KERN,
@@ -713,17 +858,17 @@ class TestLigatureInheritance:
         rows = breaks(
             (UTTER, IT), (UTTER, NO_LOOP), (UTTER, TEA_FULL), (LIGATURE_FULL, IT), (LIGATURE_FULL, NO_LOOP)
         )
-        found = values(resolve(spec, rows))
+        found = values(resolve(tree, rows))
         assert found[("qsDay_qsUtter", "qsIt")] == 2
         assert found[("qsDay_qsUtter", "qsNo")] == 2
 
     def test_a_component_record_reached_only_through_the_ligature_is_matched(self, tmp_path):
-        spec = load(tmp_path, {"qsUtter": [{"right": {"family": "qsIt"}, "by": -1}]})
-        assert values(resolve(spec, breaks((LIGATURE_FULL, IT)))) == {("qsDay_qsUtter", "qsIt"): -1}
+        tree = checkout(tmp_path, {"qsUtter": [{"right": {"family": "qsIt"}, "by": -1}]})
+        assert values(resolve(tree, breaks((LIGATURE_FULL, IT)))) == {("qsDay_qsUtter", "qsIt"): -1}
 
     def test_an_unmatched_component_record_names_the_ligature_stances_that_inherit_it(self, tmp_path):
-        spec = load(tmp_path, {"qsUtter": [{"right": {"family": "qsTea"}, "by": -1}]})
-        (message,) = unmatched(spec, breaks((UTTER, IT), (LIGATURE_FULL, IT)))
+        tree = checkout(tmp_path, {"qsUtter": [{"right": {"family": "qsTea"}, "by": -1}]})
+        (message,) = unmatched(tree, breaks((UTTER, IT), (LIGATURE_FULL, IT)))
         assert "qsDay_qsUtter.full" in message
 
 
@@ -731,7 +876,7 @@ class TestTheIsolatedOverlay:
     def test_two_letters_that_always_join_get_a_facing_pair_only_ss10_reaches(self, tmp_path):
         spec = load(tmp_path, {"qsIt": [{"right": {"family": "qsTea"}, "by": -1}]})
         joined = (cell("qsIt", "sole", None, "baseline"), cell("qsTea", "full", "baseline"), "baseline")
-        resolution = resolve(spec, {"default": [joined, (IT, NO_LOOP, "break")]}, ss10=True)
+        resolution = resolve_spec(spec, {"default": [joined, (IT, NO_LOOP, "break")]}, ss10=True)
         (pair,) = [
             pair for pair in resolution.pairs if (pair.leading.name, pair.following.name) == ("qsIt", "qsTea")
         ]
@@ -739,7 +884,7 @@ class TestTheIsolatedOverlay:
 
     def test_an_ss10_pair_joins_the_facing_pair_its_source_cells_already_meet_in(self, tmp_path):
         spec = load(tmp_path)
-        resolution = resolve(spec, breaks((IT, NO_LOOP)), ss10=True)
+        resolution = resolve_spec(spec, breaks((IT, NO_LOOP)), ss10=True)
         (pair,) = [
             pair for pair in resolution.pairs if (pair.leading.name, pair.following.name) == ("qsIt", "qsNo")
         ]
@@ -747,7 +892,7 @@ class TestTheIsolatedOverlay:
 
     def test_ss10_covers_every_ordered_pair_of_letters_and_no_ligature(self, tmp_path):
         spec = load(tmp_path)
-        resolution = resolve(spec, {}, ss10=True)
+        resolution = resolve_spec(spec, {}, ss10=True)
         letters = [name for name, rune in spec.runes.items() if rune.codepoint is not None]
         reached = {(left.rune, right.rune) for pair in resolution.pairs for left, right in pair.members}
         assert reached == {(left, right) for left in letters for right in letters}
@@ -767,8 +912,10 @@ class TestTheIsolatedOverlay:
         assert leading["qsNo.flipped"].name == "qsNo[flipped]"
 
     def test_a_record_whose_only_matches_are_ss10_pairs_is_not_unmatched(self, tmp_path):
-        spec = load(tmp_path, {"qsNo": [{"right": {"family": "qsUtter"}, "by": -2}]})
-        resolution = resolve(spec, breaks((NO_LOOP, IT)), ss10=True)
+        tree = checkout(
+            tmp_path, {"qsNo": [{"right": {"family": "qsUtter"}, "by": -2}]}, registry_text=REGISTRY
+        )
+        resolution = resolve(tree, breaks((NO_LOOP, IT)))
         assert values(resolution)[("qsNo", "qsUtter")] == -2
 
 
@@ -795,8 +942,8 @@ class TestTheCoverageTable:
         assert inherited[6] == "default" and inherited[7] == ""
 
     def test_the_rune_order_puts_each_ligature_after_its_lead(self, tmp_path):
-        spec = load(tmp_path)
-        ordered = sorted(spec.runes, key=lambda name: kern.rune_order_key(spec, name))
+        spec = resolve(checkout(tmp_path), {}).spec
+        ordered = sorted(spec["runes"], key=lambda name: spec["order"][name])
         assert ordered == ["qsTea", "qsDay", "qsDay_qsUtter", "qsNo", "qsIt", "qsUtter"]
 
 
@@ -828,6 +975,16 @@ class TestKerningStaysOutOfTheKernel:
         assert kernel_io.spec_json(parsed) == kernel_io.spec_json(kerned)
 
 
+def zwnj_beside(
+    before: dict[str, list[CellId]], after: dict[str, list[CellId]]
+) -> dict[str, dict[str, list[CellId]]]:
+    """A head's cells beside a boundary that lists `before` and `after`, by configuration, as the cells settled beside a ZWNJ."""
+    return {
+        config: {"zwnj_before": before.get(config, []), "zwnj_after": after.get(config, [])}
+        for config in {*before, *after}
+    }
+
+
 def zwnj_tables(
     spec: ResolvedSpec,
     rows: dict[str, list[tuple[CellId, CellId, str]]],
@@ -835,11 +992,7 @@ def zwnj_tables(
     after: dict[str, list[CellId]],
 ) -> tuple[DecisionTable, JoinTable]:
     """The table (`tables`) whose head lists `before` and `after`, by configuration, as the cells settled beside a ZWNJ."""
-    beside = {
-        config: {"zwnj_before": before.get(config, []), "zwnj_after": after.get(config, [])}
-        for config in {*before, *after}
-    }
-    return tables(spec, rows, beside)
+    return tables(spec, rows, zwnj_beside(before, after))
 
 
 def realized(spec: ResolvedSpec, cells) -> dict:
@@ -869,15 +1022,15 @@ class TestTheZwnjPairs:
         self, tmp_path, empty
     ):
         """A registry with the ZWNJ token and an alphabet with a letter settle a cell on each side of a ZWNJ, so an empty list means the kernel missed them, and every pair across a ZWNJ would go unkerned."""
-        spec = load(tmp_path, registry_text=REGISTRY_WITH_ZWNJ)
+        tree = checkout(tmp_path, registry_text=REGISTRY_WITH_ZWNJ)
+        spec = kern_tree.tree_spec(tree.root)
         assert "zwnj" in spec.registry.boundary_tokens
         assert any(rune.codepoint is not None for rune in spec.runes.values())
         rows = breaks((IT, TEA_FULL))
         before = {"default": [] if empty in ("before", "both") else [IT]}
         after = {"default": [] if empty in ("after", "both") else [TEA_FULL_LOCKED]}
-        built = zwnj_tables(spec, rows, before, after)
-        with pytest.raises(kern.KernInternalError, match="lists no cell"):
-            kern.resolve(spec, built, realized(spec, {IT, TEA_FULL, TEA_FULL_LOCKED}))
+        with pytest.raises(KernInternalError, match="lists no cell"):
+            resolve(tree, rows, zwnj_beside(before, after))
 
     def test_an_empty_zwnj_list_stands_when_the_registry_has_no_zwnj_token(self, tmp_path):
         """The test registry has no ZWNJ token, so no letter can settle beside one, and a head with no ZWNJ cells adds no breaks and raises nothing."""
@@ -889,11 +1042,11 @@ class TestTheZwnjPairs:
         assert {member for pair in resolution.pairs for member in pair.members} == {(IT, TEA_FULL)}
 
     def test_a_cell_beside_a_zwnj_with_a_live_side_facing_it_is_refused(self, tmp_path):
-        spec = load(tmp_path)
+        tree = checkout(tmp_path)
         exiting = cell("qsIt", "sole", None, "baseline")
-        built = zwnj_tables(spec, breaks((IT, TEA_FULL)), {"default": [exiting]}, {"default": [TEA_FULL]})
-        with pytest.raises(kern.KernInternalError, match="live exit"):
-            kern.resolve(spec, built, realized(spec, {IT, TEA_FULL, exiting}))
+        beside = zwnj_beside({"default": [exiting]}, {"default": [TEA_FULL]})
+        with pytest.raises(KernInternalError, match="live exit"):
+            resolve(tree, breaks((IT, TEA_FULL)), beside)
 
     def test_member_values_hold_each_kerned_break(self, tmp_path):
         spec = load(tmp_path, {"qsNo": [{"right": {"family": "qsTea"}, "by": -1}]})
@@ -1099,7 +1252,7 @@ class TestRecordsBuiltByHand:
         entered = KernRecord(rune="qsIt", right=KernFollower(family=("qsTea",)), by=-1, entry="baseline")
         rows = breaks((IT, TEA_FULL), (cell("qsIt", "sole", "baseline"), TEA_FULL))
         with pytest.raises(kern.KernError) as caught:
-            resolve(with_records(spec, "qsIt", (entered, entered)), rows)
+            resolve_spec(with_records(spec, "qsIt", (entered, entered)), rows)
         ((code, message),) = caught.value.issues
         assert (
             code == "E-KERN-NARROWER"
@@ -1107,32 +1260,13 @@ class TestRecordsBuiltByHand:
         )
         day = KernRecord(rune="qsIt", right=KernFollower(family=("qsDay",)), by=-2)
         with pytest.raises(kern.KernError) as caught:
-            resolve(with_records(spec, "qsIt", (entered, day, entered, day)), rows)
+            resolve_spec(with_records(spec, "qsIt", (entered, day, entered, day)), rows)
         assert caught.value.issues == (
             (
                 "E-KERN-UNMATCHED",
                 "None {right: {family: qsDay}, by: -2} matches no break in any configuration: every pair it names joins, or the two never meet; remove it or correct what it names",
             ),
         )
-
-    def test_deciders_sort_by_their_text(self, tmp_path):
-        """A facing pair's deciders sort by their text, so `kern[10]` comes before `kern[2]`."""
-        records = tuple(
-            KernRecord(
-                rune="qsIt",
-                right=KernFollower(family=("qsTea",)),
-                by=-1,
-                provenance=Provenance("runes/qsIt.yaml", f"kern[{index}]"),
-            )
-            for index in range(11)
-        )
-        spec = with_records(load(tmp_path), "qsIt", records)
-        (pair,) = resolve(spec, breaks((IT, TEA_FULL))).pairs
-        assert [str(decider).rsplit(":", 1)[1] for decider in pair.deciders] == [
-            "kern[0]",
-            "kern[10]",
-            *(f"kern[{index}]" for index in range(1, 10)),
-        ]
 
     def test_two_deciders_whose_text_is_equal_come_in_record_order(self, tmp_path):
         """Two records with no provenance both write `None`, so their texts tie, and the two deciders come in the order the block lists the records."""
@@ -1141,6 +1275,6 @@ class TestRecordsBuiltByHand:
             KernRecord(rune="qsIt", right=KernFollower(family=("qsTea",)), by=-1),
         )
         spec = with_records(load(tmp_path), "qsIt", records)
-        (pair,) = resolve(spec, breaks((IT, TEA_FULL))).pairs
+        (pair,) = resolve_spec(spec, breaks((IT, TEA_FULL))).pairs
         assert [str(decider) for decider in pair.deciders] == ["None", "None"]
         assert [decider.record for decider in pair.deciders] == list(records)
