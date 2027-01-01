@@ -1,4 +1,4 @@
-// The kern recompile: a font this program wrote, with its rune kern lookups replaced by those that new rune kern code compiles to, and every other table as its bytes stand. It serves an edit that moves only runes' `kern:` blocks, such as one the review app's kerning view shows before a build makes it. The command `compile` runs it for a request whose format is `KERN_REQUEST_FORMAT`.
+// The kern recompile: a font this program wrote, with its rune kern lookups replaced by those that new rune kern code compiles to, and every other table as its bytes stand. It serves an edit that moves only runes' `kern:` blocks, such as one the review app's kerning view shows before a build makes it: `ams kern-check` recompiles the preview font this way (`kern_check.blood`).
 //
 // A whole compile compiles the rune kern code last, after the Latin features, the substitutions and the `curs` feature. Its lookups are thus the GPOS lookups after the last one that the `curs` feature names, the `kern` feature names them after its Latin lookups, and nothing before them names them. The recompile holds the font's GPOS to that shape and refuses any other. It compiles the new code alone against the font's own glyph order, and refuses a statement that the splice would lose (`fea_compile`). Then it puts the new lookups in the place of the old ones, with the lookup indices in them moved past the kept lookups, and names them in each `kern` feature. `head` takes the checksum adjustment the new bytes call for, and `OS/2` a new `usMaxContext` where the longest context changes. A font it writes is thus the font a whole compile of the same inputs writes.
 //
@@ -6,80 +6,14 @@
 //
 // **What it refuses.** Of the source font: a GPOS with no `curs` or no `kern` feature; a lookup before the cut, or a feature other than `kern`, that names a lookup after it; and a lookup after the cut that nothing reaches. Of the kern code: a feature other than `kern`, and a substitution, since GSUB is kept.
 //
-// **The request** is one JSON object, no object in it holding a key twice, with exactly these fields:
-// - `format`: `ams-compile-kern-request/1`.
-// - `fonts`: `{"regular": {"source", "output"}, "bold": …}`, with `bold` the same or null. A source is a font this program compiled, and its output may be the same path, which rewrites it. The two outputs differ.
-// - `kern`: null for no kerned pair, the path of the kern code as a JSON list of statements (`fea_code.blood`), or the resolution of the kern records that the code is written from, `{"classes", "anchors"}`. `classes` is the document `kern-classes.json` holds (`kern_stage.blood`), a pair of sides it leaves out has no kern, and the word space's sides are added where it leaves them out (`set_word_space`). `anchors` gives each settled cell's glyph that has an anchor its `[entry, exit]`, each `[x, y]` in pixels or null. A resolution whose lookup could move a join is refused, as a build refuses it (`emit_gpos.blood`).
-//
-// **The answer** is a compile's, and the fonts are put in place as a compile's are (`compile.blood`), so a source rewritten in place is its old bytes or its new ones whole. With `--timings` come `[t] compile_kern_read` (the request, the fonts and the kern code), `compile_kern_features`, `compile_kern_splice`, `compile_kern_write` and `compile_total`.
+// **The resolution** that the code is written from ([`resolved_kern_code`]) is given as `{"classes", "anchors"}` where a request carries it, as Junior's compile request does ([`kern_resolution`]): `classes` is the document `kern-classes.json` holds (`kern_stage.blood`), a pair of sides it leaves out has no kern, and the word space's sides are added where it leaves them out (`set_word_space`); `anchors` gives each settled cell's glyph that has an anchor its `[entry, exit]`, each `[x, y]` in pixels or null. A resolution whose lookup could move a join is refused, as a build refuses it (`emit_gpos.blood`).
 namespace ams_build
-
-/// The value of a kern request's `format`.
-pub const KERN_REQUEST_FORMAT: str = "ams-compile-kern-request/1"
 
 /// Where `usMaxContext` lies in `OS/2`.
 priv const KERN_CONTEXT_AT: u64 = 94
 
-/// Where a kern request's new rune kern code comes from.
-pub enum KernSource {
-    /// No kerned pair.
-    None,
-    /// The path of its statements.
-    Statements(str),
-    /// The sides and the values the code is written from, and the anchors of the glyphs that have one.
-    Resolution(KernSides, Map<str, KernEnds>),
-}
-
-/// A font to recompile: its style, the path it is read at and the path it is written at.
-@derive(Eq)
-pub struct KernFont { pub style: str, pub source: str, pub output: str }
-
-/// A kern request: its fonts, Regular first, and the kern.
-pub struct KernRequest { pub fonts: Vec<KernFont>, pub kern: KernSource }
-
 /// What a recompile makes: each font's bytes, in the order given, its count of glyphs, and the nanoseconds of the feature compiler and of the splice.
 pub struct Recompiled { pub fonts: Vec<Written>, pub glyphs: Vec<u64>, pub features: u64, pub splice: u64 }
-
-/// The document of a kern request, or none when the text is another request's. A text that is no JSON is another's, which refuses it.
-pub fn kern_request_document(text: str) -> Option<ams_kernel.Json> fails { BuildError } {
-    // A string can spell the format with escapes, so a text that lacks the format is another's only when it holds no escape.
-    if !text.contains(KERN_REQUEST_FORMAT) && !text.contains("\\") { return .None }
-    let read: Option<ams_kernel.Json> = try ams_kernel.parse_json(text)
-    let .Some(doc) = read else { return .None }
-    if doc.kind(doc.root) != .Object { return .None }
-    let .Some(told) = doc.field(doc.root, "format") else { return .None }
-    if !ams_sweep.is_the_text(doc, told, KERN_REQUEST_FORMAT) { return .None }
-    .Some(parse_request_json(text, KERN_REQUEST_FORMAT)?)
-}
-
-/// Reads the request a document holds.
-pub fn parse_kern_request(doc: ams_kernel.Json) -> KernRequest fails { BuildError } {
-    let top = doc.root
-    check_fields(doc, top, "the request", ["format", "fonts", "kern"])?
-    let named = request_field(doc, top, "fonts")
-    check_fields(doc, named, "fonts", ["regular", "bold"])?
-    let fonts: Vec<KernFont> = []
-    for (key, style) in [("regular", "Regular"), ("bold", "Bold")] {
-        let pair = request_field(doc, named, key)
-        if key == "bold" && doc.kind(pair) == .Null { continue }
-        check_fields(doc, pair, "fonts.$key", ["source", "output"])?
-        let source = request_text(doc, request_field(doc, pair, "source"), "fonts.$key.source")?
-        let output = request_text(doc, request_field(doc, pair, "output"), "fonts.$key.output")?
-        fonts.push(KernFont { style: style.clone(), source, output })
-    }
-    if fonts.len() == 2 && fonts[0].output == fonts[1].output { fail build_failure("fonts.regular.output and fonts.bold.output name one path") }
-    let kern = request_field(doc, top, "kern")
-    let source: KernSource = match doc.kind(kern) {
-        .Null => .None,
-        .String => .Statements(doc.text(kern).to_owned()),
-        .Object => {
-            let (sides, ends) = kern_resolution(doc, kern, "kern")?
-            .Resolution(sides, ends)
-        },
-        _ => fail build_failure("kern is ${ams_sweep.shape_of(doc, kern)}, not null, a path or a resolution"),
-    }
-    KernRequest { fonts, kern: source }
-}
 
 /// The index of a face's side of a name, a new one the first time the face names it.
 priv fn kern_side(mut sides: KernSides, mut held: Map<str, u32>, leads: bool, name: str) -> u32 {
@@ -496,35 +430,4 @@ priv fn kern_kept_tables(font: ams_sweep.FontFile, held: u64, max_context: u64) 
 priv fn kern_glyph_count(font: ams_sweep.FontFile) -> u64 {
     if font.find_table("maxp") is .Some(span) { if span.end - span.start >= 6 { return ams_sweep.be16(font.data, span.start + 4) } }
     0
-}
-
-/// Runs a kern request: recompiles its fonts, and writes them as a compile writes its own. `start` is when the run began.
-pub fn run_kern_request(doc: ams_kernel.Json, mut timings: CompileTimings, start: u64) -> Compiled needs { std.sys.Host, ams_sweep.Posix } fails { BuildError } {
-    let request = parse_kern_request(doc)?
-    let sources: Vec<Vec<u8>> = []
-    for font in request.fonts {
-        check_path(font.source)?
-        sources.push(std.sys.Fs.read(font.source) catch { std.sys.IoError { kind, .. } => fail build_failure("${font.source}: ${ams_kernel.io_text(kind)}") })
-    }
-    let kern: Vec<FeaStatement> = match request.kern {
-        .None => [],
-        .Statements(path) => parse_fea_code(font_data_text(path)?, path)?,
-        .Resolution(sides, ends) => resolved_kern_code(sides, ends)?,
-    }
-    timings.record("compile_kern_read", start)
-    let Recompiled { fonts, glyphs, features, splice } = recompile_kern(move sources, kern)?
-    timings.push("compile_kern_features", features, "")
-    timings.push("compile_kern_splice", splice, "")
-    let writing = std.sys.Clock.now()
-    let made = Compiled { files: [], fonts: [] }
-    let at: u64 = 0
-    for Written { bytes, tables } in move fonts {
-        made.fonts.push(FontEntry { style: request.fonts[at].style.clone(), path: request.fonts[at].output.clone(), glyphs: glyphs[at], bytes: bytes.len(), tables })
-        made.files.push(OutputFile { path: request.fonts[at].output.clone(), bytes })
-        at += 1
-    }
-    write_files(made.files)?
-    timings.record("compile_kern_write", writing)
-    timings.record("compile_total", start)
-    made
 }

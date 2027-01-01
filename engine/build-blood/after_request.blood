@@ -1,29 +1,23 @@
-// The request of `after-tables`, and the rule that every file the run writes, removes or hands over is a file of its own ([`distinct_files`]).
+// The request of the phases after the tables ([`AfterRequest`]), which `ams build` makes in memory (`BuildInputs.after_request` in `build_inputs.blood`), and the rule that every file the run writes or removes is a file of its own ([`distinct_files`]).
 //
-// A request is one JSON object with exactly these fields, no object in it holding a key twice:
+// A request holds:
 //
-// - `chain`: the glyph chain's request ([`read_chain_ask`]), with every `outputs` path null and `answered` empty, since this run writes the chain's files itself, and with both an `emit` and a `compile`. The `emit` answers the plan, and, exactly when `ship` names a path, the shipped order too, with `context` true. The `compile` names Bold's path, which read-back reads.
-// - `outputs`: the paths of `kern.tsv`, `readback_summary.json`, `kern-classes.json`, the glyph-facts sidecar and `pipeline_summary.json`, as `kern_tsv`, `readback_summary`, `kern_classes`, `glyph_facts` and `pipeline_summary`.
-// - `leftover`: null, or the path of a file to remove once the fonts are compiled, whether or not it exists.
-// - `ship`: null, or the path the shipped order goes to, a file or a pipe the caller hands the program (`/dev/fd/<number>`).
-// - `commit`: null, or the commit the `[t] readback` line names.
+// - `chain`: the glyph chain's request (`chain_request.blood`), with no `outputs` path and nothing `answered`, since this run writes the chain's files itself, and with both an `emit` and a `compile`. The `emit` answers the plan, and, exactly when the run hands the shipped order over (`hands`), the shipped order too, with `context` true. The `compile` names Bold's path, which read-back reads, and `fonts` holds the paths the compile names.
+// - `outputs`: the paths of `kern.tsv`, `readback_summary.json`, `kern-classes.json`, the glyph-facts sidecar and `pipeline_summary.json`.
+// - `leftover`: none, or the path of a file to remove once the fonts are compiled, whether or not it exists.
+// - `commit`: none, or the commit the `[t] readback` line names.
 // - `root`: the checkout the glyph files lie under, which a refusal of the intent's sources names a glyph file relative to.
-// - `inventory`: null for a run that writes no kern inventory, or the section [`read_inventory_section`] reads.
+// - `inventory`: none for a run that writes no kern inventory, or its pages, glyph-name map and target, and the kern records it resolves.
 //
-// **The rule.** What the run writes, stages, appends to, removes or hands over is distinct from every other such file, from every file the run reads, and from the run's own standard output and error. A request that breaks it is refused before anything is written or removed. These files are:
+// **The rule.** What the run writes, stages, appends to or removes is distinct from every other such file, from every file the run reads, and from the run's own standard output and error. A request that breaks it is refused before anything is written or removed. These files are:
 //
-// - Written, removed or handed over: the paths of `outputs`, the ones the chain's `emit` and `compile` name for their files, `leftover`, `ship` and the inventory's `target`.
+// - Written or removed: the paths of `outputs`, the ones the chain's `emit` and `compile` name for their files, `leftover` and the inventory's `target`.
 // - Appended to: the counts file, when the environment names one.
-// - Staged: the inventory's target and a `ship` that is a file to make are each filled at the path with `.partial` after it. The compile stages its files beside them under names that carry its process id, and removes a stopped run's ([`write_files`]), so no path of the run may have a name of that form in a directory the compile writes into. The compile writes through what stands at a staging name of its own, so anything there but a regular file with no other name is refused.
-// - Read: the spec, the request, a table's head, head file or join table, a glyph file, the glyph-name map, a Manual page and the inventory's glyph-name map.
+// - Staged: the inventory's target is filled at the path with `.partial` after it. The compile stages its files beside them under names that carry its process id, and removes a stopped run's ([`write_files`]), so no path of the run may have a name of that form in a directory the compile writes into. The compile writes through what stands at a staging name of its own, so anything there but a regular file with no other name is refused.
+// - Read: the spec, a table's head, head file or join table, a glyph file, the glyph-name map, a Manual page and the inventory's glyph-name map.
 //
-// Two paths are one file as [`FileReach.is`] tells. A path to write, append to, remove or hand over that nothing stands at must have an ASCII name, since a volume may take two Unicode spellings of a name for one, and nothing here tells them apart; where a file stands, its inode tells. A path that is a symbolic link to no file is refused, one the run reads among them, since a file the run makes could become what it reaches. So are a path to write or hand over whose directory does not exist, and a `ship` outside `/dev/` and `/proc/` that is a symbolic link, whose file an earlier run may have left.
+// Two paths are one file as [`FileReach.is`] tells. A path to write, append to or remove that nothing stands at must have an ASCII name, since a volume may take two Unicode spellings of a name for one, and nothing here tells them apart; where a file stands, its inode tells. A path that is a symbolic link to no file is refused, one the run reads among them, since a file the run makes could become what it reaches. So is a path to write whose directory does not exist.
 namespace ams_build
-
-pub const AFTER_REQUEST_FORMAT: str = "ams-after-tables-request/2"
-
-priv const AFTER_FIELDS: [str; 8] = ["format", "chain", "outputs", "leftover", "ship", "commit", "root", "inventory"]
-priv const AFTER_OUTPUT_FIELDS: [str; 5] = ["kern_tsv", "readback_summary", "kern_classes", "glyph_facts", "pipeline_summary"]
 
 /// Where each of the run's own files is written.
 pub struct AfterOutputs {
@@ -54,11 +48,10 @@ pub struct AfterRequest {
     pub fonts: AfterFonts,
     pub outputs: AfterOutputs,
     pub leftover: Option<str>,
-    pub ship: Option<str>,
     pub commit: Option<str>,
     pub root: str,
     pub inventory: Option<AfterInventory>,
-    /// Whether the emission's shipped order is handed over, at `ship` or to a caller in this process.
+    /// Whether the emission's shipped order is handed to the caller.
     pub hands: bool,
 }
 
@@ -70,72 +63,13 @@ pub struct FieldPath {
 
 priv fn field_path(field: str, path: str) -> FieldPath { FieldPath { field: field.clone(), path: path.clone() } }
 
-/// Parses a request's text.
-pub fn parse_after_request(text: str) -> AfterRequest fails { BuildError } {
-    let doc = parse_request_json(text, AFTER_REQUEST_FORMAT)?
-    read_after_request(doc, doc.root, false)?
-}
-
-/// Reads the request that a value of a document holds. With `in_memory` it is of a run that hands the shipped order to its caller in this process: one whose `ship` is null, and whose emission answers the order and its context all the same.
-pub fn read_after_request(doc: ams_kernel.Json, top: u32, in_memory: bool) -> AfterRequest fails { BuildError } {
-    check_mapping(doc, top, "the request")?
-    check_request_format(doc, top, AFTER_REQUEST_FORMAT)?
-    check_fields(doc, top, "the request", AFTER_FIELDS)?
-    let node = request_field(doc, top, "chain")
-    let chain = read_chain_ask(doc, node) catch { BuildError { message } => fail build_failure("chain: $message") }
-    let writes = !chain.chain.answered.is_empty()
-    for output in chain.chain.outputs.named() { writes = writes || output.1.is_some() }
-    if writes { fail build_failure("chain names a glyph chain file to write or answer, which this run writes itself: every `chain.outputs` path is null and `chain.answered` is empty") }
-    let ship = request_opt_name(doc, request_field(doc, top, "ship"), "ship")?
-    let hands = in_memory || ship.is_some()
-    if chain.emit.is_none() { fail build_failure("chain asks for no emission, whose plan read-back reads") }
-    if chain.emit is .Some(emit) {
-        if !emit.answered.contains("plan") { fail build_failure("chain.emit.answered does not list plan, which read-back reads as the emission serialized it") }
-        if in_memory && ship.is_some() { fail build_failure("ship names a path, where the run hands the shipped order over itself") }
-        if emit.answered.contains("emitted_order") != hands || emit.context != hands {
-            if in_memory { fail build_failure("chain.emit does not answer the shipped order and its context, which the run hands over: `emitted_order` in `chain.emit.answered` and `chain.emit.context` true") }
-            fail build_failure("chain.emit answers the shipped order and its context exactly when `ship` names where they go: `emitted_order` in `chain.emit.answered` and `chain.emit.context` true with a `ship` path, neither with a null `ship`")
-        }
-    }
-    let fonts = after_fonts(chain)?
-    let named = request_field(doc, top, "outputs")
-    check_fields(doc, named, "outputs", AFTER_OUTPUT_FIELDS)?
-    let paths: Vec<str> = []
-    for field in AFTER_OUTPUT_FIELDS { paths.push(request_name(doc, request_field(doc, named, field), "outputs.$field")?) }
-    let outputs = AfterOutputs { kern_tsv: paths[0].clone(), readback_summary: paths[1].clone(), kern_classes: paths[2].clone(), glyph_facts: paths[3].clone(), pipeline_summary: paths[4].clone() }
-    let leftover = request_opt_name(doc, request_field(doc, top, "leftover"), "leftover")?
-    let commit = request_opt_name(doc, request_field(doc, top, "commit"), "commit")?
-    let root = request_name(doc, request_field(doc, top, "root"), "root")?
-    let section = request_field(doc, top, "inventory")
-    let inventory: Option<AfterInventory> = .None
-    if doc.kind(section) != .Null {
-        let sources = read_inventory_section(doc, section)?
-        let kern = ams_kernel.parse_kern_payload(doc, node) catch { ams_kernel.IngestError { message } => fail build_failure("chain: kern: $message") }
-        inventory = .Some(AfterInventory { paths: sources, kern })
-    }
-    let request = AfterRequest { chain, fonts, outputs, leftover, ship, commit, root, inventory, hands }
-    let written = request.named_paths()
-    for at in 0..written.len() {
-        for earlier in 0..at { if written[earlier].path == written[at].path { fail build_failure("${written[at].field} names the path ${written[earlier].field} names, ${written[at].path}") } }
-    }
-    request
-}
-
-priv fn after_fonts(chain: ChainAsk) -> AfterFonts fails { BuildError } {
-    if chain.compile is .Some(compile) {
-        let .Some(bold) = compile.bold.clone() else { fail build_failure("chain.compile.outputs.bold is null, where the run compiles Bold beside Regular and reads both back") }
-        return AfterFonts { regular: compile.regular.clone(), bold, glyph_files: compile.glyph_files.clone(), glyph_names: compile.glyph_names.clone() }
-    }
-    fail build_failure("chain asks for no compile, whose fonts read-back reads")
-}
-
 /// The paths the compile writes, each with its field.
 priv fn AfterRequest.compiled_paths(request: AfterRequest) -> Vec<FieldPath> {
     let out: Vec<FieldPath> = [field_path("chain.compile.outputs.regular", request.fonts.regular), field_path("chain.compile.outputs.bold", request.fonts.bold)]
     out
 }
 
-/// Every path the request names for a file the run writes, removes or hands over: the chain's `emit` outputs and `compile` paths, then this run's own.
+/// Every path the request names for a file the run writes or removes: the chain's `emit` outputs and `compile` paths, then this run's own.
 pub fn AfterRequest.named_paths(request: AfterRequest) -> Vec<FieldPath> {
     let out: Vec<FieldPath> = []
     if request.chain.emit is .Some(emit) { for at in 0..EMITTED_TEXTS.len() { if emit.outputs[at] is .Some(path) { out.push(field_path("chain.emit.outputs.${EMITTED_TEXTS[at]}", path)) } } }
@@ -147,14 +81,13 @@ pub fn AfterRequest.named_paths(request: AfterRequest) -> Vec<FieldPath> {
     out.push(field_path("outputs.glyph_facts", own.glyph_facts))
     out.push(field_path("outputs.pipeline_summary", own.pipeline_summary))
     if request.leftover is .Some(path) { out.push(field_path("leftover", path)) }
-    if request.ship is .Some(path) { out.push(field_path("ship", path)) }
     if request.inventory is .Some(section) { out.push(field_path("inventory.target", section.paths.target)) }
     out
 }
 
-/// Every file the run reads, each with what names it: the spec dump at `spec`, the request at `request_name`, the table's head, head file and join table, the glyph files and the glyph-name map the compile and the intent read, and the inventory's pages and glyph-name map.
-pub fn AfterRequest.read_paths(request: AfterRequest, spec: str, request_name: str) -> Vec<FieldPath> {
-    let out: Vec<FieldPath> = [field_path("the spec", spec), field_path("the request", request_name)]
+/// Every file the run reads, each with what names it: the spec dump at `spec`, the table's head, head file and join table, the glyph files and the glyph-name map the compile and the intent read, and the inventory's pages and glyph-name map.
+pub fn AfterRequest.read_paths(request: AfterRequest, spec: str) -> Vec<FieldPath> {
+    let out: Vec<FieldPath> = [field_path("the spec", spec)]
     let table: view TablePaths = request.chain.chain.table
     out.push(field_path("chain.table.head", table.head))
     out.push(field_path("chain.table.head_file", table.head_file))
@@ -192,10 +125,10 @@ priv fn is_ascii_name(name: str) -> bool {
     true
 }
 
-/// Holds a request to the rule at the head of this file, over the spec dump at `spec` and the request at `request_name`. Of a file the run reads only a symbolic link to no file is refused: one that is not there or cannot be told is left to its reader.
-pub fn distinct_files(spec: str, request_name: str, request: AfterRequest) needs { ams_sweep.Posix, KernelPosix, std.sys.Fs, std.sys.Env } fails { BuildError } {
+/// Holds a request to the rule at the head of this file, over the spec dump at `spec`. Of a file the run reads only a symbolic link to no file is refused: one that is not there or cannot be told is left to its reader.
+pub fn distinct_files(spec: str, request: AfterRequest) needs { ams_sweep.Posix, KernelPosix, std.sys.Fs, std.sys.Env } fails { BuildError } {
     let read: Vec<TouchedFile> = []
-    for held in request.read_paths(spec, request_name) {
+    for held in request.read_paths(spec) {
         let found = path_reach(held.path)
         match move found {
             .Found { reach } => read.push(TouchedFile { reach, what: held.field.clone(), path: held.path.clone() }),
@@ -230,12 +163,6 @@ pub fn distinct_files(spec: str, request_name: str, request: AfterRequest) needs
         }
         written.push(TouchedFile { reach, what: field, path })
     }
-    if request.ship is .Some(path) {
-        if !names_a_descriptor(path) {
-            let found = try std.sys.Fs.lstat(path)
-            if found is .Ok(stat) { if stat.kind == .Symlink { fail build_failure("ship names $path, a symbolic link, where it names the file or the pipe itself") } }
-        }
-    }
     check_staging(request, streams, written, read)?
     check_compile_staging(request, streams, written, read)?
 }
@@ -247,21 +174,17 @@ priv fn path_reach(path: str) -> PathReach needs { ams_sweep.Posix, std.sys.Fs }
     file_reach(path)
 }
 
-/// Holds the files that the inventory and the shipped order are staged at to be none of the run's others.
+/// Holds the file that the inventory is staged at to be none of the run's others.
 priv fn check_staging(request: AfterRequest, streams: [(str, FileReach)], written: [TouchedFile], read: [TouchedFile]) needs { std.sys.Fs } fails { BuildError } {
     let asked: Vec<FieldPath> = []
     if request.inventory is .Some(section) { asked.push(field_path("inventory.target", section.paths.target)) }
-    if request.ship is .Some(path) { if is_staged_order(path) { asked.push(field_path("ship", path)) } }
-    let staged: Vec<FileReach> = []
     for held in asked {
         let staging = "${held.path}$PARTIAL_SUFFIX"
         let entry = staging_reach(staging) catch { std.sys.IoError { kind, .. } => fail build_failure("$staging: ${ams_kernel.io_text(kind)}") }
         if touched_as(written, entry) is .Some(at) { fail build_failure("${written[at].what} names the file ${held.field} is staged at: ${written[at].path} and $staging are one file") }
         if touched_as(read, entry) is .Some(at) { fail build_failure("${read[at].what} names the file ${held.field} is staged at: ${read[at].path} and $staging are one file") }
         if stream_as(streams, entry) is .Some(stream) { fail build_failure("${held.field} is staged at the run's own $stream: $staging") }
-        staged.push(entry)
     }
-    if staged.len() == 2 && staged[0].is(staged[1]) { fail build_failure("inventory.target and ship are staged at one file") }
 }
 
 /// Holds the names the compile stages its files under to be free for it, and no path of the run to have a name of that form in a directory it writes into.
@@ -309,19 +232,4 @@ pub fn file_links(path: str) -> Option<(bool, u64)> needs { KernelPosix } fails 
 priv fn is_free_to_fill(path: str) -> bool needs { KernelPosix } fails { std.os.Errno } {
     let .Some(found) = file_links(path)? else { return true }
     found.0 && found.1 == 1
-}
-
-/// Whether a `ship` path lies under `/dev/` or `/proc/`, where a path names a descriptor the caller holds.
-pub fn names_a_descriptor(path: str) -> bool needs { std.sys.Fs } {
-    let above = ams_sweep.parent_path(path) ?? ""
-    let real = try std.sys.Fs.resolve(if above.is_empty() { "." } else { above })
-    if real is .Ok(directory) { for root in ["/dev", "/proc"] { if directory == root || directory.starts_with("$root/") { return true } } }
-    false
-}
-
-/// Whether the shipped order at a `ship` path is a file the run makes, staged and renamed: a regular file or nothing at a path that names no descriptor.
-pub fn is_staged_order(path: str) -> bool needs { std.sys.Fs } {
-    if names_a_descriptor(path) { return false }
-    let found = try std.sys.Fs.lstat(path)
-    if found is .Ok(stat) { stat.kind == .File } else { true }
 }

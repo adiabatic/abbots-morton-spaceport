@@ -1,40 +1,48 @@
-// The tests of the request of `after-tables` and of its rule that every file a run writes is a file of its own.
+// The tests of the rule that every file the phases after the tables write is a file of their own, over the request of the mini build of `fixtures/mini-build/`.
 namespace ams_build
 
-priv fn after_request_text() -> str needs { std.sys.Fs } { whole_text("${package_file(MINI_BUILD)}/request.json") }
+/// A path as [`AfterRequest.with_path`] gives it.
+priv fn swapped(path: str, from: str, to: str) -> str { if path == from { to.clone() } else { path.clone() } }
 
-/// The refusal of the fixture's request with `from`, which it holds, changed to `to`, or an empty text.
-priv fn after_refusal_of(from: str, to: str, in_memory: bool) -> str needs { std.sys.Fs } {
-    let text = after_request_text()
-    assert text.contains(from)
-    let doc = parse_request_json(text.replace(from, to), AFTER_REQUEST_FORMAT) catch { BuildError { message } => { return message.clone() } }
-    let _ = read_after_request(doc, doc.root, in_memory) catch { BuildError { message } => { return message.clone() } }
-    ""
-}
-
-test "a request is read whole, and one that breaks its form is refused by what breaks it" {
-    provide { std.sys.Host } {
-        assert after_refusal_of("95521363", "95521364", false) == ""
-        assert after_refusal_of("\"commit\":\"95521363\"", "\"commit\":3", false).starts_with("commit is ")
-        assert after_refusal_of("\"answered\":[\"emitted_order\",\"plan\"]", "\"answered\":[\"emitted_order\"]", false) == "chain.emit.answered does not list plan, which read-back reads as the emission serialized it"
-        assert after_refusal_of("\"context\":true", "\"context\":false", false).starts_with("chain.emit answers the shipped order and its context exactly when `ship` names where they go")
-        assert after_refusal_of("\"kern_tsv\":null", "\"kern_tsv\":\"k\"", false).starts_with("chain names a glyph chain file to write or answer")
-        assert after_refusal_of("\"bold\":\"@OUT@/Senior-Bold.otf\"", "\"bold\":null", false) == "chain.compile.outputs.bold is null, where the run compiles Bold beside Regular and reads both back"
-        assert after_refusal_of("@OUT@/kern.tsv", "@OUT@/kern-classes.json", false) == "outputs.kern_classes names the path outputs.kern_tsv names, @OUT@/kern-classes.json"
-        assert after_refusal_of("\"root\"", "\"roof\"", false).starts_with("the request holds the fields ")
+/// The request with every path that is `from` changed to `to`.
+priv fn AfterRequest.with_path(move request: AfterRequest, from: str, to: str) -> AfterRequest {
+    let table = request.chain.chain.table
+    request.chain.chain.table = TablePaths { head: swapped(table.head, from, to), head_file: swapped(table.head_file, from, to), joins: swapped(table.joins, from, to) }
+    let emitted = request.chain.emit.clone()
+    if move emitted is .Some(changed) {
+        for at in 0..changed.outputs.len() { if changed.outputs[at] is .Some(path) { changed.outputs[at] = .Some(swapped(path, from, to)) } }
+        request.chain.emit = .Some(changed)
     }
-}
-
-test "a request in memory names no path for its order and answers it all the same" {
-    provide { std.sys.Host } {
-        let named = "\"ship\":\"@OUT@/shipped-order.bin\""
-        assert after_refusal_of(named, "\"ship\":null", true) == ""
-        assert after_refusal_of(named, named, true) == "ship names a path, where the run hands the shipped order over itself"
-        assert after_refusal_of(named, "\"ship\":null", false).starts_with("chain.emit answers the shipped order")
+    let files: Vec<str> = []
+    if request.fonts.glyph_files is .Some(held) { for path in held { files.push(swapped(path, from, to)) } }
+    let compiled = request.chain.compile.clone()
+    if move compiled is .Some(changed) {
+        changed.glyph_files = .Some(files.clone())
+        changed.glyph_names = swapped(changed.glyph_names, from, to)
+        changed.regular = swapped(changed.regular, from, to)
+        if changed.bold is .Some(bold) { changed.bold = .Some(swapped(bold, from, to)) }
+        request.chain.compile = .Some(changed)
     }
+    let fonts = request.fonts
+    request.fonts = AfterFonts { regular: swapped(fonts.regular, from, to), bold: swapped(fonts.bold, from, to), glyph_files: .Some(files), glyph_names: swapped(fonts.glyph_names, from, to) }
+    let own = request.outputs
+    request.outputs = AfterOutputs {
+        kern_tsv: swapped(own.kern_tsv, from, to), readback_summary: swapped(own.readback_summary, from, to), kern_classes: swapped(own.kern_classes, from, to),
+        glyph_facts: swapped(own.glyph_facts, from, to), pipeline_summary: swapped(own.pipeline_summary, from, to),
+    }
+    let leftover = request.leftover.clone()
+    if move leftover is .Some(path) { request.leftover = .Some(swapped(path, from, to)) }
+    let section = request.inventory.clone()
+    if move section is .Some(changed) {
+        let pages: Vec<(str, str)> = []
+        for page in changed.paths.pages { pages.push((page.0.clone(), swapped(page.1, from, to))) }
+        changed.paths = InventoryPaths { pages, glyph_names: swapped(changed.paths.glyph_names, from, to), target: swapped(changed.paths.target, from, to) }
+        request.inventory = .Some(changed)
+    }
+    request
 }
 
-/// Lays out the files the fixture's request reads under `root`, in `in/`, each holding its own name, and its directory `out/`.
+/// Lays out the files the mini build's request reads under `root`, in `in/`, each holding its own name, and its directory `out/`.
 priv fn lay_request_files(root: str) needs { std.sys.Host, ams_sweep.Posix } fails { std.os.Errno, std.sys.IoError } {
     ams_sweep.make_directories("$root/in/site")?
     ams_sweep.make_directories("$root/out")?
@@ -43,20 +51,23 @@ priv fn lay_request_files(root: str) needs { std.sys.Host, ams_sweep.Posix } fai
     put_text("$root/in/site/the-manual.html", "page")?
 }
 
-/// The refusal of the fixture's request laid out under `root`, with `from` changed to `to` and, where `dangles` names one, a link to no file at that path. `@` stands for `root`.
+/// The refusal of the mini build's request laid out under `root`, with the path `from` changed to `to` and, where `dangles` names one, a link to no file at that path. `@` stands for `root`.
 priv fn distinct_refusal(root: str, from: str, to: str, dangles: str) -> str needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.os.Errno, std.sys.IoError, BuildError } {
     lay_request_files(root)?
     if !dangles.is_empty() { std.sys.Fs.symlink("$root/gone", "$root/$dangles")? }
     laid_refusal(root, from, to)?
 }
 
-/// The refusal of the fixture's request over the files laid out under `root`, with `from` changed to `to`, `@` standing for `root`, or an empty text.
+/// The refusal of the mini build's request over the files laid out under `root`, with the path `from` changed to `to`, `@` standing for `root`, or an empty text.
 priv fn laid_refusal(root: str, from: str, to: str) -> str needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { BuildError } {
-    let text = after_request_text().replace("@IN@", "$root/in").replace("@OUT@", "$root/out")
+    let request = mini_after_request(mini_layout("$root/in", "$root/out"), mini_kern(mini_kern_text())?)
     let place = from.replace("@", root)
-    assert text.contains(place)
-    let request = parse_after_request(text.replace(place, to.replace("@", root)))?
-    distinct_files("$root/in/spec.json", "$root/in/request.json", request) catch { BuildError { message } => { return message.replace(root, "@") } }
+    let held: Vec<str> = []
+    for named in request.named_paths() { held.push(named.path.clone()) }
+    for named in request.read_paths("$root/in/spec.json") { held.push(named.path.clone()) }
+    assert held.contains(place)
+    request = request.with_path(place, to.replace("@", root))
+    distinct_files("$root/in/spec.json", request) catch { BuildError { message } => { return message.replace(root, "@") } }
     ""
 }
 
@@ -76,8 +87,7 @@ test "a file the run writes is no other file of its own, whatever its spelling" 
 
 test "no other file of the run's is one it stages a file at, nor named as the compile names its own" {
     provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
-        let cases: [(str, str, str); 4] = [
-            ("@/out/kern.tsv", "@/out/shipped-order.bin.partial", "outputs.kern_tsv names the file ship is staged at: "),
+        let cases: [(str, str, str); 3] = [
             ("@/in/glyph-names.yaml", "@/out/kern-inventory.json.partial", "inventory.glyph_names names the file inventory.target is staged at: "),
             ("@/out/kern.tsv", "@/out/.Senior-Regular.otf.ams-build-4242-0.tmp", "outputs.kern_tsv names @/out/.Senior-Regular.otf.ams-build-4242-0.tmp, a name the compile stages its files under in that directory"),
             ("@/in/site/the-manual.html", "@/out/.Senior-Bold.otf.ams-build-4242-1.tmp", "inventory.pages[0].path names @/out/.Senior-Bold.otf.ams-build-4242-1.tmp, a name the compile stages its files under in that directory"),

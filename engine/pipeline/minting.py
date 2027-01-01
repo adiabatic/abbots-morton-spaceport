@@ -218,7 +218,7 @@ def decode_minted(fields: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def spec_extras(spec: ResolvedSpec) -> dict[str, Any]:
-    """The request fields `kern`, `cosmetic` and `variation_sequences`, which hold what the spec dump leaves out and minting reads: the kern records (`kernel_io.kern_payload`), each rune's cosmetic records, and the registry's variation selectors. A glyph chain's request holds them too."""
+    """A glyph chain's request fields `kern`, `cosmetic` and `variation_sequences`, which hold what the spec dump leaves out: the kern records (`kernel_io.kern_payload`), each rune's cosmetic records, and the registry's variation selectors. A draw's request holds the last two, which minting reads."""
     return {
         "kern": kernel_io.kern_payload(spec),
         "cosmetic": {
@@ -247,12 +247,8 @@ def draw(spec: ResolvedSpec, cells: Iterable[CellId] = ()) -> Drawn:
     dump = kernel_exec._spec_dump(spec)
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "request.json"
-        request = {
-            "format": REQUEST_FORMAT,
-            **spec_extras(spec),
-            "cells": [_cell_row(cell) for cell in cells],
-            "contact": None,
-        }
+        extras = {key: value for key, value in spec_extras(spec).items() if key != "kern"}
+        request = {"format": REQUEST_FORMAT, **extras, "cells": [_cell_row(cell) for cell in cells]}
         path.write_text(json.dumps(request) + "\n")
         finished = ams_program.invoke("build", ["draw", str(dump), str(path)])
     errors = finished.stderr.decode(errors="replace")
@@ -261,13 +257,9 @@ def draw(spec: ResolvedSpec, cells: Iterable[CellId] = ()) -> Drawn:
     if finished.returncode != 0 or errors:
         raise DrawAnswerError(f"the program exited {finished.returncode} on draw: {errors.strip()}")
     answer = parse_answer(finished.stdout)
-    if (
-        not isinstance(answer, dict)
-        or answer.get("format") != ANSWER_FORMAT
-        or answer.get("contact", ()) is not None
-    ):
+    if not isinstance(answer, dict) or answer.get("format") != ANSWER_FORMAT:
         raise _refuse("an answer", answer)
-    fields = {key: value for key, value in answer.items() if key not in ("format", "contact")}
+    fields = {key: value for key, value in answer.items() if key != "format"}
     return Drawn(**decode_minted(fields))
 
 

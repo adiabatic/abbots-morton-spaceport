@@ -307,3 +307,12 @@ test "a step two rows share is taken for what each lets follow" {
         }
     }
 }
+
+pub fn TablePassed.text(passed: TablePassed) -> str {
+    "the table answers every window a text reaches: ${passed.rows} windows, ${passed.rules} rules, each with its certificate; ${passed.unreached} windows no text reaches have a row, and the kernel passed over ${passed.passed_over}"
+}
+
+/// Checks the table `every-set` in `directory`, built for the spec `index` was read from, with `workers` threads at most. The windows are `windows-every-set.tsv` where it stands there, and otherwise the parts that the head in the directory lists. When `stop` turns true the check fails soon after, as `stopped`.
+pub fn check_set_table(index: ams_kernel.Index, directory: str, workers: u64, stop: std.sync.Atomic<bool>) -> TablePassed needs { std.sys.Fs, std.sys.Stdio, ams_sweep.Posix, std.tasks.Tasks } fails { BuildError, SetTableFaults } {
+    check_table_read_by(index, directory, workers, stop) { letters, faults => try SetTable.read(directory, letters, mut faults, workers, stop) }?
+}

@@ -1,14 +1,14 @@
-// `ams run`: one whole build, from its request to its summaries, in one process: the ligature outgoing check ([`check_outgoing`]); the table `every-set`, made or reused ([`build_telling`]); and then two branches beside each other, the checks of the tables alone ([`TableGates.run`]) and everything that makes the font and reads it back ([`after_phases`]). The kernel's subcommands are processes of their own; the font is made in this one, and the shipped order goes from one branch to the other in memory.
+// One whole build's stages in one process, as `ams build` runs them ([`run_stages`]): the ligature outgoing check ([`check_outgoing`]); the table `every-set`, made or reused ([`build_telling`]); and then two branches beside each other, the checks of the tables alone ([`TableGates.run`]) and everything that makes the font and reads it back ([`after_phases`]). The kernel's subcommands are processes of their own; the font is made in this one, and the shipped order goes from one branch to the other in memory.
 //
-// **The request.** `ams run <request>` reads one JSON object at a path that may be a pipe the caller hands the binary (`/dev/fd/<number>`), holding exactly these fields, no object in it holding a key twice:
+// **The request** ([`RunRequest`]), which `ams build` makes in memory (`BuildInputs.run_request` in `build_inputs.blood`), holds a section for each part of the run:
 //
-// - `outgoing`: the request of `ams ligature-outgoing`, or null for a run that leaves the check to its caller.
-// - `tables`: the request of `ams build-tables`, with a stamp.
-// - `gates`: the request of `ams table-gates`, its `shipped` null.
-// - `after_tables`: the request of `ams after-tables`, its `ship` null, whose emission answers the shipped order and its contexts all the same.
-// - `seconds`: `{"chain"}`, how long the glyph chain may take once every head is committed. The other limits are the sections' own.
+// - `outgoing`: the ligature outgoing check's (`outgoing.blood`), or None for a run that leaves the check to its caller.
+// - `tables`: the table build's (`table_build.blood`), with a stamp.
+// - `gates`: the table gates' (`table_gates.blood`).
+// - `after`: the phases after the tables' (`after_tables.blood`), whose emission answers the shipped order and its contexts, which it hands to the gates.
+// - `chain`: how long the glyph chain may take once every head is committed. The other limits are the sections' own.
 //
-// What the sections say twice must agree ([`parse_run_request`]): the kernel, the relink lock, the dump, the directory, the stamp and the waits' limits; the glyph chain reads the table the run builds; and the outgoing check is asked for every configuration the glyph chain reports, whatever else it is asked for. The glyph chain's section names every file a build has, each at its own name in the directory ([`RUN_OUTPUTS`]). The widths, the limits, the keys and the stamps are the caller's to derive, and so is this process's environment.
+// What the sections say twice must agree ([`RunRequest.check_agreement`], [`RunRequest.check_outputs`]): the kernel, the relink lock, the dump, the directory, the stamp and the waits' limits; the glyph chain reads the table the run builds; and the outgoing check is asked for every configuration the glyph chain reports, whatever else it is asked for. The glyph chain's section names every file a build has, each at its own name in the directory ([`RUN_OUTPUTS`]). The widths, the limits, the keys and the stamps are the caller's to derive, and so is this process's environment.
 //
 // Every file the run writes is a file of its own. That is checked before the outgoing check starts, which writes lines and whose kernel may create the relink lock, where the directory is there by then, and again once it has passed and the directory is made, before the run writes any file: each section's own check runs ([`own_run_files`], [`own_gate_outputs`], [`distinct_files`]), and between the sections nothing but the tables that the run reads lies in the directory, and what stands at an output's name there is a regular file with no other name, no link ([`own_directory`]).
 //
@@ -29,27 +29,23 @@
 //
 // A run killed outright, and one that a fault of this program's own ends, a trap anywhere in the process, has no answer and removes nothing. So these files are out of the way before the run changes anything they tell of: the four summaries from the start, and `kern-classes.json` from before the head until the fonts are the run's. Each has its name with `.earlier` after it, which nothing reads, until the run replaces it ([`RunWatch.parting`]). Such a run leaves the earlier font under this run's head, with nothing beside it that a pass over a finished build would take for this one's. Its kernels go on until they next write to a pipe of the run's or come to their end, and hold the caller's lock on the directory until then ([`handed_files`]), so no other build starts beside them.
 //
-// **Stops.** A stop signal ends everything at once: every kernel is killed and reaped, the set-table check stops, no head is committed after it, the glyph chain ends at its next step, and the run exits with 128 and the signal's number (`run_watch.blood`). It comes too late only once the run has nothing left to change but its last file, and never for a caller that goes on once the run has passed ([`RunNamed.followed`]). A run still held up when the grace has passed ends all the same, its withdrawals tried first ([`RunWatch.parting`]), and so does one whose glyph chain is past its limit or one of whose kernels does not die ([`RunWatch.abandon`]).
+// **Stops.** A stop signal ends everything at once: every kernel is killed and reaped, the set-table check stops, no head is committed after it, the glyph chain ends at its next step, and the run exits with 128 and the signal's number (`run_watch.blood`). It comes too late only once the run has nothing left to change but its last file, and never after every stage has passed, since the caller goes on from there. A run still held up when the grace has passed ends all the same, its withdrawals tried first ([`RunWatch.parting`]), and so does one whose glyph chain is past its limit or one of whose kernels does not die ([`RunWatch.abandon`]).
 //
 // **The lines.** On standard error, each written whole as it happens, whichever branch it comes from: `[phase] ligature_outgoing` and its `[t]`, `[phase] build_tables_total`, every line of a table build, `[t] build_tables_total` with this process's resident peak once the table is checked, and then the gates' lines and the glyph chain's around the commit's. `[t] glyph_chain` counts from the head's commit.
 //
-// **The answer.** One line of compact JSON on standard output, `{"format": "ams-run-build/2", …}`:
+// **What a run comes to** ([`RunAnswer`]):
 //
-// - `red`: null for a run that passed, else the first red, `{"stage", "class", "bucket", "message", "issues"}`: the stage, by the names above; the finding's class, or null for a stage that did not run to its end; an outgoing finding's bucket, or null; the message; and a `KernError`'s issues as `[code, message]` pairs, or null.
-// - `stages`: what each stage came to, an object of the names above in that order, each `"passed"`, `"refused"` for a finding, `"failed"` for one that was started and did not come to its end, one the run gave up included, or `"not run"`. `red`'s own is refused or failed, and a run with no red passed every stage it was asked for ([`RunAnswer.hold_to_its_stages`]). The outgoing check is not run where `outgoing` in the request is null.
-// - `replaced`: whether the run came as far as changing anything under the directory.
-// - `summary`: the object `pipeline_summary.json` holds, null on a red.
-// - `outgoing`: null, or `{"mappings", "windows"}`, each null on a finding.
-// - `tables`: null, or `{"reused", "why", "table"}` as a table build's answer gives them, null when the table or its commit failed.
-// - `lines`: the lines for the build's check line: the kernel's `[t]` lines and `[t] kernel_build_tables`, and `[t] readback`, as far as the run came.
-// - `phases`: the glyph chain's that ended, in order, each `{"name", "milliseconds", "resident", "footprint"}`, the peaks this process's at its end.
-// - `peaks`: `{"outgoing", "tables", "replay", "witnesses", "walk", "driver"}`: each kernel's `{"resident", "footprint"}` in bytes, null for one that did not run to its end or, for the replay and the walk, found something, the replay's with `walks`, how many combinations it walked at once, before them; and this process's, which holds the set-table check.
-// - `pending`: the record the caller may settle once its own gates have run (`table_build.blood`, **A settle**), or null, always so on a red.
+// - the first red, or none for a run that passed: its stage, by the names above; the finding's class, or none for a stage that did not run to its end; an outgoing finding's bucket; the message; and a `KernError`'s issues.
+// - what each stage came to, `passed`, `refused` for a finding, `failed` for one that was started and did not come to its end, one the run gave up included, or `not run` ([`GateStage`]). The red's own is refused or failed, and a run with no red passed every stage it was asked for ([`RunAnswer.hold_to_its_stages`]). The outgoing check is not run where the request has none.
+// - whether the run came as far as changing anything under the directory.
+// - what `pipeline_summary.json` holds, none on a red; the outgoing check's outcome; and the table build's, none when the table or its commit failed.
+// - the lines for the build's check line: the kernel's `[t]` lines and `[t] kernel_build_tables`, and `[t] readback`, as far as the run came.
+// - the glyph chain's phases that ended, in order, each with this process's peaks at its end; and each kernel's peaks, the replay's with how many combinations it walked at once.
+// - the record the caller may settle once its own gates have run (`settle_tables` in `table_build.blood`), always none on a red.
 //
-// **Errors.** A red exits 0, with `red` in the answer. A usage mistake exits 2 with the usage. A request that is not what this describes, a file that is not the run's own, and an answer that is not taken exit 1 with `ams: ` and a message on standard error and nothing on standard output, and a stop as **Stops** says. The one thing an exit other than 0 may leave on standard output is the beginning of an answer whose reader stopped taking it, with no newline at its end. A run whose answer is not taken within the grace leaves the files it wrote.
+// **Errors.** A red is what the run comes to, not a failure of it. A file that is not the run's own fails the run ([`RunFailure`]) before it writes anything, and a stop fails it as **Stops** says.
 namespace ams_build
 
-priv const RUN_ANSWER_FORMAT: str = "ams-run-build/2"
 priv const READBACK_SUMMARY: str = "readback_summary.json"
 priv const PIPELINE_SUMMARY: str = "pipeline_summary.json"
 /// The kern assignment the font is made with, which the sweeps of the font refuse to run without.
@@ -91,50 +87,20 @@ pub fn RunPart.name(part: RunPart) -> str {
     }
 }
 
-/// Runs the command line and answers its exit status.
-pub fn run_command(rest: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { BadUsage } {
-    for argument in rest { if argument.starts_with("-") { fail unknown_flag(argument) } }
-    if rest.len() != 1 { fail bad_usage() }
-    let guard = RunGuard.open()
-    defer guard.close()
-    if guard.refusal is .Some(message) { return guard.ended(.Err(run_failure(message))) }
-    scope {
-        let listener = fork { guard.keep_listening() }
-        defer std.tasks.Task.cancel(move listener)
-        guard.wait_for_listener()
-        guard.ended(try run_whole_build(rest[0], guard.watch))
-    }
-}
-
-priv fn run_whole_build(path: str, watch: RunWatch) needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
-    let (text, stat) = read_input("the request", path, REQUEST_LIMIT) catch { BuildError { message } => fail run_failure(message) }
-    let request = parse_run_request(text) catch { BuildError { message } => fail run_failure("$path: $message") }
-    text = []
-    let grace = request.tables.limits.grace
-    watch.set_grace(grace)
-    let (spec, spec_stat) = read_input("the spec dump", request.tables.spec, grace) catch { BuildError { message } => fail run_failure(message) }
-    let answer = run_stages(RunNamed { path: path.clone(), read: .Some((stat, spec_stat)), vouches: .None, followed: false }, move request, move spec, watch)?
-    answer_run(answer.text(), grace)?
-}
-
 /// What asks for a run.
 pub struct RunNamed {
-    /// What a refusal calls the request: its path, or the command that made it in this process.
+    /// What a refusal calls the request: the command that made it.
     pub path: str,
-    /// What stood at the request's path and at the dump's, for a run that read them from there.
-    pub read: Option<(std.sys.Stat, std.sys.Stat)>,
     /// The file that vouches for what is in the directory, which the run deletes before it changes anything there, for a caller that has one.
     pub vouches: Option<str>,
-    /// Whether the caller has more to do once every stage has passed, so that no stop comes too late for the run.
-    pub followed: bool,
 }
 
 /// Holds the run to the rule that every file it writes is its own, as **The request** says.
 priv fn own_whole_run(named: RunNamed, request: RunRequest) needs { ams_sweep.Posix, KernelPosix, std.sys.Env, std.sys.Fs } fails { RunFailure } {
-    own_run_files(named.path, named.read, request.tables)?
-    own_gate_outputs(named.path, request.gates) catch { BuildError { message } => fail run_failure(message) }
-    distinct_files(request.tables.spec, named.path, request.after) catch { BuildError { message } => fail run_failure(message) }
-    own_directory(if named.read.is_some() { .Some(named.path.clone()) } else { .None }, request) catch { BuildError { message } => fail run_failure(message) }
+    own_run_files(named.path, .None, request.tables)?
+    own_gate_outputs(request.gates) catch { BuildError { message } => fail run_failure(message) }
+    distinct_files(request.tables.spec, request.after) catch { BuildError { message } => fail run_failure(message) }
+    own_directory(request) catch { BuildError { message } => fail run_failure(message) }
 }
 
 /// A path with every link followed, or None where nothing stands at it.
@@ -144,12 +110,12 @@ priv fn standing_path(path: str) -> Option<str> needs { std.sys.Fs } {
 }
 
 /// Holds what one section reads or writes to be none of another's outputs, given that each section's own files are distinct: nothing the run reads but the tables is in the directory, as its path is spelled or with every link followed, and each output's name there has nothing or a regular file with no other name.
-priv fn own_directory(request_name: Option<str>, request: RunRequest) needs { KernelPosix, std.sys.Env, std.sys.Fs } fails { BuildError } {
+priv fn own_directory(request: RunRequest) needs { KernelPosix, std.sys.Env, std.sys.Fs } fails { BuildError } {
     let directory = request.tables.directory
     let found = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(directory))
     if found is .Err(error) { fail build_failure("$directory: ${ams_kernel.io_text(error.kind)}") }
     let place = std.sys.Fs.resolve(directory) catch { std.sys.IoError { kind, .. } => fail build_failure("$directory: ${ams_kernel.io_text(kind)}") }
-    for read in request.reads(request_name) {
+    for read in request.reads() {
         let above = ams_sweep.parent_path(read.path) ?? ""
         let spelled = standing_path(if above.is_empty() { "." } else { above })
         let followed: Option<str> = .None
@@ -167,7 +133,7 @@ priv fn own_directory(request_name: Option<str>, request: RunRequest) needs { Ke
     }
 }
 
-/// The first red of a run, as **The answer** gives it.
+/// The first red of a run, as **What a run comes to** says.
 pub struct RunRed {
     part: RunPart,
     class: Option<str>,
@@ -181,27 +147,6 @@ priv fn found_red(part: RunPart, class: str, message: str) -> RunRed { RunRed { 
 
 /// The red of a stage that did not run to its end.
 priv fn failed_red(part: RunPart, message: str) -> RunRed { RunRed { part, class: .None, bucket: .None, message: message.clone(), issues: .None } }
-
-pub fn RunRed.push(red: RunRed, mut pen: ams_sweep.JsonPen) {
-    pen.begin_map()
-    pen.key("stage")
-    pen.text(red.part.name())
-    pen.key("class")
-    pen.opt_text(red.class)
-    pen.key("bucket")
-    pen.opt_text(red.bucket)
-    pen.key("message")
-    pen.text(red.message)
-    pen.key("issues")
-    if red.issues is .Some(issues) {
-        pen.begin_list()
-        for issue in issues { pen.texts([issue.code.clone(), issue.message.clone()]) }
-        pen.end_list()
-    } else {
-        pen.null()
-    }
-    pen.end_map()
-}
 
 /// What a run came to.
 pub struct RunAnswer {
@@ -249,99 +194,6 @@ pub fn RunAnswer.hold_to_its_stages(mut answer: RunAnswer, outgoing: bool) {
 pub fn RunAnswer.tables_checked(answer: RunAnswer) -> bool {
     for part in [RunPart.Tables, .Packing, .Replay, .Witnesses, .SetTable] { if answer.stages[part.place()] != .Passed { return false } }
     true
-}
-
-priv fn push_opt_peaks(mut pen: ams_sweep.JsonPen, held: Option<RunPeaks>) { if held is .Some(peaks) { peaks.push(mut pen) } else { pen.null() } }
-
-/// The answer's text, but for its newline.
-pub fn RunAnswer.text(answer: RunAnswer) -> str needs { ams_sweep.Posix, std.sys.Process } {
-    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
-    pen.begin_map()
-    pen.key("format")
-    pen.text(RUN_ANSWER_FORMAT)
-    pen.key("red")
-    if answer.red is .Some(red) { red.push(mut pen) } else { pen.null() }
-    pen.key("stages")
-    pen.begin_map()
-    for part in RUN_PARTS {
-        pen.key(part.name())
-        pen.text(answer.stages[part.place()].name())
-    }
-    pen.end_map()
-    pen.key("replaced")
-    pen.bool(answer.replaced)
-    pen.key("summary")
-    if answer.made is .Some(made) {
-        made.summary.pen(mut pen)
-    } else {
-        pen.null()
-    }
-    pen.key("outgoing")
-    if answer.outgoing is .Some(outcome) {
-        pen.begin_map()
-        let counts: Option<(u64, u64)> = .None
-        if outcome is .Clean { mappings, windows } { counts = .Some((mappings, windows)) }
-        pen.key("mappings")
-        push_opt_count(mut pen, if counts is .Some(held) { .Some(held.0) } else { .None })
-        pen.key("windows")
-        push_opt_count(mut pen, if counts is .Some(held) { .Some(held.1) } else { .None })
-        pen.end_map()
-    } else {
-        pen.null()
-    }
-    pen.key("tables")
-    if answer.built is .Some(built) {
-        pen.begin_map()
-        pen.key("reused")
-        pen.bool(built.reused)
-        pen.key("why")
-        pen.opt_text(built.why)
-        pen.key("table")
-        built.push_table(mut pen)
-        pen.end_map()
-    } else {
-        pen.null()
-    }
-    pen.key("lines")
-    pen.texts(answer.lines)
-    pen.key("phases")
-    pen.begin_list()
-    for phase in answer.phases {
-        pen.begin_map()
-        pen.key("name")
-        pen.text(phase.name)
-        pen.key("milliseconds")
-        pen.count((phase.took + 500_000) / 1_000_000)
-        pen.key("resident")
-        push_opt_count(mut pen, phase.peaks.resident)
-        pen.key("footprint")
-        push_opt_count(mut pen, phase.peaks.footprint)
-        pen.end_map()
-    }
-    pen.end_list()
-    pen.key("peaks")
-    pen.begin_map()
-    pen.key("outgoing")
-    push_opt_peaks(mut pen, answer.outgoing_peaks)
-    pen.key("tables")
-    push_opt_peaks(mut pen, answer.tables_peaks)
-    answer.gates.push_replay(mut pen)
-    pen.key("witnesses")
-    push_opt_peaks(mut pen, answer.gates.witnesses)
-    pen.key("walk")
-    push_opt_peaks(mut pen, answer.gates.walk)
-    pen.key("driver")
-    RunPeaks.own().push(mut pen)
-    pen.end_map()
-    pen.key("pending")
-    let pending = false
-    if answer.red.is_none() && answer.built is .Some(built) && built.pending is .Some(record) {
-        record.push(mut pen)
-        pending = true
-    }
-    if !pending { pen.null() }
-    pen.end_map()
-    pen.take()
 }
 
 /// How far the commit is, for the glyph chain and the set-table check that wait for it, and what the chain hands back.
@@ -687,8 +539,8 @@ pub fn run_stages(named: RunNamed, move request: RunRequest, move spec: Vec<u8>,
     let outgoing = request.outgoing.is_some()
     let last = run_branches(named.path, move request, move spec, watch, lines, mut answer)
     answer.hold_to_its_stages(outgoing)
-    // The last file is put after the check a stop is too late from, so a run that says it was stopped leaves none. Where the caller goes on, a stop between the two is the caller's to find.
-    let decided = try watch.proceed(!named.followed)
+    // The last file is put after the check a stop is too late from, so a run that says it was stopped leaves none. A stop between that check and the last file is the caller's to find.
+    let decided = try watch.check()
     if move decided is .Err(stopped) {
         let _ = watch.withdraw()
         fail stopped

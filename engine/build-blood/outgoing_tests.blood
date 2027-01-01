@@ -122,18 +122,6 @@ test "an answer that is not of what was sent is no pass" {
     assert some.is_err()
 }
 
-test "the arguments are one request, and the canned answers once" {
-    assert outgoing_asked(["--timings", "r", "--settle-answers=a"])? == OutgoingAsked { request: "r", answers: .Some("a"), timings: true }
-    for words in [["r", "--settle-answers="], ["r", "--plan"], ["r", "s"]] {
-        let read = try outgoing_asked(words)
-        assert read.is_err()
-    }
-    assert outgoing_asked(["r"])? == OutgoingAsked { request: "r", answers: .None, timings: false }
-    let twice = try outgoing_asked(["r", "--settle-answers=a", "--settle-answers=b"])
-    assert twice is .Err(BadUsage { line: .Some(_) })
-    assert (try outgoing_asked([])) is .Err(BadUsage { line: .None }) && (try outgoing_asked(["r", "s"])) is .Err(BadUsage { line: .None }) && (try outgoing_asked(["r", "--plan"])) is .Err(BadUsage { line: .Some(_) })
-}
-
 test "the line ends with the counts and the peak" {
     assert outgoing_tokens(13, 1_206_816, .Some(130_000_000)) == "mappings=13 windows=1206816 rss_gb=0.13"
     assert outgoing_tokens(1, 2, .None) == "mappings=1 windows=2"
@@ -224,21 +212,6 @@ test "the formation guard leaves AB free before C where a refusal of the unforme
             }
             assert found
         }
-    }
-}
-
-priv const OUTGOING_ASK: str = "{\"format\":\"ams-ligature-outgoing-request/1\",\"kernel\":\"/k\",\"relink_lock\":\"/l\",\"spec\":\"/s\",\"runes\":\"/r\",\"configs\":[\"default\"],\"threads\":2,\"seconds\":{\"kernel\":9,\"relink\":9,\"grace\":9}}"
-
-test "a request of another form is refused" {
-    let read = parse_outgoing(std.bytes.of_str(OUTGOING_ASK))?
-    assert read.kernel == "/k" && read.relink_lock == "/l" && read.spec == "/s" && read.runes == "/r" && read.configs == ["default"] && read.threads == 2 && read.limits.kernel == 9_000_000_000
-    for (from, to) in [
-        ("request/1", "request/0"), ("\"/k\"", "\"\""), ("\"/k\"", "\"ams kernel\""), ("[\"default\"]", "[]"), ("[\"default\"]", "[\"default\",\"default\"]"), ("\"threads\":2", "\"threads\":0"), ("\"threads\":2", "\"threads\":1.0"),
-        ("{\"kernel\":9", "{\"kernel\":-1"), (",\"grace\":9", ""), ("\"threads\":2", "\"threads\":2,\"more\":1"), ("\"threads\":2", "\"threads\":2,\"threads\":2"),
-        ("\"format\":\"ams-ligature-outgoing-request/1\",", ""), ("\"kernel\":\"/k\",", ""), ("\"relink_lock\":\"/l\",", ""), ("\"spec\":\"/s\",", ""), ("\"runes\":\"/r\",", ""), ("\"configs\":[\"default\"],", ""), ("\"threads\":2,", ""), (",\"seconds\":{\"kernel\":9,\"relink\":9,\"grace\":9}", ""),
-    ] {
-        let tried = try parse_outgoing(std.bytes.of_str(edited_once(OUTGOING_ASK, from, to)))
-        assert tried.is_err()
     }
 }
 

@@ -11,7 +11,7 @@ priv const WHOLE_LIMIT: u64 = 60_000_000_000
 priv const WHOLE_GRACE: u64 = 20_000_000_000
 /// How long a run waits for a build of the program to let go of the relink lock.
 priv const WHOLE_RELINK: u64 = 10_000_000_000
-/// The runes whose kern records the fixture's request holds, none of which has any.
+/// The runes whose kern records [`mini_kern_text`] holds, none of which has any.
 priv const WHOLE_KERNED: [str; 11] = ["qsPea", "qsTea", "qsTea_qsOy", "qsDay", "qsDay_qsUtter", "qsSee", "qsMay", "qsLow", "qsIt", "qsOy", "qsUtter"]
 /// How many windows the outgoing check has over the fixture: each pair of its eleven runes and four boundaries, after each of the four boundaries, for two mappings and two configurations.
 priv const WHOLE_OUTGOING: u64 = 3_600
@@ -27,7 +27,7 @@ priv const KERNEL_HERE_VARIABLE: str = "AMS_BUILD_TEST_HERE"
 priv const KERNEL_LIVES_NS: u64 = 20_000_000_000
 /// How long a kernel may outlive its run. It ends within milliseconds, but the machine may be busy.
 priv const KERNEL_OUTLIVES_NS: u64 = 10_000_000_000
-/// The stamp of the sources that the kernel writes into the table it builds over the fixture's spec, as the fixture's request names it.
+/// The stamp of the sources that the kernel writes into the table it builds over the fixture's spec, as [`mini_after_request`] names it.
 priv const WHOLE_STAMP: str = "kern-inventory-cli"
 /// How long a text the replay walks: as many symbols as the fixture has sets, so that every combination of them has texts.
 priv const WHOLE_LONGEST: u64 = 4
@@ -70,8 +70,143 @@ priv fn whole_stages(path: str, watch: RunWatch) needs { std.sys.Host, std.tasks
     let grace = request.tables.limits.grace
     watch.set_grace(grace)
     let (spec, _) = read_input("the spec dump", request.tables.spec, grace) catch { BuildError { message } => fail run_failure(message) }
-    let answer = run_stages(RunNamed { path: path.clone(), read: .None, vouches: .None, followed: true }, move request, move spec, watch)?
+    let answer = run_stages(RunNamed { path: path.clone(), vouches: .None }, move request, move spec, watch)?
     answer_run(answer.text(), grace)?
+}
+
+priv fn RunRed.push(red: RunRed, mut pen: ams_sweep.JsonPen) {
+    pen.begin_map()
+    pen.key("stage")
+    pen.text(red.part.name())
+    pen.key("class")
+    pen.opt_text(red.class)
+    pen.key("bucket")
+    pen.opt_text(red.bucket)
+    pen.key("message")
+    pen.text(red.message)
+    pen.key("issues")
+    if red.issues is .Some(issues) {
+        pen.begin_list()
+        for issue in issues { pen.texts([issue.code.clone(), issue.message.clone()]) }
+        pen.end_list()
+    } else {
+        pen.null()
+    }
+    pen.end_map()
+}
+
+priv fn push_opt_peaks(mut pen: ams_sweep.JsonPen, held: Option<RunPeaks>) { if held is .Some(peaks) { peaks.push(mut pen) } else { pen.null() } }
+
+priv fn push_replay_peaks(mut pen: ams_sweep.JsonPen, held: Option<ReplayPeaks>) {
+    let .Some(one) = held else {
+        pen.null()
+        return
+    }
+    pen.begin_map()
+    pen.key("walks")
+    pen.count(one.walks)
+    pen.key("resident")
+    push_opt_count(mut pen, one.peaks.resident)
+    pen.key("footprint")
+    push_opt_count(mut pen, one.peaks.footprint)
+    pen.end_map()
+}
+
+/// Writes the answer's member `replay`.
+pub fn GatesEnded.push_replay(ended: GatesEnded, mut pen: ams_sweep.JsonPen) {
+    pen.key("replay")
+    push_replay_peaks(mut pen, ended.replay)
+}
+
+/// The answer a run of the test's own writes for the test that started it, but for its newline: one line of compact JSON, `{"format": "ams-run-build/2", …}`, with the red, what each stage came to, whether the run changed anything, the summary, the outgoing check's counts, the table's build, the lines, the glyph chain's phases, the kernels' peaks and the record to settle.
+pub fn RunAnswer.text(answer: RunAnswer) -> str needs { ams_sweep.Posix, std.sys.Process } {
+    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
+    pen.begin_map()
+    pen.key("format")
+    pen.text("ams-run-build/2")
+    pen.key("red")
+    if answer.red is .Some(red) { red.push(mut pen) } else { pen.null() }
+    pen.key("stages")
+    pen.begin_map()
+    for part in RUN_PARTS {
+        pen.key(part.name())
+        pen.text(answer.stages[part.place()].name())
+    }
+    pen.end_map()
+    pen.key("replaced")
+    pen.bool(answer.replaced)
+    pen.key("summary")
+    if answer.made is .Some(made) {
+        made.summary.pen(mut pen)
+    } else {
+        pen.null()
+    }
+    pen.key("outgoing")
+    if answer.outgoing is .Some(outcome) {
+        pen.begin_map()
+        let counts: Option<(u64, u64)> = .None
+        if outcome is .Clean { mappings, windows } { counts = .Some((mappings, windows)) }
+        pen.key("mappings")
+        push_opt_count(mut pen, if counts is .Some(held) { .Some(held.0) } else { .None })
+        pen.key("windows")
+        push_opt_count(mut pen, if counts is .Some(held) { .Some(held.1) } else { .None })
+        pen.end_map()
+    } else {
+        pen.null()
+    }
+    pen.key("tables")
+    if answer.built is .Some(built) {
+        pen.begin_map()
+        pen.key("reused")
+        pen.bool(built.reused)
+        pen.key("why")
+        pen.opt_text(built.why)
+        pen.key("table")
+        built.push_table(mut pen)
+        pen.end_map()
+    } else {
+        pen.null()
+    }
+    pen.key("lines")
+    pen.texts(answer.lines)
+    pen.key("phases")
+    pen.begin_list()
+    for phase in answer.phases {
+        pen.begin_map()
+        pen.key("name")
+        pen.text(phase.name)
+        pen.key("milliseconds")
+        pen.count((phase.took + 500_000) / 1_000_000)
+        pen.key("resident")
+        push_opt_count(mut pen, phase.peaks.resident)
+        pen.key("footprint")
+        push_opt_count(mut pen, phase.peaks.footprint)
+        pen.end_map()
+    }
+    pen.end_list()
+    pen.key("peaks")
+    pen.begin_map()
+    pen.key("outgoing")
+    push_opt_peaks(mut pen, answer.outgoing_peaks)
+    pen.key("tables")
+    push_opt_peaks(mut pen, answer.tables_peaks)
+    answer.gates.push_replay(mut pen)
+    pen.key("witnesses")
+    push_opt_peaks(mut pen, answer.gates.witnesses)
+    pen.key("walk")
+    push_opt_peaks(mut pen, answer.gates.walk)
+    pen.key("driver")
+    RunPeaks.own().push(mut pen)
+    pen.end_map()
+    pen.key("pending")
+    let pending = false
+    if answer.red.is_none() && answer.built is .Some(built) && built.pending is .Some(record) {
+        record.push(mut pen)
+        pending = true
+    }
+    if !pending { pen.null() }
+    pen.end_map()
+    pen.take()
 }
 
 /// What a test asks of a run over a bench: the request that [`WholeAsk.request`] makes of the bench's files, with these in it. A run takes it from a file of the bench, a line for each field ([`WholeAsk.text`]).
@@ -148,14 +283,68 @@ pub fn WholeAsk.of(text: str) -> WholeAsk {
 /// The text of a file of the bench, or a refusal that names it.
 priv fn whole_bench_text(path: str) -> str needs { std.sys.Fs } fails { BuildError } { std.sys.Fs.read_text(path) catch { std.sys.IoError { kind, .. } => fail build_failure("$path: ${ams_kernel.io_text(kind)}"), std.Malformed { .. } => fail build_failure("$path is not UTF-8") } }
 
-/// The kern records of the fixture's request, as the glyph chain and the inventory each take them.
-priv fn whole_kern() -> ams_kernel.KernRequest fails { BuildError } {
+/// The kern records of the mini build, none for each of its runes, as a glyph chain's request holds them.
+pub fn mini_kern_text() -> str {
     let runes: Vec<str> = []
     for rune in WHOLE_KERNED { runes.push("\"$rune\":{\"records\":[],\"inherits\":{}}") }
     let text = "{\"kern\":{\"narrowed\":false,\"runes\":{${std.text.join(runes, ",")}},\"kern_glyphs\":{},\"kern_groups\":{}}"
     text.push("}")
+    text
+}
+
+/// The kern records a text of [`mini_kern_text`]'s form holds, as the glyph chain and the inventory each take them.
+pub fn mini_kern(text: str) -> ams_kernel.KernRequest fails { BuildError } {
     let doc = ams_kernel.parse_json(text) catch { ams_kernel.JsonError { message, .. } => fail build_failure(message) }
     ams_kernel.parse_kern_payload(doc, doc.root) catch { ams_kernel.IngestError { message } => fail build_failure(message) }
+}
+
+/// The files a test lays out for a run of the phases after the tables over the mini build of `fixtures/mini-build/`: its inputs, the table, and where its files go; and the glyph-name map the compile reads, the Manual's page and the glyph-name map that the inventory reads, and the stamp.
+pub struct MiniLayout {
+    pub input: str,
+    pub tables: str,
+    pub out: str,
+    pub names: str,
+    pub page: str,
+    pub glyph_names: str,
+    pub stamp: str,
+}
+
+/// The layout of a mini build whose inputs and table are in `input` and whose files go to `out`.
+pub fn mini_layout(input: str, out: str) -> MiniLayout {
+    MiniLayout { input: input.clone(), tables: input.clone(), out: out.clone(), names: "$input/names.yaml", page: "$input/site/the-manual.html", glyph_names: "$input/glyph-names.yaml", stamp: WHOLE_STAMP }
+}
+
+/// The request of the phases after the tables over a mini build laid out as `laid` says, with the kern records `kern`: the glyph chain with its emission, which hands the shipped order over, the compile of Regular and Bold, read-back and the kern inventory.
+pub fn mini_after_request(laid: MiniLayout, move kern: ams_kernel.KernRequest) -> AfterRequest {
+    let input = laid.input
+    let out = laid.out
+    let outputs: Vec<Option<str>> = []
+    for text in EMITTED_TEXTS { outputs.push(if text == "behavior_classes" { .Some("$out/behavior_classes.json") } else { .None }) }
+    let dots: Vec<RequestDrawing> = [RequestDrawing { name: "periodcentered", bitmap: ["#", "#"], y_offset: 3 }, RequestDrawing { name: "periodcentered.lowered", bitmap: ["#", "#"], y_offset: 2 }]
+    let chain = ChainRequest {
+        inputs: laid.stamp.clone(), table: gate_table_paths(laid.tables), configs: ["default", "ss03"], kern: kern.clone(), extras: RequestExtras { cosmetic: [], variation_sequences: [], namer_dots: dots }, allow: [],
+        outputs: ChainOutputs { kern_tsv: .None, kern_classes: .None, glyph_facts: .None, summary: .None }, answered: [],
+    }
+    let emit = EmitRequest { midword: .None, labels: [("ss03", "Join a half ·Tea"), ("ss10", "No joins")], outputs, answered: ["emitted_order", "plan"], context: true }
+    let glyph_files: Vec<str> = ["$input/letters.yaml", "$input/metadata.yaml"]
+    let regular = "$out/Senior-Regular.otf"
+    let bold = "$out/Senior-Bold.otf"
+    let compile = ChainCompile { glyph_files: .Some(glyph_files.clone()), glyph_names: laid.names.clone(), regular: regular.clone(), bold: .Some(bold.clone()) }
+    AfterRequest {
+        chain: ChainAsk { chain, emit: .Some(emit), compile: .Some(compile) },
+        fonts: AfterFonts { regular, bold, glyph_files: .Some(glyph_files), glyph_names: laid.names.clone() },
+        outputs: AfterOutputs {
+            kern_tsv: "$out/kern.tsv", readback_summary: "$out/$READBACK_SUMMARY", kern_classes: "$out/$KERN_CLASSES", glyph_facts: "$out/Senior.glyph-facts.json", pipeline_summary: "$out/$PIPELINE_SUMMARY",
+        },
+        leftover: .Some("$out/Senior-Regular.layout-base.json"),
+        commit: .Some("95521363"),
+        root: input.clone(),
+        inventory: .Some(AfterInventory {
+            paths: InventoryPaths { pages: [("site/the-manual.html", laid.page.clone()), ("site/index.html", "$input/site/index.html")], glyph_names: laid.glyph_names.clone(), target: "$out/kern-inventory.json" },
+            kern,
+        }),
+        hands: true,
+    }
 }
 
 /// The run's request over the bench's files, with its sections held to one another as a build's are.
@@ -180,7 +369,7 @@ pub fn WholeAsk.request(ask: WholeAsk) -> RunRequest needs { std.sys.Fs } fails 
     let runes: Vec<NamedText> = []
     for entry in rune_closure(ams_kernel.Index.new(move parsed)) { runes.push(NamedText { name: entry.rune.clone(), value: digest.clone() }) }
     let gates = GatesRequest {
-        kernel: kernel.clone(), relink_lock: ask.relink_lock.clone(), spec: spec.clone(), directory: tables.clone(), inputs: ask.stamp.clone(), structure: digest.clone(), runes, max_length: WHOLE_LONGEST, shipped: .None,
+        kernel: kernel.clone(), relink_lock: ask.relink_lock.clone(), spec: spec.clone(), directory: tables.clone(), inputs: ask.stamp.clone(), structure: digest.clone(), runes, max_length: WHOLE_LONGEST,
         threads: GateThreads { replay: ask.replay_threads, set_table: 1 },
         seconds: GateSeconds { replay: ask.replay, witnesses: ask.witnesses, walk: ask.walk, set_table: WHOLE_LIMIT, relink: WHOLE_RELINK, grace: ask.grace },
     }
@@ -194,35 +383,8 @@ pub fn WholeAsk.request(ask: WholeAsk) -> RunRequest needs { std.sys.Fs } fails 
 
 /// The glyph chain's section of the run's request, whose files go to `tables`.
 priv fn WholeAsk.after_request(ask: WholeAsk, tables: str) -> AfterRequest fails { BuildError } {
-    let root = ask.root
-    let outputs: Vec<Option<str>> = []
-    for text in EMITTED_TEXTS { outputs.push(if text == "behavior_classes" { .Some("$tables/behavior_classes.json") } else { .None }) }
-    let dots: Vec<RequestDrawing> = [RequestDrawing { name: "periodcentered", bitmap: ["#", "#"], y_offset: 3 }, RequestDrawing { name: "periodcentered.lowered", bitmap: ["#", "#"], y_offset: 2 }]
-    let chain = ChainRequest {
-        inputs: ask.stamp.clone(), table: gate_table_paths(tables), configs: ["default", "ss03"], kern: whole_kern()?, extras: RequestExtras { cosmetic: [], variation_sequences: [], namer_dots: dots }, allow: [],
-        outputs: ChainOutputs { kern_tsv: .None, kern_classes: .None, glyph_facts: .None, summary: .None }, answered: [],
-    }
-    let emit = EmitRequest { midword: .None, labels: [("ss03", "Join a half ·Tea"), ("ss10", "No joins")], outputs, answered: ["emitted_order", "plan"], context: true }
-    let glyph_files: Vec<str> = ["$root/letters.yaml", "$root/metadata.yaml"]
-    let regular = "$tables/Senior-Regular.otf"
-    let bold = "$tables/Senior-Bold.otf"
-    let compile = ChainCompile { glyph_files: .Some(glyph_files.clone()), glyph_names: ask.names.clone(), regular: regular.clone(), bold: .Some(bold.clone()) }
-    AfterRequest {
-        chain: ChainAsk { chain, emit: .Some(emit), compile: .Some(compile) },
-        fonts: AfterFonts { regular, bold, glyph_files: .Some(glyph_files), glyph_names: ask.names.clone() },
-        outputs: AfterOutputs {
-            kern_tsv: "$tables/kern.tsv", readback_summary: "$tables/$READBACK_SUMMARY", kern_classes: "$tables/$KERN_CLASSES", glyph_facts: "$tables/Senior.glyph-facts.json", pipeline_summary: "$tables/$PIPELINE_SUMMARY",
-        },
-        leftover: .Some("$tables/Senior-Regular.layout-base.json"),
-        ship: .None,
-        commit: .Some("95521363"),
-        root: root.clone(),
-        inventory: .Some(AfterInventory {
-            paths: InventoryPaths { pages: [("site/the-manual.html", ask.page.clone()), ("site/index.html", "$root/site/index.html")], glyph_names: ask.glyph_names.clone(), target: "$tables/kern-inventory.json" },
-            kern: whole_kern()?,
-        }),
-        hands: true,
-    }
+    let laid = MiniLayout { input: ask.root.clone(), tables: tables.clone(), out: tables.clone(), names: ask.names.clone(), page: ask.page.clone(), glyph_names: ask.glyph_names.clone(), stamp: ask.stamp.clone() }
+    mini_after_request(laid, mini_kern(mini_kern_text())?)
 }
 
 /// A kernel at work under its lifeline, in place of the test, every thread it may use busy and a table half written: `long` for as long as it is let, and `short` for a moment, after which it exits 0. As `program` it is the kernel's own program, held at a pipe that nothing is written to. It says that it has begun, and one with no lifeline exits at once.
@@ -263,7 +425,6 @@ priv fn be_the_kernel(part: str, here: str) needs { std.sys.Host, std.tasks.Task
 pub struct WholeBench {
     root: str,
     tables: str,
-    request: str,
 }
 
 /// How a run ended: its status, or the negative number of the signal that ended it, and what it wrote.
@@ -399,7 +560,7 @@ priv fn whole_place(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoE
 /// A bench whose kernels all pass, in a folder that is there. Its request has no outgoing check.
 pub fn WholeBench.new(root: str) -> WholeBench needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix } fails { std.sys.IoError, BuildError, ams_kernel.JsonError, ams_kernel.IngestError, std.Malformed } {
     let stand = TableStand.new(root)?
-    let bench = WholeBench { root: root.clone(), tables: stand.tables.clone(), request: "" }
+    let bench = WholeBench { root: root.clone(), tables: stand.tables.clone() }
     let served = bench.read("kernel.sh")
     let shell = served[0..served.find("\n") ?? 0].clone()
     bench.write("tables.sh", served)?
@@ -417,22 +578,22 @@ pub fn WholeBench.new(root: str) -> WholeBench needs { std.sys.Host, std.tasks.T
     bench.write("answer.ligature-outgoing", "{\"mappings\":2,\"windows\":$WHOLE_OUTGOING}\n")?
     // The kernels hold each settlement table to the hash they are told.
     bench.write("holds", "")?
-    let index = ams_kernel.Index.new(ams_kernel.parse_spec(bench.read("spec.json"))?)
-    let digest = "5".repeat(64)
-    let runes: Vec<str> = []
-    for entry in rune_closure(index) { runes.push("\"${entry.rune}\":\"$digest\"") }
-    bench.request = whole_run_request().replace("\"/b\"", "\"${bench.tables}\"").replace("\"/b/", "\"${bench.tables}/").replace("\"/k/kernel\"", "\"$root/kernel.sh\"").replace("\"/k", "\"$root").replace("{\"qsPea\":\"$digest\"}", "{${std.text.join(runes, ",")}}").replace("\"grace\":1.5", "\"grace\":20").replace("\"max_length\":2", "\"max_length\":$WHOLE_LONGEST")
-    for (key, name) in [("spec", "spec.json"), ("binary", "kernel.sh")] { bench.request = bench.request.replace("\"$key\":\"$digest\"", "\"$key\":\"${ams_kernel.sha256_hex(std.sys.Fs.read("$root/$name")?)}\"") }
     bench
 }
 
-/// How many rows the base that the stand-in serves holds.
-pub fn WholeBench.rows(bench: WholeBench) -> u64 needs { std.sys.Fs } { std.bytes.count_byte(bench.read("${ams_kernel.EVERY_SET}.base"), '\n') - 2 }
-
-/// The request with `from`, which it holds, changed to `to`.
-pub fn WholeBench.but(bench: WholeBench, from: str, to: str) -> str {
-    assert bench.request.contains(from)
-    bench.request.replace(from, to)
+/// The request of a table build over the bench's files as `ams build-tables` reads it, with the table, the stamp and the key that a run of the bench has.
+pub fn WholeBench.tables_request(bench: WholeBench) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let root = bench.root
+    let digest = "5".repeat(64)
+    let spec = ams_kernel.sha256_hex(std.sys.Fs.read("$root/spec.json")?)
+    let binary = ams_kernel.sha256_hex(std.sys.Fs.read("$root/kernel.sh")?)
+    let text = "{\"format\":\"ams-table-build-request/2\",\"kernel\":\"$root/kernel.sh\",\"relink_lock\":\"$root/lock\",\"spec\":\"$root/spec.json\",\"directory\":\"${bench.tables}\",\"claims\":\"$root/claims\",\"inputs\":\"$WHOLE_STAMP\",\"threads\":2"
+    text.push(",\"seconds\":{\"kernel\":60,\"relink\":10,\"grace\":20},\"record\":{\"structure\":\"$digest\",\"code\":\"c0de\",\"width\":2,\"runes\":1}")
+    text.push(",\"reuse\":{\"force\":false,\"lines\":{\"format\":\"ams-table-reuse/3\",\"spec\":\"$spec\",\"compiler\":\"$digest\",\"structure\":\"$digest\",\"driver\":\"$digest\"")
+    text.push("}")
+    text.push(",\"binary\":\"$binary\"")
+    for _ in 0..2 { text.push("}") }
+    text
 }
 
 /// The ask of a run of everything over the bench.

@@ -1,10 +1,9 @@
-// The two requests of `ams build-tables`, parsed and held to their form: a build's ([`parse_table_build`]) and a settle's ([`parse_table_settle`]). The requests of the table gates and of the ligature outgoing check are held to theirs by the same readers.
+// The request of `ams build-tables`, parsed and held to its form ([`parse_table_build`]).
 //
 // Every object holds exactly its fields and none twice. Every count is an integer that is checked before it is used. What a request says twice must agree: the structure stamp and the dump's digest. So no record is ever written under a key that describes another build.
 namespace ams_build
 
 priv const BUILD_FORMAT: str = "ams-table-build-request/2"
-priv const SETTLE_FORMAT: str = "ams-table-settle-request/2"
 /// The format of the table-reuse record and of its key.
 pub const TABLE_REUSE_FORMAT: str = "ams-table-reuse/3"
 /// The stamp the kernel is given for a build with none.
@@ -208,31 +207,6 @@ pub fn seconds_text(span: u64) -> str {
     out
 }
 
-/// Whether `name` is a configuration's token as this driver takes one: ASCII letters, digits, `_`, `-` and `+`, opening with a letter or a digit, so that it is one part of a file's name, of a flag's list and of a line's label. The kernel holds the token to its own form.
-pub fn is_config(name: str) -> bool {
-    for at in 0..name.len() {
-        let byte = name.byte(at)
-        let plain = (byte >= '0' && byte <= '9') || (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z')
-        if !plain && (at == 0 || (byte != '_' && byte != '-' && byte != '+')) { return false }
-    }
-    !name.is_empty()
-}
-
-/// A list of configurations, none twice in any case, since a volume may take two names that differ only in case for one file.
-pub fn asked_configs(doc: ams_kernel.Json, node: u32, what: str) -> Vec<str> fails { BuildError } {
-    if doc.kind(node) != .Array { fail build_failure("$what is not a list") }
-    let names: Vec<str> = []
-    for at in 0..doc.len(node) {
-        let name = asked_text(doc, doc.item(node, at), "an item of $what")?
-        if std.text.eq_ignore_ascii_case(name, ams_kernel.EVERY_SET) { fail build_failure("$what names $name, the table for every combination of the stylistic sets, which is no configuration") }
-        if !is_config(name) { fail build_failure("$what names ${ams_kernel.debug_str(name)}, which is no configuration") }
-        for held in names { if std.text.eq_ignore_ascii_case(held, name) { fail build_failure("$what names $name twice") } }
-        names.push(move name)
-    }
-    if names.is_empty() { fail build_failure("$what names no configuration") }
-    names
-}
-
 /// The limits of a request that names all three.
 pub fn asked_limits(doc: ams_kernel.Json, node: u32) -> RunLimits fails { BuildError } {
     check_object(doc, node, "seconds", ["kernel", "relink", "grace"], [])?
@@ -301,29 +275,4 @@ pub fn parse_table_build(raw: [u8]) -> TableRequest fails { BuildError } {
     TableRequest {
         kernel, relink_lock: paths[0].clone(), spec: paths[1].clone(), directory: paths[2].clone(), claims: paths[3].clone(), inputs, threads, limits, record, reuse,
     }
-}
-
-/// A record's mapping of names to SHA-256s.
-priv fn asked_digests(doc: ams_kernel.Json, node: u32, what: str) -> Vec<NamedText> fails { BuildError } {
-    if doc.kind(node) != .Object { fail build_failure("$what is not an object") }
-    let out: Vec<NamedText> = []
-    for at in 0..doc.len(node) {
-        let name = doc.key(node, at).to_owned()
-        let value = asked_sha256(doc, doc.value(node, at), "$what.$name")?
-        out.push(NamedText { name, value })
-    }
-    out
-}
-
-/// Parses a settle's request.
-pub fn parse_table_settle(raw: [u8]) -> SettleTables fails { BuildError } {
-    let doc = request_document(raw, SETTLE_FORMAT, ["format", "directory", "lines", "pending"], [])?
-    let held = ams_sweep.field_of(doc, doc.root, "pending")
-    check_object(doc, held, "pending", ["format", "lines", "digest", "files"], [])?
-    if !ams_sweep.is_the_text(doc, ams_sweep.field_of(doc, held, "format"), TABLE_REUSE_FORMAT) { fail build_failure("pending is not an $TABLE_REUSE_FORMAT record") }
-    let lines = asked_key(doc, ams_sweep.field_of(doc, held, "lines"), "pending.lines")?
-    let digest = asked_sha256(doc, ams_sweep.field_of(doc, held, "digest"), "pending.digest")?
-    let files = asked_digests(doc, ams_sweep.field_of(doc, held, "files"), "pending.files")?
-    let directory = asked_path(doc, ams_sweep.field_of(doc, doc.root, "directory"), "directory")?
-    SettleTables { directory, lines: asked_key(doc, ams_sweep.field_of(doc, doc.root, "lines"), "lines")?, pending: PendingRecord { lines, digest, files } }
 }

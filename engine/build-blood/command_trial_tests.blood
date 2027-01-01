@@ -58,15 +58,6 @@ pub fn WholeEnd.member(end: WholeEnd, key: str) -> str {
     value_at(doc, doc.root, key)
 }
 
-/// The section `name` of a run's request, whose next section is `next`.
-priv fn run_section_text(request: str, name: str, next: str) -> str {
-    let mark = "\"$name\":{\"format\""
-    let start = (request.find(mark) ?? 0) + name.len() + 3
-    let end = request.find_from(",\"$next\":{", start) ?? 0
-    assert request.contains(mark) && end > start
-    request[start..end].clone()
-}
-
 /// A line without its times and its memory.
 priv fn masked_line(line: str) -> str {
     let kept: Vec<str> = []

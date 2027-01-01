@@ -1,21 +1,14 @@
 // The tests of what the gates make of the kernels' answers, and of whole gates over the table of `fixtures/check-sets/table/` with the stand-in kernel `fixtures/table-gates/kernel.sh`, which notes what it is asked and answers what the test wrote beside it. The set-table check runs for real over that table and its spec.
 namespace ams_build
 
-test "a stop counts until the answer is decided" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
-        let early = RunWatch.new()
-        defer early.release()
-        early.begin()?
-        early.stop(15)
-        let none = GatesEnded.none()
-        let decided = try gates_decided(mut none, early)
-        assert decided is .Err(.Stopped { signal: 15 })
-        let late = RunWatch.new()
-        defer late.release()
-        late.begin()?
-        assert gates_decided(mut none, late)?.is_none()
-        // One that comes after it stops nothing.
-        assert late.stop(15) == .Decided
+/// The first finding of gates that have ended, once no stop can undo it, or the failure they end by.
+priv fn gates_decided(mut ended: GatesEnded, watch: RunWatch) -> Option<GateFinding> fails { RunFailure } {
+    watch.proceed(true)?
+    let first = ended.first_red()
+    match move first {
+        .None => .None,
+        .Some((_, .Failed { failure })) => fail failure,
+        .Some((_, .Found { finding })) => .Some(finding),
     }
 }
 
@@ -26,9 +19,6 @@ test "a stage is named by what it came to" {
     // Gates that could not begin failed at their first stage.
     let begun = GatesEnded.failed(run_failure("late"))
     assert begun.stages.replay == .Failed && begun.stages.witnesses == .NotRun && begun.stages.set_table == .NotRun && begun.stages.shipped_order == .NotRun
-    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
-    begun.stages.push(mut pen)
-    assert pen.take() == "{\"replay\":\"failed\",\"witnesses\":\"not run\",\"set_table\":\"not run\",\"shipped_order\":\"not run\"}"
 }
 
 test "the reds are taken in the order replay, witnesses, set table, shipped order" {
@@ -147,7 +137,7 @@ test "the combinations are every one of the spec's sets, the default first" {
 /// A bench of whole gates in a directory of its own: the fixture's table, committed under the stamp `x`, the stand-in kernel, and an answer to each question that passes.
 priv struct GatesBench {
     root: str,
-    request: str,
+    request: GatesRequest,
 }
 
 priv const BENCH_ORDER: str = "# the shipped order\ninput\toutcome\nqsOy\tqsOy\n"
@@ -156,10 +146,17 @@ priv fn GatesBench.put(bench: GatesBench, name: str, text: str) needs { std.sys.
 
 priv fn GatesBench.text(bench: GatesBench, name: str) -> Option<str> needs { std.sys.Host } { (try std.sys.Fs.read_text(ams_sweep.path_in(bench.root, name))).ok() }
 
-/// The bench's request with `from`, which it holds, changed to `to`.
-priv fn GatesBench.but(bench: GatesBench, from: str, to: str) -> GatesBench {
-    assert bench.request.contains(from)
-    GatesBench { root: bench.root.clone(), request: bench.request.replace(from, to) }
+/// The bench with another digest for `rune`.
+priv fn GatesBench.moved(bench: GatesBench, rune: str) -> GatesBench {
+    let request = bench.request.clone()
+    let held = false
+    for digest in mut request.runes {
+        if digest.name != rune { continue }
+        digest.value = std.text.repeat("2", 64)
+        held = true
+    }
+    assert held
+    GatesBench { root: bench.root.clone(), request }
 }
 
 /// Commits `payload` as the table's windows in `directory`, under the stamp `x`.
@@ -173,9 +170,13 @@ priv fn bench_windows(directory: str, payload: str) needs { std.sys.Host, ams_sw
 
 priv fn gates_bench(root: str) -> GatesBench needs { std.sys.Host, ams_sweep.Posix } fails { std.sys.IoError, ams_kernel.IngestError, BuildError, PartsError } {
     let index = gates_index()?
-    let runes: Vec<str> = []
-    for entry in rune_closure(index) { runes.push("\"${entry.rune}\":\"${std.text.repeat("1", 64)}\"") }
-    let request = GATES_REQUEST.replace("/k/spec.json", "$root/spec.json").replace("/k/build", root).replace("/k/", "$root/").replace("\"qsPea\":\"${std.text.repeat("1", 64)}\",\"qsIt\":\"${std.text.repeat("2", 64)}\"", std.text.join(runes, ",")).replace("\"inputs\":\"stamp\"", "\"inputs\":\"x\"")
+    let runes: Vec<NamedText> = []
+    for entry in rune_closure(index) { runes.push(NamedText { name: entry.rune.clone(), value: std.text.repeat("1", 64) }) }
+    let request = GatesRequest {
+        kernel: "$root/kernel", relink_lock: "$root/lock", spec: "$root/spec.json", directory: root.clone(), inputs: "x", structure: std.text.repeat("5", 64), runes, max_length: 2,
+        threads: GateThreads { replay: 2, set_table: 1 },
+        seconds: GateSeconds { replay: 60_000_000_000, witnesses: 61_000_000_000, walk: 62_500_000_000, set_table: 30_000_000_000, relink: 10_000_000_000, grace: 5_000_000_000 },
+    }
     let bench = GatesBench { root: root.clone(), request }
     bench.put("spec.json", whole_text("$GATES_TABLE/original.json"))?
     bench.put("kernel", whole_text("fixtures/table-gates/kernel.sh"))?
@@ -244,13 +245,13 @@ priv struct BenchEnd {
 }
 
 /// Runs a bench's gates with a shipped order of the one table.
-priv fn GatesBench.run(bench: GatesBench) -> BenchEnd needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { BuildError, RunFailure } { bench.run_with([ams_kernel.EVERY_SET.clone()], true)? }
+priv fn GatesBench.run(bench: GatesBench) -> BenchEnd needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } { bench.run_with([ams_kernel.EVERY_SET.clone()], true)? }
 
 /// Runs a bench's gates with a shipped order whose contexts are `contexts`, over a head that `committed` says is in place or never will be.
-priv fn GatesBench.run_with(bench: GatesBench, contexts: [str], committed: bool) -> BenchEnd needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { BuildError, RunFailure } {
+priv fn GatesBench.run_with(bench: GatesBench, contexts: [str], committed: bool) -> BenchEnd needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
     let named: Vec<NamedText> = []
     for name in contexts { named.push(NamedText { name: name.clone(), value: "${name[..1]}\n" }) }
-    let request = parse_gates_request(std.bytes.of_str(bench.request))?
+    let request = bench.request.clone()
     let watch = RunWatch.new()
     defer watch.release()
     let log = GateLog.new(false, request.seconds.grace)
@@ -410,8 +411,7 @@ test "a set-table check past its limit is stopped and fails its stage" {
         let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let bench = gates_bench(dir.path())?
-        assert bench.request.contains("\"set_table\":30,")
-        bench.request = bench.request.replace("\"set_table\":30,", "\"set_table\":1e-9,")
+        bench.request.seconds.set_table = 1
         let end = bench.run()?
         assert end.ended.stages == GateStages { replay: .Passed, witnesses: .Passed, set_table: .Failed, shipped_order: .Passed }
         assert gates_failure(end.decided) == "check_set_table: it ran past its 0.000000001 seconds and was stopped"
@@ -466,7 +466,7 @@ test "a moved rune narrows the replay to the runes that read it" {
         let bench = gates_bench(dir.path())?
         assert bench.run()?.decided is .Ok(.None)
         let same = std.text.repeat("1", 64)
-        let moved = bench.but("\"qsOy\":\"$same\"", "\"qsOy\":\"${std.text.repeat("2", 64)}\"")
+        let moved = bench.moved("qsOy")
         let families: Vec<str> = []
         for entry in rune_closure(gates_index()?) { if entry.reads.contains("qsOy") { families.push(entry.rune.clone()) } }
         assert families.contains("qsOy")
@@ -487,7 +487,7 @@ test "a moved rune narrows the replay to the runes that read it" {
         assert moved.run()?.decided is .Ok(.None) && !(moved.text("arguments.replay-strings") ?? "").contains("--families=")
         // Tables that lost their record are walked over every text.
         std.sys.Fs.remove(ams_sweep.path_in(bench.root, REPLAY_SUMMARY))?
-        let next = moved.but("\"qsTea\":\"$same\"", "\"qsTea\":\"${std.text.repeat("2", 64)}\"")
+        let next = moved.moved("qsTea")
         assert next.run()?.decided is .Ok(.None) && !(next.text("arguments.replay-strings") ?? "").contains("--families=")
     }
 }
@@ -502,7 +502,8 @@ test "a full replay with no text for a combination checks nothing of it" {
         let idle = ""
         for one in gate_combinations(gates_index()?)? { if idle.is_empty() && one.groups.len() > 1 && symbols.split(1, one.groups, .None) is .Some(split) && split.walked == 0 { idle = one.token.clone() } }
         if idle.is_empty() { return }
-        let short = bench.but("\"max_length\":2", "\"max_length\":1")
+        let short = bench.clone()
+        short.request.max_length = 1
         short.combine(1, [])?
         let end = short.run()?
         assert gates_failure(end.decided).contains("no text of up to 1 symbols names a letter of every set of $idle, so a full walk checks nothing of it") && short.text(REPLAY_SUMMARY).is_none()
@@ -510,8 +511,8 @@ test "a full replay with no text for a combination checks nothing of it" {
 }
 
 /// Reads a bench's gates, has the head line hold the hash of the fixture's settlement table, writes over it, and runs them. Answers what is told.
-priv fn GatesBench.written_over(bench: GatesBench, write: bool) -> str needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, BuildError, RunFailure } {
-    let request = parse_gates_request(std.bytes.of_str(bench.request))?
+priv fn GatesBench.written_over(bench: GatesBench, write: bool) -> str needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, RunFailure } {
+    let request = bench.request.clone()
     let watch = RunWatch.new()
     defer watch.release()
     let log = GateLog.new(false, request.seconds.grace)
@@ -546,9 +547,9 @@ test "a settlement table is a regular file" {
         std.sys.Fs.remove(path)?
         std.sys.Fs.create_dir(path)?
         let spec = std.bytes.of_str(whole_text("$GATES_TABLE/original.json")).clone()
-        let whole = try TableGates.read(parse_gates_request(std.bytes.of_str(bench.request))?, spec.clone())
+        let whole = try TableGates.read(bench.request.clone(), spec.clone())
         assert whole is .Err(.Failed { message }) && message == "$path: not a regular file"
-        let over = try TableGates.over(parse_gates_request(std.bytes.of_str(bench.request))?, spec, gate_table_of(1, 1))
+        let over = try TableGates.over(bench.request, spec, gate_table_of(1, 1))
         assert over is .Err(.Failed { message }) && message == "$path: not a regular file"
     }
 }
@@ -558,7 +559,7 @@ test "the walk and the set-table check read only the head of their own build" {
         let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let bench = gates_bench(dir.path())?
-        let request = parse_gates_request(std.bytes.of_str(bench.request))?
+        let request = bench.request.clone()
         let watch = RunWatch.new()
         defer watch.release()
         let log = GateLog.new(false, request.seconds.grace)
@@ -578,51 +579,12 @@ test "the walk and the set-table check read only the head of their own build" {
     }
 }
 
-/// What a command line asks for, or how it is refused.
-priv fn gates_line(rest: [str]) -> str {
-    let asked = try gates_asked(rest)
-    match asked {
-        .Ok(found) => "${found.request} ${found.timings} ${found.plan}",
-        .Err(usage) => (usage.line ?? "usage").clone(),
-    }
-}
-
-test "the gates' command line names one request" {
-    assert gates_line(["r"]) == "r false false" && gates_line(["--timings", "r"]) == "r true false" && gates_line(["r", "--plan"]) == "r false true"
-    assert gates_line([]) == "usage" && gates_line(["r", "s"]) == "usage" && gates_line(["--plan", "r", "--timings"]) == "usage" && gates_line(["r", "--settle"]) == "unknown flag --settle"
-}
-
-test "the command holds its request to the files it names, and answers a plan without a kernel" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
-        let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let bench = gates_bench(dir.path())?
-        let watch = RunWatch.new()
-        defer watch.release()
-        let path = "${bench.root}/request.json"
-        bench.put("request.json", bench.request)?
-        assert (try run_table_gates(path, false, true, watch)).is_ok() && bench.text("started").is_none()
-        // A request that stands where a summary goes.
-        let own = "${bench.root}/$WITNESS_SUMMARY"
-        bench.put(WITNESS_SUMMARY, bench.request)?
-        assert gates_failure(try run_table_gates(own, false, false, watch)).contains("$WITNESS_SUMMARY is written, and it and the request") && bench.text("started").is_none()
-        std.sys.Fs.remove(own)?
-        // A shipped order that the request names is read before anything runs, and walked.
-        let order = "{\"format\":\"ams-shipped-order/1\",\"order\":${BENCH_ORDER.len()},\"contexts\":[[\"every-set\",2]]}\n${BENCH_ORDER}e\n"
-        bench.put("request.json", bench.request.replace("\"shipped\":null", "\"shipped\":\"${bench.root}/order\""))?
-        bench.put("order", "x")?
-        assert gates_failure(try run_table_gates(path, false, false, watch)).contains("${bench.root}/order: the shipped order has no first line") && bench.text("started").is_none()
-        bench.put("order", order)?
-        assert (try run_table_gates(path, false, false, watch)).is_ok() && bench.text("seen.replay-emitted.context") == .Some("e\n") && bench.text(EMITTED_SUMMARY).is_some()
-    }
-}
-
 test "every rune of the spec has a digest in the request" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
         let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let bench = gates_bench(dir.path())?
-        let request = parse_gates_request(std.bytes.of_str(bench.request))?
+        let request = bench.request.clone()
         let gone = request.runes.pop()?
         let read = try TableGates.over(move request, std.bytes.of_str(whole_text("$GATES_TABLE/original.json")).clone(), gate_table_of(1, 1))
         assert read is .Err(.Failed { message }) && message == "runes holds no digest of ${gone.name}, a rune of the spec, so no edit to it could be seen"
@@ -642,24 +604,28 @@ test "a summary is no file the run reads" {
         let dir = std.r#test.TempDir.with_prefix("ams-table-gates")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let bench = gates_bench(dir.path())?
-        let request = parse_gates_request(std.bytes.of_str(bench.request))?
-        bench.put("request.json", bench.request)?
-        let named = ams_sweep.path_in(bench.root, "request.json")
-        own_gate_outputs(named, request)?
-        request.shipped = .Some("${bench.root}/../${ams_sweep.path_name(bench.root) ?? ""}/$EMITTED_SUMMARY.partial")
-        bench.put("$EMITTED_SUMMARY.partial", "")?
-        let clash = try own_gate_outputs(named, request)
-        assert clash is .Err(error) && error.message.contains("$EMITTED_SUMMARY.partial is written, and it and shipped (")
-        request.shipped = .None
+        let request = bench.request.clone()
+        own_gate_outputs(request)?
+        // The spec dump under a summary's staging name, through another spelling of the directory.
+        let staged = "${bench.root}/../${ams_sweep.path_name(bench.root) ?? ""}/$EMITTED_SUMMARY.partial"
+        hard_link(request.spec, staged)?
+        let clash = try own_gate_outputs(request)
+        assert clash is .Err(error) && error.message.contains("$EMITTED_SUMMARY.partial is written, and it and spec (")
+        std.sys.Fs.remove(staged)?
         // A part of the table under a summary's name.
         hard_link(ams_sweep.path_in(bench.root, "settlement-every-set.tsv"), ams_sweep.path_in(bench.root, REPLAY_SUMMARY))?
-        let part = try own_gate_outputs(named, request)
+        let part = try own_gate_outputs(request)
         assert part is .Err(error) && error.message.contains("$REPLAY_SUMMARY is written, and it and the table (")
         std.sys.Fs.remove(ams_sweep.path_in(bench.root, REPLAY_SUMMARY))?
         std.sys.Fs.create_dir(ams_sweep.path_in(bench.root, WITNESS_SUMMARY))?
-        let held = try own_gate_outputs(named, request)
+        let held = try own_gate_outputs(request)
         assert held is .Err(error) && error.message.ends_with("$WITNESS_SUMMARY is not a regular file, where the run writes a file of its own")
     }
 }
 
 pub fn PlacedSummaries.names(placed: PlacedSummaries) -> Vec<str> { placed.names.with_mutex { mut names => names.clone() } }
+
+pub fn PlacedSummaries.new() -> PlacedSummaries { PlacedSummaries { names: std.sync.Shared.new_mutex([]) } }
+
+/// The `[t]` lines so far.
+pub fn GateLog.kept_lines(log: GateLog) -> Vec<str> { log.kept.with_mutex { mut kept => kept.clone() } }

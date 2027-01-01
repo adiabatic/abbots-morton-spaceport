@@ -122,15 +122,15 @@ def test_read_back_runs_none_of_the_compiles_code(definitions, reached):
 
 
 def test_the_outgoing_check_reaches_none_of_the_fonts_code(definitions, reached):
-    """A build runs the ligature outgoing check before it makes the font. The check starts and watches its kernel by the table build's code, and of the code that makes the font or reads it back it uses the package's common files (`SHARED_FILES`) and the names of the tables' formats (`tables.blood`) alone. It reaches neither the tables' gates nor the commands that run after the tables."""
-    outgoing = reached("ams_build.outgoing_command")
-    assert {"ams_build.execute_kernel", "ams_build.check_outgoing"} <= outgoing
+    """A build runs the ligature outgoing check before it makes the font. The check starts and watches its kernel by the table build's code, and of the code that makes the font or reads it back it uses the package's common files (`SHARED_FILES`) and the names of the tables' formats (`tables.blood`) alone. It reaches neither the tables' gates nor the phases after the tables."""
+    outgoing = reached("ams_build.check_outgoing")
+    assert "ams_build.execute_kernel" in outgoing
     font = reached(*PARTS["glyph-chain"]["entries"]) | reached(*PARTS["read-back"]["entries"])
     shared = {definitions[name] for name in outgoing & font if definitions[name].startswith("build-blood/")}
     assert shared <= SHARED_FILES | {"build-blood/tables.blood"}
     later = {
         *PARTS["table-gates"]["entries"],
-        "ams_build.after_tables_command",
+        "ams_build.after_phases",
         "ams_build.kern_inventory_command",
     }
     assert later <= set(definitions) and outgoing.isdisjoint(later)
@@ -174,22 +174,22 @@ def test_the_tables_digest_covers_the_table_build_and_not_the_font(definitions, 
     assert font.isdisjoint(definitions[name] for name in tables - homes)
 
 
-# What the homes of the tables' digest (`TABLE_HOMES`) name and it does not cover: the commands that `main` and `dispatch` hand a command line to besides `run`; and, of a run, the parts of its watch and its log that keep no table's files, the outgoing check, and the write of its summary, which comes once the tables are made. None of them writes a table file but `build`, which does so by a home, `run_stages`, whose request holds nothing that changes a table but the spec dump.
+# What the homes of the tables' digest (`TABLE_HOMES`) name and it does not cover: the commands that `main` and `dispatch` hand a command line to; and, of a run, the requests of its parts but the table build's, which hold nothing the table build reads, the parts of its watch and its log that keep no table's files, the outgoing check, and the write of its summary, which comes once the tables are made. None of them writes a table file but `build`, which does so by a home, `run_stages`, whose request holds nothing that changes a table but the spec dump.
 TABLE_HOMES_NAME = {
+    "ams_build.AfterRequest",
     "ams_build.FileOutcome",
     "ams_build.GateLog.new",
     "ams_build.GateLog.release",
-    "ams_build.GateStages.push",
+    "ams_build.GatesRequest",
     "ams_build.PlacedSummaries",
     "ams_build.PlacedSummaries.release",
+    "ams_build.RunRequest",
     "ams_build.RunWatch.branch",
     "ams_build.RunWatch.parting",
     "ams_build.RunWatch.parts_with",
     "ams_build.RunWatch.put_back",
-    "ams_build.after_tables_command",
     "ams_build.build_command",
     "ams_build.check_outgoing",
-    "ams_build.check_sets_command",
     "ams_build.conform_command",
     "ams_build.draw_command",
     "ams_build.explain_command",
@@ -197,7 +197,6 @@ TABLE_HOMES_NAME = {
     "ams_build.glyph_chain_command",
     "ams_build.kern_check_command",
     "ams_build.kern_inventory_command",
-    "ams_build.outgoing_command",
     "ams_build.probe_command",
     "ams_build.readback_command",
     "ams_build.record_command",
@@ -206,7 +205,6 @@ TABLE_HOMES_NAME = {
     "ams_build.run_compile",
     "ams_build.status_command",
     "ams_build.sweep_facts_command",
-    "ams_build.table_gates_command",
     "ams_spec.run",
     "ams_spec.usage",
     "ams_sweep.Harfbuzz",
@@ -221,10 +219,8 @@ SWEEP_HOMES_NAME = {
     "ams_build.CheckEnd.tell",
     "ams_build.Checkout.at",
     "ams_build.StampedCheckout.read",
-    "ams_build.after_tables_command",
     "ams_build.build_command",
     "ams_build.build_tables_command",
-    "ams_build.check_sets_command",
     "ams_build.checkout_of",
     "ams_build.draw_command",
     "ams_build.explain_command",
@@ -233,18 +229,15 @@ SWEEP_HOMES_NAME = {
     "ams_build.glyph_chain_command",
     "ams_build.kern_check_command",
     "ams_build.kern_inventory_command",
-    "ams_build.outgoing_command",
     "ams_build.probe_command",
     "ams_build.readback_command",
     "ams_build.record_command",
     "ams_build.replay_command",
-    "ams_build.run_command",
     "ams_build.run_compile",
     "ams_build.running_program",
     "ams_build.status_command",
     "ams_build.sweep_facts_command",
     "ams_build.switched_alphabet",
-    "ams_build.table_gates_command",
     "ams_build.told_standing",
     "ams_spec.run",
     "ams_spec.usage",
@@ -302,14 +295,13 @@ def test_a_table_build_s_request_asks_for_nothing_its_key_leaves_out():
 def test_the_fonts_digest_covers_the_parts_that_make_and_sweep_the_font_and_not_the_review(
     definitions, reached, covered
 ):
-    """The record's `sweep` covers everything that makes the tables and the font, reads it back and sweeps it, so an edit to any of it makes the sweeps due. The review's code, the kern recompile, `explain`, `probe` and `check-sets` are outside it, and so are the stamps, the digests and the build's gates and kern-only pass."""
+    """The record's `sweep` covers everything that makes the tables and the font, reads it back and sweeps it, so an edit to any of it makes the sweeps due. The review's code, the kern recompile, `explain` and `probe` are outside it, and so are the stamps, the digests and the build's gates and kern-only pass."""
     font = covered("SWEEP")
     for part in ("table-build", "glyph-chain", "read-back", "sweep"):
         assert reached(*PARTS[part]["entries"]) <= font, part
     outside = {
         "build-blood/build_command.blood",
         "build-blood/build_stamps.blood",
-        "build-blood/check_sets.blood",
         "build-blood/explain.blood",
         "build-blood/kern_compile.blood",
         "build-blood/pin_gate.blood",

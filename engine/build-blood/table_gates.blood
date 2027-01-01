@@ -1,15 +1,14 @@
-// `ams table-gates`: the checks a build makes of its table alone, beside the glyph chain: the string replay (`ams kernel replay-strings`), then the rule witnesses (`ams kernel witness-rules`); beside them the set-table check (`check_kept_set_table`, in this process); and beside all of them the walk of the shipped settlement order (`ams kernel replay-emitted`). The table is `every-set`, for every combination of the stylistic sets. Each stage but the set-table check writes its summary beside the table. A whole build makes them inside its own process.
+// The table gates: the checks a build makes of its table alone, beside the glyph chain: the string replay (`ams kernel replay-strings`), then the rule witnesses (`ams kernel witness-rules`); beside them the set-table check (`check_kept_set_table`, in this process); and beside all of them the walk of the shipped settlement order (`ams kernel replay-emitted`). The table is `every-set`, for every combination of the stylistic sets. Each stage but the set-table check writes its summary beside the table. A build runs them in its own process ([`TableGates.run`], `run_build.blood`), and `ams replay` the replay alone (`replay_command.blood`).
 //
-// **The request.** `ams table-gates <request> [--timings]` reads one JSON object, `ams-table-gates-request/2`, at a path that may be a pipe the caller hands the binary (`/dev/fd/<number>`), holding exactly these fields, no object in it holding a key twice:
+// **The request** ([`GatesRequest`], `gates_request.blood`) holds:
 //
 // - `kernel`, `relink_lock` and `spec`: as in a table build's request (`table_build.blood`). The dump goes to each kernel through a pipe.
 // - `directory`: where the build's table is and the summaries go.
 // - `inputs`: the stamp the windows head must carry.
 // - `structure`: the replay's structure stamp, and `runes`, each rune's digest, in the order the record lists them. Every rune of the spec must have one.
 // - `max_length`: how long a text the replay walks.
-// - `shipped`: the shipped order in the form `after-tables` writes it, a file or a pipe, or null for a chain that stopped before its emission made one, which walks nothing and is answered as a stage that did not run. It must hold exactly one context, the table's: a context no walk covers is one nothing has checked.
-// - `threads`: `{"replay", "set_table"}`, how many threads the replay and the set-table check work with; the witnesses and the walk run on one. The widths are the caller's to derive.
-// - `seconds`: `{"replay", "witnesses", "walk", "set_table", "relink", "grace"}`, how long each stage's kernel, the set-table check and each other wait last at most. A set-table check past its limit is stopped and fails its stage.
+// - `threads`: `replay` and `set_table`, how many threads the replay and the set-table check work with; the witnesses and the walk run on one. The widths are the caller's to derive.
+// - `seconds`: `replay`, `witnesses`, `walk`, `set_table`, `relink` and `grace`, how long each stage's kernel, the set-table check and each other wait last at most. A set-table check past its limit is stopped and fails its stage.
 //
 // No summary may be a file the run reads, its staging name may be none either, no two of the files it writes may be one, however either is spelled, and what stands at a summary's path must be a regular file, no link ([`own_gate_outputs`]). That is checked before anything is written.
 //
@@ -17,22 +16,15 @@
 //
 // 1. **The replay**, of every combination of the sets, over the texts [`replay_families`] picks from the record the last replay left, none of them when nothing moved since. The default combination walks every text, and each other one the texts that name a letter each of its sets changes, since a smaller combination answers for the rest. A window the rules and the engine settle differently, or one the engine refuses, is a finding. A combination with no such text is an error on a walk of every text, which would check nothing of it, and is answered for by the last full walk on one narrowed to some families. The record, `replay_summary.json`, is written either way, always whole and new, so its modification time says when the replay ran; it names the combinations it covered, and one that names others is no base for a narrowed walk. **The witnesses** follow a replay that found nothing: each rule must fire on its certificate, and each one that does not is a failure in `witness_summary.json`.
 // 2. **The set-table check**, once the head is committed: every window a text of any combination reaches has a row, the rules answer each reached row, each rule has a certificate, and each side-by-side pair has a join line. It is never narrowed, so a rule that no text of `max_length` reaches, or a mistake in deriving the table's spec, is held to the spec on every build. Its faults are a finding; a table it cannot read is a failure.
-// 3. **The walk**, once the caller has the shipped order: the table's rows that the shipped order answers differently are the finding, and `emitted_order_summary.json` records it.
+// 3. **The walk**, once the glyph chain hands the gates the shipped order, which must hold exactly one context, the table's: a context no walk covers is one nothing has checked. The table's rows that the shipped order answers differently are the finding, and `emitted_order_summary.json` records it. A chain that stopped before its emission made an order hands none, which walks nothing and is answered as a stage that did not run.
 //
 // The last two summaries are left in place when the file there already holds the same bytes, and counted. A stage whose kernel fails or answers what it was not asked writes no summary: only a check that ran is recorded. An answer passes only when its counts are the ones the request implies ([`TableGates.counted_texts`], [`check_witnessed`], [`check_walked`]).
 //
-// **The lines.** With `--timings`, on standard error as they happen: `[phase]` for each stage as it starts, the kernels' own `[t]` lines, `[t] replay_strings` with the replay's scope, `[t] rule_witnesses` with its counts, `[t] check_set_table` with its counts and this process's resident peak, `[t] emitted_order[every-set]` with the walk's, and `[t] emitted_order`.
+// **The lines.** On standard error as they happen, where the build asks for its timings: `[phase]` for each stage as it starts, the kernels' own `[t]` lines, `[t] replay_strings` with the replay's scope, `[t] rule_witnesses` with its counts, `[t] check_set_table` with its counts and this process's resident peak, `[t] emitted_order[every-set]` with the walk's, and `[t] emitted_order`.
 //
-// **The answer.** One line of compact JSON on standard output, `{"format": "ams-table-gates/2", …}`:
+// **What the gates come to** ([`GatesEnded`]): each stage's red, a finding or a failure, taken first in the order replay, witnesses, set table, shipped order ([`GatesEnded.first_red`]); what each stage came to, `passed`, `refused` for a finding, `failed` or `not run` ([`GateStage`]), so that the table passed every check only when all four passed; and the kernels' peaks, the replay's with how many combinations it walked at once. A replay that found something leaves the witnesses not run, and a stage that did not run leaves in place whatever summary an earlier run wrote. A replay with no text to walk passes on the record it is narrowed by.
 //
-// - `refused`: null when every check passed, else the first finding in the order replay, witnesses, set table, shipped order, as `{"class", "message"}`;
-// - `stages`: `{"replay", "witnesses", "set_table", "shipped_order"}`, each `"passed"`, `"refused"` for a finding, `"failed"` or `"not run"` ([`GateStage`]): the table passed every check only when all four say `"passed"`. A `shipped` that is null leaves the shipped order not run with `refused` null, a replay that found something leaves the witnesses not run, and a stage that did not run leaves in place whatever summary an earlier run wrote. A replay with no text to walk passes on the record it is narrowed by;
-// - `lines`: the `[t]` lines;
-// - `replay`: null when it walked nothing or found something, else `{"walks", "resident", "footprint"}`, how many combinations it walked at once and its kernel's peaks in bytes; `witnesses`: null or that kernel's peaks; `driver`: this process's.
-//
-// `ams table-gates --plan <request>` runs no kernel and writes nothing but its answer, `{"format": "ams-table-gates-plan/2", "families", "closure"}`: the families a replay would walk (null for every text), and each rune with the runes its records read.
-//
-// **Errors.** A finding exits 0, with `refused` in the answer. A usage mistake exits 2 with the usage. Everything else exits 1 with `ams: ` and a message on standard error and nothing on standard output, the first failure in the same order as the findings; a finding of an earlier check comes before the failure of a later one. A stop signal kills and reaps every kernel, stops the set-table check, and exits with 128 and the signal's number, whatever failed after it. The one thing an exit other than 0 may leave on standard output is the beginning of an answer whose reader stopped taking it, with no newline at its end, since what a pipe has taken cannot be taken back: the exit status says whether there is an answer.
+// **Stops.** A stop signal kills and reaps every kernel and stops the set-table check, and the build ends by it, whatever failed after it (`run_watch.blood`).
 namespace ams_build
 
 /// The replay's record, the witness stage's summary and the summary of the shipped order's walks.
@@ -42,83 +34,6 @@ pub const EMITTED_SUMMARY: str = "emitted_order_summary.json"
 /// How many failures `witness_summary.json` lists.
 priv const LISTED_FAILURES: u64 = 50
 
-/// What a command line asks for.
-priv struct GatesAsked {
-    timings: bool,
-    plan: bool,
-    /// The request's path.
-    request: str,
-}
-
-/// What the arguments ask for, which name one request.
-priv fn gates_asked(rest: [str]) -> GatesAsked fails { BadUsage } {
-    let timings = false
-    let plan = false
-    let paths: Vec<str> = []
-    for argument in rest {
-        if argument == "--timings" {
-            timings = true
-        } else if argument == "--plan" {
-            plan = true
-        } else if argument.starts_with("-") {
-            fail unknown_flag(argument)
-        } else {
-            paths.push(argument.clone())
-        }
-    }
-    if paths.len() != 1 || (plan && timings) { fail bad_usage() }
-    GatesAsked { timings, plan, request: paths[0].clone() }
-}
-
-/// Runs the gates, or answers what they would walk, from the command's arguments.
-pub fn table_gates_command(rest: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { BadUsage } {
-    let asked = gates_asked(rest)?
-    let guard = RunGuard.open()
-    defer guard.close()
-    if guard.refusal is .Some(message) { return guard.ended(.Err(run_failure(message))) }
-    scope {
-        let listener = fork { guard.keep_listening() }
-        defer std.tasks.Task.cancel(move listener)
-        guard.wait_for_listener()
-        guard.ended(try run_table_gates(asked.request, asked.timings, asked.plan, guard.watch))
-    }
-}
-
-priv fn read_run_input(what: str, path: str, limit: u64) -> Vec<u8> needs { ams_sweep.Posix, std.sys.Fs, std.sys.Clock } fails { RunFailure } {
-    let (bytes, _) = read_input(what, path, limit) catch { BuildError { message } => fail run_failure(message) }
-    bytes
-}
-
-priv fn run_table_gates(path: str, timings: bool, plan: bool, watch: RunWatch) needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
-    let raw = read_run_input("the request", path, REQUEST_LIMIT)?
-    let request = parse_gates_request(raw) catch { BuildError { message } => fail run_failure("$path: $message") }
-    let grace = request.seconds.grace
-    watch.set_grace(grace)
-    let spec = read_run_input("the spec dump", request.spec, grace)?
-    let log = GateLog.new(timings, grace)
-    defer log.release()
-    if plan {
-        let gates = TableGates.read(move request, move spec)?
-        answer_run(gates.plan(), grace)?
-        return
-    }
-    let shipped: Option<ShippedOrder> = .None
-    if request.shipped is .Some(named) {
-        let bytes = read_run_input("the shipped order", named, grace)?
-        shipped = .Some(parse_shipped(bytes) catch { BuildError { message } => fail run_failure("$named: $message") })
-    }
-    own_gate_outputs(path, request) catch { BuildError { message } => fail run_failure(message) }
-    let gates = TableGates.read(move request, move spec)?
-    watch.begin()?
-    let placed = PlacedSummaries.new()
-    defer placed.release()
-    let handed = Mutex.new(shipped)
-    let ended = gates.run(watch, log, placed, { => true }, { => handed.with { mut held => std.mem.replace(mut held, .None) } })
-    let _ = Mutex.into_inner(move handed)
-    let refused = gates_decided(mut ended, watch)?
-    answer_run(ended.answer(refused, log.kept_lines(), RunPeaks.own()), grace)?
-}
-
 /// A finding: its class, which says which check found it, and its message.
 @derive(Eq)
 pub struct GateFinding {
@@ -126,21 +41,8 @@ pub struct GateFinding {
     pub message: str,
 }
 
-/// The first finding of gates that have ended, once no stop can undo it, or the failure the run ends by.
-priv fn gates_decided(mut ended: GatesEnded, watch: RunWatch) -> Option<GateFinding> fails { RunFailure } {
-    watch.proceed(true)?
-    let first = ended.first_red()
-    match move first {
-        .None => .None,
-        .Some((_, .Failed { failure })) => fail failure,
-        .Some((_, .Found { finding })) => .Some(finding),
-    }
-}
-
 /// The names of the summaries that hold what this run's checks came to, written or left in place. Each is added on the task that put it there, before that task does anything more. Whoever makes one releases it.
 pub struct PlacedSummaries { priv names: std.sync.Shared<Mutex<Vec<str>>> }
-
-pub fn PlacedSummaries.new() -> PlacedSummaries { PlacedSummaries { names: std.sync.Shared.new_mutex([]) } }
 
 pub fn PlacedSummaries.add(placed: PlacedSummaries, name: str) { placed.names.with_mutex { mut names => names.push(name.clone()) } }
 
@@ -149,7 +51,7 @@ pub fn PlacedSummaries.release(move placed: PlacedSummaries) {
     std.sync.Shared.release_mutex(move names)
 }
 
-/// The gates' lines, written whole one after another whichever task writes them, and the `[t]` lines kept for the answer. Whoever makes one releases it.
+/// The gates' lines, written whole one after another whichever task writes them, and the `[t]` lines it has written, which the tests read. Whoever makes one releases it.
 pub struct GateLog {
     pub lines: RunLines,
     /// Held while a line is written, so that the lines are kept in the order they are written in.
@@ -198,9 +100,6 @@ priv fn GateLog.forward(log: GateLog, watch: RunWatch, lines: [str]) needs { ams
     if move wrote is .Err(failure) { fail failure }
 }
 
-/// The `[t]` lines so far.
-pub fn GateLog.kept_lines(log: GateLog) -> Vec<str> { log.kept.with_mutex { mut kept => kept.clone() } }
-
 /// The paths of the table's files that the gates read, but for its windows parts.
 pub fn gate_table_paths(directory: str) -> TablePaths {
     let config = ams_kernel.EVERY_SET
@@ -219,17 +118,15 @@ priv fn own_reach(mut known: Vec<KnownReach>, move reach: FileReach, path: str) 
     known.push(KnownReach { reach, name: path.clone() })
 }
 
-/// Holds the run to the rule of **The request**, over the request at `request_name`.
-pub fn own_gate_outputs(request_name: str, request: GatesRequest) needs { ams_sweep.Posix, std.sys.Fs, std.sys.Env } fails { BuildError } {
+/// Holds the run to the rule of **The request**.
+pub fn own_gate_outputs(request: GatesRequest) needs { ams_sweep.Posix, std.sys.Fs, std.sys.Env } fails { BuildError } {
     let directory = request.directory
     let config = ams_kernel.EVERY_SET
     let reads: Vec<NamedText> = [
-        NamedText { name: "the request", value: request_name.clone() },
         NamedText { name: "spec", value: request.spec.clone() },
         NamedText { name: "kernel", value: request.kernel.clone() },
         NamedText { name: "relink_lock", value: request.relink_lock.clone() },
     ]
-    if request.shipped is .Some(path) { reads.push(NamedText { name: "shipped", value: path.clone() }) }
     let paths = gate_table_paths(directory)
     let files: Vec<str> = [paths.head, paths.head_file, paths.joins, ams_sweep.path_in(directory, settlement_name(config))]
     // A head that does not read fails the run once the table is read.
@@ -283,7 +180,7 @@ pub enum GateRed {
 
 priv fn gate_found(class: str, message: str) -> Option<GateRed> { .Some(.Found { finding: GateFinding { class: class.clone(), message: message.clone() } }) }
 
-/// What one stage came to, as the answer's `stages` gives it.
+/// What one stage of the gates came to.
 @derive(Copy, Eq)
 pub enum GateStage {
     NotRun,
@@ -326,39 +223,11 @@ pub struct GateStages {
 
 pub fn GateStages.none() -> GateStages { GateStages { replay: .NotRun, witnesses: .NotRun, set_table: .NotRun, shipped_order: .NotRun } }
 
-pub fn GateStages.push(stages: GateStages, mut pen: ams_sweep.JsonPen) {
-    pen.begin_map()
-    pen.key("replay")
-    pen.text(stages.replay.name())
-    pen.key("witnesses")
-    pen.text(stages.witnesses.name())
-    pen.key("set_table")
-    pen.text(stages.set_table.name())
-    pen.key("shipped_order")
-    pen.text(stages.shipped_order.name())
-    pen.end_map()
-}
-
 /// How many combinations a replay walked at once, and its kernel's peaks.
 @derive(Copy, Eq)
 pub struct ReplayPeaks {
     pub walks: u64,
     pub peaks: RunPeaks,
-}
-
-priv fn push_replay_peaks(mut pen: ams_sweep.JsonPen, held: Option<ReplayPeaks>) {
-    let .Some(one) = held else {
-        pen.null()
-        return
-    }
-    pen.begin_map()
-    pen.key("walks")
-    pen.count(one.walks)
-    pen.key("resident")
-    push_opt_count(mut pen, one.peaks.resident)
-    pen.key("footprint")
-    push_opt_count(mut pen, one.peaks.footprint)
-    pen.end_map()
 }
 
 /// What the gates came to.
@@ -396,42 +265,6 @@ pub fn GatesEnded.first_red(mut ended: GatesEnded) -> Option<(GateAt, GateRed)> 
     let walked = std.mem.replace(mut ended.emitted, .None)
     if move walked is .Some(red) { return .Some((.ShippedOrder, red)) }
     .None
-}
-
-/// Writes the answer's member `replay`.
-pub fn GatesEnded.push_replay(ended: GatesEnded, mut pen: ams_sweep.JsonPen) {
-    pen.key("replay")
-    push_replay_peaks(mut pen, ended.replay)
-}
-
-/// The answer's text, but for its newline.
-priv fn GatesEnded.answer(ended: GatesEnded, refused: Option<GateFinding>, lines: [str], driver: RunPeaks) -> str {
-    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
-    pen.begin_map()
-    pen.key("format")
-    pen.text("ams-table-gates/2")
-    pen.key("refused")
-    if refused is .Some(finding) {
-        pen.begin_map()
-        pen.key("class")
-        pen.text(finding.class)
-        pen.key("message")
-        pen.text(finding.message)
-        pen.end_map()
-    } else {
-        pen.null()
-    }
-    pen.key("stages")
-    ended.stages.push(mut pen)
-    pen.key("lines")
-    pen.texts(lines)
-    ended.push_replay(mut pen)
-    pen.key("witnesses")
-    if ended.witnesses is .Some(peaks) { peaks.push(mut pen) } else { pen.null() }
-    pen.key("driver")
-    driver.push(mut pen)
-    pen.end_map()
-    pen.take()
 }
 
 /// A combination of the stylistic sets by its token, with the groups of runes its texts name one of each of.
@@ -657,26 +490,6 @@ pub fn TableGates.combination_names(gates: TableGates) -> Vec<str> {
     let out: Vec<str> = []
     for one in gates.combinations { out.push(one.token.clone()) }
     out
-}
-
-/// The answer of `--plan`, but for its newline.
-priv fn TableGates.plan(gates: TableGates) -> str needs { std.sys.Fs } {
-    let families = gates.families()
-    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
-    pen.begin_map()
-    pen.key("format")
-    pen.text("ams-table-gates-plan/2")
-    pen.key("families")
-    push_opt_texts(mut pen, families)
-    pen.key("closure")
-    pen.begin_map()
-    for entry in gates.closure {
-        pen.key(entry.rune)
-        pen.texts(entry.reads)
-    }
-    pen.end_map()
-    pen.end_map()
-    pen.take()
 }
 
 priv fn push_opt_texts(mut pen: ams_sweep.JsonPen, texts: Option<Vec<str>>) { if texts is .Some(held) { pen.texts(held) } else { pen.null() } }

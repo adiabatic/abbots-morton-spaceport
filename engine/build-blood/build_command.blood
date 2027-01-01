@@ -311,7 +311,7 @@ priv fn full_build(plan: BuildPlan, work: BuildWork, watch: RunWatch) -> BuildEn
     // What it reads now is of the checkout too, the allow-list among it.
     let request = work.inputs.run_request(work.stamps, ask) catch { BuildError { message } => { return BuildEnded { red: .Some(build_red(.Found, "load", message)) } } }
     let record = work.inputs.checkout.built(STAGE_A_RECORD)
-    let named = RunNamed { path: BUILD_NAMED, read: .None, vouches: .Some(record.clone()), followed: true }
+    let named = RunNamed { path: BUILD_NAMED, vouches: .Some(record.clone()) }
     watch.set_grace(request.tables.limits.grace)
     let since = phase_begins(watch, work.lines, "run_total")?
     if plan.rune_files.is_some() {

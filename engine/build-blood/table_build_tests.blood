@@ -835,12 +835,12 @@ priv fn written_file(path: str) -> HeldFile needs { std.sys.Fs } { HeldFile { wh
 priv fn planned(rest: [str]) -> str {
     let plan = try plan_tables(rest)
     match plan {
-        .Ok(made) => "${if made.settles { "settle" } else { "build" }} ${made.request} ${made.timings}",
+        .Ok(made) => "${made.request} ${made.timings}",
         .Err(usage) => (usage.line ?? "usage").clone(),
     }
 }
 
-test "the commands hold a request to the files it names" {
+test "the command holds a request to the files it names" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
         std.sys.Process.ignore_sigpipe()
         let dir = std.r#test.TempDir.with_prefix("ams-build-stand")?
@@ -855,22 +855,13 @@ test "the commands hold a request to the files it names" {
         assert failure_of(try run_table_build(path, false, watch)) == "relink_lock names ${stand.tables}/joins-ss03.tsv, a name the table build writes in that directory" && !stand.has("tables")
         put_text(path, text)?
         assert (try run_table_build(path, false, watch)).is_ok() && stand.stamp()? == "stamp-1"
-        // A settle answers over what stands among the tables, and fails over a request that is one of them.
-        let settle = "{\"format\":\"ams-table-settle-request/2\",\"directory\":\"${stand.tables}\",\"lines\":${stand.lines()?},\"pending\":{\"format\":\"ams-table-reuse/3\",\"lines\":${stand.lines()?},\"digest\":\"${"0".repeat(64)}\",\"files\":{}"
-        settle.push("}")
-        settle.push("}")
-        put_text(path, settle)?
-        std.sys.Fs.symlink("nowhere", "${stand.tables}/joins-ss10.tsv")?
-        assert (try run_settle(path, watch)).is_ok() && !stand.has("tables/$REUSE_FILENAME")
-        put_text("${stand.tables}/joins-ss11.tsv", settle)?
-        assert failure_of(try run_settle("${stand.tables}/joins-ss11.tsv", watch)) == "the request names ${stand.tables}/joins-ss11.tsv, a name the table build writes in that directory"
     }
 }
 
 test "a command line names one request" {
-    assert planned(["r"]) == "build r false" && planned(["--timings", "r"]) == "build r true" && planned(["--settle", "r"]) == "settle r false"
-    assert planned([]) == "usage" && planned(["r", "s"]) == "usage" && planned(["--settle"]) == "usage" && planned(["--settle", "r", "--timings"]) == "usage"
-    assert planned(["r", "--help"]) == "unknown flag --help"
+    assert planned(["r"]) == "r false" && planned(["--timings", "r"]) == "r true"
+    assert planned([]) == "usage" && planned(["r", "s"]) == "usage"
+    assert planned(["r", "--help"]) == "unknown flag --help" && planned(["--settle", "r"]) == "unknown flag --settle"
 }
 
 test "a settle writes no record over tables that are not the build's" {

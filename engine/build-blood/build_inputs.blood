@@ -352,7 +352,6 @@ pub fn BuildInputs.run_request(inputs: BuildInputs, stamps: BuildStamps, ask: Bu
         structure: stamps.replay.clone(),
         runes: stamps.runes.clone(),
         max_length: REPLAY_MAX_LENGTH,
-        shipped: .None,
         threads: GateThreads { replay: walks, set_table: ask.replay_threads },
         seconds: GateSeconds {
             replay: span(replay_seconds(symbols, REPLAY_MAX_LENGTH, combinations, walks)), witnesses: span(KERNEL_SECONDS), walk: span(KERNEL_SECONDS), set_table: span(KERNEL_SECONDS),
@@ -395,7 +394,6 @@ pub fn BuildInputs.after_request(inputs: BuildInputs, tables: str, directory: st
             glyph_facts: own.built("Senior.glyph-facts.json"), pipeline_summary: own.built("pipeline_summary.json"),
         },
         leftover: .Some(own.built("Senior-Regular.layout-base.json")),
-        ship: .None,
         commit: commit.clone(),
         root: checkout.root.clone(),
         inventory: .Some(AfterInventory { paths: InventoryPaths { pages, glyph_names, target: own.built("kern-inventory.json") }, kern: inputs.kern_request()? }),

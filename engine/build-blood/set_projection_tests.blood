@@ -400,3 +400,11 @@ test "a derived spec whose records rank as the rune files' settles a text as the
         }
     }
 }
+
+pub fn SetsPassed.text(passed: SetsPassed) -> str {
+    if passed.sets.is_empty() { return "no set changes a letter, and the derived spec is the original one" }
+    let renamed: Vec<str> = []
+    for name in passed.renamed { renamed.push(ams_kernel.rune_label(name)) }
+    let count: u64 = 1u64 << passed.sets.len()
+    "all $count combinations of ${listed(passed.sets)} give back the original spec; the sets change ${listed(renamed)}"
+}

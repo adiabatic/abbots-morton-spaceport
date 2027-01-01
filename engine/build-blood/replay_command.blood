@@ -208,7 +208,7 @@ pub fn ReplayAsked.work(asked: ReplayAsked, move held: StampedCheckout, program:
     let seconds = GateSeconds { replay: span(KERNEL_SECONDS), witnesses: span(KERNEL_SECONDS), walk: span(KERNEL_SECONDS), set_table: span(KERNEL_SECONDS), relink: span(KERNEL_SECONDS), grace: span(GRACE_SECONDS) }
     let request = GatesRequest {
         kernel: program.clone(), relink_lock: relink_lock_of(program), spec: held.inputs.checkout.runes(), directory, inputs: held.stamps.tables.clone(), structure: held.stamps.walk.clone(), runes: held.stamps.runes.clone(),
-        max_length: asked.max_length, shipped: .None, threads: GateThreads { replay: 1, set_table: 1 }, seconds,
+        max_length: asked.max_length, threads: GateThreads { replay: 1, set_table: 1 }, seconds,
     }
     let read = try TableGates.read(move request, std.bytes.of_str(held.inputs.dump))
     match move read {

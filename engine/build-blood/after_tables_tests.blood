@@ -1,6 +1,6 @@
-// The tests of `after-tables` over `fixtures/mini-build`, the tables of a few runes with a request whose marks `@IN@` and `@OUT@` stand for its two directories: what a run writes and in which order, what it leaves when it ends early, and what it answers.
+// The tests of the phases after the tables over `fixtures/mini-build`, the tables of a few runes, with its inputs and its outputs in two directories: what a run writes and in which order, what it leaves when it ends early, and what it comes to.
 //
-// The spec, the join tables, the Manual's page and the glyph-name map are those of `fixtures/kern-inventory/mini-kernable/`, and a run's folder holds the table as a build leaves it (`write_mini_table`): the head file holds the line of the table for every combination of its stylistic sets, which the kernel builds from that spec (`fixtures/kern-inventory/mini-kernable/head-every-set.txt`), and the windows head names it. The glyph files (`letters.yaml`, `metadata.yaml`, `names.yaml`) and the request are edited by hand.
+// The spec, the join tables, the Manual's page and the glyph-name map are those of `fixtures/kern-inventory/mini-kernable/`, and a run's folder holds the table as a build leaves it (`write_mini_table`): the head file holds the line of the table for every combination of its stylistic sets, which the kernel builds from that spec (`fixtures/kern-inventory/mini-kernable/head-every-set.txt`), and the windows head names it. The glyph files (`letters.yaml`, `metadata.yaml`, `names.yaml`) are edited by hand, and the request is the one [`mini_after_request`] makes.
 namespace ams_build
 
 priv const MINI_BUILD: str = "fixtures/mini-build"
@@ -100,25 +100,27 @@ priv struct StagedRun {
 priv enum Doctor { Nothing, Plan, Facts { text: str }, Sidecar, Bold }
 
 /// Runs every phase over the fixture in `root`, with an inventory or without one, and with `doctor` between the chain and the rest.
-priv fn staged_run(root: str, inventory: bool, ends_at: str, doctor: Doctor) -> StagedRun needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.Malformed, BuildError, std.os.Errno } { asked_run(root, inventory, ends_at, doctor, no_edits(), true)? }
+priv fn staged_run(root: str, inventory: bool, ends_at: str, doctor: Doctor) -> StagedRun needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, BuildError, std.os.Errno } { asked_run(root, inventory, ends_at, doctor, no_edits(), true)? }
 
-/// The kern of ·Day in the fixture's request, which has none.
+/// The kern of ·Day in [`mini_kern_text`], which has none.
 priv const NO_DAY_KERN: str = "\"qsDay\":{\"records\":[],\"inherits\":{}}"
 
-/// What a test changes of the fixture before a run: the request's text and the table's head line, each edit the first of its old text replaced by its new, and files under the run's folder, each by its path there, written whole after the fixture's. `locked` names a directory under the folder that is made and takes no new file while the run runs, or is empty.
+/// What a test changes of the fixture before a run: the kern records' text ([`mini_kern_text`]) and the table's head line, each edit the first of its old text replaced by its new; the stamp the request asks for and the directory under the run's output folder Bold goes to, each where it is not empty; and files under the run's folder, each by its path there, written whole after the fixture's. `locked` names a directory under the folder that is made and takes no new file while the run runs, or is empty.
 priv struct AfterEdits {
-    request: Vec<(str, str)>,
+    kern: Vec<(str, str)>,
+    stamp: str,
+    bold: str,
     head: Vec<(str, str)>,
     files: Vec<(str, str)>,
     locked: str,
 }
 
-priv fn no_edits() -> AfterEdits { AfterEdits { request: [], head: [], files: [], locked: "" } }
+priv fn no_edits() -> AfterEdits { AfterEdits { kern: [], stamp: "", bold: "", head: [], files: [], locked: "" } }
 
-priv fn request_edits(edits: [(str, str)]) -> AfterEdits { AfterEdits { request: edits.to_vec(), head: [], files: [], locked: "" } }
+priv fn kern_edits(edits: [(str, str)]) -> AfterEdits { AfterEdits { kern: edits.to_vec(), stamp: "", bold: "", head: [], files: [], locked: "" } }
 
 /// [`staged_run`] with these edits, and with `--timings` or without it.
-priv fn asked_run(root: str, inventory: bool, ends_at: str, doctor: Doctor, edits: AfterEdits, timed: bool) -> StagedRun needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.Malformed, BuildError, std.os.Errno } {
+priv fn asked_run(root: str, inventory: bool, ends_at: str, doctor: Doctor, edits: AfterEdits, timed: bool) -> StagedRun needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, BuildError, std.os.Errno } {
     let input = "$root/in"
     let out = "$root/out"
     ams_sweep.make_directories("$input/site")?
@@ -130,16 +132,26 @@ priv fn asked_run(root: str, inventory: bool, ends_at: str, doctor: Doctor, edit
     std.sys.Fs.write_atomic("$input/site/the-manual.html", std.sys.Fs.read("${package_file(MINI_BUILD)}/site/the-manual.html")?)?
     put_text("$out/$AFTER_LEFTOVER", "{}\n")?
     for file in edits.files { put_text("$root/${file.0}", file.1)? }
-    let text = std.sys.Fs.read_text("${package_file(MINI_BUILD)}/request.json")?
-    for edit in edits.request { text = edited_once(text, edit.0, edit.1) }
-    let request = parse_after_request(text.replace("@IN@", input).replace("@OUT@", out))?
+    let kern = mini_kern_text()
+    for edit in edits.kern { kern = edited_once(kern, edit.0, edit.1) }
+    let laid = mini_layout(input, out)
+    if !edits.stamp.is_empty() { laid.stamp = edits.stamp.clone() }
+    let request = mini_after_request(laid, mini_kern(kern)?)
+    if !edits.bold.is_empty() {
+        let bold = "$out/${edits.bold}/Senior-Bold.otf"
+        request.fonts.bold = bold.clone()
+        let compiled = request.chain.compile.clone()
+        let .Some(compile) = move compiled else { assert false }
+        compile.bold = .Some(bold)
+        request.chain.compile = .Some(compile)
+    }
     if !inventory { request.inventory = .None }
     if !edits.locked.is_empty() {
         ams_sweep.make_directories("$root/${edits.locked}")?
         ams_sweep.set_mode("$root/${edits.locked}", 0o555)?
     }
     defer { if !edits.locked.is_empty() { let _ = try ams_sweep.set_mode("$root/${edits.locked}", 0o755) } }
-    distinct_files("$input/spec.json", "$input/request.json", request)?
+    distinct_files("$input/spec.json", request)?
     let noted = std.sync.Shared.new_mutex(NotedRun { input: input.clone(), out: out.clone(), held: names_held(out), steps: [], lines: "", orders: [], ends_at: ends_at.clone(), given_up: false })
     defer std.sync.Shared.release_mutex(move noted)
     let phases: Vec<AfterPhase> = []
@@ -298,7 +310,7 @@ test "a run without timings writes its warnings alone, one of them the kern reco
         for edits in asked {
             let dir = std.r#test.TempDir.with_prefix("ams-after-tables")?
             defer std.r#test.TempDir.close_quiet(move dir)
-            let run = asked_run(dir.path(), false, "", .Nothing, request_edits(edits), false)?
+            let run = asked_run(dir.path(), false, "", .Nothing, kern_edits(edits), false)?
             assert run.ended.is_ok()
             let told: Vec<str> = []
             for line in run.lines.split("\n") {
@@ -314,7 +326,7 @@ test "a run without timings writes its warnings alone, one of them the kern reco
     }
 }
 
-test "a run that passes answers its summary, the emission's counts and the fonts in the file's order" {
+test "a run that passes makes its summary, the emission's counts and the fonts in the file's order" {
     provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
         let dir = std.r#test.TempDir.with_prefix("ams-after-tables")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -333,10 +345,7 @@ test "a run that passes answers its summary, the emission's counts and the fonts
                 assert made.summary.text() == written
                 let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
                 made.summary.pen(mut pen)
-                let summary = pen.take()
-                assert summary.starts_with("{\"rules\":")
-                let AfterMade { summary: held } = made
-                assert after_answer([], .Ok(AfterMade { summary: held })) == "{\"format\":\"ams-after-tables/2\",\"phases\":[],\"summary\":$summary}\n"
+                assert pen.take().starts_with("{\"rules\":")
             },
         }
     }
@@ -390,7 +399,7 @@ test "a refusal of read-back leaves the summary that names it" {
     }
 }
 
-/// The kern of ·It in the fixture's request, which has none.
+/// The kern of ·It in [`mini_kern_text`], which has none.
 priv const NO_IT_KERN: str = "\"qsIt\":{\"records\":[],\"inherits\":{}}"
 
 /// The kern of ·It with one record: a pixel closer to ·Tea where ·Tea exits at `exit`, or whatever its exit.
@@ -442,24 +451,24 @@ priv fn refused_input(label: str, move edits: AfterEdits, class: str, says: str,
     RefusedInput { label: label.clone(), edits, class: class.clone(), says: says.clone(), issues: [], phases: phases.to_vec(), files: files.to_vec(), shipped, lines: "", told: "" }
 }
 
-priv fn glyph_edits(added: str) -> AfterEdits needs { std.sys.Fs } { AfterEdits { request: [], head: [], files: [("in/letters.yaml", "${whole_text("$MINI_BUILD/letters.yaml")}$added")], locked: "" } }
+priv fn glyph_edits(added: str) -> AfterEdits needs { std.sys.Fs } { AfterEdits { kern: [], stamp: "", bold: "", head: [], files: [("in/letters.yaml", "${whole_text("$MINI_BUILD/letters.yaml")}$added")], locked: "" } }
 
-priv fn file_edits(files: [(str, str)]) -> AfterEdits { AfterEdits { request: [], head: [], files: files.to_vec(), locked: "" } }
+priv fn file_edits(files: [(str, str)]) -> AfterEdits { AfterEdits { kern: [], stamp: "", bold: "", head: [], files: files.to_vec(), locked: "" } }
 
 /// Each input the tests refuse, one of each class a refusal of the chain's, the intent's or the inventory's has, in the order of the run's phases.
 priv fn refused_inputs() -> Vec<RefusedInput> needs { std.sys.Fs } {
     let chain = "[t] glyph_chain_read, [t] glyph_minting"
     let read_back = ["readback_summary.json", "kern-classes.json", "Senior.glyph-facts.json"]
     let out: Vec<RefusedInput> = [
-        refused_input("a stamp the head does not carry", request_edits([("\"inputs\":\"kern-inventory-cli\"", "\"inputs\":\"other\"")]), "GlyphChainError", "the head is stamped \"kern-inventory-cli\" where the build is stamped \"other\"", [], [AFTER_LEFTOVER], false),
+        refused_input("a stamp the head does not carry", AfterEdits { kern: [], stamp: "other", bold: "", head: [], files: [], locked: "" }, "GlyphChainError", "the head is stamped \"kern-inventory-cli\" where the build is stamped \"other\"", [], [AFTER_LEFTOVER], false),
         refused_input("a glyph file with a document that holds no mapping", glyph_edits("---\n- glyphs:\n    b.prop:\n      bitmap: [\"#\"]\n"), "GlyphChainError", "/in/letters.yaml: a document is not a mapping of glyphs, kern_groups, kerning, letters_with_marks, metadata", [], [AFTER_LEFTOVER], false),
-        refused_input("a kern record that matches no break", request_edits([(NO_IT_KERN, it_kern("\"top\""))]), "KernError", "E-KERN-UNMATCHED: ", [], [AFTER_LEFTOVER], false),
+        refused_input("a kern record that matches no break", kern_edits([(NO_IT_KERN, it_kern("\"top\""))]), "KernError", "E-KERN-UNMATCHED: ", [], [AFTER_LEFTOVER], false),
         refused_input("a break where the table joins", file_edits([("in/joins-every-set.tsv", joins_with_a_break())]), "KernInternalError", "exactly when", [], [AFTER_LEFTOVER], false),
-        refused_input("a kern record that would move a join", request_edits([(NO_IT_KERN, it_kern("null"))]), "KernPlanError", "`selectable: true`", ["glyph_chain"], ["kern.tsv", AFTER_LEFTOVER], false),
-        refused_input("a rule whose outcome the plan has no glyph for", AfterEdits { request: [], head: [("\"qsDay.half.en-y0\",[],false]", "\"qsZoo.sole\",[],false]")], files: [], locked: "" }, "EmitError", "rules name glyphs outside the planned glyph set: ['qsZoo.sole']", ["glyph_chain"], ["kern.tsv", AFTER_LEFTOVER], false),
+        refused_input("a kern record that would move a join", kern_edits([(NO_IT_KERN, it_kern("null"))]), "KernPlanError", "`selectable: true`", ["glyph_chain"], ["kern.tsv", AFTER_LEFTOVER], false),
+        refused_input("a rule whose outcome the plan has no glyph for", AfterEdits { kern: [], stamp: "", bold: "", head: [("\"qsDay.half.en-y0\",[],false]", "\"qsZoo.sole\",[],false]")], files: [], locked: "" }, "EmitError", "rules name glyphs outside the planned glyph set: ['qsZoo.sole']", ["glyph_chain"], ["kern.tsv", AFTER_LEFTOVER], false),
         refused_input("a composite whose accent no record draws", glyph_edits("  uniE000.prop:\n    base: A\n    top: undrawnaccent\n"), "FontCompileError", "Composite glyph 'uniE000' references top accent 'undrawnaccent' which doesn't exist", ["glyph_chain"], ["behavior_classes.json", "kern.tsv", AFTER_LEFTOVER], true),
         refused_input("a glyph that advances past 16 bits", glyph_edits("  uniE000.prop:\n    advance_width: 2000\n"), "FontCompileError", "glyph 'uniE000': its advance 100000 does not fit its table field", ["glyph_chain"], ["behavior_classes.json", "kern.tsv", AFTER_LEFTOVER], true),
-        refused_input("a Bold whose directory takes no new file", AfterEdits { request: [("\"bold\":\"@OUT@/Senior-Bold.otf\"", "\"bold\":\"@OUT@/bold/Senior-Bold.otf\"")], head: [], files: [("out/Senior-Regular.otf", "an earlier font\n")], locked: "out/bold" }, "GlyphChainError", "/out/bold/Senior-Bold.otf: Permission denied", [], ["Senior-Regular.otf", "behavior_classes.json", "bold", AFTER_LEFTOVER], false),
+        refused_input("a Bold whose directory takes no new file", AfterEdits { kern: [], stamp: "", bold: "bold", head: [], files: [("out/Senior-Regular.otf", "an earlier font\n")], locked: "out/bold" }, "GlyphChainError", "/out/bold/Senior-Bold.otf: Permission denied", [], ["Senior-Regular.otf", "behavior_classes.json", "bold", AFTER_LEFTOVER], false),
         refused_input("two proportional keys of one name", glyph_edits("  uniE000.alt.prop:\n    bitmap: [\"#\"]\n  uniE000.prop.alt:\n    bitmap: [\"##\"]\n"), "FontSourceError", "letters.yaml: glyph uniE000.alt.prop and letters.yaml: glyph uniE000.prop.alt both name uniE000.alt in the proportional fonts, of which the compile keeps only the later; rename one", ["glyph_chain"], AFTER_CHAIN_FILES, true),
         refused_input("a Manual page's reference that no text holds", file_edits([("in/site/the-manual.html", "<p>&#1;</p>\n")]), "KernInventoryRefusal", "site/the-manual.html:1: the numeric character reference &#1; names no character a Manual text holds: a control character, a surrogate, a noncharacter or a value past U+10FFFF", ["glyph_chain", "font_intent", "readback"], chain_files_and(read_back), true),
         refused_input("a Manual word that breaks where the tables hold no break", file_edits([("in/spec.json", spec_with_a_grounded_may()), ("in/site/the-manual.html", "<p>&#xE670;&#xE665;&#xE665;&#xE665;</p>\n")]), "KernInventoryError", "E670:E665:E665:E665 breaks between qsIt.sole and qsMay.grounded-loop.ex-y0 under default, which no facing pair holds", ["glyph_chain", "font_intent", "readback"], chain_files_and(read_back), true),
@@ -493,21 +502,6 @@ test "each input the program refuses is refused as its class, and leaves the fil
     }
 }
 
-test "the answer is one line of its form" {
-    let phases: Vec<AfterPhase> = [
-        AfterPhase { name: "glyph_chain", took: 1_500_000_000, peaks: RunPeaks { resident: .Some(300), footprint: .None } },
-        AfterPhase { name: "font_intent", took: 0, peaks: RunPeaks { resident: .None, footprint: .Some(7) } },
-    ]
-    let issues: Vec<ams_kernel.KernIssue> = [ams_kernel.KernIssue { code: "E-KERN-UNMATCHED", message: "one" }, ams_kernel.KernIssue { code: "E-KERN-NARROWER", message: "two" }]
-    assert after_answer(phases, .Err(kern_refusal(move issues))) == "{\"format\":\"ams-after-tables/2\",\"phases\":[{\"name\":\"glyph_chain\",\"seconds\":1.5,\"resident\":300,\"footprint\":null},{\"name\":\"font_intent\",\"seconds\":0,\"resident\":null,\"footprint\":7}],\"refused\":{\"class\":\"KernError\",\"message\":\"E-KERN-UNMATCHED: one\\nE-KERN-NARROWER: two\",\"issues\":[[\"E-KERN-UNMATCHED\",\"one\"],[\"E-KERN-NARROWER\",\"two\"]]}}\n"
-    assert after_answer([], .Err(after_refusal("EmitError", "a \"quoted\" message"))) == "{\"format\":\"ams-after-tables/2\",\"phases\":[],\"refused\":{\"class\":\"EmitError\",\"message\":\"a \\\"quoted\\\" message\"}}\n"
-}
-
-test "a length is written in seconds with the fewest digits and no exponent" {
-    assert seconds_shown(0) == "0" && seconds_shown(2_000_000_000) == "2" && seconds_shown(1_250_000_000) == "1.25"
-    assert seconds_shown(41_375_000) == "0.041375" && seconds_shown(12_000) == "0.000012" && seconds_shown(1) == "0.000000001" && seconds_shown(12_345) == "0.000012345"
-}
-
 test "the unused records are named up to eight, and the rest counted" {
     assert unused_records_line([]).is_none()
     assert unused_records_line(["qsWay.yaml:policy.refuse[0]", "qsPea.half.entries.y6.scope"]) == .Some("[warn] no window uses these (unused_records in pipeline_summary.json): qsWay.yaml:policy.refuse[0], qsPea.half.entries.y6.scope\n")
@@ -515,29 +509,6 @@ test "the unused records are named up to eight, and the rest counted" {
     for _ in 0..UNUSED_RECORDS_NAMED + 3 { many.push("r") }
     let line = unused_records_line(many) ?? ""
     assert line.ends_with(": r, r, r, r, r, r, r, r, and 3 more\n") && line.lines().len() == 1
-}
-
-test "a shipped order's line counts its bytes, and its file comes whole or not at all" {
-    provide { std.sys.Host, ams_sweep.Posix } {
-        let dir = std.r#test.TempDir.with_prefix("ams-shipped")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let order = ShippedOrder { order: "a\tb\n·\n", contexts: [NamedText { name: "default", value: "x\n" }, NamedText { name: "ss03+ss05", value: "" }] }
-        let line = order.header()
-        assert line == "{\"format\":\"ams-shipped-order/1\",\"order\":7,\"contexts\":[[\"default\",2],[\"ss03+ss05\",0]]}\n"
-        let path = "${dir.path()}/order.bin"
-        put_text(path, "earlier\n")?
-        // The earlier order keeps its bytes under its own inode, so no reader finds a part of the new one there.
-        let before = ams_sweep.open_file(path, std.os.O_RDONLY, 0)?
-        ShippedOrder { order: order.order.clone(), contexts: [NamedText { name: "default", value: "x\n" }, NamedText { name: "ss03+ss05", value: "" }] }.write(path)?
-        let raw: [u8; 16] = [0; 16]
-        let count = ams_sweep.Posix.read(before, mut raw)?
-        let _ = ams_sweep.Posix.close(before)
-        assert std.text.from_utf8_lossy(raw[0..count.to_u64()]) == "earlier\n"
-        assert std.sys.Fs.read_text(path)? == "${line}a\tb\n·\nx\n"
-        std.sys.Fs.remove(path)?
-        ams_sweep.make_directories("$path.partial")?
-        assert (try ShippedOrder { order: "a\n", contexts: [] }.write(path)).is_err() && !std.sys.Fs.exists(path)?
-    }
 }
 
 test "an output is kept where it holds the same bytes, and written where it is no regular file" {
@@ -557,49 +528,6 @@ test "an output is kept where it holds the same bytes, and written where it is n
         write_counted("/dev/null", "gone\n")?
         let missing = try write_counted("${dir.path()}/none/file.txt", "x")
         assert missing is .Err(error) && error.message.starts_with("${dir.path()}/none/file.txt: ")
-    }
-}
-
-test "only a regular file that the path names is removed as a stale order" {
-    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
-        let dir = std.r#test.TempDir.with_prefix("ams-stale")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let file = "${dir.path()}/order.bin"
-        let link = "${dir.path()}/link.bin"
-        put_text(file, "stale")?
-        std.sys.Fs.symlink(file, link)?
-        remove_stale_order(link)?
-        assert std.sys.Fs.exists(file)? && std.sys.Fs.exists(link)?
-        assert !is_staged_order(link) && is_staged_order(file)
-        assert names_a_descriptor("/dev/fd/0") && !names_a_descriptor("/dev/../order.bin")
-        for path in [dir.path().clone(), "${dir.path()}/absent", "/dev/fd/0", "/dev/null"] { remove_stale_order(path)? }
-        assert std.sys.Fs.exists(dir.path())?
-        remove_stale_order(file)?
-        assert !std.sys.Fs.exists(file)?
-    }
-}
-
-test "the command line names a spec and a request, and each flag as often as it likes" {
-    let plan = plan_after(["s", "--timings", "r", "--timings"])?
-    assert plan.spec == "s" && plan.request == "r" && plan.timings
-    assert (try plan_after(["s"])) is .Err(BadUsage { line: .None })
-    assert (try plan_after(["s", "r", "--plan"])) is .Err(BadUsage { line: .Some("unknown flag --plan") })
-}
-
-test "the command removes an earlier run's shipped order first, and writes no file that it also reads" {
-    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
-        let dir = std.r#test.TempDir.with_prefix("ams-after-command")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let root = dir.path()
-        for entry in std.sys.Fs.list(package_file(MINI_BUILD))? { if entry.name != "site" { std.sys.Fs.write_atomic("$root/${entry.name}", std.sys.Fs.read("${package_file(MINI_BUILD)}/${entry.name}")?)? } }
-        write_mini_table(root, [])?
-        let request = whole_text("$MINI_BUILD/request.json").replace("@IN@", root).replace("@OUT@", root)
-        put_text("$root/names.yaml", "[]\n")?
-        put_text("$root/request.json", request)?
-        put_text("$root/shipped-order.bin", "an earlier run's\n")?
-        assert after_tables_command(["$root/spec.json", "$root/request.json"])? == 0 && !std.sys.Fs.exists("$root/shipped-order.bin")?
-        put_text("$root/request.json", request.replace("$root/kern.tsv", "$root/letters.yaml"))?
-        assert (try after_tables_command(["$root/spec.json", "$root/request.json"])).is_err() && std.sys.Fs.read_text("$root/letters.yaml")? == whole_text("$MINI_BUILD/letters.yaml")
     }
 }
 

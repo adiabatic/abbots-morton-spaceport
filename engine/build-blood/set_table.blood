@@ -1,4 +1,4 @@
-// The check that the one table built for every combination of the stylistic sets answers every text someone can type. `ams check-sets <spec> <derived spec> <directory>` runs it ([`check_set_table`]), after the check of the derived spec ([`check_projection`]), over the windows, `settlement-every-set.tsv` and `joins-every-set.tsv` there, and a table build runs it as a gate over the parts it keeps the windows in ([`check_kept_set_table`]). The windows are `windows-every-set.tsv`, which the kernel writes by itself, or those parts (`windows_parts.blood`); `set_table_read.blood` reads them.
+// The check that the one table built for every combination of the stylistic sets answers every text someone can type. A table build runs it as a gate over the windows, `settlement-every-set.tsv` and `joins-every-set.tsv` in its directory, the windows in the parts it keeps them in ([`check_kept_set_table`], `windows_parts.blood`); the tests run it over `windows-every-set.tsv`, which the kernel writes by itself. `set_table_read.blood` reads either.
 //
 // The table has no row for a window whose letters disagree on a set, nor for any other window no text reaches, so a missing row is a mistake only where a text holds the window. Which windows those are is worked out here, and nothing the kernel says of it is read: not the windows it passed over, nor its search for the rows a text reaches.
 //
@@ -13,11 +13,11 @@
 // **What it does not see.**
 //
 // - Whether a row is right, beyond the texts of the certificates: a row and its rules that agree on a wrong answer pass. The kernel's replays settle texts by the original spec and find those.
-// - Whether `passed_over` is the right count. It has to be a count, and the answer repeats it. The windows it counts are gone from the table, and how many there are depends on where the kernel's own search over windows no text holds stops, so to count them again would be to run that search.
+// - Whether `passed_over` is the right count. It has to be a count, and the check's result ([`TablePassed`]) and the `[t] check_set_table` line repeat it. The windows it counts are gone from the table, and how many there are depends on where the kernel's own search over windows no text holds stops, so to count them again would be to run that search.
 // - A rule left out of every place that holds it (the head's `rules`, `certificates` and `combinations.rules`, and `settlement-every-set.tsv`), where a later rule answers the same: every text still settles the same.
 // - Whether `cited_provenance` names a record only windows no text holds use, and whether a join's junction and extension are right.
 //
-// A row no text reaches answers nothing and is no fault. The answer counts them.
+// A row no text reaches answers nothing and is no fault. [`TablePassed`] and the `[t] check_set_table` line count them.
 //
 // **How it is held.** A token is a number below 256: `#NA`, one of the four boundaries, or a letter's copy. A cell is one below 65,536, the boundaries first, under their own token numbers. The rows are kept by their letter, each a word: the cell before the letter, the four slots after it and the outcome, from the highest bits down, so that a letter's rows in order have those of one cell together, and among them those with the same first slots.
 //
@@ -988,10 +988,6 @@ pub struct TablePassed {
     pub passed_over: u64,
 }
 
-pub fn TablePassed.text(passed: TablePassed) -> str {
-    "the table answers every window a text reaches: ${passed.rows} windows, ${passed.rules} rules, each with its certificate; ${passed.unreached} windows no text reaches have a row, and the kernel passed over ${passed.passed_over}"
-}
-
 /// What a table that does not pass holds that it should not, or lacks: [`TableFaults.text`]. A file that cannot be read, or a spec the check cannot follow, is a [`BuildError`] instead.
 pub struct SetTableFaults { pub message: str }
 
@@ -1003,12 +999,7 @@ pub fn settlement_sets(index: ams_kernel.Index) -> Vec<str> {
     sets
 }
 
-/// Checks the table `every-set` in `directory`, built for the spec `index` was read from, with `workers` threads at most. The windows are `windows-every-set.tsv` where it stands there, and otherwise the parts that the head in the directory lists. When `stop` turns true the check fails soon after, as `stopped`.
-pub fn check_set_table(index: ams_kernel.Index, directory: str, workers: u64, stop: std.sync.Atomic<bool>) -> TablePassed needs { std.sys.Fs, std.sys.Stdio, ams_sweep.Posix, std.tasks.Tasks } fails { BuildError, SetTableFaults } {
-    check_table_read_by(index, directory, workers, stop) { letters, faults => try SetTable.read(directory, letters, mut faults, workers, stop) }?
-}
-
-/// [`check_set_table`] of the windows in the parts of `head`, whose head line is `line`, as a table build keeps them in `directory` beside the settlement table and the join table.
+/// Checks the table `every-set` in `directory`, built for the spec `index` was read from, with `workers` threads at most: the windows in the parts of `head`, whose head line is `line`, as a table build keeps them beside the settlement table and the join table. When `stop` turns true the check fails soon after, as `stopped`.
 pub fn check_kept_set_table(index: ams_kernel.Index, directory: str, head: Head, line: [u8], workers: u64, stop: std.sync.Atomic<bool>) -> TablePassed needs { std.sys.Fs, std.sys.Stdio, ams_sweep.Posix, std.tasks.Tasks } fails { BuildError, SetTableFaults } {
     check_table_read_by(index, directory, workers, stop) { letters, faults => try SetTable.read_kept_head(directory, head, line, letters, mut faults, workers, stop) }?
 }

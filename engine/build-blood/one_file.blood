@@ -126,6 +126,3 @@ pub struct ShippedOrder {
     pub order: str,
     pub contexts: Vec<NamedText>,
 }
-
-/// The format of the first line of a shipped order that is written to a path.
-pub const SHIPPED_FORMAT: str = "ams-shipped-order/1"

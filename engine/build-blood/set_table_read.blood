@@ -1,4 +1,4 @@
-// The reading of the window rows for [`check_set_table`], from `windows-every-set.tsv` or from the parts a build keeps (`windows_parts.blood`), over several threads.
+// The reading of the window rows, from the parts a build keeps (`windows_parts.blood`) for [`check_kept_set_table`], or from `windows-every-set.tsv` for the tests, over several threads.
 //
 // One thread reads the rows, from the file or from the merge of the parts' unpacked bytes, and cuts them into batches of whole lines; the others parse batches. They go in rounds: in each, the reader makes the next group of batches while the parsers take this group's. A parser gives a cell the head does not name a number of the batch's own, and after the round the batches are taken in order, so each such cell is numbered in the order of the row that first names it, its rows are renumbered, and the first row that cannot be read is the one reported. What is read is the same whatever the number of threads.
 namespace ams_build

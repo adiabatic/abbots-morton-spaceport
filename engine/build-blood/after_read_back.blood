@@ -1,4 +1,4 @@
-// Read-back inside `after-tables`: the build's intent computed from its sources, and the compiled Regular and Bold read from their files and held to the emission's plan and to that intent, with what a build writes and says of the report.
+// Read-back inside the phases after the tables (`after_tables.blood`): the build's intent computed from its sources, and the compiled Regular and Bold read from their files and held to the emission's plan and to that intent, with what a build writes and says of the report.
 //
 // The run that calls these functions compiled the fonts in the same process, so this file is the boundary that keeps read-back apart from that compile. Its inputs are paths, texts and numbers, none a type of the glyph chain's or the compile's, so a record, a table or a font that the compile holds in memory cannot be handed in. The fonts are read from the files the compile wrote, the plan is the text the emission wrote, and the intent is computed by read-back's own reading of the glyph files.
 namespace ams_build

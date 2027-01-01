@@ -1,14 +1,11 @@
-// The command `draw <spec> <request>`: the glyphs of some cells as the glyph chain draws them, without a table, for what works on glyphs outside a build: the review server's kern editor, which checks a kern edit before any build makes it (`engine/review/kern_routes.py`), and the tests that hand the kern stage cells of their own. Where the request asks, it checks kerned breaks for contact as the defect gates check every kerned break of a build (`E-CONTACT` in `defects.blood`).
+// The command `draw <spec> <request>`: the glyphs of some cells as the glyph chain draws them, without a table, for the tests that mint glyphs of specs of their own.
 //
 // **The request** is one JSON object with exactly these fields:
 // - `format`: [`DRAW_REQUEST_FORMAT`].
-// - `kern`, `cosmetic` and `variation_sequences`: as a glyph chain's request holds them (`chain_request.blood`). A check reads the kern glyphs' drawings beside the cells'.
+// - `cosmetic` and `variation_sequences`: as a glyph chain's request holds them (`chain_request.blood`).
 // - `cells`: the cells to draw as settled cells, each `[rune, stance, entry, exit, [adjustments]]`, a missing side null.
-// - `contact`: null, or `{"allow", "joins", "checks"}`: the signatures the allow-list blesses, the path of a join table (`joins-every-set.tsv`) or null for none, and the checks, each a list of kerned breaks `[left cell, right cell, value]` with each cell written as in `cells`.
 //
-// **The answer** is one line of JSON: `format`, then the glyph fields of a glyph chain's answer (`glyph_chain.blood`) over a table that reaches exactly `cells`, with `realized` the isolated cell of each letter with an ss10 copy that `cells` does not hold, and then `contact`, null or a `{"errors", "blessed"}` for each check, each a list of `[code, signature, message]` in report order.
-//
-// A check places and checks each of its breaks as the gates place and check a kerned break that no join row has: at the left glyph's advance and the value, with the letters that join either glyph's far side where some combination of the sets reaches both the join and the break, and with each cosmetic copy in its cell's place. A cell that a check names must be drawn, realized or a kern glyph's. What the request names wrongly ends the run with exit status 1 and a message.
+// **The answer** is one line of JSON: `format`, then the glyph fields of a glyph chain's answer (`glyph_chain.blood`) over a table that reaches exactly `cells`, with `realized` the isolated cell of each letter with an ss10 copy that `cells` does not hold. What the request names wrongly ends the run with exit status 1 and a message.
 namespace ams_build
 
 /// The value of a draw request's `format`.
@@ -28,11 +25,10 @@ priv fn draw_cell(doc: ams_kernel.Json, mut pool: ams_kernel.Interner, node: u32
 }
 
 /// Answers a draw request.
-pub fn draw_answer(index: ams_kernel.Index, doc: ams_kernel.Json) -> str needs { std.sys.Fs } fails { BuildError } {
+pub fn draw_answer(index: ams_kernel.Index, doc: ams_kernel.Json) -> str fails { BuildError } {
     let top = doc.root
-    check_fields(doc, top, "the request", ["format", "kern", "cosmetic", "variation_sequences", "cells", "contact"])?
+    check_fields(doc, top, "the request", ["format", "cosmetic", "variation_sequences", "cells"])?
     check_request_format(doc, top, DRAW_REQUEST_FORMAT)?
-    let payload = ams_kernel.parse_kern_payload(doc, top) catch { ams_kernel.IngestError { message } => fail build_failure("kern: $message") }
     let extras = RequestExtras { cosmetic: read_cosmetic(doc, request_field(doc, top, "cosmetic"))?, variation_sequences: read_selectors(doc, request_field(doc, top, "variation_sequences"))?, namer_dots: [] }
     let pool = glyph_pool(index)
     let pooled = extras.pooled(mut pool)
@@ -47,71 +43,6 @@ pub fn draw_answer(index: ams_kernel.Index, doc: ams_kernel.Json) -> str needs {
     pen.key("format")
     pen.text(DRAW_ANSWER_FORMAT)
     pen_minted(mut pen, pool, minted, realized, sources)
-    pen.key("contact")
-    let contact = request_field(doc, top, "contact")
-    if doc.kind(contact) == .Null {
-        pen.null()
-    } else {
-        check_fields(doc, contact, "contact", ["allow", "joins", "checks"])?
-        let allow: Set<str> = Set.new()
-        for signature in request_texts(doc, request_field(doc, contact, "allow"), "contact.allow")? { allow.insert(signature.clone()) }
-        let joins = ams_kernel.JoinTable { config: ams_kernel.EVERY_SET.clone(), sets: [], rows: [] }
-        if request_opt_name(doc, request_field(doc, contact, "joins"), "contact.joins")? is .Some(path) {
-            let text = at_path(path, try read_regular_text(path))?
-            joins = ams_kernel.read_join_tsv(text) catch { ams_kernel.RunError { message, .. } => fail build_failure("$path: $message") }
-        }
-        let kern_cells: Vec<ams_kernel.KernCell> = []
-        for glyph in minted.cells { kern_cells.push(glyph.cell.clone()) }
-        let extra_records: Vec<ChainGlyph> = []
-        for glyph in realized {
-            kern_cells.push(glyph.cell.clone())
-            extra_records.push(glyph.clone())
-        }
-        for glyph in payload.glyphs {
-            let cell = kern_glyph_cell(mut pool, payload.text(glyph.key))
-            kern_cells.push(cell.clone())
-            extra_records.push(ChainGlyph { cell, record: recast_record(payload.symbols, mut pool, glyph.record) })
-        }
-        let position: Map<ams_kernel.KernCell, u64> = Map.new()
-        for at in 0..kern_cells.len() { if !position.contains(kern_cells[at]) { position.insert(kern_cells[at].clone(), at) } }
-        let copies: Map<ams_kernel.Sym, u64> = Map.new()
-        for at in 0..minted.cosmetic.glyphs.len() { copies.insert(minted.cosmetic.glyphs[at].record.name, at) }
-        let cosmetic: Vec<ChainGlyph> = []
-        for source in minted.cosmetic.sources {
-            let .Some(at) = copies.lookup(source.0) else { assert false }
-            cosmetic.push(ChainGlyph { cell: source.1.clone(), record: minted.cosmetic.glyphs[at].record.clone() })
-        }
-        let checks = request_field(doc, contact, "checks")
-        check_items(doc, checks, "contact.checks")?
-        let none: Vec<str> = []
-        let unreached: Vec<u32> = []
-        let cited: Set<str> = Set.new()
-        pen.begin_list()
-        for at in 0..doc.len(checks) {
-            let check = doc.item(checks, at)
-            check_items(doc, check, "contact.checks[$at]")?
-            let member_values: Vec<MemberValue> = []
-            for place in 0..doc.len(check) {
-                let what = "contact.checks[$at][$place]"
-                let item = doc.item(check, place)
-                check_items(doc, item, what)?
-                if doc.len(item) != 3 { fail build_failure("$what is not [left cell, right cell, value]") }
-                let ends: Vec<u64> = []
-                for side in 0..2 {
-                    let cell = draw_cell(doc, mut pool, doc.item(item, side), "$what[$side]")?
-                    let .Some(found) = position.get_cloned(cell) else { fail build_failure("$what[$side] names ${repr_cell(pool, cell)}, which is neither drawn, realized nor a kern glyph's") }
-                    ends.push(found)
-                }
-                member_values.push(MemberValue { left: ends[0], right: ends[1], by: request_integer(doc, doc.item(item, 2), "$what[2]")? })
-            }
-            let report = kerned_contacts(GateInputs { index, configs: none, combinations: unreached, cited, joins, glyphs: minted.cells, allow, kern_cells, member_values, extra_records, cosmetic }, pool)
-            pen.begin_map()
-            pen_defects(mut pen, "errors", report.errors)
-            pen_defects(mut pen, "blessed", report.blessed)
-            pen.end_map()
-        }
-        pen.end_list()
-    }
     pen.end_map()
     let out = pen.take()
     out.push("\n")

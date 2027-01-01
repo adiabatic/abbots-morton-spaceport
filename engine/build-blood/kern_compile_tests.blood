@@ -132,7 +132,7 @@ test "a recompile of a font with a GSUB, a GDEF and class definitions writes the
 priv const KERN_CLASSES_RESOLVED: str = "{\"classes\":{\"format\":\"ams-kern-classes/2\",\"leading\":{\"qsPea\":\"qsTea\",\"qsTea\":\"qsPea\"},\"following\":{\"qsPea\":\"qsPea\",\"qsTea\":\"qsPea\"},\"values\":[[\"qsPea\",\"qsPea\",-3],[\"qsTea\",\"qsPea\",-3],[\"qsTea\",\"qsOy\",1]]},\"anchors\":{\"qsOy\":[null,[4,5]]}}"
 
 test "a resolution of class contexts recompiles to the whole compile of its code" {
-    let code = requested_kern(recompile_request(KERN_CLASSES_RESOLVED))
+    let code = requested_kern(KERN_CLASSES_RESOLVED)
     assert code.contains(r#"{"class":"@qs_kern_follow_0_0","glyphs":["qsPea","qsTea"]}"#)
     provide { std.sys.Clock = std.sys.Clock.Fixed } {
         assert recompiled(recompiled_whole(RECOMPILED_KERN)?, code)? == recompiled_whole(code)?
@@ -215,52 +215,30 @@ test "what a recompile cannot splice is refused" {
     }
 }
 
-/// A request's text with this `kern`.
-priv fn recompile_request(kern: str) -> str { "{\"format\":\"$KERN_REQUEST_FORMAT\",\"fonts\":{\"regular\":{\"source\":\"R.otf\",\"output\":\"r.otf\"},\"bold\":null},\"kern\":$kern}" }
-
-/// The kern code of a request as its JSON, its path after `path `, or what refuses the request.
-priv fn requested_kern(text: str) -> str {
-    let found = kern_request_document(text) catch { BuildError { message } => return message }
-    let .Some(doc) = found else { return "another request" }
-    let request = parse_kern_request(doc) catch { BuildError { message } => return message }
-    match request.kern {
-        .None => "none",
-        .Statements(path) => "path $path",
-        .Resolution(sides, ends) => fea_code_json(resolved_kern_code(sides, ends) catch { BuildError { message } => return message }),
-    }
+/// The kern code of a resolution, given as its JSON, or what refuses it.
+priv fn requested_kern(kern: str) -> str {
+    let doc = unique_json(std.bytes.of_str(kern)) catch { ams_kernel.JsonError { message } => return message }
+    let (sides, ends) = kern_resolution(doc, doc.root, "kern") catch { BuildError { message } => return message }
+    fea_code_json(resolved_kern_code(sides, ends) catch { BuildError { message } => return message })
 }
 
 /// A resolution of ·Pea before ·Oy by one pixel less and ·Tea by nothing, with `qsPea` a side on both faces and no anchor.
 priv const KERN_RESOLVED: str = "{\"classes\":{\"format\":\"ams-kern-classes/2\",\"leading\":{\"qsPea\":\"qsPea\",\"qsTea\":\"qsTea\"},\"following\":{\"qsOy\":\"qsOy\",\"qsPea\":\"qsPea\"},\"values\":[[\"qsPea\",\"qsOy\",-1],[\"qsTea\",\"qsOy\",0]]},\"anchors\":{}}"
 
-test "a kern request names its fonts and its code" {
-    let asked = kern_request_document(recompile_request("\"kern.json\""))?
-    assert asked.is_some()
-    if asked is .Some(doc) { assert parse_kern_request(doc)?.fonts == [KernFont { style: "Regular", source: "R.otf", output: "r.otf" }] }
-    assert requested_kern(recompile_request("\"kern.json\"")) == "path kern.json"
-    assert requested_kern(recompile_request("null")) == "none"
-    assert requested_kern(recompile_request("7")) == "kern is a number, not null, a path or a resolution"
-    assert requested_kern(recompile_request("null").replace("null},", "{\"source\":\"B.otf\",\"output\":\"r.otf\"}},")) == "fonts.regular.output and fonts.bold.output name one path"
-    assert requested_kern("{\"format\":\"ams-compile-request/1\"}") == "another request"
-    assert requested_kern("{\"format\":\"ams-compile-request/1\",\"kern\":\"$KERN_REQUEST_FORMAT\"}") == "another request"
-    assert requested_kern(recompile_request("null").replace("ams-", "ams\\u002d")) == "none"
-    assert requested_kern(recompile_request("null,\"kern\":null")).starts_with("not an $KERN_REQUEST_FORMAT request: an object holds \"kern\" twice")
-}
-
 test "a resolution gives the code a build writes" {
     let sides = KernSides { names: ["qsPea", "qsTea", "qsOy", "qsPea"], leading_face: [true, true, false, false], leading: [("qsPea", 0), ("qsTea", 1)], following: [("qsOy", 2), ("qsPea", 3)], pairs: [(0, 2, -1), (1, 2, 0)] }
     set_word_space(mut sides)
-    let text = requested_kern(recompile_request(KERN_RESOLVED))
+    let text = requested_kern(KERN_RESOLVED)
     assert text == fea_code_json(emit_kern(kern_plan(sides, Map.new())?))
     assert text.contains(r#"{"pos":[["qsPea","qsTea","space"]],"value":[0,0,-50,0]}"#) && text.contains(r#""glyphs":["qsOy","space"]"#)
     provide { std.sys.Clock = std.sys.Clock.Fixed } { assert recompiled(recompiled_whole(RECOMPILED_KERN)?, text)? == recompiled_whole(text)? }
     // Without a value of its own it kerns before the word space alone.
-    let bare = requested_kern(recompile_request(KERN_RESOLVED.replace("[\"qsPea\",\"qsOy\",-1],[\"qsTea\",\"qsOy\",0]", "")))
+    let bare = requested_kern(KERN_RESOLVED.replace("[\"qsPea\",\"qsOy\",-1],[\"qsTea\",\"qsOy\",0]", ""))
     assert bare.contains(r#"{"class":"@qs_kern_follow_0_0","glyphs":["space"]}"#) && !bare.contains("qsOy")
 }
 
 /// The kern code of the resolution with these anchors, or what refuses it.
-priv fn anchored_kern(anchors: str) -> str { requested_kern(recompile_request(KERN_RESOLVED.replace("\"anchors\":{}", "\"anchors\":{$anchors}"))) }
+priv fn anchored_kern(anchors: str) -> str { requested_kern(KERN_RESOLVED.replace("\"anchors\":{}", "\"anchors\":{$anchors}")) }
 
 test "a resolution that could move a join is refused" {
     assert anchored_kern("\"qsOy\":[[0,5],null]").starts_with("qsOy carries a cursive entry anchor at (0, 5) but follows")
@@ -280,7 +258,7 @@ test "a resolution out of shape is refused" {
         ("\"anchors\":{}", "\"anchors\":{\"qsPea\":[null]}", "kern.anchors.qsPea is not an entry and an exit"),
         ("\"anchors\":{}", "\"anchors\":{\"qsPea\":[[1],null]}", "kern.anchors.qsPea[0] holds 1 items, not an x and a y"),
     ] {
-        assert requested_kern(recompile_request(KERN_RESOLVED.replace(from, to))).starts_with(message)
+        assert requested_kern(KERN_RESOLVED.replace(from, to)).starts_with(message)
     }
 }
 
@@ -315,8 +293,6 @@ test "a recompile leaves every table but the layout, the context and the checksu
         }
     }
 }
-
-test "a kern request without a Regular is refused" { assert requested_kern(recompile_request("null").replace("{\"source\":\"R.otf\",\"output\":\"r.otf\"}", "null")).starts_with("fonts.regular is") }
 
 /// The breaks of the kern lookup's tests: ·No's two stances before ·It, the looped one before ·Tea, and ·It before ·Tea and before the looped ·No.
 priv const LOOKUP_ROWS: [str; 5] = ["qsNo.loop qsIt.sole break", "qsNo.flipped qsIt.sole break", "qsNo.loop qsTea.full break", "qsIt.sole qsTea.full break", "qsIt.sole qsNo.loop break"]

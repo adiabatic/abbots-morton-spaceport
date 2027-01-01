@@ -172,9 +172,9 @@ def _chain(directory: Path) -> tuple[Path, dict[str, Any]]:
     """The spec and the chain's request of the small build, its files under `in/` and its outputs in `out/`."""
     mini_build.lay(directory / "in")
     (directory / "out").mkdir()
-    text = (MINI / "request.json").read_text()
+    text = (MINI / "chain.json").read_text()
     text = text.replace("@IN@", str(directory / "in")).replace("@OUT@", str(directory / "out"))
-    return directory / "in" / "spec.json", json.loads(text)["chain"]
+    return directory / "in" / "spec.json", json.loads(text)
 
 
 def test_timings_name_each_stage_of_the_chain_and_change_nothing_else(tmp_path):

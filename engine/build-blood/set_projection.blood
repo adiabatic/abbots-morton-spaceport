@@ -1,4 +1,4 @@
-// The check that the spec of the one table shipped for every combination of the stylistic sets says what the rune files say. `check-sets` runs it over two dumps, and [`check_projection`] is what a build calls.
+// The check that the spec of the one table shipped for every combination of the stylistic sets says what the rune files say. A build calls it before the table is built ([`check_projection`]).
 //
 // That table is built over a derived spec, in which each letter a settlement set changes has a copy for each state of its own sets: `qsTea` with none of them on, `qsTea@ss05` with `ss05` on, `qsTea@ss03_ss05` with both. The derived spec is settled with every set on, so what a copy's sets leave off must be absent from the copy, and a record of another letter that a set turns on must name, in its `right:`, only the copies with that set on.
 //
@@ -27,14 +27,6 @@ priv const REGISTRY_LETTER: str = "the script registry"
 pub struct SetsPassed {
     pub sets: Vec<str>,
     pub renamed: Vec<str>,
-}
-
-pub fn SetsPassed.text(passed: SetsPassed) -> str {
-    if passed.sets.is_empty() { return "no set changes a letter, and the derived spec is the original one" }
-    let renamed: Vec<str> = []
-    for name in passed.renamed { renamed.push(ams_kernel.rune_label(name)) }
-    let count: u64 = 1u64 << passed.sets.len()
-    "all $count combinations of ${listed(passed.sets)} give back the original spec; the sets change ${listed(renamed)}"
 }
 
 /// `a`, `a and b`, `a, b and c`, and `nothing` for none.

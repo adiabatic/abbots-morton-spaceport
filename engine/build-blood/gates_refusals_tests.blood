@@ -2,7 +2,7 @@
 namespace ams_build
 
 /// Holds that gates over `request` are refused with `said` before a kernel starts and before a summary is there.
-pub fn GatesTrial.refused(trial: GatesTrial, request: str, said: str) needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError } {
+pub fn GatesTrial.refused(trial: GatesTrial, request: GatesRequest, said: str) needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError } {
     let told = trial.run(request)?.failure()
     assert told.contains(said) && trial.bench.begun_kernels() == "" && trial.summaries() == "no no no"
 }
@@ -14,17 +14,23 @@ test "gates that cannot check what they are asked to are refused before anything
         defer std.r#test.TempDir.close_quiet(move dir)
         let trial = GatesTrial.new(dir.path(), false)?
         let root = trial.bench.root
-        let longest = "\"max_length\":${parse_gates_request(std.bytes.of_str(trial.request))?.max_length}"
-        for (from, to, said) in [
-            ("\"inputs\":", "\"configs\":[\"default\"],\"inputs\":", "holds \"configs\", which it has no field for"), ("$root/kernel.sh", "ams kernel", "kernel is \"ams kernel\", a bare name"),
-            ("\"qsOy\":\"${"5".repeat(64)}\",", "", "runes holds no digest of qsOy"), (longest.clone(), "$longest.0", "max_length"), (longest.clone(), "$longest,$longest", "max_length"), ("\"set_table\":1", "\"set_table\":0", "threads.set_table"),
-            ("\"walk\":60", "\"walk\":0", "seconds.walk"), ("\"structure\":\"${"5".repeat(64)}\"", "\"structure\":\"5\"", "structure"), ("\"kern-inventory-cli\"", "\"stamp-2\"", "stamp-2"),
-            ("\"directory\":\"${trial.bench.tables}\"", "\"directory\":\"$root/runes\"", "windows-every-set.tsv.gz.head"), ("$root/spec.json", "$root/request-of-no-file.json", "request-of-no-file.json"),
-        ] { trial.refused(trial.but(from, to), said)? }
-        let runes = trial.request.find("\"runes\":{") ?? 0
-        let after = trial.request.find_from("},\"max_length\"", runes) ?? 0
-        assert runes > 0 && after > runes
-        trial.refused("${trial.request[..runes + 9]}${trial.request[after..]}", "runes")?
+        let without = trial.request.clone()
+        let kept: Vec<NamedText> = []
+        for digest in without.runes { if digest.name != "qsOy" { kept.push(digest.clone()) } }
+        without.runes = kept
+        trial.refused(without, "runes holds no digest of qsOy")?
+        let stamped = trial.request.clone()
+        stamped.inputs = "stamp-2"
+        trial.refused(stamped, "stamp-2")?
+        let elsewhere = trial.request.clone()
+        elsewhere.directory = "$root/runes"
+        trial.refused(elsewhere, "windows-every-set.tsv.gz.head")?
+        let unread = trial.request.clone()
+        unread.spec = "$root/request-of-no-file.json"
+        trial.refused(unread, "request-of-no-file.json")?
+        let none = trial.request.clone()
+        none.runes = []
+        trial.refused(none, "runes")?
         // A head file that is not the one its head records is a table no build committed.
         put_text(trial.at("windows-every-set.head.json.gz"), "other")?
         trial.refused(trial.request, "never committed")?
@@ -52,7 +58,9 @@ test "a summary that is a file the gates read, or no file, is refused before any
             }
             // The dump by the summary's own name, through another spelling of the directory.
             put_text(path, spec)?
-            assert trial.run(trial.but("${bench.root}/spec.json", "${bench.tables}/../tables/$name"))?.failure().contains("are one file") && std.sys.Fs.read_text(path)? == spec
+            let spelled = trial.request.clone()
+            spelled.spec = "${bench.tables}/../tables/$name"
+            assert trial.run(spelled)?.failure().contains("are one file") && std.sys.Fs.read_text(path)? == spec
             // The counts file, and one that is a link to the summary before there is one.
             let summary = std.sys.EnvMap.from([(OUTPUT_COUNTS_ENV.clone(), path.clone())])?
             let one = provide { std.sys.Env.Fixed(move summary) } { trial.run(trial.request)? }
@@ -81,10 +89,10 @@ test "a pipe in place of a file the gates read is refused and not waited on" {
             assert shell_says("rm '$path' && mv '$path.kept' '$path'", -1, [], false)?.2 == 0
         }
         assert shell_says("mkfifo '${trial.bench.root}/lock-pipe'", -1, [], false)?.2 == 0
-        let lock = trial.request.find("\"relink_lock\":\"") ?? 0
-        let end = trial.request.find_from("\",\"spec\"", lock) ?? 0
+        let piped = trial.request.clone()
+        piped.relink_lock = "${trial.bench.root}/lock-pipe"
         trial.forget()
-        trial.refused("${trial.request[..lock + 15]}${trial.bench.root}/lock-pipe${trial.request[end..]}", "lock-pipe: not a regular file")?
+        trial.refused(piped, "lock-pipe: not a regular file")?
         assert trial.run(trial.request)?.verdict().0 == "-"
     }
 }
@@ -97,7 +105,7 @@ test "the walk's kernel starts with a raised limit on open descriptors" {
         defer std.r#test.TempDir.close_quiet(move dir)
         let trial = GatesTrial.new(dir.path(), false)?
         trial.bench.hook("replay-emitted", "ulimit -Sn >\"$$here/limit\"\n")?
-        let end = trial.bench.ended(trial.start(trial.request, "ulimit -Sn 128", [])?)
+        let end = trial.bench.ended(trial.start("ulimit -Sn 128", [])?)
         for pid in trial.bench.kernels() { whole_until { => !process_there(pid) } }
         assert end.status == 0 && end.answer == "-\n"
         let limit = trial.bench.read("limit").trim().clone()
@@ -114,7 +122,14 @@ test "each kernel of the gates has its stage's limit, one that closed its pipes 
         for (name, limit) in [("replay-strings", "replay"), ("witness-rules", "witnesses"), ("replay-emitted", "walk")] {
             for script in ["exec sleep 60\n", "cat \"$$here/answer.$$name\"\nexec >&- 2>&-\nexec sleep 60\n"] {
                 trial.bench.hook(name, script)?
-                let told = trial.run(trial.but("\"$limit\":60", "\"$limit\":0.3").replace("\"grace\":20", "\"grace\":5"))?.failure()
+                let short = trial.request.clone()
+                match limit {
+                    "replay" => short.seconds.replay = 300_000_000,
+                    "witnesses" => short.seconds.witnesses = 300_000_000,
+                    _ => short.seconds.walk = 300_000_000,
+                }
+                short.seconds.grace = 5_000_000_000
+                let told = trial.run(short)?.failure()
                 assert told.contains("within 0.3") && told.contains(name)
             }
             trial.bench.hook(name, "")?
@@ -122,7 +137,11 @@ test "each kernel of the gates has its stage's limit, one that closed its pipes 
         trial.forget()
         // It never opens what it is given.
         trial.bench.write("gates.sh", "echo $$$$ >>\"$$here/pids\"\nexec sleep 60\n")?
-        let told = trial.run(trial.but("\"replay\":60,\"witnesses\":60,\"walk\":60", "\"replay\":0.3,\"witnesses\":0.3,\"walk\":0.3"))?.failure()
+        let short = trial.request.clone()
+        short.seconds.replay = 300_000_000
+        short.seconds.witnesses = 300_000_000
+        short.seconds.walk = 300_000_000
+        let told = trial.run(short)?.failure()
         assert told.contains("within 0.3") && trial.summaries() == "no no no"
     }
 }
@@ -140,7 +159,7 @@ test "a stop kills every kernel of the gates and stops the set-table check, and 
         for signal in [std.os.SIGTERM, std.os.SIGINT, std.os.SIGHUP] {
             // A signal that whoever runs the tests has ignored stops nothing.
             if shell_says("kill -$signal $$$$", -1, [], false)?.2 == 0 { continue }
-            let pid = trial.start(trial.request, "", [])?
+            let pid = trial.start("", [])?
             for name in names { whole_until { => bench.there("ready.$name") } }
             let began = std.sys.Clock.now()
             let _ = ams_sweep.Posix.kill(pid, signal)
@@ -200,7 +219,7 @@ test "a stop while a line waits for its reader is told as the stop" {
         let trial = GatesTrial.new(dir.path(), false)?
         // No walk, whose lines would come beside the replay's, and a line's wait that ends before the stop's own.
         trial.unship()?
-        let gates = trial.asking(trial.but("\"grace\":20", "\"grace\":3"))?
+        let gates = trial.asking(3_000_000_000)
         for (ask, asked) in [(gates, "replay-strings"), (trial.bench.outgoing_ask(3_000_000_000), "ligature-outgoing")] {
             let (end, lines) = trial.bench.stopped_at_a_line(ask, asked, false)?
             assert end.status == 143 && end.answer == "" && lines.starts_with("[phase] ") && stat_there(trial.at(WITNESS_SUMMARY)).is_none()
@@ -218,7 +237,7 @@ test "a stop after a kernel's answer records nothing of it" {
         for (asked, shipped, written) in [("replay-strings", false, "no no no"), ("witness-rules", false, "yes no no"), ("replay-emitted", true, "yes yes no")] {
             trial.forget()
             if shipped { trial.ship(TRIAL_ORDER, [ams_kernel.EVERY_SET.clone()])? } else { trial.unship()? }
-            let (end, lines) = trial.bench.stopped_at_a_line(trial.asking(trial.request)?, asked, true)?
+            let (end, lines) = trial.bench.stopped_at_a_line(trial.asking(TRIAL_GRACE), asked, true)?
             // The line that the stop found waiting is written.
             assert end.status == 143 && end.answer == "" && lines.contains("[t] stand_in[$asked]") && lines.ends_with("ams: stopped by SIGTERM\n")
             assert trial.summaries() == written

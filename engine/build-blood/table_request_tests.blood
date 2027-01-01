@@ -1,4 +1,4 @@
-// The tests of the table build's and the settle's requests.
+// The tests of the table build's request.
 namespace ams_build
 
 priv const HASH: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -73,24 +73,6 @@ test "every field of a build's request is held to its form" {
     let whole = build_request_text("d", "d")
     let from = whole.find("\"record\"")?
     assert (try parse_table_build(std.bytes.of_str("${whole[..from]}\"record\": null, ${whole[whole.find("\"reuse\"")?..]}"))) is .Err(error) && error.message.contains("reuse is asked for by a build with no record")
-}
-
-test "a settle's request holds a key, the table digest and the files" {
-    let key = "{\"format\": \"ams-table-reuse/3\", \"spec\": \"$HASH\", \"compiler\": \"$HASH\", \"structure\": \"$HASH\", \"driver\": \"$HASH\"}"
-    let text = "{\"format\": \"ams-table-settle-request/2\", \"directory\": \"d\", \"lines\": $key, \"pending\": {\"format\": \"ams-table-reuse/3\", \"lines\": $key, \"digest\": \"$HASH\", \"files\": {}}}"
-    let request = parse_table_settle(std.bytes.of_str(text))?
-    assert request.pending.digest == HASH && request.lines == request.pending.lines && request.directory == "d"
-    let pending = text.find("\"pending\"")?
-    for (from, to, why) in [
-        ("{\"format\": \"ams-table-reuse/3\", \"lines\"", "{\"format\": \"x\", \"lines\"", "pending is not an ams-table-reuse/3 record"), ("\"files\": {}", "\"files\": []", "pending.files is not an object"), ("\"files\": {}", "\"files\": {}, \"more\": 1", "pending holds \"more\""),
-        ("\"digest\": \"$HASH\"", "\"digest\": 3", "pending.digest is not a string"), ("\"digest\": \"$HASH\"", "\"digest\": \"ab\"", "pending.digest is \"ab\", not a SHA-256"), ("\"digest\": \"$HASH\", ", "", "pending has no digest"),
-        ("\"files\": {}", "\"files\": {\"a\": \"b\"}", "pending.files.a is \"b\", not a SHA-256"), (text[pending + 11..text.len() - 1].clone(), "null", "pending is not an object"),
-    ] {
-        let changed = try parse_table_settle(std.bytes.of_str("${text[..pending]}${text[pending..].clone().replace(from, to)}"))
-        assert changed is .Err(error) && error.message.contains(why)
-    }
-    let keyless = try parse_table_settle(std.bytes.of_str(text.replace("\"lines\": $key, \"pending\"", "\"pending\"")))
-    assert keyless is .Err(error) && error.message == "the request has no lines"
 }
 
 test "a record is written over lines of its own, with its keys in the order they came in" {

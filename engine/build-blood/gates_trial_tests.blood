@@ -1,15 +1,18 @@
 // The tests of the table gates over a table that `ams build-tables` wrote and the stand-in kernel `fixtures/table-gates/kernel.sh`, run as a build runs them, in the test's own process or, for what only a process shows, in one of their own ([`be_the_gates`]): what they write, what they answer, and what they find.
 namespace ams_build
 
-/// What a process of the gates' own runs: `gates <root>` for the request in `gates.json` of the trial at `root`, or `outgoing <root> <grace>` for the outgoing check of the bench there, whose waits are of `grace` nanoseconds.
+/// What a process of the gates' own runs: `gates <root> <grace>` for the gates of the trial at `root`, or `outgoing <root> <grace>` for the outgoing check of the bench there, whose waits are of `grace` nanoseconds.
 priv const GATES_VARIABLE: str = "AMS_BUILD_TEST_GATES"
 
 /// A build's table, and the request of the gates over it.
 pub struct GatesTrial {
-    /// Its request is the whole run's that the gates' was taken from.
     bench: WholeBench,
-    request: str,
+    request: GatesRequest,
 }
+
+/// How long each kernel of the trial's gates and its set-table check may take, and its other waits, in nanoseconds.
+priv const TRIAL_LIMIT: u64 = 60_000_000_000
+priv const TRIAL_GRACE: u64 = 20_000_000_000
 
 /// The rows of the table's base.
 pub fn GatesTrial.rows(trial: GatesTrial) -> u64 needs { std.sys.Fs } { std.text.lines(whole_text("$GATES_TABLE/windows-every-set.tsv")).len() - 2 }
@@ -20,23 +23,23 @@ pub fn GatesTrial.row(trial: GatesTrial) -> str needs { std.sys.Fs } { std.text.
 /// Two rules under the header comment and the column names.
 priv const TRIAL_ORDER: str = "# the shipped order\ninput\toutcome\nqsPea\tqsPea\nqsTea\tqsTea\n"
 
-/// The gates' request with each rune of `index` given the digest the bench gives every rune.
-priv fn trial_runes(request: str, index: ams_kernel.Index) -> str {
-    let from = request.find("\"runes\":{") ?? 0
-    let to = request.find_from("},\"max_length\"", from) ?? 0
-    assert from > 0 && to > from
-    let runes: Vec<str> = []
-    for entry in rune_closure(index) { runes.push("\"${entry.rune}\":\"${"5".repeat(64)}\"") }
-    "${request[..from + 9]}${std.text.join(runes, ",")}${request[to..]}"
+/// The gates' request over the trial at `root`, whose waits but the kernels' and the set-table check's last `grace` nanoseconds, with each rune of the table's spec given the digest the bench gives every rune.
+priv fn trial_request(root: str, grace: u64) -> GatesRequest needs { std.sys.Fs } fails { ams_kernel.IngestError } {
+    let digest = "5".repeat(64)
+    let runes: Vec<NamedText> = []
+    for entry in rune_closure(gates_index()?) { runes.push(NamedText { name: entry.rune.clone(), value: digest.clone() }) }
+    GatesRequest {
+        kernel: "$root/kernel.sh", relink_lock: "$root/lock", spec: "$root/spec.json", directory: "$root/tables", inputs: WHOLE_STAMP, structure: digest.clone(), runes, max_length: WHOLE_LONGEST,
+        threads: GateThreads { replay: 1, set_table: 1 },
+        seconds: GateSeconds { replay: TRIAL_LIMIT, witnesses: TRIAL_LIMIT, walk: TRIAL_LIMIT, set_table: TRIAL_LIMIT, relink: 10_000_000_000, grace },
+    }
 }
 
 /// A trial over the table of `fixtures/check-sets/table/`, which the stand-in build writes from its files and the set-table check holds to its spec: a base of its rows with, where `segment` asks for it, a segment that adds one of them again, and an answer to each question that passes.
 pub fn GatesTrial.new(root: str, segment: bool) -> GatesTrial needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, BuildError, ams_kernel.JsonError, ams_kernel.IngestError, std.os.Errno, ams_sweep.SweepError, std.Malformed } {
     let bench = WholeBench.new(root)?
     let table = ams_kernel.EVERY_SET
-    let gates = run_section_text(bench.request, "gates", "after_tables")
-    let asked = parse_gates_request(std.bytes.of_str(gates))?
-    let earlier = ams_kernel.sha256_hex(std.bytes.of_str(bench.read("spec.json")))
+    let asked = trial_request(root, TRIAL_GRACE)?
     bench.write("spec.json", whole_text("$GATES_TABLE/original.json"))?
     bench.write("derived", whole_text("$GATES_TABLE/derived.json"))?
     // The outgoing check sends one mapping of this spec's ligatures, which comes to 392 windows under the two of its configurations that the spec registers.
@@ -55,13 +58,13 @@ pub fn GatesTrial.new(root: str, segment: bool) -> GatesTrial needs { std.sys.Ho
     bench.write("answer.replay-emitted", "{\"rows\":$rows,\"checked_per_member\":0,\"open_rows\":3,\"continued\":1}\n")?
     let row = lines[9].clone()
     // The build's key holds the hash of the spec it reads.
-    bench.write("section.json", run_section_text(bench.request, "tables", "gates").replace(earlier, ams_kernel.sha256_hex(std.bytes.of_str(bench.read("spec.json")))))?
+    bench.write("section.json", bench.tables_request()?)?
     assert bench.command(["build-tables", "$root/section.json"])?.status == 0
     if segment {
         bench.write("$table.segment", "$head\n+\t$row\n")?
         assert bench.command(["build-tables", "$root/section.json"])?.status == 0
     }
-    let trial = GatesTrial { bench, request: trial_runes(gates, gates_index()?) }
+    let trial = GatesTrial { bench, request: asked }
     trial.ship(TRIAL_ORDER, [table.clone()])?
     trial
 }
@@ -86,18 +89,17 @@ priv fn shipped_in(root: str) -> Option<ShippedOrder> needs { std.sys.Fs } {
     .Some(ShippedOrder { order, contexts })
 }
 
-/// The request with `from`, which it holds, changed to `to`.
-pub fn GatesTrial.but(trial: GatesTrial, from: str, to: str) -> str {
-    assert trial.request.contains(from)
-    trial.request.replace(from, to)
-}
-
 /// The request with another digest for `rune`.
-pub fn GatesTrial.moved(trial: GatesTrial, rune: str) -> str {
-    let held = trial.request.find("\"$rune\":\"") ?? 0
-    let from = held + rune.len() + 4
-    assert held > 0
-    "${trial.request[0..from]}${"b".repeat(64)}${trial.request[from + 64..]}"
+pub fn GatesTrial.moved(trial: GatesTrial, rune: str) -> GatesRequest {
+    let request = trial.request.clone()
+    let held = false
+    for digest in mut request.runes {
+        if digest.name != rune { continue }
+        digest.value = "b".repeat(64)
+        held = true
+    }
+    assert held
+    request
 }
 
 /// What gates came to: how they ended, the decision, the `[t]` lines they kept, and what they wrote on standard error.
@@ -109,19 +111,19 @@ pub struct TrialEnd {
 }
 
 /// Gates over `request` that have begun as a build begins them, for the trial at `root`, and how long their waits last.
-priv fn trial_begun(root: str, request: str, watch: RunWatch) -> (TableGates, u64) needs { std.sys.Host, ams_sweep.Posix } fails { RunFailure } {
-    let asked = parse_gates_request(std.bytes.of_str(request)) catch { BuildError { message } => fail run_failure(message) }
+priv fn trial_begun(root: str, request: GatesRequest, watch: RunWatch) -> (TableGates, u64) needs { std.sys.Host, ams_sweep.Posix } fails { RunFailure } {
+    let asked = request.clone()
     let grace = asked.seconds.grace
     watch.set_grace(grace)
     let (spec, _) = read_input("the spec dump", asked.spec, grace) catch { BuildError { message } => fail run_failure(message) }
-    own_gate_outputs("$root/gates.json", asked) catch { BuildError { message } => fail run_failure(message) }
+    own_gate_outputs(asked) catch { BuildError { message } => fail run_failure(message) }
     let gates = TableGates.read(move asked, move spec)?
     watch.begin()?
     (gates, grace)
 }
 
 /// Runs the gates over `request` for the trial at `root` as a build does, with their lines on standard error and the order the glyph chain hands them where there is one.
-priv fn trial_gates(root: str, request: str, watch: RunWatch) -> TrialEnd needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
+priv fn trial_gates(root: str, request: GatesRequest, watch: RunWatch) -> TrialEnd needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
     let begun = try trial_begun(root, request, watch)
     match move begun {
         .Err(failure) => TrialEnd { ended: GatesEnded.none(), decided: .Err(failure), lines: [], told: "" },
@@ -140,7 +142,7 @@ priv fn trial_gates(root: str, request: str, watch: RunWatch) -> TrialEnd needs 
 }
 
 /// Runs the gates over `request` in this process, with nothing left of the last run's notes, and holds that every kernel ended with them.
-pub fn GatesTrial.run(trial: GatesTrial, request: str) -> TrialEnd needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError } {
+pub fn GatesTrial.run(trial: GatesTrial, request: GatesRequest) -> TrialEnd needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError } {
     let bench = trial.bench
     bench.forget_notes()?
     // A kernel that closed its pipes is the run's to tell, as in the program itself.
@@ -153,17 +155,14 @@ pub fn GatesTrial.run(trial: GatesTrial, request: str) -> TrialEnd needs { std.s
     end
 }
 
-/// Writes `request` where a process of the gates' own reads it, and answers what that process is to run.
-pub fn GatesTrial.asking(trial: GatesTrial, request: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    trial.bench.write("gates.json", request)?
-    "gates ${trial.bench.root}"
-}
+/// What a process of the gates' own runs for the trial's gates, whose waits but the kernels' and the set-table check's last `grace` nanoseconds.
+pub fn GatesTrial.asking(trial: GatesTrial, grace: u64) -> str { "gates ${trial.bench.root} $grace" }
 
 /// What a process of the gates' own runs for the outgoing check of the bench, whose waits are of `grace` nanoseconds.
 pub fn WholeBench.outgoing_ask(bench: WholeBench, grace: u64) -> str { "outgoing ${bench.root} $grace" }
 
-/// Starts the gates over `request` in a process of their own, after the shell has run `before`. The process inherits `inherited`.
-pub fn GatesTrial.start(trial: GatesTrial, request: str, before: str, inherited: [i32]) -> i32 needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } { trial.bench.start_as(GATES_VARIABLE, trial.asking(request)?, before, inherited)? }
+/// Starts the trial's gates in a process of their own, after the shell has run `before`. The process inherits `inherited`.
+pub fn GatesTrial.start(trial: GatesTrial, before: str, inherited: [i32]) -> i32 needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { std.sys.IoError, std.os.Errno, ams_sweep.SweepError } { trial.bench.start_as(GATES_VARIABLE, trial.asking(TRIAL_GRACE), before, inherited)? }
 
 /// Runs what [`GATES_VARIABLE`] holds in place of the test, in a process that a test started for it.
 priv fn be_the_gates() needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
@@ -188,7 +187,7 @@ priv fn gates_status(asked: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, 
 priv fn gates_process(asked: [str], watch: RunWatch) needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
     let root = asked[1].clone()
     if asked[0] == "outgoing" {
-        let request = outgoing_request(WholeBench { root: root.clone(), tables: "$root/tables", request: "" })
+        let request = outgoing_request(WholeBench { root: root.clone(), tables: "$root/tables" })
         // The configurations of the whole run's request.
         request.configs = ["default", "ss10", "ss03"]
         request.limits.grace = std.num.parse_u64(asked[2]) ?? 0
@@ -199,8 +198,8 @@ priv fn gates_process(asked: [str], watch: RunWatch) needs { std.sys.Host, std.t
         watch.proceed(true)?
         return
     }
-    let text = std.sys.Fs.read_text("$root/gates.json") catch { std.sys.IoError { .. } => fail run_failure("no request"), std.Malformed { .. } => fail run_failure("no request") }
-    let end = trial_gates(root, text, watch)
+    let request = trial_request(root, std.num.parse_u64(asked[2]) ?? 0) catch { ams_kernel.IngestError { message } => fail run_failure(message) }
+    let end = trial_gates(root, request, watch)
     let found = end.verdict().0
     if move end.decided is .Err(failure) { fail failure }
     let _ = try ams_sweep.write_whole(1, std.bytes.of_str("$found\n"))
@@ -244,10 +243,12 @@ test "the gates' summaries, lines and arguments are the ones they document" {
         defer std.r#test.TempDir.close_quiet(move dir)
         let trial = GatesTrial.new(dir.path(), true)?
         let bench = trial.bench
-        let end = trial.run(trial.but("\"threads\":{\"replay\":1,\"set_table\":1}", "\"threads\":{\"replay\":4,\"set_table\":3}"))?
+        let wide = trial.request.clone()
+        wide.threads = GateThreads { replay: 4, set_table: 3 }
+        let end = trial.run(wide)?
         assert end.verdict() == ("-", "passed, passed, passed, passed")
         let tokens = combination_tokens()?
-        let longest = parse_gates_request(std.bytes.of_str(trial.request))?.max_length
+        let longest = trial.request.max_length
         let record = trial.summary(REPLAY_SUMMARY)
         assert record.starts_with("{\n  \"format\": \"ams-replay/2\",\n  \"max_length\": $longest,\n  \"families\": null,\n  \"walked\": true,\n  \"combinations\": {\n    \"default\": {\n      \"texts\": ") && record.ends_with("\n  },\n  \"pass\": true,\n  \"error\": null\n}\n") && !record.contains("imports")
         for token in tokens { assert record.contains("    \"$token\": {\n      \"texts\": ") }

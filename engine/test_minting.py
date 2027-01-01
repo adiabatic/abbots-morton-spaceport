@@ -19,7 +19,6 @@ ANSWER: dict[str, Any] = {
     "cosmetic_substitutions": {},
     "cosmetic_sources": {},
     "variation_sequences": [],
-    "contact": None,
 }
 IT = ["qsIt", "sole", None, None, []]
 RECORD = {
@@ -70,7 +69,6 @@ def test_an_answer_decodes_into_its_glyphs(drawn):
     "answer",
     [
         {**ANSWER, "format": "ams-draw/0"},
-        {**ANSWER, "contact": []},
         _cells((IT, {**RECORD, "provenance": None})),
         _cells((IT, {key: value for key, value in RECORD.items() if key != "exit"})),
         _cells((IT, {**RECORD, "y_offset": True})),
@@ -87,7 +85,6 @@ def test_an_answer_decodes_into_its_glyphs(drawn):
     ],
     ids=[
         "another format",
-        "a check no one asked for",
         "a field of another type",
         "a field missing",
         "a boolean for a number",

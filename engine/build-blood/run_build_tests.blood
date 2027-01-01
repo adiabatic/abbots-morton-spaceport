@@ -242,15 +242,3 @@ test "the gates' red is the first stage's" {
     assert told_red(gates_that(.None, .Passed, .None, .Some("b"))) == ("shipped_order", "b")
     assert told_red(gates_that(.None, .Passed, .None, .None)) == ("", "")
 }
-
-test "the answer of a run that ended before its tables holds every member" {
-    provide { std.sys.Host, ams_sweep.Posix } {
-        let answer = RunAnswer.none()
-        answer.goes_red(RunRed { part: .Outgoing, class: .Some("OutgoingError"), bucket: .Some("stance"), message: "m", issues: .Some([ams_kernel.KernIssue { code: "E", message: "one" }]) })
-        answer.outgoing = .Some(.Refused { refusal: OutgoingRefusal { class: "OutgoingError", bucket: .Some("stance"), message: "m" } })
-        answer.phases = [AfterPhase { name: "glyph_chain", took: 1_499_600, peaks: RunPeaks { resident: .Some(5), footprint: .None } }]
-        let text = answer.text()
-        assert text.starts_with("{\"format\":\"ams-run-build/2\",\"red\":{\"stage\":\"outgoing\",\"class\":\"OutgoingError\",\"bucket\":\"stance\",\"message\":\"m\",\"issues\":[[\"E\",\"one\"]]},\"stages\":{\"outgoing\":\"refused\",\"tables\":\"not run\",\"packing\":\"not run\",\"replay\":\"not run\",\"witnesses\":\"not run\",\"set_table\":\"not run\",\"shipped_order\":\"not run\",\"glyph_chain\":\"not run\"},\"replaced\":false,\"summary\":null,\"outgoing\":{\"mappings\":null,\"windows\":null},\"tables\":null,\"lines\":[],\"phases\":[{\"name\":\"glyph_chain\",\"milliseconds\":1,\"resident\":5,\"footprint\":null}],\"peaks\":{\"outgoing\":null,\"tables\":null,\"replay\":null,\"witnesses\":null,\"walk\":null,\"driver\":{")
-        assert text.ends_with(",\"pending\":null}")
-    }
-}

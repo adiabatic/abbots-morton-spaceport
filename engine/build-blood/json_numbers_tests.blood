@@ -1,4 +1,4 @@
-// The tests of how each command prints a JSON number it refuses, as the document's reader keeps it: `-0` as `0`, an exponent with its sign.
+// The tests of how each command and each reader of a build prints a JSON number it refuses, as the document's reader keeps it: `-0` as `0`, an exponent with its sign.
 namespace ams_build
 
 /// Numbers in each form that a refusal prints otherwise than they are written, and two that it leaves.
@@ -21,9 +21,9 @@ priv fn other_format(format: str) -> str { "not an $format request: its format i
 
 test "`compile` prints a format's numbers as they are kept" {
     assert told_by(try parse_compile_request(ODD_FORMAT)) == other_format("ams-compile-request/1")
-    let kern = "{\"format\":\"ams-compile-kern-request/1\",\"fonts\":{\"regular\":{\"source\":\"a\",\"output\":\"b\"},\"bold\":null},\"kern\":{\"classes\":{\"format\":-0,\"leading\":{},\"following\":{},\"values\":[]},\"anchors\":{}}}"
-    let .Some(doc) = kern_request_document(kern)? else { assert false }
-    let tried = try parse_kern_request(doc)
+    let kern = "{\"classes\":{\"format\":-0,\"leading\":{},\"following\":{},\"values\":[]},\"anchors\":{}}"
+    let doc = unique_json(std.bytes.of_str(kern))?
+    let tried = try kern_resolution(doc, doc.root, "kern")
     assert tried is .Err(error) && error.message == "kern.classes is not an ams-kern-classes/2 document: its format is 0"
 }
 
@@ -33,10 +33,6 @@ test "`glyph-chain` prints a format's numbers as they are kept" {
 
 test "`kern-inventory` prints a format's numbers as they are kept" {
     assert told_by(try parse_inventory_request(ODD_FORMAT)) == other_format("ams-kern-inventory-request/2")
-}
-
-test "`after-tables` prints a format's numbers as they are kept" {
-    assert told_by(try parse_after_request(ODD_FORMAT)) == other_format("ams-after-tables-request/2")
 }
 
 test "`sweep-facts` prints the numbers of its format and of a windows head as they are kept" {
@@ -50,28 +46,14 @@ test "`sweep-facts` prints the numbers of its format and of a windows head as th
     assert merge is .Err(error) && error.message == "the head merges its parts by $PRINTED_NUMBERS"
 }
 
-test "`build-tables` prints the numbers of a build's and of a settling's request as they are kept" {
+test "`build-tables` prints the numbers of a build's request as they are kept" {
     assert told_by(try parse_table_build(std.bytes.of_str(ODD_FORMAT))) == other_format("ams-table-build-request/2")
-    assert told_by(try parse_table_settle(std.bytes.of_str(ODD_FORMAT))) == other_format("ams-table-settle-request/2")
     assert build_refusal("\"threads\": 3", "\"threads\": -0") == "threads is 0, not an integer from 1 to 1024"
 }
 
-test "`ligature-outgoing` prints a format's numbers as they are kept" {
-    assert told_by(try parse_outgoing(std.bytes.of_str(ODD_FORMAT))) == other_format("ams-ligature-outgoing-request/1")
-}
-
-test "`table-gates` prints the numbers of its request, of the shipped order and of a kernel's answer as they are kept" {
-    assert told_by(try parse_gates_request(std.bytes.of_str(ODD_FORMAT))) == other_format("ams-table-gates-request/2")
-    assert shipped_refusal("{\"format\":\"ams-shipped-order/1\",\"order\":0,\"contexts\":[$ODD_NUMBERS]}\n") == "the shipped order lists a context as $PRINTED_NUMBERS"
+test "the table gates print the numbers of a kernel's answer as they are kept" {
     let told = try count_at("witness-rules", unique_json(std.bytes.of_str("{\"rules\":[-0,1E5]}"))?, "rules")
     assert told is .Err(error) && error.message == "witness-rules answered rules=[0,1e+5], which is no count"
-}
-
-test "`run` hands a section's numbers to its reader as they are kept" {
-    provide { std.sys.Host } {
-        let text = whole_run_request().replace("\"format\":\"ams-table-build-request/2\"", "\"format\":$ODD_NUMBERS")
-        assert whole_refusal(text).contains(other_format("ams-table-build-request/2"))
-    }
 }
 
 test "`readback` prints the numbers of a request's and of a plan's format as they are kept" {
@@ -81,7 +63,7 @@ test "`readback` prints the numbers of a request's and of a plan's format as the
     assert read_plan_refusal("\"ams-emit-plan/1\"", ODD_NUMBERS) == "a plan of format $PRINTED_NUMBERS"
 }
 
-test "`check-sets` prints a configuration's numbers as they are kept" {
+test "the set-table check prints a configuration's numbers as they are kept" {
     provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix } {
         let dir = std.r#test.TempDir.with_prefix("ams-odd-config")?
         defer std.r#test.TempDir.close_quiet(move dir)

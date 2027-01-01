@@ -1,38 +1,32 @@
-// `ams ligature-outgoing`: the check that each ligature stance keeps the outgoing joins of the trailing component's stance it maps to, which a whole build makes before its tables. The settling is the kernel's (`ams kernel ligature-outgoing`); this file reads the mappings from the rune files, picks the configurations, and turns the kernel's answer into a count or a refusal.
+// The ligature outgoing check: that each ligature stance keeps the outgoing joins of the trailing component's stance it maps to, which a whole build makes before its tables (`run_build.blood`). The settling is the kernel's (`ams kernel ligature-outgoing`); this file reads the mappings from the rune files, picks the configurations, and turns the kernel's answer into a count or a refusal ([`check_outgoing`]).
 //
-// **The request.** `ams ligature-outgoing <request> [--settle-answers=<path>] [--timings]` reads one JSON object at a path that may be a pipe the caller hands the binary. It holds exactly these fields:
+// **The request** ([`OutgoingRequest`]) holds:
 //
 // - `kernel`, `relink_lock` and `spec`: as in a table build's request (`table_build.blood`).
 // - `runes`: the directory of the rune files. Only the ligatures' own are read, `<rune>.yaml`, by the spec loader's YAML reader, since the dump carries what the inheritance came to and not the declaration.
 // - `configs`: the configurations to choose from, in the order the check visits them.
 // - `threads`: how many units, a mapping under a configuration, the kernel checks at once.
-// - `seconds`: `{"kernel", "relink", "grace"}` ([`RunLimits`]).
+// - `limits`: how long each wait lasts at most ([`RunLimits`]).
 //
-// `--settle-answers=` names a document of canned answers that the kernel reads instead of settling, which is how a test hands it a stand-in settler.
+// The tests hand the check canned answers, which the kernel reads instead of settling (`--settle-answers=`), as a stand-in settler.
 //
 // **The check.** Each stance of each ligature is a mapping, in the spec's rune and stance order, but one whose `outgoing:` declares a blanket `exception`, which must give its reason and stand alone, as the rune schema has it. A configuration is visited unless the spec does not register one of its features or one is cosmetic, which settles as the configuration without it does; one under the isolated overlay forms no ligature, and is answered apart.
 //
 // An answer passes when it counts the mappings that were sent, and for each of them under each configuration every window the check is of. A spec with no mapping passes with both counts 0; a run left with no configuration to visit is refused.
 //
-// **The answer.** With `--timings`, `[phase] ligature_outgoing` and, after a check that passes, `[t] ligature_outgoing <secs>s mappings=<n> windows=<n> rss_gb=<peak>` go to standard error. Standard output is one line of compact JSON, `{"format": "ams-ligature-outgoing/1", …}`:
+// **What a check comes to** ([`CheckedOutgoing`]): the outcome, a count of the mappings and the windows or a refusal, `LigatureOutgoingError` for the first window whose junctions differ, with no bucket, or `SettleError` for the first the engine refuses with anything but `E-UNREACHABLE`, with the engine's bucket; the configurations visited and the ones answered apart; the `[t]` line; and the kernel's peaks. Where the build asks for its timings, `[phase] ligature_outgoing` and, after a check that passes, `[t] ligature_outgoing <secs>s mappings=<n> windows=<n> rss_gb=<peak>` go to standard error.
 //
-// - `refused`: null, or `{"class", "bucket", "message"}`: `LigatureOutgoingError` for the first window whose junctions differ, with a null bucket, or `SettleError` for the first the engine refuses with anything but `E-UNREACHABLE`, with the engine's bucket;
-// - `mappings` and `windows`, null for a refusal; `configurations` and `overlay_configurations`, the ones visited and the ones answered apart;
-// - `lines`: the `[t]` line; `kernel` and `driver`: the two processes' peaks.
-//
-// A refusal exits 0. A usage mistake exits 2 with the usage, and everything else 1 with `ams: ` and a message on standard error and nothing on standard output. A stop signal kills and reaps the kernel and exits with 128 and the signal's number, whatever failed after it. The one thing an exit other than 0 may leave on standard output is the beginning of an answer whose reader stopped taking it, with no newline at its end: the exit status says whether there is an answer.
+// A refusal is what the check comes to, and a kernel that fails or answers what it was not asked fails it. A stop signal kills and reaps the kernel, and the build ends by it, whatever failed after it.
 namespace ams_build
 
-priv const OUTGOING_FORMAT: str = "ams-ligature-outgoing-request/1"
 priv const OUTGOING_VERB: str = "ligature-outgoing"
-priv const OUTGOING_FIELDS: [str; 8] = ["format", "kernel", "relink_lock", "spec", "runes", "configs", "threads", "seconds"]
 /// The fields that say where a mismatch or a refusal fell, then each one's own.
 priv const MISMATCH_FIELDS: [str; 9] = ["ligature", "stance", "source", "source_stance", "config", "left", "right", "expected", "actual"]
 priv const REFUSAL_FIELDS: [str; 10] = ["ligature", "stance", "source", "source_stance", "config", "left", "right", "projection", "bucket", "message"]
 /// The boundaries each right-hand window is settled after.
 priv const OUTGOING_LEFTS: u64 = 4
 
-/// One parsed request.
+/// What the check is asked for.
 pub struct OutgoingRequest {
     pub kernel: str,
     pub relink_lock: str,
@@ -41,80 +35,6 @@ pub struct OutgoingRequest {
     pub configs: Vec<str>,
     pub threads: u64,
     pub limits: RunLimits,
-}
-
-pub fn parse_outgoing(raw: [u8]) -> OutgoingRequest fails { BuildError } {
-    let doc = request_document(raw, OUTGOING_FORMAT, OUTGOING_FIELDS, [])?
-    let top = doc.root
-    let seconds = ams_sweep.field_of(doc, top, "seconds")
-    check_object(doc, seconds, "seconds", ["kernel", "relink", "grace"], [])?
-    let kernel = asked_kernel(doc, ams_sweep.field_of(doc, top, "kernel"))?
-    let relink_lock = asked_path(doc, ams_sweep.field_of(doc, top, "relink_lock"), "relink_lock")?
-    let spec = asked_path(doc, ams_sweep.field_of(doc, top, "spec"), "spec")?
-    let runes = asked_path(doc, ams_sweep.field_of(doc, top, "runes"), "runes")?
-    let configs = asked_configs(doc, ams_sweep.field_of(doc, top, "configs"), "configs")?
-    let threads = asked_count(doc, ams_sweep.field_of(doc, top, "threads"), "threads", 1, MOST_THREADS)?
-    OutgoingRequest { kernel, relink_lock, spec, runes, configs, threads, limits: asked_limits(doc, seconds)? }
-}
-
-/// What the command line asks for.
-@derive(Eq)
-priv struct OutgoingAsked {
-    request: str,
-    answers: Option<str>,
-    timings: bool,
-}
-
-priv fn outgoing_asked(rest: [str]) -> OutgoingAsked fails { BadUsage } {
-    let timings = false
-    let answers: Option<str> = .None
-    let paths: Vec<str> = []
-    let flag = "--settle-answers="
-    for argument in rest {
-        if argument == "--timings" {
-            timings = true
-        } else if argument.starts_with(flag) {
-            if argument == flag || answers.is_some() { fail BadUsage { line: .Some("--settle-answers= names one path, once") } }
-            answers = .Some(argument[flag.len()..].clone())
-        } else if argument.starts_with("-") {
-            fail unknown_flag(argument)
-        } else {
-            paths.push(argument.clone())
-        }
-    }
-    if paths.len() != 1 { fail bad_usage() }
-    OutgoingAsked { request: paths[0].clone(), answers, timings }
-}
-
-/// Runs the command, as [`build_tables_command`] runs its own.
-pub fn outgoing_command(rest: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { BadUsage } {
-    let asked = outgoing_asked(rest)?
-    let guard = RunGuard.open()
-    defer guard.close()
-    if guard.refusal is .Some(message) { return guard.ended(.Err(run_failure(message))) }
-    scope {
-        let listener = fork { guard.keep_listening() }
-        defer std.tasks.Task.cancel(move listener)
-        guard.wait_for_listener()
-        guard.ended(try run_outgoing(asked, guard.watch))
-    }
-}
-
-priv fn run_outgoing(asked: OutgoingAsked, watch: RunWatch) needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
-    let (text, _) = read_input("the request", asked.request, REQUEST_LIMIT) catch { BuildError { message } => fail run_failure(message) }
-    let request = parse_outgoing(text) catch { BuildError { message } => fail run_failure("${asked.request}: $message") }
-    let grace = request.limits.grace
-    watch.set_grace(grace)
-    let (spec, _) = read_input("the spec dump", request.spec, grace) catch { BuildError { message } => fail run_failure(message) }
-    let answers: Option<Vec<u8>> = .None
-    if asked.answers is .Some(path) {
-        let (canned, _) = read_input("the canned answers", path, grace) catch { BuildError { message } => fail run_failure(message) }
-        answers = .Some(canned)
-    }
-    watch.begin()?
-    let checked = check_outgoing(request, spec, answers, RunLines { timings: asked.timings, limit: grace }, watch)?
-    watch.proceed(true)?
-    answer_run(checked.answer(), grace)?
 }
 
 /// One ligature stance's `outgoing:` declaration, as its rune file states it.
@@ -278,7 +198,7 @@ priv fn kernel_outgoing_request(mapped: [StanceMapping], configs: [str]) -> str 
     "${pen.take()}\n"
 }
 
-/// What the check found of one window: the kind of finding, named as the answer's `class` spells it, its engine's bucket and its message.
+/// What the check found of one window: the kind of finding, its engine's bucket and its message.
 @derive(Eq)
 pub struct OutgoingRefusal {
     pub class: str,
@@ -410,55 +330,13 @@ priv fn stray_answer(line: str) -> BuildError {
     build_failure("$OUTGOING_VERB answered ${ams_kernel.debug_str(opening)} where one {mappings, windows}, {mismatch} or {refusal} line over the mappings and the configurations sent was asked for")
 }
 
-/// What a check came to, as **The answer** gives it.
+/// What a check came to, as **What a check comes to** says.
 pub struct CheckedOutgoing {
     pub outcome: OutgoingOutcome,
     pub configurations: Vec<str>,
     pub overlay_configurations: Vec<str>,
     pub lines: Vec<str>,
     pub kernel: RunPeaks,
-}
-
-/// The answer's text, but for its newline.
-priv fn CheckedOutgoing.answer(checked: CheckedOutgoing) -> str needs { ams_sweep.Posix, std.sys.Process } {
-    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
-    pen.begin_map()
-    pen.key("format")
-    pen.text("ams-ligature-outgoing/1")
-    pen.key("refused")
-    let counts: Option<(u64, u64)> = .None
-    match checked.outcome {
-        .Clean { mappings, windows } => {
-            pen.null()
-            counts = .Some((mappings, windows))
-        },
-        .Refused { refusal } => {
-            pen.begin_map()
-            pen.key("class")
-            pen.text(refusal.class)
-            pen.key("bucket")
-            pen.opt_text(refusal.bucket)
-            pen.key("message")
-            pen.text(refusal.message)
-            pen.end_map()
-        },
-    }
-    pen.key("mappings")
-    if counts is .Some(held) { pen.count(held.0) } else { pen.null() }
-    pen.key("windows")
-    if counts is .Some(held) { pen.count(held.1) } else { pen.null() }
-    pen.key("configurations")
-    pen.texts(checked.configurations)
-    pen.key("overlay_configurations")
-    pen.texts(checked.overlay_configurations)
-    pen.key("lines")
-    pen.texts(checked.lines)
-    pen.key("kernel")
-    checked.kernel.push(mut pen)
-    pen.key("driver")
-    RunPeaks.own().push(mut pen)
-    pen.end_map()
-    pen.take()
 }
 
 /// The text of a rune file, its path left out of its error.

@@ -1,13 +1,10 @@
-// The request of `ams run` ([`parse_run_request`]), which `run_build.blood` describes: the requests of the four subcommands the run does the work of, each parsed and held to its form by that subcommand's own reader, and then held to one another, so that no two parts of a run work on different kernels, sources or files.
+// The request of a whole run ([`RunRequest`]), which `run_build.blood` describes: a section for each of the parts of the run, each of the form its part reads, held to one another so that no two parts of a run work on different kernels, sources or files.
 namespace ams_build
-
-priv const RUN_REQUEST_FORMAT: str = "ams-run-build-request/2"
-priv const RUN_FIELDS: [str; 6] = ["format", "outgoing", "tables", "gates", "after_tables", "seconds"]
 
 /// Every file the glyph chain's section writes or removes under the directory.
 pub const RUN_OUTPUTS: [str; 10] = ["behavior_classes.json", "Senior-Regular.otf", "Senior-Bold.otf", "kern.tsv", "readback_summary.json", "kern-classes.json", "Senior.glyph-facts.json", "pipeline_summary.json", "Senior-Regular.layout-base.json", "kern-inventory.json"]
 
-/// One parsed request.
+/// What a whole run is asked for.
 pub struct RunRequest {
     pub outgoing: Option<OutgoingRequest>,
     pub tables: TableRequest,
@@ -16,28 +13,6 @@ pub struct RunRequest {
     /// How long the glyph chain may take once every head is committed, in nanoseconds.
     pub chain: u64,
 }
-
-/// Parses one request.
-pub fn parse_run_request(raw: [u8]) -> RunRequest fails { BuildError } {
-    let doc = request_document(raw, RUN_REQUEST_FORMAT, RUN_FIELDS, [])?
-    settle_numbers(mut doc)
-    let top = doc.root
-    let outgoing: Option<OutgoingRequest> = .None
-    if doc.kind(ams_sweep.field_of(doc, top, "outgoing")) != .Null { outgoing = .Some(parse_outgoing(run_section(doc, "outgoing")) catch { BuildError { message } => fail build_failure("outgoing: $message") }) }
-    let tables = parse_table_build(run_section(doc, "tables")) catch { BuildError { message } => fail build_failure("tables: $message") }
-    let gates = parse_gates_request(run_section(doc, "gates")) catch { BuildError { message } => fail build_failure("gates: $message") }
-    let after = read_after_request(doc, ams_sweep.field_of(doc, top, "after_tables"), true) catch { BuildError { message } => fail build_failure("after_tables: $message") }
-    let limits = ams_sweep.field_of(doc, top, "seconds")
-    check_object(doc, limits, "seconds", ["chain"], [])?
-    let chain = asked_seconds(doc, ams_sweep.field_of(doc, limits, "chain"), "seconds.chain")?
-    let request = RunRequest { outgoing, tables, gates, after, chain }
-    request.check_agreement()?
-    request.check_outputs()?
-    request
-}
-
-/// The text of one section, as the reader of its subcommand's request takes it.
-priv fn run_section(doc: ams_kernel.Json, field: str) -> Vec<u8> { std.bytes.of_str(ams_sweep.json_value_text_of_build(doc, ams_sweep.field_of(doc, doc.root, field))) }
 
 /// A span of nanoseconds as Rust's debug form of a `Duration` writes it: in the largest unit of a second, a millisecond, a microsecond and a nanosecond that it fills, without a trailing zero.
 priv fn span_text(span: u64) -> str {
@@ -68,7 +43,6 @@ pub fn RunRequest.check_agreement(request: RunRequest) fails { BuildError } {
     let gates = request.gates
     let chain = request.after.chain
     let .Some(inputs) = tables.inputs else { fail build_failure("tables.inputs is null, and the gates and the glyph chain read the heads by their stamp") }
-    if gates.shipped.is_some() { fail build_failure("gates.shipped names a path, where the run hands the shipped order over itself") }
     let waits = waits_text(tables.limits.relink, tables.limits.grace)
     check_said("gates", "kernel", gates.kernel, tables.kernel)?
     check_said("gates", "relink_lock", gates.relink_lock, tables.relink_lock)?
@@ -126,17 +100,12 @@ priv fn path_components(path: str) -> Vec<str> {
     out
 }
 
-/// Every path the run reads or the caller holds but the tables, each with what names it, the counts file among them. `request_name` is where the request was read, or None for one that a command made in this process from a checkout, whose spec is a folder of rune files that the run reads nothing of.
-pub fn RunRequest.reads(request: RunRequest, request_name: Option<str>) -> Vec<FieldPath> needs { std.sys.Env, std.sys.Fs } {
+/// Every path the run reads or the caller holds but the tables and the spec, each with what names it, the counts file among them.
+pub fn RunRequest.reads(request: RunRequest) -> Vec<FieldPath> needs { std.sys.Env, std.sys.Fs } {
     let tables = request.tables
     let read: Vec<FieldPath> = []
-    if request_name is .Some(name) {
-        read.push(field_path("the request", name))
-        read.push(field_path("spec", tables.spec))
-    }
     for held in [field_path("kernel", tables.kernel), field_path("relink_lock", tables.relink_lock), field_path("claims", tables.claims)] { read.push(held.clone()) }
     if counts_file() is .Some(counts) { read.push(field_path("the counts file", counts.path)) }
-    if request_name.is_some() && request.outgoing is .Some(asked) { read.push(field_path("outgoing.runes", asked.runes)) }
     if request.after.fonts.glyph_files is .Some(files) { for path in files { read.push(field_path("a glyph file", path)) } }
     read.push(field_path("glyph_names", request.after.fonts.glyph_names))
     if request.after.inventory is .Some(inventory) {

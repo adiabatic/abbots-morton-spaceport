@@ -35,7 +35,7 @@
 //
 // A run whose answer is not taken within the grace exits 1 with its heads committed.
 //
-// **A settle.** `ams build-tables --settle <request>` writes the table-reuse record of a build whose tables its caller vouches for (`BuildWork.settle_reuse` in `build_command.blood` does the same for a build). Its request, `ams-table-settle-request/2`, is `{"format", "directory", "lines", "pending"}`: the build's directory, the key as it is now, and the build's `pending`. The record is written when every line of the key but the dump's is the one the build had, and the files on disk are the ones it left, each hashed again. Otherwise a `[warn]` line says why and there is no record, which costs one kernel run and fails nothing. The answer is `{"format": "ams-table-settle/1", "recorded", "why"}`.
+// **A settle** ([`settle_tables`]) writes the table-reuse record of a build whose tables its caller vouches for, once its own gates have run (`BuildWork.settle_reuse` in `build_command.blood`): from the build's directory, the key as it is now, and the build's `pending`. The record is written when every line of the key but the dump's is the one the build had, and the files on disk are the ones it left, each hashed again. Otherwise the settle says why there is no record, which costs one kernel run and fails nothing.
 //
 // **Errors.** A usage mistake exits 2 with the usage. Everything else exits 1 with `ams: ` and a message on standard error and nothing on standard output, but for a stop, which exits with 128 and the signal's number and `ams: stopped by <signal>`. A stop that is recorded is what the run says it ended by, whatever failed after it. The one thing an exit other than 0 may leave on standard output is the beginning of an answer whose reader stopped taking it, with no newline at its end.
 namespace ams_build
@@ -45,7 +45,6 @@ pub const REQUEST_LIMIT: u64 = 60_000_000_000
 
 /// What a command line asks for.
 priv struct TablesPlan {
-    settles: bool,
     timings: bool,
     /// The request's path.
     request: str,
@@ -54,24 +53,21 @@ priv struct TablesPlan {
 /// The plan of the arguments, which name one request.
 priv fn plan_tables(rest: [str]) -> TablesPlan fails { BadUsage } {
     let timings = false
-    let settles = false
     let paths: Vec<str> = []
     for argument in rest {
         if argument == "--timings" {
             timings = true
-        } else if argument == "--settle" {
-            settles = true
         } else if argument.starts_with("-") {
             fail unknown_flag(argument)
         } else {
             paths.push(argument.clone())
         }
     }
-    if paths.len() != 1 || (settles && timings) { fail bad_usage() }
-    TablesPlan { settles, timings, request: paths[0].clone() }
+    if paths.len() != 1 { fail bad_usage() }
+    TablesPlan { timings, request: paths[0].clone() }
 }
 
-/// Runs a build or a settle from its arguments. The stop signals are held back before anything else, so none ends the process but through the watch.
+/// Runs a build from its arguments. The stop signals are held back before anything else, so none ends the process but through the watch.
 pub fn build_tables_command(rest: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } fails { BadUsage } {
     let plan = plan_tables(rest)?
     let guard = RunGuard.open()
@@ -81,7 +77,7 @@ pub fn build_tables_command(rest: [str]) -> u8 needs { std.sys.Host, std.tasks.T
         let listener = fork { guard.keep_listening() }
         defer std.tasks.Task.cancel(move listener)
         guard.wait_for_listener()
-        guard.ended(if plan.settles { try run_settle(plan.request, guard.watch) } else { try run_table_build(plan.request, plan.timings, guard.watch) })
+        guard.ended(try run_table_build(plan.request, plan.timings, guard.watch))
     }
 }
 
@@ -328,35 +324,6 @@ priv fn run_table_build(path: str, timings: bool, watch: RunWatch) needs { std.s
     let run = TableRun { request, spec, counts: OutputCounts.from_env(), cycle: cycle_run(), lines: RunLines { timings, limit: grace }, decides: true }
     let built = build_telling(run, watch, false, { move _ => .Ok(()) }, { _ => () })?
     answer_run(built.answer(RunPeaks.own()), grace)?
-}
-
-/// Runs `build-tables --settle <request>`.
-priv fn run_settle(path: str, watch: RunWatch) needs { std.sys.Host, ams_sweep.Posix, KernelPosix } fails { RunFailure } {
-    let (text, stat) = read_input("the request", path, REQUEST_LIMIT) catch { BuildError { message } => fail run_failure(message) }
-    let request = parse_table_settle(text) catch { BuildError { message } => fail run_failure("$path: $message") }
-    let held: Vec<HeldFile> = [HeldFile { what: "the request", path: path.clone(), found: .Some(stat), written: false }]
-    let counts = counts_file()
-    if move counts is .Some(file) { held.push(move file) }
-    let owned = try own_files(request.directory, held)
-    let why: Option<str> = .None
-    match owned {
-        .Ok(_) => why = settle_tables(request, watch)?,
-        .Err(refusal) => {
-            if !refusal.in_tables { fail run_failure(refusal.message) }
-            why = .Some(not_the_builds(refusal.message))
-        },
-    }
-    if why is .Some(reason) { RunLines { timings: false, limit: REQUEST_LIMIT }.warn(watch, "build: $reason")? }
-    let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
-    pen.begin_map()
-    pen.key("format")
-    pen.text("ams-table-settle/1")
-    pen.key("recorded")
-    pen.bool(why.is_none())
-    pen.key("why")
-    pen.opt_text(why)
-    pen.end_map()
-    answer_run(pen.take(), REQUEST_LIMIT)?
 }
 
 /// Writes the record a settle asks for, or answers why there is none. A stop before the record's rename leaves none.

@@ -1,4 +1,4 @@
-// The tests of what `after-tables` writes and says of a read-back.
+// The tests of what the phases after the tables write and say of a read-back.
 namespace ams_build
 
 test "a red report's message counts every divergence and names the intent's other statement where one is the intent's" {

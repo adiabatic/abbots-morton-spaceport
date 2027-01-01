@@ -25,9 +25,9 @@ priv const SCRIPT: str = "bootstrap.sh"
 /// How long the compiler has to answer.
 priv const ANSWER_SECONDS: f64 = 600.0
 
-/// What makes the tables: the build of them, and the reading of what a build asks for.
-priv const TABLE_ENTRIES: [str; 3] = ["ams_build.build_telling", "ams_build.build_tables_command", "ams_build.parse_run_request"]
-priv const TABLE_HOMES: [str; 7] = ["ams.main", "ams_build.run", "ams_build.dispatch", "ams_build.run_command", "ams_build.run_whole_build", "ams_build.run_stages", "ams_build.run_branches"]
+/// What makes the tables: the build of them, and the reading of what a table build asks for.
+priv const TABLE_ENTRIES: [str; 2] = ["ams_build.build_telling", "ams_build.build_tables_command"]
+priv const TABLE_HOMES: [str; 5] = ["ams.main", "ams_build.run", "ams_build.dispatch", "ams_build.run_stages", "ams_build.run_branches"]
 /// What makes the font and sweeps it.
 priv const SWEEP_ENTRIES: [str; 8] = [
     "ams_build.BuildInputs.load", "ams_build.BuildInputs.after_request", "ams_build.run_stages", "ams_build.run_conformance",

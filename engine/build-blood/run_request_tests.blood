@@ -1,102 +1,138 @@
-// The tests of the request of `ams run`: how its sections are held to one another, over a request whose sections agree.
+// The tests of a whole run's request: how its sections are held to one another and to a build's files, over a request whose sections agree.
 namespace ams_build
 
-/// A request whose sections agree, for a build in `/b`.
-priv fn whole_run_request() -> str needs { std.sys.Fs } {
+/// A request whose sections agree, for a build in `/b` of the inputs in `/k`.
+priv fn agreed() -> RunRequest fails { BuildError } {
     let digest = std.text.repeat("5", 64)
-    let lines = "{\"format\":\"ams-table-reuse/3\",\"spec\":\"$digest\",\"compiler\":\"$digest\",\"structure\":\"$digest\",\"driver\":\"$digest\"}"
-    let tables = "{\"format\":\"ams-table-build-request/2\",\"kernel\":\"/k/kernel\",\"relink_lock\":\"/k/lock\",\"spec\":\"/k/spec.json\",\"directory\":\"/b\",\"claims\":\"/k/claims\",\"inputs\":\"kern-inventory-cli\",\"threads\":2,\"seconds\":{\"kernel\":60,\"relink\":10,\"grace\":1.5},\"record\":{\"structure\":\"$digest\",\"code\":\"c0de\",\"width\":2,\"runes\":1},\"reuse\":{\"force\":false,\"lines\":$lines,\"binary\":\"$digest\"}}"
-    let gates = "{\"format\":\"ams-table-gates-request/2\",\"kernel\":\"/k/kernel\",\"relink_lock\":\"/k/lock\",\"spec\":\"/k/spec.json\",\"directory\":\"/b\",\"inputs\":\"kern-inventory-cli\",\"structure\":\"$digest\",\"runes\":{\"qsPea\":\"$digest\"},\"max_length\":2,\"shipped\":null,\"threads\":{\"replay\":1,\"set_table\":1},\"seconds\":{\"replay\":60,\"witnesses\":60,\"walk\":60,\"set_table\":60,\"relink\":10,\"grace\":1.5}}"
-    let outgoing = "{\"format\":\"ams-ligature-outgoing-request/1\",\"kernel\":\"/k/kernel\",\"relink_lock\":\"/k/lock\",\"spec\":\"/k/spec.json\",\"runes\":\"/k/runes\",\"configs\":[\"default\",\"ss10\",\"ss03\"],\"threads\":2,\"seconds\":{\"kernel\":60,\"relink\":10,\"grace\":1.5}}"
-    // The table of the fixture's request lies beside its inputs, where a run's lies in the directory.
-    let after = whole_text("$MINI_BUILD/request.json").replace("@IN@/windows-", "/b/windows-").replace("@IN@/joins-", "/b/joins-").replace("@OUT@/", "/b/").replace("@IN@", "/k").replace("\"ship\":\"/b/shipped-order.bin\"", "\"ship\":null")
-    "{\"format\":\"ams-run-build-request/2\",\"outgoing\":$outgoing,\"tables\":$tables,\"gates\":$gates,\"after_tables\":$after,\"seconds\":{\"chain\":60}}"
-}
-
-priv fn whole_refusal(text: str) -> str {
-    let _ = parse_run_request(std.bytes.of_str(text)) catch { BuildError { message } => { return message.clone() } }
-    ""
-}
-
-/// The refusal of the whole request with `from`, which it holds, changed to `to` in the section `section`.
-priv fn section_refusal(section: str, from: str, to: str) -> str needs { std.sys.Fs } {
-    let text = whole_run_request()
-    let start = text.find("\"$section\":{") ?? text.len()
-    let at = text.find_from(from, start) ?? text.len()
-    assert at < text.len()
-    whole_refusal("${text[0..at]}$to${text[at + from.len()..]}")
-}
-
-test "a request whose sections agree is read" {
-    provide { std.sys.Host } {
-        let request = parse_run_request(std.bytes.of_str(whole_run_request()))?
-        assert request.outgoing.is_some() && request.chain == 60_000_000_000
-        assert request.after.hands && request.after.ship.is_none()
-        let without = whole_run_request().replace("\"outgoing\":{\"format\"", "\"outgoing\":null,\"was\":{\"format\"")
-        assert whole_refusal(without).contains("was")
-        let named: Vec<str> = []
-        for read in request.reads(.Some("/k/request.json")) { named.push(read.field.clone()) }
-        assert named[0] == "the request" && named.contains("claims") && named.contains("outgoing.runes") && named.contains("a glyph file") && named.contains("an inventory page") && named.contains("inventory.glyph_names")
+    let limits = RunLimits { kernel: 60_000_000_000, relink: 10_000_000_000, grace: 1_500_000_000 }
+    let lines: Vec<NamedText> = []
+    for (name, value) in [("format", TABLE_REUSE_FORMAT), ("spec", digest.clone()), ("compiler", digest.clone()), ("structure", digest.clone()), ("driver", digest.clone())] { lines.push(NamedText { name: name.clone(), value: value.clone() }) }
+    let tables = TableRequest {
+        kernel: "/k/kernel", relink_lock: "/k/lock", spec: "/k/spec.json", directory: "/b", claims: "/k/claims", inputs: .Some(WHOLE_STAMP), threads: 2, limits,
+        record: .Some(BuildRecord { structure: digest.clone(), code: "c0de", width: 2, runes: 1 }), reuse: .Some(ReuseKey { force: false, lines, binary: digest.clone() }),
     }
+    let gates = GatesRequest {
+        kernel: "/k/kernel", relink_lock: "/k/lock", spec: "/k/spec.json", directory: "/b", inputs: WHOLE_STAMP, structure: digest.clone(), runes: [NamedText { name: "qsPea", value: digest.clone() }], max_length: 2,
+        threads: GateThreads { replay: 1, set_table: 1 },
+        seconds: GateSeconds { replay: 60_000_000_000, witnesses: 60_000_000_000, walk: 60_000_000_000, set_table: 60_000_000_000, relink: 10_000_000_000, grace: 1_500_000_000 },
+    }
+    let outgoing = OutgoingRequest { kernel: "/k/kernel", relink_lock: "/k/lock", spec: "/k/spec.json", runes: "/k/runes", configs: ["default", "ss10", "ss03"], threads: 2, limits }
+    RunRequest { outgoing: .Some(outgoing), tables, gates, after: mini_after_request(MiniLayout { input: "/k", tables: "/b", out: "/b", names: "/k/names.yaml", page: "/k/site/the-manual.html", glyph_names: "/k/glyph-names.yaml", stamp: WHOLE_STAMP }, mini_kern(mini_kern_text())?), chain: 60_000_000_000 }
+}
+
+/// What holds the request back, or nothing.
+priv fn held_back(request: RunRequest) -> str {
+    let checked = try {
+        request.check_agreement()?
+        request.check_outputs()?
+    }
+    match checked {
+        .Ok(_) => "",
+        .Err(error) => error.message.clone(),
+    }
+}
+
+/// The emission's section of the request's glyph chain, with the path of the emitted text `text` changed to `path`.
+priv fn emitted_at(move request: RunRequest, text: str, path: Option<str>) -> RunRequest {
+    let emitted = request.after.chain.emit.clone()
+    let .Some(emit) = move emitted else { assert false }
+    for at in 0..EMITTED_TEXTS.len() { if EMITTED_TEXTS[at] == text { emit.outputs[at] = path.clone() } }
+    request.after.chain.emit = .Some(emit)
+    request
+}
+
+test "a request whose sections agree is held to nothing" {
+    let request = agreed()?
+    assert held_back(request) == "" && request.after.hands
+    let named: Vec<str> = []
+    provide { std.sys.Host } { for read in request.reads() { named.push(read.field.clone()) } }
+    assert named[0] == "kernel" && named.contains("claims") && named.contains("a glyph file") && named.contains("an inventory page") && named.contains("inventory.glyph_names")
 }
 
 test "a section that says another thing than the table build is refused by name" {
-    provide { std.sys.Host } {
-        assert section_refusal("gates", "\"/k/kernel\"", "\"/k/other\"") == "gates.kernel is \"/k/other\", where the table build's is \"/k/kernel\""
-        assert section_refusal("gates", "\"directory\":\"/b\"", "\"directory\":\"/c\"") == "gates.directory is \"/c\", where the table build's is \"/b\""
-        assert section_refusal("gates", "\"grace\":1.5", "\"grace\":0.0015") == "gates.seconds.relink and seconds.grace is \"10s and 1.5ms\", where the table build's is \"10s and 1.5s\""
-        assert section_refusal("gates", "\"shipped\":null", "\"shipped\":\"/k/o\"") == "gates.shipped names a path, where the run hands the shipped order over itself"
-        assert section_refusal("after_tables", "\"kern-inventory-cli\"", "\"moved\"") == "after_tables.chain.inputs is \"moved\", where the table build's is \"kern-inventory-cli\""
-        assert section_refusal("outgoing", "\"/k/lock\"", "\"/k/own\"") == "outgoing.relink_lock is \"/k/own\", where the table build's is \"/k/lock\""
-        // The outgoing check may be asked for more configurations than the glyph chain reports, an overlay's among them, but for none fewer.
-        assert section_refusal("outgoing", "\"ss10\",\"ss03\"", "\"ss10\"") == "outgoing.configs leaves out ss03, a configuration the glyph chain reports"
-        assert section_refusal("outgoing", "\"default\",\"ss10\",\"ss03\"", "\"ss03\",\"default\"") == ""
-        assert section_refusal("tables", "\"inputs\":\"kern-inventory-cli\"", "\"inputs\":null").starts_with("tables")
-        for (from, to) in [("/b/joins-every-set.tsv", "/c/joins-every-set.tsv"), ("/b/windows-every-set.tsv.gz.head", "/b/windows-default.tsv.gz.head"), ("/b/windows-every-set.head.json.gz", "/b/./windows-every-set.head.json.gz")] {
-            assert section_refusal("after_tables", from, to) == "after_tables.chain.table names other files than the table the run builds, every-set's in /b"
+    let request = agreed()?
+    let kernel = request.clone()
+    kernel.gates.kernel = "/k/other"
+    assert held_back(kernel) == "gates.kernel is \"/k/other\", where the table build's is \"/k/kernel\""
+    let directory = request.clone()
+    directory.gates.directory = "/c"
+    assert held_back(directory) == "gates.directory is \"/c\", where the table build's is \"/b\""
+    let grace = request.clone()
+    grace.gates.seconds.grace = 1_500_000
+    assert held_back(grace) == "gates.seconds.relink and seconds.grace is \"10s and 1.5ms\", where the table build's is \"10s and 1.5s\""
+    let stamp = request.clone()
+    stamp.after.chain.chain.inputs = "moved"
+    assert held_back(stamp) == "after_tables.chain.inputs is \"moved\", where the table build's is \"kern-inventory-cli\""
+    let spec = request.clone()
+    spec.gates.spec = "/k/other"
+    assert held_back(spec).starts_with("gates.spec is ")
+    let lock = request.clone()
+    lock.gates.relink_lock = "/k/other"
+    assert held_back(lock).starts_with("gates.relink_lock is ")
+    let inputs = request.clone()
+    inputs.gates.inputs = "moved"
+    assert held_back(inputs).starts_with("gates.inputs is ")
+    let .Some(asked) = request.outgoing else { assert false }
+    for field in ["relink_lock", "kernel", "spec", "relink"] {
+        let outgoing = asked.clone()
+        match field {
+            "relink_lock" => outgoing.relink_lock = "/k/own",
+            "kernel" => outgoing.kernel = "/k/other",
+            "spec" => outgoing.spec = "/k/other",
+            _ => outgoing.limits.relink = 3_000_000_000,
         }
-        assert section_refusal("gates", "\"directory\"", "\"every_set\":true,\"directory\"").starts_with("gates: ")
-        assert section_refusal("gates", "\"directory\"", "\"configs\":[\"default\"],\"directory\"").starts_with("gates: ")
-        assert section_refusal("tables", "\"claims\"", "\"configs\":[\"default\"],\"claims\"").starts_with("tables: ")
-        assert section_refusal("gates", "\"threads\":", "\"thread\":").starts_with("gates: ")
-        assert section_refusal("gates", "\"/k/spec.json\"", "\"/k/other\"").starts_with("gates.spec is ")
-        assert section_refusal("gates", "\"/k/lock\"", "\"/k/other\"").starts_with("gates.relink_lock is ")
-        assert section_refusal("gates", "\"kern-inventory-cli\"", "\"moved\"").starts_with("gates.inputs is ")
-        assert section_refusal("outgoing", "\"/k/kernel\"", "\"/k/other\"").starts_with("outgoing.kernel is ")
-        assert section_refusal("outgoing", "\"/k/spec.json\"", "\"/k/other\"").starts_with("outgoing.spec is ")
-        assert section_refusal("outgoing", "\"relink\":10", "\"relink\":3").starts_with("outgoing.seconds.relink and ")
-        // A table build may leave its stamp out, with what it keeps by it. A run may not.
-        let kept = whole_run_request()
-        let record = kept.find("\"record\":{") ?? 0
-        let gates = kept.find("},\"gates\":{") ?? 0
-        assert record > 0 && gates > record
-        assert whole_refusal("${kept[..record]}\"record\":null,\"reuse\":null${kept[gates..]}".replace("\"inputs\":\"kern-inventory-cli\",\"threads\":2", "\"inputs\":null,\"threads\":2")).starts_with("tables.inputs is null")
-        assert whole_refusal(whole_run_request().replace("\"seconds\":{\"chain\":60}", "\"seconds\":{}")).starts_with("seconds")
-        assert whole_refusal(whole_run_request().replace("ams-run-build-request/2", "ams-run-build-request/1")).contains("ams-run-build-request/2")
-        assert whole_refusal(whole_run_request().replace("\"tables\":{\"format\":\"ams-table-build-request/2\",", "\"tables\":{")).starts_with("tables: ")
-        assert whole_refusal(whole_run_request().replace("\"seconds\":{\"chain\":60}", "\"seconds\":{\"chain\":0}")).starts_with("seconds.chain is 0, ")
+        let changed = request.clone()
+        changed.outgoing = .Some(outgoing)
+        let told = held_back(changed)
+        assert if field == "relink_lock" { told == "outgoing.relink_lock is \"/k/own\", where the table build's is \"/k/lock\"" } else if field == "relink" { told.starts_with("outgoing.seconds.relink and ") } else { told.starts_with("outgoing.$field is ") }
     }
+    // The outgoing check may be asked for more configurations than the glyph chain reports, an overlay's among them, but for none fewer.
+    for (configs, said) in [(["default", "ss10"].to_vec(), "outgoing.configs leaves out ss03, a configuration the glyph chain reports"), (["ss03", "default"].to_vec(), "")] {
+        let outgoing = asked.clone()
+        outgoing.configs = configs.clone()
+        let changed = request.clone()
+        changed.outgoing = .Some(outgoing)
+        assert held_back(changed) == said
+    }
+    for table in ["joins", "head", "head_file"] {
+        let other = request.clone()
+        match table {
+            "joins" => other.after.chain.chain.table.joins = "/c/joins-every-set.tsv",
+            "head" => other.after.chain.chain.table.head = "/b/windows-default.tsv.gz.head",
+            _ => other.after.chain.chain.table.head_file = "/b/./windows-every-set.head.json.gz",
+        }
+        assert held_back(other) == "after_tables.chain.table names other files than the table the run builds, every-set's in /b"
+    }
+    // A table build may leave its stamp out, with what it keeps by it. A run may not.
+    let unstamped = request.clone()
+    unstamped.tables.inputs = .None
+    unstamped.tables.record = .None
+    unstamped.tables.reuse = .None
+    assert held_back(unstamped).starts_with("tables.inputs is null")
 }
 
 test "the glyph chain's section names each of a build's files at its own name" {
-    provide { std.sys.Host } {
-        assert section_refusal("after_tables", "/b/kern.tsv", "/b/kerns.tsv") == "after_tables names /b/kerns.tsv, where a build's kern.tsv is /b/kern.tsv"
-        assert section_refusal("after_tables", "\"substitution\":null", "\"substitution\":\"/b/s.json\"") == "after_tables.chain.emit.outputs.substitution names /b/s.json, which no build writes"
-        assert section_refusal("after_tables", "/b/pipeline_summary.json", "/b/other.json").contains("where a build's pipeline_summary.json is")
-        assert section_refusal("after_tables", "/b/Senior-Regular.layout-base.json", "/b/other.json").contains("where a build's Senior-Regular.layout-base.json is")
-        assert section_refusal("after_tables", "\"/b/Senior-Bold.otf\"", "null").contains("chain.compile.outputs.bold is null")
-        assert section_refusal("after_tables", "\"/b/behavior_classes.json\"", "null") == "after_tables names no path for a build's behavior_classes.json, which is /b/behavior_classes.json"
-        assert section_refusal("after_tables", "\"/b/Senior-Regular.layout-base.json\"", "null").contains("names no path for a build's Senior-Regular.layout-base.json")
-        for (from, to) in [("\"answered\":[\"emitted_order\",\"plan\"]", "\"answered\":[\"plan\"]"), ("\"context\":true", "\"context\":false"), ("\"ship\":null", "\"ship\":\"/k/o\"")] { assert section_refusal("after_tables", from, to).starts_with("after_tables: ") }
-        // The inventory is the last member of the section.
-        let whole = whole_run_request()
-        let start = whole.find("\"inventory\":{") ?? 0
-        let end = whole.find_from(",\"seconds\":{\"chain\"", start) ?? 0
-        assert start > 0 && end > start
-        assert whole_refusal("${whole[..start]}\"inventory\":null${"}"}${whole[end..]}").contains("names no path for a build's kern-inventory.json")
-        // Another spelling of the same path is the same name.
-        assert section_refusal("after_tables", "/b/kern.tsv", "/b/.//kern.tsv") == ""
-    }
+    let request = agreed()?
+    let kerns = request.clone()
+    kerns.after.outputs.kern_tsv = "/b/kerns.tsv"
+    assert held_back(kerns) == "after_tables names /b/kerns.tsv, where a build's kern.tsv is /b/kern.tsv"
+    assert held_back(emitted_at(request.clone(), "substitution", .Some("/b/s.json"))) == "after_tables.chain.emit.outputs.substitution names /b/s.json, which no build writes"
+    let summary = request.clone()
+    summary.after.outputs.pipeline_summary = "/b/other.json"
+    assert held_back(summary).contains("where a build's pipeline_summary.json is")
+    let leftover = request.clone()
+    leftover.after.leftover = .Some("/b/other.json")
+    assert held_back(leftover).contains("where a build's Senior-Regular.layout-base.json is")
+    assert held_back(emitted_at(request.clone(), "behavior_classes", .None)) == "after_tables names no path for a build's behavior_classes.json, which is /b/behavior_classes.json"
+    leftover.after.leftover = .None
+    assert held_back(leftover).contains("names no path for a build's Senior-Regular.layout-base.json")
+    let inventory = request.clone()
+    inventory.after.inventory = .None
+    assert held_back(inventory).contains("names no path for a build's kern-inventory.json")
+    // Another spelling of the same path is the same name.
+    let spelled = request.clone()
+    spelled.after.outputs.kern_tsv = "/b/.//kern.tsv"
+    assert held_back(spelled) == ""
 }
 
 test "a path is spelled by its components" {

@@ -3,21 +3,21 @@
 // **The commands**, each with the file whose opening comment gives its request and its answer:
 // - `build` (`build_command.blood`): a checkout's tables and fonts, checked and recorded. `conform` (`conform_command.blood`): the conformance sweep of the font it left, to the gate's length, deeper or over the deepest rules' texts. `replay` (`replay_command.blood`): the string replay of its table, deeper than the build's own.
 // - `explain` (`explain.blood`) and `probe` (`probe.blood`): how sequences and windows settle. Both load a checkout's rune files and settle in this process, with no table.
-// - `check-sets` (`check_sets.blood`), `ligature-outgoing` (`outgoing.blood`): checks of the spec before any table is built. Given a directory, `check-sets` checks the `every-set` table in it too.
-// - `build-tables` and `build-tables --settle` (`table_build.blood`), `table-gates` and `table-gates --plan` (`table_gates.blood`): the settlement tables and the checks of them.
-// - `glyph-chain` (`glyph_chain.blood`), `compile` (`compile.blood`, and `kern_compile.blood` for a kern request), `readback` (`readback.blood`), `kern-inventory` (`kern_inventory.blood`): one phase each of what follows the tables.
+// - `build-tables` (`table_build.blood`): the settlement tables.
+// - `glyph-chain` (`glyph_chain.blood`), `compile` (`compile.blood`), `readback` (`readback.blood`), `kern-inventory` (`kern_inventory.blood`): one phase each of what follows the tables.
 // - `fonts` (`family.blood`): the shipped fonts, from a checkout and what its build left. `status` (`status_command.blood`): what in a checkout is current, and where each of its checks stands. `kern-check` (`kern_check.blood`): the kern values of a checkout's rune files and of candidate texts of them over the table its build left, checked as the next build checks them.
-// - `draw` (`draw.blood`): glyphs of some cells, and contact checks of kerned breaks between them, outside a build.
-// - `after-tables` (`after_tables.blood`): those phases in one process. `run` (`run_build.blood`): every stage of a build, from a request. The tests run each of the commands that read a request, over specs of their own; a build makes its requests in its own process.
+// - `draw` (`draw.blood`): glyphs of some cells, outside a build.
 // - `record` (`program_record.blood`): what this program was compiled from.
 // - `sweep-facts` (`sweep_facts.blood`): the facts that a unit of the sweep reads, for the tests that run units over fonts of their own. The usage does not list it.
+//
+// The tests run each of the commands that read a request over specs of their own. A build makes its requests in its own process and runs its stages there (`run_build.blood`).
 //
 // **Texts on the command line.** A sequence of `explain` is positions between colons, each a family's name, a boundary token's name or a code point in hexadecimal, with or without `U+` or `0x`. A window of `probe` is code points between colons. Every text settles before anything is written, so an answer is whole or there is none.
 //
 // **Flags.** Every argument that starts with `-` is a flag. `explain` and `probe`, which people type, take `-h` and `--help`, and no other command does. A command that works on a checkout takes its root as `--root=`, and without it works on the one the program stands in (`checkout_of` in `build_inputs.blood`).
 namespace ams_build
 
-priv const USAGE: str = "usage: ams build [--root=<checkout>] [--directory=<directory>] [--rune-files=<directory>] [--runes=a,b] [--commit=<commit>] [--fresh] [--fresh-tables] [--kern-only] [--stamps] [--answer] [--kernel-threads=N] [--replay-threads=N] [--outgoing-threads=N]\n       ams conform [--root=<checkout>] [--directory=<directory>] [--runes=a,b] [--deep | --targeted] [--max-length=N] [--jobs=N] [--if-due | --status] [--lifeline=<path>]\n       ams replay [--root=<checkout>] [--directory=<directory>] [--runes=a,b] [--max-length=N] [--families=a,b | --all] [--threads=N] [--status]\n       ams explain [--root=<checkout>] <sequence>... [--features a,b | --features=a,b]...\n       ams probe [--root=<checkout>] <window>... [--features a,b | --features=a,b]...\n       ams glyph-chain <spec> <request> [--timings]\n       ams draw <spec> <request>\n       ams readback <request>\n       ams compile <request> [--timings]\n       ams fonts [--root=<checkout>] --out=<directory> [--only=senior,mono,junior]\n       ams status [--root=<checkout>] [--directory=<directory>] [--runes=a,b] [--json]\n       ams kern-check [--root=<checkout>] [--directory=<directory>] [--runes=a,b] [--timings] < request\n       ams kern-inventory <spec> <request> [--settle-answers=<path>] [--timings] [--kern-request]\n       ams after-tables <spec> <request> [--timings]\n       ams build-tables <request> [--timings]\n       ams build-tables --settle <request>\n       ams table-gates <request> [--timings]\n       ams table-gates --plan <request>\n       ams ligature-outgoing <request> [--settle-answers=<path>] [--timings]\n       ams run <request>\n       ams check-sets <spec> <derived spec> [<table directory>]"
+priv const USAGE: str = "usage: ams build [--root=<checkout>] [--directory=<directory>] [--rune-files=<directory>] [--runes=a,b] [--commit=<commit>] [--fresh] [--fresh-tables] [--kern-only] [--stamps] [--answer] [--kernel-threads=N] [--replay-threads=N] [--outgoing-threads=N]\n       ams conform [--root=<checkout>] [--directory=<directory>] [--runes=a,b] [--deep | --targeted] [--max-length=N] [--jobs=N] [--if-due | --status] [--lifeline=<path>]\n       ams replay [--root=<checkout>] [--directory=<directory>] [--runes=a,b] [--max-length=N] [--families=a,b | --all] [--threads=N] [--status]\n       ams explain [--root=<checkout>] <sequence>... [--features a,b | --features=a,b]...\n       ams probe [--root=<checkout>] <window>... [--features a,b | --features=a,b]...\n       ams glyph-chain <spec> <request> [--timings]\n       ams draw <spec> <request>\n       ams readback <request>\n       ams compile <request> [--timings]\n       ams fonts [--root=<checkout>] --out=<directory> [--only=senior,mono,junior]\n       ams status [--root=<checkout>] [--directory=<directory>] [--runes=a,b] [--json]\n       ams kern-check [--root=<checkout>] [--directory=<directory>] [--runes=a,b] [--timings] < request\n       ams kern-inventory <spec> <request> [--settle-answers=<path>] [--timings] [--kern-request]\n       ams build-tables <request> [--timings]"
 
 /// A run that cannot go on, with the message it ends with.
 pub struct BuildError { pub message: str }
@@ -55,9 +55,6 @@ priv fn dispatch(command: str, rest: [str]) -> u8 needs { std.sys.Host, std.task
         "replay" => replay_command(rest, .None)?,
         "status" => status_command(rest, .None)?,
         "kern-check" => kern_check_command(rest)?,
-        "check-sets" => check_sets_command(rest)?,
-        "table-gates" => table_gates_command(rest)?,
-        "ligature-outgoing" => outgoing_command(rest)?,
         "compile" => {
             run_compile(rest)?
             0
@@ -71,8 +68,6 @@ priv fn dispatch(command: str, rest: [str]) -> u8 needs { std.sys.Host, std.task
         "record" => record_command(rest, .None)?,
         "sweep-facts" => sweep_facts_command(rest)?,
         "kern-inventory" => kern_inventory_command(rest)?,
-        "after-tables" => after_tables_command(rest)?,
-        "run" => run_command(rest)?,
         _ => fail bad_usage(),
     }
 }
