@@ -106,7 +106,7 @@ def boundary_settled(kind: str) -> Settled:
 
 
 def cell_label(spec: ResolvedSpec, cell: CellId) -> str:
-    """Return a deterministic text form of a CellId, used in the diff-stable TSV artifacts. The program labels cells the same way (`cell_label` in `engine/kernel-blood/say.blood`). The font builder also names each settled cell's compiled glyph with it and fails on a label over 63 bytes (`engine/build-blood/mint.blood`). A kern glyph's cell (`model.kern_glyph_cell`) is labeled with its glyph name."""
+    """Return a deterministic text form of a CellId, used in the diff-stable TSV artifacts. The program labels cells the same way (`cell_label` in `engine/kernel-blood/say.blood`). The font builder also names each settled cell's compiled glyph with it and fails on a label over 63 bytes (`engine/build-blood/mint.blood`). A kern glyph's cell (`kern_glyph_cell` in `engine/build-blood/kern_stage.blood`) is labeled with its glyph name."""
     if cell.stance == BOUNDARY_STANCE:
         return {"space": "space", "zwnj": "uni200C", "namer-dot": "periodcentered"}[cell.rune]
     if cell.stance == KERN_GLYPH_STANCE:

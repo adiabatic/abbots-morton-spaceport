@@ -216,7 +216,7 @@ _HEX_DIGITS = frozenset("0123456789abcdef")
 
 
 def join_tsv(joins: JoinTable) -> str:
-    """Return a join table's text: the comment naming the config and its sets in bit order, the column line, then one line per row, its `under` in lowercase hexadecimal digits with no prefix. `JoinTable.write_tsv` writes it, `read_join_tsv` reads it back, and `kernel_exec.resolve_kern` hands it to the kernel's kern resolution, which reads it with `read_join_tsv` in `engine/kernel-blood/artifacts.blood`."""
+    """Return a join table's text: the comment naming the config and its sets in bit order, the column line, then one line per row, its `under` in lowercase hexadecimal digits with no prefix. `JoinTable.write_tsv` writes it, `read_join_tsv` reads it back, and the kernel reads it with `read_join_tsv` in `engine/kernel-blood/artifacts.blood`."""
     lines = [f"{_JOIN_COMMENT}{joins.config}{_JOIN_SETS}{','.join(joins.sets)}", "\t".join(JOIN_COLUMNS)]
     lines.extend(
         "\t".join((row.left, row.right, row.junction, str(row.extension), format(row.under, "x")))

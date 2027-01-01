@@ -30,7 +30,7 @@ def letter_copies(spec: ResolvedSpec) -> dict[str, str]:
 def check_positions(
     font: Path, inventory: Path, copies: Mapping[str, str], overlay: Sequence[str]
 ) -> list[str]:
-    """Each text of the inventory at `inventory` that HarfBuzz sets otherwise over `font` than the inventory says, in the program's words, with each letter's ss10 copy `copies` (`letter_copies`) and the overlay configurations `overlay` (`kern.overlay_configs`). Raises `ams_program.RunError` for the program's refusal or failure."""
+    """Each text of the inventory at `inventory` that HarfBuzz sets otherwise over `font` than the inventory says, in the program's words, with each letter's ss10 copy `copies` (`letter_copies`) and the overlay configurations `overlay` (`labels.OVERLAY_CONFIGS`). Raises `ams_program.RunError` for the program's refusal or failure."""
     ams_program.ensure_built()
     with tempfile.TemporaryDirectory() as scratch:
         named = Path(scratch) / "copies.json"

@@ -60,7 +60,7 @@ def _cells(*entries: tuple[list, dict]) -> dict[str, Any]:
 
 
 def test_an_answer_decodes_into_its_glyphs(drawn):
-    assert drawn(ANSWER).glyphs["cells"] == {} and drawn(ANSWER).contact is None
+    assert drawn(ANSWER).glyphs["cells"] == {}
     ((cell, record),) = drawn(_cells((IT, RECORD))).glyphs["cells"].items()
     assert (cell.rune, cell.stance, cell.adjustments) == ("qsIt", "sole", ())
     assert (record.name, record.exit, record.safety_checks) == ("qsIt.sole", (1, 0), (("exit", "x-height"),))

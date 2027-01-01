@@ -1,20 +1,66 @@
-"""The fonts the tests compile of their own, with `ams compile` (`engine/build-blood/compile.blood`, whose opening comment specifies the request), from glyph records and Quikscript feature code they make. A build compiles its Senior in its own process (`ams build`), and the review app's kern preview goes through `engine/pipeline/compile_exec.py`, which runs the requests written here too: a refusal raises `compile_exec.FontCompileError` and any other failure `ams_program.RunError`."""
+"""The fonts the tests compile of their own, with `ams compile` (`engine/build-blood/compile.blood`, whose opening comment specifies the request and the answer), from glyph records and Quikscript feature code they make. A build compiles its Senior in its own process (`ams build`). A request, a file or a font the program refuses, its exit 1, raises `FontCompileError` with its one-line message; a program that is missing, exits otherwise, or answers outside the specification raises `ams_program.RunError`."""
 
 from __future__ import annotations
 
 import json
 import tempfile
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from engine.pipeline import compile_exec, font_sources
+from engine.pipeline import font_sources
 from engine.tools import ams_program
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REQUEST_FORMAT = "ams-compile-request/1"
+ANSWER_FORMAT = "ams-compile/1"
+FONT_KEYS = ("style", "path", "glyphs", "bytes", "tables")
+
+
+class FontCompileError(Exception):
+    """The program refused a compile: its request, a file it reads, or the font it would write. The message is the binary's, one line."""
+
+
+@dataclass(frozen=True)
+class Compiled:
+    """One compile's answer: each font written, `{"style", "path", "glyphs", "bytes", "tables"}`, Regular first."""
+
+    fonts: tuple[dict[str, Any], ...]
+
+
+def _refuse(what: str, value: object) -> ams_program.RunError:
+    return ams_program.RunError(
+        f"the program answered {what} that is not what compile.blood specifies: {value!r:.200}"
+    )
+
+
+def decode_answer(stdout: bytes) -> Compiled:
+    """Decode one `ams-compile/1` answer, refusing anything `engine/build-blood/compile.blood` does not write."""
+    text = stdout.decode()
+    if text.count("\n") != 1 or not text.endswith("\n"):
+        raise _refuse("an answer", text[:200])
+    try:
+        answer = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise ams_program.RunError(
+            f"the program answered compile with text that is not JSON: {error}"
+        ) from None
+    if (
+        not isinstance(answer, dict)
+        or tuple(answer) != ("format", "fonts")
+        or answer["format"] != ANSWER_FORMAT
+    ):
+        raise _refuse("an answer", answer)
+    fonts = answer["fonts"]
+    if not isinstance(fonts, list):
+        raise _refuse("fonts", fonts)
+    for font in fonts:
+        if not isinstance(font, dict) or tuple(font) != FONT_KEYS:
+            raise _refuse("a font", font)
+    return Compiled(tuple(fonts))
 
 
 def font_data(root: Path = REPO_ROOT) -> tuple[list[Path], Path]:
@@ -68,10 +114,21 @@ def request_document(
     }
 
 
-def run(request: Mapping[str, Any]) -> compile_exec.Compiled:
-    """Build the program when its sources have moved, and compile `request` (`compile_exec.run`)."""
+def run(request: Mapping[str, Any]) -> Compiled:
+    """Build the program when its sources have moved, and compile `request`, which it writes into a scratch directory removed when the run ends, and return the answer. Raises as the module docstring says."""
     ams_program.ensure_built()
-    return compile_exec.run(request)
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch) / "request.json"
+        path.write_text(json.dumps(request) + "\n")
+        finished = ams_program.invoke("build", ["compile", str(path)])
+    errors = finished.stderr.decode(errors="replace")
+    if finished.returncode == 1:
+        raise FontCompileError(errors.strip().removeprefix(ams_program.ERROR_PREFIX))
+    if finished.returncode != 0:
+        raise ams_program.RunError(f"the program exited {finished.returncode} on compile: {errors.strip()}")
+    if errors:
+        raise _refuse("on stderr", errors)
+    return decode_answer(finished.stdout)
 
 
 def build_font(

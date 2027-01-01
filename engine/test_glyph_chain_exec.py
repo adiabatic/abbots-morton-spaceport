@@ -1,4 +1,4 @@
-"""The glyph chain (`ams glyph-chain`, `engine/build-blood/glyph_chain.blood`) over specs made here, as the tests run it (`engine/fixtures/chain_runs.py`): the records, the texts, the resolution and the findings it answers, and each way its kern stage refuses, with each defect gate's findings in the answer. What the program mints, kerns and finds, and the texts of its messages, are held by its own tests (`engine/build-blood/glyph_chain_build_tests.blood` and its modules' tests). The draw the tests take glyphs from (`engine/pipeline/minting.py`) is held to the program's minting over the same builds.
+"""The glyph chain (`ams glyph-chain`, `engine/build-blood/glyph_chain.blood`) over specs made here, as the tests run it (`engine/fixtures/chain_runs.py`): the records, the texts and the findings it answers, and each way its kern stage refuses, with each defect gate's findings in the answer. What the program mints, kerns and finds, and the texts of its messages, are held by its own tests (`engine/build-blood/glyph_chain_build_tests.blood` and its modules' tests). The draw the tests take glyphs from (`engine/pipeline/minting.py`) is held to the program's minting over the same builds.
 
 The builds are kernel builds of the pipeline's mini fixture and of `engine/test_kern_glyphs.py`'s marked alphabet. The mini fixture's ·May draws its x-height exit's ink in its base drawing, so its isolated cell exits live and the kern stage refuses its ss10 copy; the other cases build the fixture with that exit declined `safe`. A case that varies what the dump leaves out (kern records, cosmetic records, variation sequences, the allow-list) or what the gates alone read (drawings, anchors, bands) reads the build it varies.
 """
@@ -15,7 +15,7 @@ import pytest
 import yaml
 
 from engine.fixtures import chain_runs, table_runs
-from engine.pipeline import fixtures, kern, minting
+from engine.pipeline import fixtures, minting
 from engine.pipeline import table as table_module
 from engine.pipeline.model import (
     Bitmap,
@@ -116,7 +116,7 @@ def _lines(found) -> list[str]:
     return [f"{defect.code} {defect.signature}: {defect.message}" for defect in found]
 
 
-def test_the_kernable_mini_build_answers_the_records_texts_resolution_and_findings_a_build_writes(builds):
+def test_the_kernable_mini_build_answers_the_records_texts_and_findings_a_build_writes(builds):
     """With no allow-list every contact the mini fixture's joins draw is an error, and ·May's declined exit dangles; the summary's defect fields are the findings, each as `<code> <signature>: <message>`."""
     spec = kernable_spec()
     chain = _chain(spec, builds["kernable"])
@@ -174,7 +174,7 @@ def test_an_allow_list_blesses_what_it_names(builds):
 
 
 def test_the_mini_fixture_s_live_isolated_exit_refuses_the_kern_stage(builds):
-    with pytest.raises(kern.KernInternalError, match="qsMay.ss10 copies qsMay.loop.ex-y5"):
+    with pytest.raises(chain_runs.KernInternalError, match="qsMay.ss10 copies qsMay.loop.ex-y5"):
         _chain(fixtures.mini_spec(), builds["mini"])
 
 
@@ -309,7 +309,7 @@ REFUSALS = {
 
 @pytest.mark.parametrize("code", REFUSALS)
 def test_an_authoring_error_refuses_the_kern_stage_as_kern_error(builds, code):
-    with pytest.raises(kern.KernError) as caught:
+    with pytest.raises(chain_runs.KernError) as caught:
         _chain(_with_kern(kernable_spec(), "qsIt", *REFUSALS[code]), builds["kernable"])
     assert caught.value.issues[0][0] == code
     assert str(caught.value).startswith(f"{code}: ")
@@ -325,7 +325,7 @@ def test_a_join_row_that_breaks_a_live_junction_refuses_the_kern_stage_as_kern_i
     joins[at] = "\t".join((left, right, "break", extension, under))
     broken = tmp_path / table_module.joins_path(tmp_path).name
     broken.write_text("".join(joins))
-    with pytest.raises(kern.KernInternalError, match="exactly when"):
+    with pytest.raises(chain_runs.KernInternalError, match="exactly when"):
         _chain(kernable_spec(), builds["kernable"], joins=broken)
 
 

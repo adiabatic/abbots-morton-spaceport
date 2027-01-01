@@ -270,7 +270,7 @@ class Rune:
     )  # applied after settlement; the spec dump leaves it out, so a cosmetic edit changes nothing the kernel reads
     kern: KernBlock = field(
         default_factory=KernBlock, metadata={KERNEL_FIELD: False}
-    )  # read by the kern stage alone (engine/pipeline/kern.py, and the kernel's kern resolution through the kern request); the spec dump leaves it out, so a kern edit changes nothing the table build reads
+    )  # read by the kern stage alone (the kernel's kern resolution, through the kern request); the spec dump leaves it out, so a kern edit changes nothing the table build reads
 
     @property
     def default_stance(self) -> str:
@@ -322,7 +322,7 @@ class ScriptRegistry:
     )  # selector code point -> its sequences; only the glyph chain's minting reads them (`engine/build-blood/mint.blood`, which takes them in its request), so the spec dump leaves them out
     kern_glyphs: tuple[str, ...] = field(
         default=(), metadata={KERNEL_FIELD: False}
-    )  # the glyphs outside the alphabet that kern against the letters and each other, by compiled glyph name, in the registry's order; only the kern stage (engine/pipeline/kern.py, and the kernel's kern resolution through the kern request) and what reads its result use them, so the spec dump leaves them out
+    )  # the glyphs outside the alphabet that kern against the letters and each other, by compiled glyph name, in the registry's order; only the kern stage (the kernel's kern resolution, through the kern request) and what reads its result use them, so the spec dump leaves them out
 
     def y_of(self, height: Height) -> int:
         return self.heights[height]
@@ -340,7 +340,7 @@ class ResolvedSpec:  # spec_load's output; the input to everything else
     )  # the kern glyphs' groups with their shared kern records, by name, in the glyph file's order; the spec dump leaves them out, as it does every kern record
     narrowed: bool = field(
         default=False, metadata={KERNEL_FIELD: False}
-    )  # True on a spec spec_load.narrowed returns holding fewer runes than its input, or narrowed from an input already narrowed; only the kern stage reads it (engine/pipeline/kern.py, which hands it to the kernel in the kern request), so the spec dump leaves it out and a spec read back from a dump carries False
+    )  # True on a spec spec_load.narrowed returns holding fewer runes than its input, or narrowed from an input already narrowed; only the kern stage reads it (the kernel's, in the kern request), so the spec dump leaves it out and a spec read back from a dump carries False
 
     @cached_property
     def marker_features(self) -> Mapping[str, tuple[str, ...]]:
@@ -380,7 +380,7 @@ class GlyphRecord:
     provenance: str = ""
 
 
-# The stance of the cell a kern glyph stands for in the kern stage (`kern_glyph_cell`). No rune's stance can carry it, since a stance name starts with a letter.
+# The stance of the cell a kern glyph stands for in the kern stage (`kern_glyph_cell` in `engine/build-blood/kern_stage.blood`). No rune's stance can carry it, since a stance name starts with a letter.
 KERN_GLYPH_STANCE = "#glyph"
 
 
@@ -400,15 +400,6 @@ class KernGroup:
     name: str
     glyphs: tuple[str, ...]
     kern: KernBlock = field(default_factory=KernBlock)
-
-
-def kern_glyph_cell(name: str) -> CellId:
-    """Return the cell a kern glyph stands for in the kern stage and everything that reads its result: no entry, no exit, no adjustment, and a stance no rune has."""
-    return CellId(name, KERN_GLYPH_STANCE, None, None, ())
-
-
-def is_kern_glyph_cell(cell: CellId) -> bool:
-    return cell.stance == KERN_GLYPH_STANCE
 
 
 def feature_config_token(features: Collection[str]) -> str:
@@ -445,29 +436,3 @@ def cosmetic_features(spec: ResolvedSpec) -> frozenset[str]:
 def cosmetic_copy_name(glyph_name: str, feature: str) -> str:
     """Returns the name of a cell glyph's cosmetic copy under `feature`: the cell's own name with the feature appended, `qsOwe.sole.ss06` for `qsOwe.sole`."""
     return f"{glyph_name}.{feature}"
-
-
-def cosmetic_record(spec: ResolvedSpec, cell: CellId, features: Collection[str]) -> CosmeticRecord | None:
-    """Return the cosmetic record that redraws `cell` under `features`, or None. A record applies to a cell of its rune and stance that has no entry and no exit, whatever its adjustments (the ZWNJ-locked copy among them). `spec_load` allows at most one record per stance."""
-    if cell.entry is not None or cell.exit is not None:
-        return None
-    rune = spec.runes.get(cell.rune)
-    if rune is None:
-        return None
-    for record in rune.cosmetic:
-        if record.stance == cell.stance and record.feature in features:
-            return record
-    return None
-
-
-def cosmetic_copies(
-    spec: ResolvedSpec, glyph_names: Mapping[CellId, str]
-) -> dict[str, tuple[CellId, CosmeticRecord]]:
-    """Map the name of every cosmetic copy the font holds to the cell it copies and the record that draws it: one copy per cell glyph in `glyph_names` that some cosmetic set redraws (`cosmetic_record` over every cosmetic set)."""
-    every = cosmetic_features(spec)
-    copies: dict[str, tuple[CellId, CosmeticRecord]] = {}
-    for cell, name in glyph_names.items():
-        record = cosmetic_record(spec, cell, every)
-        if record is not None:
-            copies[cosmetic_copy_name(name, record.feature)] = (cell, record)
-    return copies

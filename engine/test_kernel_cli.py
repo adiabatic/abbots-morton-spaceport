@@ -1,6 +1,6 @@
 """Tests of `ams kernel` through its command line: arguments in; exit status, stdout, stderr and files out.
 
-What a function call can show is tested in the kernel's own tests; what is here needs a process, or a promise that the kernel makes to the callers in `engine/pipeline/kernel_exec.py`. The messages are checked only for the file, feature or rule they name.
+What a function call can show is tested in the kernel's own tests; what is here needs a process, or a promise that the kernel makes to the programs that start it. The messages are checked only for the file, feature or rule they name.
 
 The specs are small dumps written here field by field. The kernel's own tests have the same ones (`spec_fixtures_tests.blood` and `kern_fixtures_tests.blood` in `engine/kernel-blood`).
 """
@@ -409,7 +409,7 @@ class TestTheTableBuild:
         assert sorted(_files(tmp_path / "moved")) == [
             name for name in sorted(_files(tables)) if name != f"windows-{TABLE}.tsv"
         ]
-        # The path may be a pipe the child holds, as `kernel_exec` hands one.
+        # The path may be a pipe the child holds.
         piped = _run("build-tables", spec, tmp_path / "piped", INPUTS, "--windows=/dev/fd/2")
         assert (piped.returncode, piped.stdout, piped.stderr) == (0, answers, payload)
         assert not (tmp_path / f"piped/windows-{TABLE}.tsv").exists()
@@ -528,10 +528,10 @@ class TestTheStatuses:
                     f"--rules={TABLE}",
                 )
             ),
-            *(f"{verb} SPEC" for verb in ("resolve-kern", "kern-inventory", "ligature-outgoing")),
+            *(f"{verb} SPEC" for verb in ("kern-inventory", "ligature-outgoing")),
             *(
                 f"{verb} {words}"
-                for verb in ("resolve-kern", "kern-inventory", "ligature-outgoing")
+                for verb in ("kern-inventory", "ligature-outgoing")
                 for words in (
                     "SPEC REQUEST REQUEST",
                     "- REQUEST",
@@ -545,7 +545,6 @@ class TestTheStatuses:
                 for verb in ("kern-inventory", "ligature-outgoing")
                 for value in ("", "-")
             ),
-            *(f"resolve-kern SPEC REQUEST {flag}" for flag in ("--cache-stats", "--threads=2")),
             "kern-inventory SPEC REQUEST --threads=2",
             *(
                 f"ligature-outgoing SPEC REQUEST {flag}"
@@ -1065,67 +1064,11 @@ class TestTheKernVerbs:
         (kern.root / "malformed.json").write_text('{"format":"ams-kern-request/2"}')
         _failed(_run("kern-echo", kern.root / "malformed.json"), "malformed.json")
 
-    def test_a_resolution_answers_its_breaks_sides_and_pairs(self, kern):
-        joins = kern.joins(("qsIt", "qsTea", "break"))
-        request = kern.request("request.json", joins, records=[_kerned("qsIt", "qsTea")])
-        resolved = _clean("resolve-kern", kern.spec, request)
-        assert resolved.count(b"\n") == 1 and resolved.endswith(b"\n")
-        answer = json.loads(resolved)
-        assert list(answer) == ["configs", "sets", "breaks", "sides", "leading", "following", "pairs"]
-        (pair,) = (pair for pair in answer["pairs"] if pair[2] == -1)
-        assert pair[3] == [[0, False]]
-        assert answer["sides"][pair[0]] == ["qsIt", "leading", None, None, None, False]
-        assert answer["sides"][pair[1]] == ["qsTea", "following", None, None, None, False]
-        assert answer["leading"][0] == [0, pair[0]]
-        assert _clean("resolve-kern", kern.spec, "-", stdin=request.read_bytes()) == resolved
-        timed = _run("resolve-kern", kern.spec, request, "--timings")
-        assert timed.stdout == resolved
-        assert _phases(timed.stderr) == [
-            "spec_parse",
-            "kern_request",
-            "kern_breaks",
-            "kern_resolve",
-            "resolve_kern_total",
-        ]
-
-    def test_records_that_match_nothing_and_rows_that_cannot_be_are_answers(self, kern):
-        joins = kern.joins(("qsIt", "qsTea", "break"))
-        request = kern.request("request.json", joins, records=[_kerned("qsIt", "qsNo")])
-        assert json.loads(_clean("resolve-kern", kern.spec, request)) == {
-            "configs": [*CONFIGS, TABLE, "ss10", "ss12"],
-            "issues": [
-                [
-                    "E-KERN-UNMATCHED",
-                    "glyph_data/runes/qsIt.yaml:kern[0] {right: {family: qsNo}, by: -1} matches no break in any configuration: every pair it names joins, or the two never meet; remove it or correct what it names",
-                ]
-            ],
-        }
-        broken = kern.joins(("qsIt.ex", "qsNo", "break"))
-        request = kern.request("request.json", broken, records=[_kerned("qsIt", "qsTea")])
-        (internal,) = json.loads(_clean("resolve-kern", kern.spec, request)).values()
-        assert f"join row qsIt.ex\tqsNo\tbreak: {A_ROW_IS_A_BREAK}" in internal
-
-    def test_a_resolution_answers_the_breaks_of_each_reported_combination_and_of_the_table(self, kern):
-        """A row the table reaches under both combinations is a break of `default`, of `ss03` and of the table, and a row reached under `ss03` alone of `ss03` and the table. The same pair also meets across a ZWNJ under every combination (`BESIDE`), and the merged break lists its configurations in the order they are first met: the join row's, then `default` from the ZWNJ."""
-        whole = kern.joins(("qsIt", "qsTea", "break"))
-        answer = json.loads(_clean("resolve-kern", kern.spec, kern.request("request.json", whole)))
-        assert answer["configs"] == [*CONFIGS, TABLE, "ss10", "ss12"]
-        sets, breaks = answer["sets"], answer["breaks"]
-        assert sets[:2] == [[], [0, 1, 2]] and breaks[0] == [0, 4, 1]
-        assert all(len(row) == 3 for row in breaks)
-        # ·Tea's ss10 copy meets itself under the overlay, and ·It meets the period, cell 5, before the run edge.
-        assert any(row[:2] == [4, 4] and 3 in sets[row[2]] for row in breaks)
-        assert any(row[:2] == [0, 5] for row in breaks)
-        narrow = kern.joins(("qsIt", "qsTea", "break"), under=2, name="narrow.tsv")
-        answer = json.loads(_clean("resolve-kern", kern.spec, kern.request("narrow.json", narrow)))
-        (row,) = (row for row in answer["breaks"] if row[:2] == [0, 4])
-        assert answer["sets"][row[2]] == [1, 2, 0]
-
-    def test_a_resolution_that_cannot_read_an_input_names_it(self, kern):
+    def test_a_kern_request_that_cannot_be_read_is_named(self, kern):
         joins = kern.joins()
-        fine = kern.request("request.json", joins)
-        _clean("resolve-kern", kern.spec, fine)
-        _failed(_run("resolve-kern", kern.root / "absent-spec.json", fine), "absent-spec.json")
+        fine = kern.request("request.json", joins, words=[])
+        _clean("kern-inventory", kern.spec, fine)
+        _failed(_run("kern-inventory", kern.root / "absent-spec.json", fine), "absent-spec.json")
         (kern.root / "malformed.json").write_text("{}")
         (kern.root / "broken.tsv").write_text(f"# join table, config {TABLE}, sets ss03\nleft\tright\n")
         alone = kern.joins(sets=(), under=1, config="default")
@@ -1134,14 +1077,17 @@ class TestTheKernVerbs:
         for request, *named in (
             (kern.root / "absent-request.json", "absent-request.json"),
             (kern.root / "malformed.json", "malformed.json", "format"),
-            (kern.request("a.json", kern.root / "absent.tsv"), "absent.tsv"),
-            (kern.request("b.json", kern.root / "broken.tsv"), "broken.tsv"),
-            (kern.request("c.json", alone, sets=(), configs=["default"]), "joins-default.tsv", "default"),
-            (kern.request("u.json", unset), "unset.tsv", "ss03"),
-            (kern.request("d.json", joins, cells=[top]), "d.json", "top"),
-            (kern.request("e.json", joins, words=[]), "e.json", "inventory"),
+            (kern.request("a.json", kern.root / "absent.tsv", words=[]), "absent.tsv"),
+            (kern.request("b.json", kern.root / "broken.tsv", words=[]), "broken.tsv"),
+            (
+                kern.request("c.json", alone, sets=(), configs=["default"], words=[]),
+                "joins-default.tsv",
+                "default",
+            ),
+            (kern.request("u.json", unset, words=[]), "unset.tsv", "ss03"),
+            (kern.request("d.json", joins, cells=[top], words=[]), "d.json", "top"),
         ):
-            _failed(_run("resolve-kern", kern.spec, request), *named)
+            _failed(_run("kern-inventory", kern.spec, request), *named)
 
     def test_an_inventory_answers_a_summary_and_the_document(self, kern):
         joins = kern.joins(("qsIt", "qsTea", "break"))

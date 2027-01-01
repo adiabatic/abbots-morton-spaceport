@@ -555,7 +555,7 @@ STAMPING = {"tables", "replay"}
         ),
         pytest.param("site/the-manual.html", r"\Z", "<p>A passage.</p>\n", set(), id="a Manual page"),
         pytest.param(
-            "engine/pipeline/kern.py", r"\Z", "\nEDITED = 1\n", set(), id="a module of the pipeline"
+            "engine/pipeline/labels.py", r"\Z", "\nEDITED = 1\n", set(), id="a module of the pipeline"
         ),
     ],
 )

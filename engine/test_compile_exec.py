@@ -1,4 +1,4 @@
-"""Tests for `engine/pipeline/compile_exec.py`, the boundary to the program's font compile (`engine/build-blood/compile.blood`), and for the fonts it compiles from requests the tests write (`engine/fixtures/compile_runs.py`): the kern request and the answer, a refusal raised as `FontCompileError`; the mini font, six glyphs of four mini-spec letters beside the mini spec's bare glyphs and a hand-written settlement lookup, shaped and classified; and the full font, the checked-in runes' raw glyphs and variation glyphs with the namer dot pair and the glyph files, held to Junior, which `ams fonts` compiles from the same glyph files, and Bold held to Regular through read-back. What the compile writes table by table is the build package's own tests' (`engine/build-blood/compile_tests.blood` and the tests of its compile modules) and `engine/test_program_runs_compile.py`'s."""
+"""Tests for the fonts the tests compile from requests they write (`engine/fixtures/compile_runs.py`) through the program's font compile (`engine/build-blood/compile.blood`): the answer, a refusal raised as `FontCompileError`; the mini font, six glyphs of four mini-spec letters beside the mini spec's bare glyphs and a hand-written settlement lookup, shaped and classified; and the full font, the checked-in runes' raw glyphs and variation glyphs with the namer dot pair and the glyph files, held to Junior, which `ams fonts` compiles from the same glyph files, and Bold held to Regular through read-back. What the compile writes table by table is the build package's own tests' (`engine/build-blood/compile_tests.blood` and the tests of its compile modules) and `engine/test_program_runs_compile.py`'s."""
 
 import json
 from types import SimpleNamespace
@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from engine.fixtures import chain_runs, compile_runs, readback_runs, sweep_exec
-from engine.pipeline import compile_exec, fixtures, minting
+from engine.pipeline import fixtures, minting
 from engine.pipeline.fixtures import mini_spec
 from engine.pipeline.model import CellId, GlyphRecord
 from engine.pipeline.spec_load import load_default_spec
@@ -127,20 +127,10 @@ class TestBuildMiniFont:
 
 
 class TestTheBoundary:
-    def test_a_kern_request_names_its_fonts_and_its_kerning(self, tmp_path):
-        source, output = tmp_path / "s.otf", tmp_path / "o.otf"
-        assert compile_exec.kern_request([source], [output], None) == {
-            "format": compile_exec.KERN_REQUEST_FORMAT,
-            "fonts": {"regular": {"source": str(source), "output": str(output)}, "bold": None},
-            "kern": None,
-        }
-        given = [compile_exec.kern_request([], [], kern)["kern"] for kern in (tmp_path / "k.json", {"a": 1})]
-        assert given == [str(tmp_path / "k.json"), {"a": 1}]
-
     def test_a_refused_request_raises_with_the_binary_s_message_and_writes_nothing(self, tmp_path):
         records = {0: GlyphRecord(name="qsPea", bitmap=("#####",) * 6)}
         out = tmp_path / "Senior-Regular.otf"
-        with pytest.raises(compile_exec.FontCompileError) as refused:
+        with pytest.raises(compile_runs.FontCompileError) as refused:
             code = [{"feature": "calt", "statements": [{"sub": ["qsMissing"], "by": "qsPea"}]}]
             compile_runs.build_font(records, code, out)
         assert "qsMissing" in str(refused.value) and not str(refused.value).startswith("ams")
@@ -148,12 +138,12 @@ class TestTheBoundary:
 
     def test_an_answer_outside_the_specification_is_refused(self):
         with pytest.raises(ams_program.RunError, match="not what compile.blood specifies"):
-            compile_exec.decode_answer(b'{"format": "ams-compile/1", "fonts": []}\n{}\n')
+            compile_runs.decode_answer(b'{"format": "ams-compile/1", "fonts": []}\n{}\n')
         with pytest.raises(ams_program.RunError, match="not what compile.blood specifies"):
-            compile_exec.decode_answer(b'{"format": "ams-compile/2", "fonts": []}\n')
-        assert compile_exec.decode_answer(
+            compile_runs.decode_answer(b'{"format": "ams-compile/2", "fonts": []}\n')
+        assert compile_runs.decode_answer(
             b'{"format": "ams-compile/1", "fonts": []}\n'
-        ) == compile_exec.Compiled(())
+        ) == compile_runs.Compiled(())
 
     def test_glyph_files_the_compile_refuses_raise_with_the_file_named(self, tmp_path):
         records = {0: GlyphRecord(name="qsPea", bitmap=("#####",) * 6)}
@@ -174,7 +164,7 @@ class TestTheBoundary:
             directory.mkdir()
             (directory / "metadata.yaml").write_text(metadata)
             (directory / "extra.yaml").write_text(text)
-            with pytest.raises(compile_exec.FontCompileError, match=phrase):
+            with pytest.raises(compile_runs.FontCompileError, match=phrase):
                 compile_runs.build_font(
                     records,
                     None,

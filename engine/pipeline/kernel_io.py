@@ -1,6 +1,6 @@
 """Serialization at the kernel interface between the Python pipeline and the kernel (`engine/kernel-blood/`): the resolved-spec dump the kernel reads, and the kern request its kern break collection reads beside it.
 
-The resolved-spec dump (`spec_json`, the bytes `spec_bytes` hands `resolve-kern` through a pipe, and the file `write_spec` writes) holds a whole `model.ResolvedSpec` as canonical JSON, and `_decode` reads its records back (`spec_load.resolved_spec`). What the kernel writes back, the tables and the windows artifact, `table` reads.
+The resolved-spec dump (`spec_json`, its bytes `spec_bytes`, and the file `write_spec` writes) holds a whole `model.ResolvedSpec` as canonical JSON, and `_decode` reads its records back (`spec_load.resolved_spec`). What the kernel writes back, the tables and the windows artifact, `table` reads.
 
 Canonical means byte-reproducible. Every dataclass field is written, defaults included and `None` as `null`. Separators are compact and the output is ASCII. Mappings keep their iteration order and are never key-sorted, because collection order in a resolved spec affects settlement: stance declaration order ranks the stances `policy.order` omits, exit declaration order is the final tiebreak's last key, and a rune's policy lists are gathered in declaration order. The resolved membership sets (the values of `Policy.groups` and `ScriptRegistry.predicate_classes`) are `frozenset`s and have no order, so they are written sorted to keep the dump stable across runs.
 
@@ -8,7 +8,7 @@ The codec walks `dataclasses.fields` and the resolved type hints, so a field add
 
 The dump includes the prose fields (`ductus`, `notes`, `why`) verbatim even though settlement does not read them, so a dump read back reproduces the spec `spec_load` built, less the fields the codec skips.
 
-The kern request (`kern_request_json`, format `KERN_REQUEST_FORMAT`) is the second document: what the kern stage hands the kernel's `resolve-kern` beside the dump (`kernel_exec.resolve_kern`). It carries the kern records the dump leaves out (`kern_payload`), the cells the stage meets with their glyph records, the configurations kern.tsv reports, the table's join table path and the cells its windows head lists beside a boundary with the combinations each is beside under, the letters' ss10 copies, and a null where a request of the kernel's `kern-inventory` has its inventory section; `engine/kernel-blood/kern_input.blood` parses it, and the kernel's `kern-echo` must reproduce this text byte for byte (`engine/test_kernel_io.py`). Its records go through the same codec, in the same canonical form. No table hash, reuse key or stamp reads it, so a kern edit still changes no byte the table build reads.
+The kern request (`kern_request_json`, format `KERN_REQUEST_FORMAT`) is the second document: what the kernel's kern commands read beside the dump (`kern_inventory` in `engine/fixtures/kernel_runs.py` sends one). It carries the kern records the dump leaves out (`kern_payload`), the cells the stage meets with their glyph records, the configurations kern.tsv reports, the table's join table path and the cells its windows head lists beside a boundary with the combinations each is beside under, the letters' ss10 copies, and a null where a request of the kernel's `kern-inventory` has its inventory section; `engine/kernel-blood/kern_input.blood` parses it, and the kernel's `kern-echo` must reproduce this text byte for byte (`engine/test_kernel_io.py`). Its records go through the same codec, in the same canonical form. No table hash, reuse key or stamp reads it, so a kern edit still changes no byte the table build reads.
 """
 
 from __future__ import annotations
@@ -180,7 +180,7 @@ def spec_json(spec: ResolvedSpec) -> str:
 
 
 def spec_bytes(spec: ResolvedSpec) -> bytes:
-    """Returns the canonical dump with a trailing newline as UTF-8 bytes: what `write_spec` writes and what `kernel_exec.resolve_kern` hands the kernel through an inherited pipe. The dump is ASCII, so the encoding changes no byte."""
+    """Returns the canonical dump with a trailing newline as UTF-8 bytes: what `write_spec` writes. The dump is ASCII, so the encoding changes no byte."""
     return (spec_json(spec) + "\n").encode("utf-8")
 
 
@@ -246,15 +246,3 @@ def kern_request_json(
         },
         separators=(",", ":"),
     )
-
-
-def kern_request_bytes(
-    spec: ResolvedSpec,
-    cells: Sequence[tuple[CellId, GlyphRecord]],
-    realized: Sequence[tuple[CellId, GlyphRecord]],
-    configs: Sequence[str],
-    table: KernTable,
-    ss10: Sequence[tuple[str, int]],
-) -> bytes:
-    """Returns `kern_request_json` with a trailing newline as UTF-8 bytes, what `kernel_exec.resolve_kern` hands the kernel on its standard input. The request is ASCII, so the encoding changes no byte."""
-    return (kern_request_json(spec, cells, realized, configs, table, ss10) + "\n").encode("utf-8")

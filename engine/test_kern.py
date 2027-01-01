@@ -1,35 +1,20 @@
-"""Tests of the kern stage through `ams kern-check` (`engine/build-blood/kern_check.blood`): each test writes a checkout of the small alphabet of `engine/fixtures/kern_tree.py` with the kern records it names, and a table of the break and join rows it names, and reads the values, the deciders or the refusal that the command answers for the checkout's rune files. A test without the isolated overlay writes a registry that declares no `ss10`, so no ss10 configuration or ss10 break is reached, and `--runes` narrows the alphabet as `ams build --runes` does. The stage's sides, breaks, configurations and ss10 copies, `kern.tsv` and the classes document are `engine/build-blood/kern_stage_tests.blood`'s to test, over a checkout of the same alphabet, and what the kern lookup moves is `engine/build-blood/kern_compile_tests.blood`'s.
-
-`load`, `tables`, `values`, `realized` and `kerning_of` are what other modules' kern tests take from this one: they load the alphabet through the Python loader and hand the stage tables built in the test, the glyphs realized from those cells as `drawn_glyphs.mint_cell_glyphs` realizes them, named by their cell labels.
-"""
+"""Tests of the kern stage through `ams kern-check` (`engine/build-blood/kern_check.blood`): each test writes a checkout of the small alphabet of `engine/fixtures/kern_tree.py` with the kern records it names, and a table of the break and join rows it names, and reads the values, the deciders or the refusal that the command answers for the checkout's rune files. A test without the isolated overlay writes a registry that declares no `ss10`, so no ss10 configuration or ss10 break is reached, and `--runes` narrows the alphabet as `ams build --runes` does. The stage's sides, breaks, configurations and ss10 copies, `kern.tsv` and the classes document are `engine/build-blood/kern_stage_tests.blood`'s to test, over a checkout of the same alphabet, and what the kern lookup moves is `engine/build-blood/kern_compile_tests.blood`'s."""
 
 from __future__ import annotations
 
 import dataclasses
 import itertools
-import warnings
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
-import yaml
 
-from engine.fixtures import compile_runs, drawn_glyphs, kern_tree
-from engine.pipeline import compile_exec, kern, spec_load
-from engine.pipeline.model import CellId, GlyphRecord, ResolvedSpec
-from engine.pipeline.labels import features_for_config
-from engine.fixtures.settlement import cell_label
-from engine.pipeline.table import (
-    BESIDE_KEYS,
-    TABLE,
-    Combinations,
-    DecisionTable,
-    JoinRow,
-    JoinTable,
-    join_tsv,
-)
+from engine.fixtures import kern_tree
+from engine.pipeline import spec_load
+from engine.pipeline.model import CellId, ResolvedSpec
+from engine.pipeline.table import TABLE, JoinRow, JoinTable, join_tsv
 from engine.tools import ams_program
 from engine.fixtures.kern_tree import (
     IT,
@@ -45,105 +30,11 @@ from engine.fixtures.kern_tree import (
     TEA_HALF,
     UTTER,
     cell,
-    roomy_alphabet,
 )
-from engine.fixtures.kern_tree import alphabet as _alphabet
 
 Rows = dict[str, list[tuple[CellId, CellId, str]]]
 
 INHERITED_MARK = " (inherited)"
-
-
-def load(
-    tmp_path: Path,
-    kerns: dict[str, list[dict]] | None = None,
-    alphabet: dict[str, dict] | None = None,
-    registry_text: str = REGISTRY,
-) -> ResolvedSpec:
-    """Load the alphabet with each named rune's `kern:` block set to the given records, over `registry_text` (the test registry, which has no ZWNJ token, by default)."""
-    runes_dir = tmp_path / "runes"
-    runes_dir.mkdir(exist_ok=True)
-    for name, document in (alphabet or _alphabet()).items():
-        records = (kerns or {}).get(name)
-        body = {**document, "kern": records} if records else document
-        (runes_dir / f"{name}.yaml").write_text(yaml.safe_dump(body, sort_keys=False))
-    registry = tmp_path / "script.yaml"
-    registry.write_text(registry_text)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", spec_load.SpecWarning)
-        return spec_load.load_spec(runes_dir, registry, spec_load.DEFAULT_SCHEMA_DIR)
-
-
-def tables(
-    spec: ResolvedSpec,
-    rows: dict[str, list[tuple[CellId, CellId, str]]],
-    beside: dict[str, dict[str, list[CellId]]] | None = None,
-) -> tuple[DecisionTable, JoinTable]:
-    """The table `every-set` the stage reads, built from each configuration's join rows in `rows` and each configuration's cells beside a boundary in `beside`, by head key (`table.BESIDE_KEYS`): its sets are those the configurations name, in the order first named, each join row and each listed cell is reached under the combinations of the configurations that list it, and a key no configuration lists is empty."""
-    named = [*rows, *(config for config in beside or {} if config not in rows)]
-    sets = tuple(dict.fromkeys(name for config in named for name in sorted(features_for_config(config))))
-    combinations = Combinations(sets)
-    under: dict[tuple[str, str, str], int] = {}
-    for config, config_rows in rows.items():
-        for left, right, junction in config_rows:
-            key = (cell_label(spec, left), cell_label(spec, right), junction)
-            under[key] = under.get(key, 0) | 1 << combinations.number(config)
-    listed: dict[str, dict[str, int]] = {key: {} for key in BESIDE_KEYS}
-    for config, keyed in (beside or {}).items():
-        for key, cells in keyed.items():
-            for one in cells:
-                label = cell_label(spec, one)
-                listed[key][label] = listed[key].get(label, 0) | 1 << combinations.number(config)
-    masks = {key: tuple(mask for _label, mask in sorted(found.items())) for key, found in listed.items()}
-    decision = dataclasses.replace(
-        DecisionTable(config=TABLE, combinations=Combinations(sets, masks)),
-        **{key: frozenset(found) for key, found in listed.items()},
-    )
-    joins = JoinTable(TABLE, sets, tuple(JoinRow(*key, 0, mask) for key, mask in under.items()))
-    return decision, joins
-
-
-def realized(spec: ResolvedSpec, cells) -> dict:
-    return drawn_glyphs.realized(spec, cells)
-
-
-def kerning_of(
-    resolution: kern.KernResolution, cells, directory: Path, between: str = ""
-) -> dict[tuple[str, str], int]:
-    """What the kern lookup the font builder writes for `resolution` adds to the first of two glyphs, in font units, for each ordered pair it moves, over every glyph the resolution puts on a side and the settled cells `cells`, with the text `between` between the two. The font is one of those glyphs alone, with the features a kern request splices a lookup into, and each glyph is typed by a code point of its own."""
-    from fontTools.ttLib import TTFont
-
-    from engine.test_shaper import Shaper
-
-    leading, following = resolution.glyph_sides(cells)
-    records = {name: GlyphRecord(name=name, bitmap=("#",)) for name in (*leading, *following)}
-    records |= {record.name: record for record in cells.values()}
-    first = min(records)
-    bare = compile_runs.build_font(
-        records,
-        [
-            {"feature": "kern", "statements": [{"pos": ["space", "space"], "value": [0, 0, -10, 0]}]},
-            {"feature": "curs", "statements": [{"cursive": first, "entry": None, "exit": [0, 0]}]},
-        ],
-        directory / "bare.otf",
-    )
-    path = directory / "kerned.otf"
-    ams_program.ensure_built()
-    path.write_bytes(compile_exec.with_kern(bare.read_bytes(), kern.lookup_document(resolution, cells)))
-    font = TTFont(str(path))
-    typed = {name: chr(0xE000 + at) for at, name in enumerate(sorted(records))}
-    for subtable in font["cmap"].tables:
-        if subtable.isUnicode():
-            subtable.cmap |= {ord(character): name for name, character in typed.items()}
-    font.save(str(path))
-    shaper = Shaper(path)
-    moved = {}
-    for left, right in itertools.product(typed, repeat=2):
-        text = typed[left] + between + typed[right]
-        kerned, plain = (shaper.shape(text, frozenset(), kern=on)[0]["x_advance"] for on in (True, False))
-        if kerned != plain:
-            moved[(left, right)] = kerned - plain
-    return moved
 
 
 def breaks(*pairs: tuple[CellId, CellId], config: str = "default") -> Rows:
@@ -270,11 +161,11 @@ def resolve(
     return Resolution(pairs, base["spec"])
 
 
-def values(resolution: kern.KernResolution | Resolution) -> dict[tuple[str, str], int]:
+def values(resolution: Resolution) -> dict[tuple[str, str], int]:
     return {(pair.leading.name, pair.following.name): pair.by for pair in resolution.pairs}
 
 
-def deciders(resolution: kern.KernResolution | Resolution) -> dict[tuple[str, str], list[str]]:
+def deciders(resolution: Resolution) -> dict[tuple[str, str], list[str]]:
     return {
         (pair.leading.name, pair.following.name): [str(decider) for decider in pair.deciders]
         for pair in resolution.pairs

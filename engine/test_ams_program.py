@@ -1,11 +1,14 @@
-"""Tests for `engine/tools/ams_program.py`, which starts the program and has it compiled first where it is not current: what a process that may compile does and one that must not, what another checkout is lent, how the lock names the compiler, and that the keys over the program's code hold its record. The program and the script are stand-ins; engine/test_bootstrap.py holds the script."""
+"""Tests for `engine/tools/ams_program.py`, which starts the program and has it compiled first where it is not current: how a call is waited for and killed, what a process that may compile does and one that must not, what another checkout is lent, how the lock names the compiler, and that the keys over the program's code hold its record. The program and the script are stand-ins; engine/test_bootstrap.py holds the script."""
 
 from __future__ import annotations
 
 import fcntl
 import json
+import os
 import shutil
+import signal
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -34,6 +37,32 @@ mkdir -p blood-target
 cp ../program blood-target/ams
 cp ../sources blood-target/ams.made
 cp ../record blood-target/record
+"""
+# Stands `sleep` in for the program in `invoke`, prints the child's id, and waits for a stop signal under the dispositions a run started from a terminal inherits.
+INTERRUPTED_RUN = """
+import signal
+
+from engine.tools import ams_program, cycle_stop
+
+signal.signal(signal.SIGINT, signal.default_int_handler)
+signal.signal(signal.SIGTERM, signal.SIG_DFL)
+signal.signal(signal.SIGHUP, signal.SIG_DFL)
+spawn = ams_program.spawn
+
+
+def spawned(group, arguments, **rest):
+    process = spawn(group, arguments, **rest)
+    print(process.pid, flush=True)
+    return process
+
+
+ams_program.command = lambda _group: ("/bin/sleep",)
+ams_program.spawn = spawned
+try:
+    with cycle_stop.stop_signals():
+        ams_program.invoke("kernel", ["120"], timeout=600)
+except KeyboardInterrupt:
+    print("interrupted", flush=True)
 """
 
 
@@ -76,6 +105,45 @@ def test_each_group_starts_the_program_with_its_word():
         "build": (program,),
         "sweep": (program, "sweep"),
     }
+
+
+def test_a_call_past_its_limit_is_killed_after_waiting_that_long(monkeypatch):
+    """`invoke` waits for the limit the caller passes and no other, then kills the child. A `sleep` stands in for the program."""
+    monkeypatch.setattr(ams_program, "command", lambda _group: ("/bin/sleep",))
+    started = time.monotonic()
+    with pytest.raises(ams_program.RunError, match="gave no answer within .* on 120"):
+        ams_program.invoke("kernel", ["120"], timeout=0.2)
+    assert 0.2 <= time.monotonic() - started < 60
+
+
+@pytest.mark.parametrize("stop", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
+def test_an_interrupt_kills_and_reaps_the_child_before_it_propagates(stop):
+    """A stop signal sent to the waiting process alone, as `kill -INT`, `kill -TERM` or `kill -HUP` sends one, reaches its caller as `KeyboardInterrupt` only once `invoke` has killed and reaped the child. A SIGTERM or SIGHUP would otherwise end the process with no cleanup at all (`cycle_stop.stop_signals`)."""
+    waiter = subprocess.Popen(
+        [sys.executable, "-c", INTERRUPTED_RUN],
+        cwd=REPO_ROOT,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert waiter.stdout is not None
+        child = int(waiter.stdout.readline())
+        time.sleep(0.5)
+        waiter.send_signal(stop)
+        out, err = waiter.communicate(timeout=60)
+    finally:
+        if waiter.poll() is None:
+            waiter.kill()
+            waiter.wait()
+    assert out.split() == ["interrupted"], err
+    try:
+        os.kill(child, 0)
+    except ProcessLookupError:
+        return
+    os.kill(child, signal.SIGKILL)
+    pytest.fail("the child outlived the interrupt")
 
 
 def test_the_make_targets_compile_the_program_with_the_script_before_they_run_it():

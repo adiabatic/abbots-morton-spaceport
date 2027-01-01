@@ -573,7 +573,7 @@ def test_clone_tree_writes_never_touch_the_source(tmp_path):
 
 
 def test_the_code_digest_moves_with_a_protocol_served_or_status_module_only(tmp_path):
-    """The digest the server advertises and the cycle compares covers exactly the land protocol's modules, on the server's side and in the program's sources, among which the sweep package's write the store the server reads and take the lock its saves take, the modules the server answers its other routes from with the pipeline those run, and the modules its /status runs beside `status.py`, so an edit to one of them, the store's writer in the binary and the kern stage the kerning routes run among them, makes the cycle restart a server started before it, and an edit to another review module, a test of the binary's or a tool does not. A missing file hashes as empty, so every named one is checked to exist in the tree."""
+    """The digest the server advertises and the cycle compares covers exactly the land protocol's modules, on the server's side and in the program's sources, among which the sweep package's write the store the server reads and take the lock its saves take, the modules the server answers its other routes from with the pipeline those run, and the modules its /status runs beside `status.py`, so an edit to one of them, the store's writer in the binary and a module of the pipeline among them, makes the cycle restart a server started before it, and an edit to another review module, a test of the binary's or a tool does not. A missing file hashes as empty, so every named one is checked to exist in the tree."""
     engine_dir = Path(landing.__file__).resolve().parent.parent
     assert all((engine_dir / name).is_file() for name in landing.STATUS_MODULES)
     assert all((engine_dir / "tools" / name).is_file() for name in landing.STATUS_TOOL_MODULES)
@@ -586,7 +586,7 @@ def test_the_code_digest_moves_with_a_protocol_served_or_status_module_only(tmp_
     watched_paths += [engine / name for name in landing.STATUS_MODULES]
     watched_paths += [engine / "tools" / name for name in landing.STATUS_TOOL_MODULES]
     watched_paths += [
-        engine / "pipeline" / "kern.py",
+        engine / "pipeline" / "output_sink.py",
         engine / "pipeline" / "spec_load.py",
     ]
     others = [

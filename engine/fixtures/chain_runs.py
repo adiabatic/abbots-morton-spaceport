@@ -1,11 +1,10 @@
 """What the program makes over a table a test has built (`table_runs.build_tables`), from a spec of the test's own: the glyph chain (`ams glyph-chain`, `engine/build-blood/glyph_chain.blood`, whose opening comment specifies the request and the answer), with the emission it answers when it is asked for one. A build of a checkout makes the same run in its own process (`ams build`).
 
-The kern stage's refusals come back as `kern.resolve` raises them: `kern.KernError` with the authoring errors and `kern.KernInternalError` with an invariant's message. A run that exits otherwise than 0 raises `ams_program.RunError` with its message. `emission` and `built_emission` give the substitutions, the joins, the kerning and the glyphs a build ships for a table, for the tests that compile a font of their own.
+The kern stage's refusals are raised: `KernError` with the authoring errors and `KernInternalError` with an invariant's message. A run that exits otherwise than 0 raises `ams_program.RunError` with its message. `emission` and `built_emission` give the substitutions, the joins, the kerning and the glyphs a build ships for a table, for the tests that compile a font of their own.
 """
 
 from __future__ import annotations
 
-import dataclasses
 import json
 import tempfile
 from collections.abc import Collection, Mapping, Sequence
@@ -16,10 +15,8 @@ from typing import Any
 import yaml
 
 from engine.fixtures import spec_facts, sweep_facts, table_runs
-from engine.pipeline import kern, kernel_exec, labels, minting
-from engine.pipeline.defects import Defect
+from engine.pipeline import kernel_exec, labels, minting
 from engine.pipeline.model import CellId, GlyphRecord, ResolvedSpec
-from engine.pipeline.table import DecisionTable, JoinTable
 from engine.tools import ams_program
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -29,6 +26,27 @@ NAMER_DOTS = ("periodcentered", "periodcentered.lowered")
 ANSWERABLE = ("kern_tsv", "kern_classes", "glyph_facts")
 # The texts an emission can write or answer, each named in a request's `emit.outputs` (`engine/build-blood/emit.blood`).
 EMITTED = ("substitution", "cursive", "kern", "behavior_classes", "emitted_order", "plan")
+
+
+class KernError(Exception):
+    """The kern stage's authoring errors, `E-KERN-UNMATCHED`, `E-KERN-INCOMPARABLE` and `E-KERN-NARROWER`, each `(code, message)` in `issues`, in the order the chain answers them."""
+
+    def __init__(self, issues: Sequence[tuple[str, str]]):
+        self.issues = tuple(issues)
+        super().__init__("\n".join(f"{code}: {message}" for code, message in self.issues))
+
+
+class KernInternalError(AssertionError):
+    """An invariant the kern stage rests on does not hold, with the chain's message."""
+
+
+@dataclass(frozen=True)
+class Defect:
+    """A defect gate's finding: its code, its signature and its message."""
+
+    code: str
+    signature: str
+    message: str
 
 
 def feature_labels(spec: ResolvedSpec) -> dict[str, str]:
@@ -83,7 +101,7 @@ def request_document(
 
 @dataclass(frozen=True)
 class GlyphChain:
-    """A chain's answer: every minted glyph by group, each a mapping from cell to record in minting order; each letter's ss10 copy and each copy's source cell; each cosmetic set's substitutions and each cosmetic copy's source cell; each variation selector's sequences by code point; the `pipeline_summary.json` fields the chain decides; the defect gates' findings in report order; the texts of the files the request asked the answer for; and the kern stage's resolution as `resolve-kern` answers it."""
+    """A chain's answer: every minted glyph by group, each a mapping from cell to record in minting order; each letter's ss10 copy and each copy's source cell; each cosmetic set's substitutions and each cosmetic copy's source cell; each variation selector's sequences by code point; the `pipeline_summary.json` fields the chain decides; the defect gates' findings in report order; and the texts of the files the request asked the answer for."""
 
     glyphs: dict[str, dict[CellId, GlyphRecord]]
     ss10_copies: dict[str, str]
@@ -98,15 +116,14 @@ class GlyphChain:
     blessed: tuple[Defect, ...]
     unused_records: tuple[str, ...]
     waiting_on_absent_family: tuple[str, ...]
-    resolution: dict[str, Any]
 
 
 def _chain_of(answer: Mapping[str, Any]) -> GlyphChain:
     """The chain an answer holds, or the kern stage's refusal it is, raised."""
     if "kern_issues" in answer:
-        raise kern.KernError([(code, message) for code, message in answer["kern_issues"]])
+        raise KernError([(code, message) for code, message in answer["kern_issues"]])
     if "kern_internal" in answer:
-        raise kern.KernInternalError(answer["kern_internal"])
+        raise KernInternalError(answer["kern_internal"])
     found = answer["defects"]
     return GlyphChain(
         **minting.decode_minted(answer),
@@ -117,7 +134,6 @@ def _chain_of(answer: Mapping[str, Any]) -> GlyphChain:
         blessed=tuple(Defect(*finding) for finding in found["blessed"]),
         unused_records=tuple(found["unused_records"]),
         waiting_on_absent_family=tuple(found["waiting_on_absent_family"]),
-        resolution=answer["resolution"],
     )
 
 
@@ -134,17 +150,6 @@ def _answered(spec: ResolvedSpec, request: Mapping[str, Any]) -> dict[str, Any]:
 def glyph_chain(spec: ResolvedSpec, directory: Path, inputs: str, **options: Any) -> GlyphChain:
     """The glyph chain over the table under `directory`, stamped `inputs`, with `request_document`'s `options`, which ask for no emission."""
     return _chain_of(_answered(spec, request_document(spec, directory, inputs, **options)))
-
-
-def kern_resolution(
-    spec: ResolvedSpec, chain: GlyphChain, table: tuple[DecisionTable, JoinTable]
-) -> kern.KernResolution:
-    """The kern stage's resolution in a chain's answer over `table`, the decision and join table the chain read, as a `kern.KernResolution`, which the review server's kern routes resolve in Python (`kern.resolve`), for the tests that hold the two equal: decoded over the cells its indexes count through as `kern.resolve` decodes `resolve-kern`'s (`kernel_exec.resolution_of`, `kern._resolution_of`, which holds the configurations to the table's and the overlay's), with the answer's ss10 and cosmetic copies' sources."""
-    cells, realized = chain.glyphs["cells"], chain.glyphs["realized"]
-    counted = kernel_exec.kern_cells(spec, list(cells.items()), list(realized.items()))
-    resolved = kernel_exec.resolution_of(spec, chain.resolution, counted)
-    resolution = kern._resolution_of(spec, table, cells, resolved, chain.ss10_sources, realized)
-    return dataclasses.replace(resolution, cosmetic_sources=dict(chain.cosmetic_sources))
 
 
 @dataclass(frozen=True)

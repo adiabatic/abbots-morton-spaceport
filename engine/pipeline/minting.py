@@ -1,4 +1,4 @@
-"""The glyph records `ams draw` draws, for what works on glyphs outside a build: the review server's kern routes (`engine/review/kern_routes.py`), which try a kern edit over the build's tables before any build does, and the tests that hand the kern stage or the compile cells of their own. `draw` runs `ams draw` (`engine/build-blood/draw.blood`, whose opening comment specifies the request and the answer) over the spec's dump (`kernel_exec._spec_dump`) and decodes its glyphs strictly, so every glyph is drawn by the functions that draw a build's. A refusal, the program's exit 1, raises `DrawError` with its message, and an answer outside the specification `DrawAnswerError`; a program that is missing or does not answer raises `ams_program.RunError`, which both of those are."""
+"""The glyph records `ams draw` draws, for the tests that hand the kern stage or the compile cells of their own. `draw` runs `ams draw` (`engine/build-blood/draw.blood`, whose opening comment specifies the request and the answer) over the spec's dump (`kernel_exec._spec_dump`) and decodes its glyphs strictly, so every glyph is drawn by the functions that draw a build's. A refusal, the program's exit 1, raises `DrawError` with its message, and an answer outside the specification `DrawAnswerError`; a program that is missing or does not answer raises `ams_program.RunError`, which both of those are."""
 
 from __future__ import annotations
 
@@ -9,10 +9,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from engine.pipeline import kernel_exec, kernel_io, table
-from engine.pipeline.defects import Defect
+from engine.pipeline import kernel_exec, kernel_io
 from engine.pipeline.model import CellId, GlyphRecord, ResolvedSpec
-from engine.pipeline.table import DecisionTable, JoinTable
+from engine.pipeline.table import DecisionTable
 from engine.tools import ams_program
 
 REQUEST_FORMAT = "ams-draw-request/1"
@@ -31,10 +30,6 @@ RECORD_KEYS = (
     "safety_checks",
     "provenance",
 )
-CONTACT_KEYS = ("errors", "blessed")
-
-# What a contact check reads beside the cells: the allow-list's signatures, the join table (its path, the table, or None for none), and the checks, each a mapping from kerned break to value.
-Contact = tuple[Iterable[str], Path | JoinTable | None, Sequence[Mapping[tuple[CellId, CellId], int]]]
 
 
 class DrawError(ams_program.RunError):
@@ -47,7 +42,7 @@ class DrawAnswerError(ams_program.RunError):
 
 @dataclass(frozen=True)
 class Drawn:
-    """A decoded answer: every glyph drawn by group, each a mapping from cell to record in minting order, `glyphs["realized"]` holding the isolated cell of each letter with an ss10 copy that the cells drawn do not hold; each letter's ss10 copy and each copy's source cell; each cosmetic set's substitutions and each cosmetic copy's source cell; each variation selector's sequences by code point; and each contact check's errors and blessed findings, or None where the request asked for no check."""
+    """A decoded answer: every glyph drawn by group, each a mapping from cell to record in minting order, `glyphs["realized"]` holding the isolated cell of each letter with an ss10 copy that the cells drawn do not hold; each letter's ss10 copy and each copy's source cell; each cosmetic set's substitutions and each cosmetic copy's source cell; and each variation selector's sequences by code point."""
 
     glyphs: dict[str, dict[CellId, GlyphRecord]]
     ss10_copies: dict[str, str]
@@ -55,7 +50,6 @@ class Drawn:
     cosmetic_sources: dict[str, CellId]
     cosmetic_substitutions: dict[str, dict[str, str]]
     variation_sequences: dict[int, dict[int, str]]
-    contact: tuple[tuple[tuple[Defect, ...], tuple[Defect, ...]], ...] | None
 
 
 def _cell_row(cell: CellId) -> list[Any]:
@@ -154,18 +148,6 @@ def _records(value: object, group: str) -> dict[CellId, GlyphRecord]:
     return records
 
 
-def _defects(value: object, what: str) -> tuple[Defect, ...]:
-    if not isinstance(value, list):
-        raise _refuse(what, value)
-    found: list[Defect] = []
-    for item in value:
-        if not isinstance(item, list) or len(item) != 3:
-            raise _refuse(what, item)
-        code, signature, message = _strings(item, what)
-        found.append(Defect(code, signature, message))
-    return tuple(found)
-
-
 def _string_map(value: object, what: str) -> dict[str, str]:
     if not isinstance(value, dict):
         raise _refuse(what, value)
@@ -184,12 +166,6 @@ def unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     if len(fields) != len(pairs):
         raise ValueError("an object holds a key twice")
     return fields
-
-
-def _report(value: object) -> tuple[tuple[Defect, ...], tuple[Defect, ...]]:
-    if not isinstance(value, dict) or tuple(value) != CONTACT_KEYS:
-        raise _refuse("a contact check", value)
-    return _defects(value["errors"], "errors"), _defects(value["blessed"], "blessed findings")
 
 
 def parse_answer(stdout: bytes) -> Any:
@@ -265,55 +241,34 @@ def spec_extras(spec: ResolvedSpec) -> dict[str, Any]:
     }
 
 
-def draw(
-    spec: ResolvedSpec, cells: Iterable[CellId] = (), *, contact: Contact | None = None, build: bool = True
-) -> Drawn:
-    """Draw `cells` as settled cells, with the bare glyphs, their copies, the cosmetic copies and the glyphs the variation sequences select, as a glyph chain mints them over a table that reaches exactly those cells, and make the contact checks `contact` asks for as the defect gates check a build's kerned breaks. With `build` false the binary on disk runs and no compiler does, as the review server's kern routes ask, and one that is not what its sources make is refused (`ams_program.require_current`)."""
-    if build:
-        ams_program.ensure_built()
-    else:
-        ams_program.require_current()
+def draw(spec: ResolvedSpec, cells: Iterable[CellId] = ()) -> Drawn:
+    """Draw `cells` as settled cells, with the bare glyphs, their copies, the cosmetic copies and the glyphs the variation sequences select, as a glyph chain mints them over a table that reaches exactly those cells."""
+    ams_program.ensure_built()
     dump = kernel_exec._spec_dump(spec)
     with tempfile.TemporaryDirectory() as scratch:
-        directory = Path(scratch)
-        asked = None
-        if contact is not None:
-            allow, joins, checks = contact
-            if isinstance(joins, JoinTable):
-                (directory / "joins.tsv").write_text(table.join_tsv(joins))
-                joins = directory / "joins.tsv"
-            asked = {
-                "allow": sorted(allow),
-                "joins": None if joins is None else str(joins),
-                "checks": [
-                    [[_cell_row(left), _cell_row(right), by] for (left, right), by in check.items()]
-                    for check in checks
-                ],
-            }
+        path = Path(scratch) / "request.json"
         request = {
             "format": REQUEST_FORMAT,
             **spec_extras(spec),
             "cells": [_cell_row(cell) for cell in cells],
-            "contact": asked,
+            "contact": None,
         }
-        (directory / "request.json").write_text(json.dumps(request) + "\n")
-        finished = ams_program.invoke("build", ["draw", str(dump), str(directory / "request.json")])
+        path.write_text(json.dumps(request) + "\n")
+        finished = ams_program.invoke("build", ["draw", str(dump), str(path)])
     errors = finished.stderr.decode(errors="replace")
     if finished.returncode == 1:
         raise DrawError(errors.strip().removeprefix(ams_program.ERROR_PREFIX))
     if finished.returncode != 0 or errors:
         raise DrawAnswerError(f"the program exited {finished.returncode} on draw: {errors.strip()}")
     answer = parse_answer(finished.stdout)
-    if not isinstance(answer, dict) or answer.get("format") != ANSWER_FORMAT or "contact" not in answer:
+    if (
+        not isinstance(answer, dict)
+        or answer.get("format") != ANSWER_FORMAT
+        or answer.get("contact", ()) is not None
+    ):
         raise _refuse("an answer", answer)
-    reports = answer["contact"]
-    if (contact is None) != (reports is None) or reports is not None and not isinstance(reports, list):
-        raise _refuse("contact checks", reports)
     fields = {key: value for key, value in answer.items() if key not in ("format", "contact")}
-    return Drawn(
-        **decode_minted(fields),
-        contact=None if reports is None else tuple(_report(report) for report in reports),
-    )
+    return Drawn(**decode_minted(fields))
 
 
 def reachable_cells(spec: ResolvedSpec, decision: DecisionTable) -> list[CellId]:
