@@ -479,8 +479,11 @@ priv fn check_store(mut bench: CheckBench, move loaded: LoadedStore, scopes: [Re
 priv fn head_stamp(paths: TablePaths) -> str needs { std.sys.Fs } fails { BuildError } {
     let text = at_path(paths.head, try read_regular_text(paths.head))?
     let doc = ams_kernel.parse_json(text) catch { ams_kernel.JsonError { message } => fail build_failure("${paths.head}: not JSON: $message") }
-    let stamps = ams_sweep.field_of(doc, doc.root, "stamps")
-    if doc.kind(stamps) == .Object { if doc.field(stamps, WINDOWS_INPUTS_STAMP) is .Some(held) { if doc.kind(held) == .String { return doc.text(held).to_owned() } } }
+    if doc.kind(doc.root) == .Object {
+        if doc.field(doc.root, "stamps") is .Some(stamps) {
+            if doc.kind(stamps) == .Object { if doc.field(stamps, WINDOWS_INPUTS_STAMP) is .Some(held) { if doc.kind(held) == .String { return doc.text(held).to_owned() } } }
+        }
+    }
     fail build_failure("${paths.head}: the head records no $WINDOWS_INPUTS_STAMP stamp")
 }
 

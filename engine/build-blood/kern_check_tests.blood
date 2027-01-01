@@ -191,8 +191,8 @@ test "a candidate is refused at the stage that refuses it" {
     }
 }
 
-/// A join row that names no cell of the table is a broken invariant of the stage, a table that names a cell the store cannot draw is the base's refusal with its records, and a table that is not there is the answer's `tables.error`, with no base.
-test "a broken table is the base's internal refusal, and a missing one has no base" {
+/// A join row that names no cell of the table is a broken invariant of the stage, a table that names a cell the store cannot draw is the base's refusal with its records, and a table that is not there or whose head records no stamp is the answer's `tables.error`, with no base.
+test "a broken table is the base's internal refusal, and a missing or unstamped one has no base" {
     provide { std.sys.Host, ams_sweep.Posix } {
         let unfit = kc_edited_answered([("glyph_data/runes/qsNo.yaml", whole_text("$KERN_CHECK_FIXTURE/glyph_data/runes/qsNo.yaml").replace("flipped", "turned"))], check_request([one_file_candidate("glyph_data/runes/qsNo.yaml", "", "values")], [], [], "null"))?
         assert answer_at(unfit, ["base", "refusal", "stage"]) == "internal" && answer_at(unfit, ["base", "refusal", "kind"]) == "BuildError" && answer_at(unfit, ["base", "refusal", "message"]).contains("unknown stance 'flipped'")
@@ -207,6 +207,11 @@ test "a broken table is the base's internal refusal, and a missing one has no ba
         let (answer, _) = kern_check_answer(Checkout.at(root, .None), .None, check_request([one_file_candidate("glyph_data/runes/qsNo.yaml", "", "values")], [], ["[\"qsNo[loop]\",\"qsTea[full]\",-1]"], "null"))?
         assert answer_at(answer, ["tables", "stamp"]) == "null" && answer_at(answer, ["tables", "error"]).contains("windows-every-set.tsv.gz.head") && answer_at(answer, ["base"]) == "null"
         assert answer_at(answer, ["candidates"]) == "[]" && answer_at(answer, ["probes"]) == "[]" && answer_at(answer, ["font"]) == "null"
+        for head in ["{}", "[1]", "{\"stamps\":[]}"] {
+            put_text("$root/engine/out/build/windows-every-set.tsv.gz.head", head)?
+            let (unstamped, _) = kern_check_answer(Checkout.at(root, .None), .None, check_request([], [], [], "null"))?
+            assert answer_at(unstamped, ["tables", "error"]).contains("the head records no $WINDOWS_INPUTS_STAMP stamp") && answer_at(unstamped, ["base"]) == "null"
+        }
     }
 }
 
