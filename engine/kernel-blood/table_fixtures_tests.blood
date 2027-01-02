@@ -136,6 +136,31 @@ priv fn fallback_dump(inert: bool) -> str {
     dump_json(runes, true, families).replace("\"x-height\":5", "\"x-height\":5,\"cap\":9")
 }
 
+/// ·Tea enters from ·Pea at the baseline in two stances, and no refuse, prefer or resolve of ·May's tells them apart. Two extends of ·May's do: behind `held` alone, and before ·It and ·Pea alone, both match and ask for different things, so ·May does not settle there and what ·Tea's join is worth is the estimate. So ·Pea's exit before ·Tea, ·May and ·It hangs on whether ·Pea is the fourth letter.
+priv fn clashing_extends_dump() -> str {
+    let needs_entry = ("require", name_list(["entry"]))
+    let from_pea = ("entries", mapping([row_json("baseline", [("scope", list_of([letters_after(["qsPea"])]))])]))
+    let to_tea = ("exits", mapping([row_json("baseline", [("unjoined", "\"safe\""), ("scope", list_of([letters_after(["qsTea"])]))])]))
+    let behind = condition_json([("family", name_list(["qsTea"])), ("stance", name_list(["held"]))])
+    let extends: Vec<str> = []
+    for (by, first, second) in [("1", ["qsIt"].to_vec(), ["qsPea", "qsTea"].to_vec()), ("2", ["qsMay", "qsIt"].to_vec(), ["qsPea"].to_vec())] {
+        let right = condition_json([("family", name_list(first)), ("then", condition_json([("family", name_list(second))]))])
+        extends.push(pointed("extend", "qsMay", extends.len(), [("entry", "\"baseline\""), ("by", by.clone()), ("when", when_json([("left", behind.clone()), ("right", right)]))]))
+    }
+    let quits = exit_over("none", "baseline")
+    quits.push(("mode", "\"absolute\""))
+    quits.push(("when", when_json([("self_entry", "\"live\"")])))
+    dump_json([
+        inclined("qsPea", [shape("one", [], ["x-height"], []), shape("two", [], ["cap"], []), shape("three", [], ["baseline"], [])], [prefer_json("qsPea", 0, exit_over("baseline", "x-height"))]),
+        inclined("qsTea", [
+            stance_json("loose", [from_pea.clone(), to_tea, needs_entry.clone()], []), stance_json("held", [from_pea, ("exits", free_ends(["baseline"])), needs_entry], []),
+            shape("up", ["x-height", "cap"], ["baseline"], []),
+        ], []),
+        ruled("qsMay", [shape("base", ["baseline"], ["baseline"], [])], [("prefer", list_of([prefer_json("qsMay", 0, quits)])), ("extend", list_of(extends))]),
+        inclined("qsIt", [shape("base", ["baseline"], [], [])], []),
+    ], true, []).replace("\"x-height\":5", "\"x-height\":5,\"cap\":9")
+}
+
 /// ·Tea drops its exit before ·May, any letter and then whatever `fourth` admits, so ·Pea reads its fourth slot whatever its third is.
 priv fn live_fourth_dump(fourth: str) -> str {
     let past_may = condition_json([("family", name_list(["qsMay"])), ("then", condition_json([("then", fourth.clone())]))])

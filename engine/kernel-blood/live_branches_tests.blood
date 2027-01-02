@@ -54,6 +54,42 @@ test "a third slot opens for a live fourth one alone, and then its own letter is
     for name in ["qsPea", "qsTea", "qsMay", "qsIt"] { assert live.fourth(mut e, cx, tokens, window[0], window[1], window[2], letter_named(index, name))? == (name == "qsIt") }
 }
 
+/// What stands two past ·May can reach ·Tea only where the letter between is ·It, so no token is tried there behind any other letter.
+test "a fourth slot is tried only where the letter after can read that far" {
+    let index = index_of_dump(fallback_dump(false))
+    let cx = Cx { index }
+    let tokens = Options.new(index)?.order.clone()
+    let window = letters_named(index, ["qsPea", "qsTea", "qsMay"])
+    let e = Engine.new(index, [], PLAIN_MODES)
+    let live = Liveness.new(index)
+    for name in ["qsPea", "qsTea", "qsMay", "qsIt"] {
+        let third = letter_named(index, name)
+        let _ = live.fourth(mut e, cx, tokens, window[0], window[1], window[2], third)?
+        let tried = false
+        // A question is kept by the window and then by how the shape answers ·Tea's left conditions, as an id.
+        for shape in 0..live.answers.len() { if live.prospects.get(window_key(window[1], window[2], third, EDGE) | (shape << 21)).is_some() { tried = true } }
+        assert tried == (name == "qsIt")
+    }
+}
+
+/// ·May's two extends clash behind one stance of ·Tea's and not behind the other, so the two stances are two questions.
+test "a slot is live where it decides whether the extends of a letter further on clash" {
+    let index = index_of_dump(clashing_extends_dump())
+    let cx = Cx { index }
+    let tokens = Options.new(index)?.order.clone()
+    let window = letters_named(index, ["qsPea", "qsTea", "qsMay", "qsIt"])
+    let e = Engine.new(index, [], PLAIN_MODES)
+    let cells: Vec<str> = []
+    for name in ["qsPea", "qsTea"] {
+        let settled = e.trace(cx, Left.boundary(.Edge), window[0], Slots.new(window[1], window[2], window[3], letter_named(index, name)))?.settled()
+        cells.push(cell_label(index, settled_of(e.settled_words(settled))))
+    }
+    assert std.text.join(cells, " ") == "qsPea.two.ex-y9 qsPea.one.ex-y5"
+    let live = Liveness.new(index)
+    assert live.fourth(mut e, cx, tokens, window[0], window[1], window[2], window[3])?
+    assert live.third(mut e, cx, tokens, window[1], window[2], window[3])?
+}
+
 /// The lefts kept for a letter: the boundaries' kinds, then the letters with their stances.
 priv fn kept_lefts(index: Index, name: str) -> Vec<str> fails { SettleError } {
     let e = Engine.new(index, [], PLAIN_MODES)

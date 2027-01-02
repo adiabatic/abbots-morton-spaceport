@@ -45,7 +45,7 @@ test "a build asked for its caches' sizes tells its table's, in the order of its
         let dir = std.r#test.TempDir.with_prefix("ams-stats")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let index = index_of_dump(busy_dump())
-        let wanted = enumeration_stats([4892, 4208, 86, 0, 2, 1, 1, 63_908, 73, 2, 25_584, 74_088, 104, 7, 0])
+        let wanted = enumeration_stats([4892, 4208, 86, 0, 2, 1, 1, 37_717, 73, 2, 4788, 33_577, 104, 7, 0])
         for line in ["parked bytes class_rows=38329 fold_rows=38329 stretches=19007", "passed_over windows=0"] { wanted.push(line.clone()) }
         let told = stats_told(index, stats_plan("${dir.path()}/tables", false, true))?
         let said: Vec<str> = []
