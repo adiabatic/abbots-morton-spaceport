@@ -28,7 +28,7 @@ priv fn CommandEnd.walk_red(end: CommandEnd) -> str {
 }
 
 test "a walk takes every text once in its units and records every rune, and the next takes what moved with its readers" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-replay-walks")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -83,7 +83,7 @@ test "a unit's limit grows with its texts and never falls below a kernel's own" 
 priv const FIRST_UNIT: str = "case \"$$*\" in *--configs=default\\ *--last=U+0020*) first=1;; *) first=0;; esac\n"
 
 test "a disagreement stops the units that wait, and takes back what the record claimed for the texts that were walked" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-replay-red")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -121,7 +121,7 @@ test "a disagreement stops the units that wait, and takes back what the record c
 }
 
 test "a green walk is no green once its program was built again, and restores nothing that another walk has taken back" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-replay-again")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -169,7 +169,7 @@ test "a green walk is no green once its program was built again, and restores no
 }
 
 test "a kernel that fails or answers for other texts gives no green, and a stop ends the walk with its kernels" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-replay-fails")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -194,7 +194,7 @@ test "a kernel that fails or answers for other texts gives no green, and a stop 
 }
 
 test "a walk records the digests from before it, whatever is edited while it runs" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-replay-edited")?
         defer std.r#test.TempDir.close_quiet(move dir)

@@ -23,14 +23,14 @@ priv fn take_one_pool() needs { Allocator } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Harfbuzz, ams_sweep.Posix, ams_build.KernelPosix, Allocator } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, ams_sweep.Harfbuzz, ams_sweep.Posix, ams_build.KernelPosix, Allocator } {
         let given = std.os.args_bytes()
         let first = if given.is_empty() { "" } else { std.text.from_utf8_lossy(given[0]) }
         match first {
             "kernel" => {
                 take_one_pool()
                 ams_kernel.settle_streams()
-                ams_kernel.run(ams_kernel.unicode_arguments(given[1..]) ?? [])
+                ams_build.run_kernel(ams_kernel.unicode_arguments(given[1..]) ?? [])
             },
             "spec" => {
                 ams_kernel.settle_streams()

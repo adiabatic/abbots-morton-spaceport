@@ -74,11 +74,11 @@ pub fn armed_stroke(height: u64, arm: u64) -> Vec<str> {
 priv fn entered_at(height: str) -> str { "    surface:\n      entries:\n        $height: {x: 0}\n" }
 
 /// Runs the command in place of the test, in a process that a test started for it, or a kernel or a unit in place of either.
-priv fn be_the_bench() needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+priv fn be_the_bench() needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
     if std.sys.Env.var(BENCH_KERNEL_VARIABLE) is .Some(line) {
         ams_kernel.settle_streams()
         let words = line.split("\n")
-        ams_sweep.Posix.exit_now((if words[0] == "kernel" { ams_kernel.run(words[1..]) } else { ams_sweep.run(words) }).to_i32())
+        ams_sweep.Posix.exit_now((if words[0] == "kernel" { run_kernel(words[1..]) } else { ams_sweep.run(words) }).to_i32())
     }
     let .Some(line) = std.sys.Env.var(BENCH_COMMAND_VARIABLE) else { return }
     std.sys.Process.ignore_sigpipe()

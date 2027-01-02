@@ -24,7 +24,7 @@ priv fn CommandEnd.resettle_red(end: CommandEnd) -> str {
 }
 
 test "a green run settles both parts and records its lines, which an edit to a rune or to the code makes due, and a run over some letters records nothing" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-resettle")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -71,7 +71,7 @@ priv fn build_again(program: str) needs { std.sys.Fs, ams_sweep.Posix } {
 }
 
 test "a run records nothing where its inputs or its program moved while it ran, and one that finds a row deletes the record over its lines" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-resettle-moved")?
         defer std.r#test.TempDir.close_quiet(move dir)

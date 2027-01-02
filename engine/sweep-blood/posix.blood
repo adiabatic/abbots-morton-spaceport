@@ -36,6 +36,8 @@ pub shareable extern service Posix {
     fn sigaction(number: i32, new: u64, @ptr mut old: [u64]) -> i32 = "sigaction"
     @target(os = "macos")
     fn fstat(fd: i32, @ptr mut to: [u64]) -> i32 fails { std.os.Errno } = "fstat"
+    /// `fstat` on every system, into the structure that `std.sys.stat_meta` reads.
+    fn fstat_c(fd: i32, mut found: std.sys.CStat) -> i32 fails { std.os.Errno } = "fstat"
     @target(os = "macos")
     fn kqueue() -> i32 fails { std.os.Errno } = "kqueue"
     @target(os = "macos")

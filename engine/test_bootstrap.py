@@ -65,6 +65,16 @@ case "$1" in
 esac
 """
 AR = '#!/bin/sh\ncat "$3" >"$2"\n'
+# The host as `uname` names it, this machine's unless SYSTEM and MACHINE name another.
+UNAME = """#!/bin/sh
+system=${SYSTEM:-HOST_SYSTEM}
+machine=${MACHINE:-HOST_MACHINE}
+case "$1" in
+    -s) echo "$system" ;;
+    -m) echo "$machine" ;;
+    *) echo "$system $machine" ;;
+esac
+"""
 CURL = """#!/bin/sh
 echo "$*" >>"$KIT/curl"
 [ ! -f "$KIT/no-network" ] || exit 22
@@ -102,6 +112,11 @@ class Checkout:
             self._link(tool)
         for names in EITHER:
             self._link(next(name for name in names if shutil.which(name)))
+        (self.bin / "uname").unlink()
+        _executable(
+            self.bin / "uname",
+            UNAME.replace("HOST_SYSTEM", os.uname().sysname).replace("HOST_MACHINE", os.uname().machine),
+        )
         _executable(self.bin / "blood", BLOOD)
         self.clang("clang", 19)
         _executable(self.bin / "ar", AR)
@@ -263,23 +278,24 @@ def test_packages_that_this_machine_lacks_are_downloaded_once(checkout):
 
 def test_a_missing_or_another_compiler_is_named(checkout):
     """The Blood the lock pins runs whatever version the caller's environment names, and one that does not say that version stops the compile."""
+    x86 = {"SYSTEM": "Linux", "MACHINE": "x86_64"}
     (checkout.bin / "clang").unlink()
-    status, said = checkout.run()
+    status, said = checkout.run(**x86)
     assert status == 2 and "no clang on the PATH: install Clang 16 or later" in said
     checkout.clang("clang", 15)
-    status, said = checkout.run()
+    status, said = checkout.run(**x86)
     assert status == 2 and "is no Clang 16 or later" in said
     checkout.clang("clang", 16)
-    assert checkout.run(BLOOD_TOOLCHAIN="0.0.1", BLOOD_DB="x", BLOOD_CPU="y")[0] == 0
+    assert checkout.run(BLOOD_TOOLCHAIN="0.0.1", BLOOD_DB="x", BLOOD_CPU="y", **x86)[0] == 0
     compiled = checkout.log("build-env")
     assert {f"BLOOD_TOOLCHAIN={PIN}", "BLOOD_TOOLCHAIN_AUTO=0", "BLOOD_JOBS=2"} <= set(compiled)
     assert not [line for line in compiled if line.startswith(("BLOOD_DB=", "BLOOD_CPU=", "BLOOD_CC="))]
     checkout.source.write_text("edited\n", encoding="utf-8")
     _executable(checkout.bin / "blood", "#!/bin/sh\necho 'no such toolchain'\n")
-    status, said = checkout.run()
+    status, said = checkout.run(**x86)
     assert status == 2 and f"takes Blood {PIN}, and `blood --version` says: no such toolchain" in said
     (checkout.bin / "blood").unlink()
-    status, said = checkout.run()
+    status, said = checkout.run(**x86)
     assert status == 2 and f"no blood on the PATH or in ~/.blood/bin: install Blood {PIN}" in said
 
 
@@ -313,6 +329,36 @@ def test_harfbuzz_is_compiled_by_the_clang_that_blood_takes(checkout):
     assert "/tools/../tools/mine -c " in checkout.log("clang")[1]
     named = [line for line in checkout.log("build-env") if line.startswith("BLOOD_CC=")]
     assert named == [f"BLOOD_CC={checkout.root}/tools/../tools/mine"]
+
+
+def test_on_64_bit_arm_blood_takes_clang_18_or_apples_17(checkout):
+    """Blood takes Clang 18 or later there, or Apple Clang 17 or later, which Apple's banner names, and a versioned Clang older than 18 is passed over; elsewhere it takes Clang 16 or later."""
+    arm = {"SYSTEM": "Linux", "MACHINE": "aarch64"}
+    checkout.clang("clang-17", 17)
+    assert checkout.run(**arm)[0] == 0
+    [command] = checkout.log("clang")
+    assert Path(command.split()[0]).name == "clang"
+    for system, machine in (("Linux", "aarch64"), ("Darwin", "arm64")):
+        checkout.clang("clang", 17)
+        shutil.rmtree(checkout.library.parent, ignore_errors=True)
+        status, said = checkout.run(SYSTEM=system, MACHINE=machine)
+        assert status == 2 and "is no Clang 18 or later, or Apple Clang 17 or later: install one" in said
+    _executable(
+        checkout.bin / "clang",
+        CLANG.replace("stand-in clang VERSION", "Apple clang version 17.0.0 (clang-1700.0.13.5)").replace(
+            "VERSION", "17"
+        ),
+    )
+    assert checkout.run(SYSTEM="Darwin", MACHINE="arm64")[0] == 0
+    (checkout.bin / "clang").unlink()
+    (checkout.bin / "clang-17").unlink()
+    shutil.rmtree(checkout.library.parent, ignore_errors=True)
+    status, said = checkout.run(**arm)
+    assert (
+        status == 2 and "no clang on the PATH: install Clang 18 or later, or Apple Clang 17 or later" in said
+    )
+    checkout.clang("clang", 16)
+    assert checkout.run(SYSTEM="Linux", MACHINE="x86_64")[0] == 0
 
 
 @pytest.mark.parametrize("undone", [False, True])

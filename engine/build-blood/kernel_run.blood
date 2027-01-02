@@ -185,7 +185,7 @@ pub fn relink_shared(path: str, limit: u64, watch: RunWatch) -> ams_sweep.HeldLo
 priv fn no_kernel(kernel: str) -> RunFailure { run_failure("no kernel binary at $kernel — run `make ams` first, or let the caller build it") }
 
 /// Holds the binary at `kernel` to the SHA-256 the request names. The caller holds the relink lock.
-pub fn check_kernel_binary(kernel: str, binary: str) needs { ams_sweep.Posix, std.sys.Fs } fails { RunFailure } {
+pub fn check_kernel_binary(kernel: str, binary: str) needs { ams_sweep.Posix } fails { RunFailure } {
     let found = parts_file_sha256(kernel) catch { PartsError { fault, message } => fail (if fault == .Missing { no_kernel(kernel) } else { run_failure(message) }) }
     if found != binary { fail run_failure("$kernel hashes to $found, where the request names the binary $binary: it was built again since the key was taken") }
 }
@@ -340,7 +340,7 @@ priv fn KernelCrew.work(crew: KernelCrew, worker: u64) needs { ams_sweep.Posix, 
 }
 
 /// The size of the file an input is fed from, or of its bytes: how much work it is.
-priv fn input_size(input: KernelInput) -> u64 needs { std.sys.Fs } {
+priv fn input_size(input: KernelInput) -> u64 needs { ams_sweep.Posix } {
     let fd = match input {
         .Bytes { bytes } => { return bytes.len() },
         .Whole { fd } => fd,
@@ -354,7 +354,7 @@ priv fn input_size(input: KernelInput) -> u64 needs { std.sys.Fs } {
 }
 
 /// Shares the inputs among the workers, each to the one with the least to feed so far.
-priv fn share_feeds(move feeds: Vec<KernelFeed>) -> Vec<Vec<KernelFeed>> needs { std.sys.Fs } {
+priv fn share_feeds(move feeds: Vec<KernelFeed>) -> Vec<Vec<KernelFeed>> needs { ams_sweep.Posix } {
     let shares: Vec<Vec<KernelFeed>> = []
     let sizes: Vec<u64> = []
     let whole: u64 = 0

@@ -7,13 +7,14 @@ pub fn settle_streams() needs { std.sys.Fs, std.sys.Process } {
     open_missing_streams()
 }
 
-/// Opens `/dev/null` in the place of each of the three standard streams that the process was started without. Otherwise the next file that is opened takes the number of one, and what the process says is written into it.
+/// Opens `/dev/null` in the place of each of the three standard streams that the process was started without. Otherwise the next file that is opened takes the number of one, and what the process says is written into it. The file opened past the three is closed at once.
 priv fn open_missing_streams() needs { std.sys.Fs } {
-    let spare = fill_streams() {
+    let _ = fill_streams() {
         let Ok(file) = try std.sys.Fs.open("/dev/null", .ReadWrite) else { return .None }
-        .Some(std.os.into_raw(move file))
+        let number = file.borrow().raw_fd()
+        if number > 2 { std.sys.Fs.close_quiet(move file) } else { let _ = std.os.into_raw(move file) }
+        .Some(number)
     }
-    if spare is .Some(number) { std.sys.Fs.close_quiet(std.os.from_raw(number)) }
 }
 
 /// Opens until a file's number is past the standard streams' three, and answers that number, or None when nothing more opens. An opened file takes the lowest number that is free, so each of the three is taken by then.

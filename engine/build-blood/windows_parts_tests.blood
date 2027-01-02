@@ -590,4 +590,27 @@ test "a part is whole under its name, or leaves nothing" {
     }
 }
 
+test "a part whose staging name leads to another file, or to none, is refused, and the other file stays" {
+    provide { std.sys.Host, ams_sweep.Posix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-build-parts")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let root = dir.path().clone()
+        put_text("$root/counts", "")?
+        let counts = OutputCounts.at("$root/counts")
+        let staging = "$root/rows.0.base.partial"
+        let swapped = start_part(root, "rows.0.base")?
+        swapped.write(std.bytes.of_str("a row\n"))?
+        ams_sweep.remove_file_quietly(staging)
+        put_text(staging, "another writer's")?
+        assert refused_with(try swapped.place(1, 6, counts)) == "$staging is not the file this pass wrote"
+        assert names_in_order(root)? == ["counts", "rows.0.base.partial"] && std.sys.Fs.read_text(staging)? == "another writer's"
+        let gone = start_part(root, "rows.0.base")?
+        gone.write(std.bytes.of_str("a row\n"))?
+        ams_sweep.remove_file_quietly(staging)
+        let told = try gone.place(1, 6, counts)
+        assert told is .Err(error) && error.fault == .Missing && error.message == "$staging is missing where this pass wrote it"
+        assert names_in_order(root)? == ["counts"]
+    }
+}
+
 pub fn OutputCounts.at(path: str) -> OutputCounts { OutputCounts { path: .Some(path.clone()) } }

@@ -398,7 +398,7 @@ pub fn write_bounded(fd: i32, bytes: [u8], limit: u64) needs { ams_sweep.Posix, 
 }
 
 /// Reads the input `what` at `path`, a file or a pipe the caller hands the binary (`/dev/fd/<number>`), to its end, within `limit` nanoseconds, and answers its bytes with what was open there.
-pub fn read_input(what: str, path: str, limit: u64) -> (Vec<u8>, std.sys.Stat) needs { ams_sweep.Posix, std.sys.Fs, std.sys.Clock } fails { BuildError } {
+pub fn read_input(what: str, path: str, limit: u64) -> (Vec<u8>, std.sys.Stat) needs { ams_sweep.Posix, std.sys.Clock } fails { BuildError } {
     let deadline = deadline_after(limit)
     let fd = ams_sweep.open_file(path, std.os.O_RDONLY | std.os.O_NONBLOCK, 0) catch { std.os.Errno { code } => fail build_failure("$path: ${path_told(path, ams_sweep.errno_text(std.os.Errno { code }))}") }
     defer close_file(fd)

@@ -46,7 +46,7 @@ pub fn raise_descriptor_limit() needs { KernelPosix } {
 }
 
 /// The files that whoever started this process left open in it for the programs it starts too, by their descriptors: the lock on a build's directory is one (`engine/pipeline/build_lock.py`), which has to last as long as anything that may still write there, and so as long as a kernel does that outlives this process. A pipe or a terminal is not among them, since neither holds a lock and a kernel would only keep it open. It is asked before this process opens anything of its own.
-pub fn handed_files() -> Vec<i32> needs { ams_sweep.Posix, KernelPosix, std.sys.Fs } {
+pub fn handed_files() -> Vec<i32> needs { ams_sweep.Posix, KernelPosix } {
     let limit: [u64; 2] = [0, 0]
     let _ = KernelPosix.getrlimit(if std.os.linux() { 7 } else { 8 }, mut limit)
     let handed: Vec<i32> = []
@@ -65,6 +65,14 @@ pub fn handed_files() -> Vec<i32> needs { ams_sweep.Posix, KernelPosix, std.sys.
 pub fn open_lifeline() -> Wake needs { ams_sweep.Posix, KernelPosix } fails { std.os.Errno } {
     let ends = open_pipe()?
     Wake { read: out_of_the_way(ends.0), write: out_of_the_way(ends.1) }
+}
+
+/// Runs a command of the kernel as `ams kernel` does, under the lifeline that the environment names (`ams_kernel.lifeline_number`). Nothing here closes its descriptor: the driver's pipe has to stay open for the kernel's whole life, and the number in a variable left over from elsewhere may come to be that of a file the command opens itself.
+pub fn run_kernel(arguments: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, std.os.Libc } {
+    let line: Option<std.os.Fd> = if ams_kernel.lifeline_number() is .Some(number) { .Some(std.os.from_raw(number)) } else { .None }
+    let status = ams_kernel.run(arguments, line)
+    if move line is .Some(held) { let _ = std.os.into_raw(move held) }
+    status
 }
 
 /// What [`wait_ready`] ended on.

@@ -2,7 +2,7 @@
 namespace ams_build
 
 test "a status gives each check a section, and says of a checkout that does not load why nothing is known" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-status")?
         defer std.r#test.TempDir.close_quiet(move dir)

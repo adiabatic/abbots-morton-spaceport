@@ -340,7 +340,7 @@ pub struct CheckedOutgoing {
 }
 
 /// The text of a rune file, its path left out of its error.
-priv fn rune_file_text(path: str, limit: u64) -> str needs { ams_sweep.Posix, std.sys.Fs, std.sys.Clock } fails { BuildError } {
+priv fn rune_file_text(path: str, limit: u64) -> str needs { ams_sweep.Posix, std.sys.Clock } fails { BuildError } {
     let (raw, _) = read_input("the rune file", path, limit) catch { BuildError { message } => fail build_failure(if message.starts_with("$path: ") { message[path.len() + 2..].clone() } else { message.clone() }) }
     if ams_kernel.utf8_flaw(raw) is .Some(flaw) { fail build_failure("$flaw") }
     std.text.from_utf8_lossy(raw)

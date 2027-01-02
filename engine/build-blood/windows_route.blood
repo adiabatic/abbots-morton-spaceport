@@ -59,7 +59,7 @@ pub struct FoldClaim {
     holder: Option<str>,
 }
 
-priv fn read_claim(path: str, run: str) -> FoldClaim needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+priv fn read_claim(path: str, run: str) -> FoldClaim needs { ams_sweep.Posix } fails { PartsError } {
     let raw = try read_part_file(path)
     match raw {
         .Err(error) => {
@@ -265,7 +265,7 @@ priv fn WindowRoute.require(route: WindowRoute, wanted: RouteState) fails { Part
 }
 
 /// Refuses a pass whose head in place is not the one it was planned over: another pass has committed since, and this one would take the name of a part that head lists, or delete its parts.
-priv fn WindowRoute.check_prior(route: WindowRoute) needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+priv fn WindowRoute.check_prior(route: WindowRoute) needs { ams_sweep.Posix } fails { PartsError } {
     let output = route.output()
     let found = try read_head(route.directory, output)
     let planned = match found {
@@ -417,15 +417,15 @@ pub fn stage_head_file(directory: str, config: str, line: [u8]) -> StagedHeadFil
         (sha256, writer.size)
     }
     let found = try file_id_of(path, fd)
-    close_file(fd)
     if packed is .Err(error) {
-        ams_sweep.remove_file_quietly(path)
+        give_up_staging(path, fd)
         fail parts_errno(path, error)
     }
     if found is .Err(error) {
-        ams_sweep.remove_file_quietly(path)
+        give_up_staging(path, fd)
         fail PartsError { fault: error.fault, message: error.message.clone() }
     }
+    close_file(fd)
     let .Ok(told) = packed else { assert false }
     let .Ok(file) = found else { assert false }
     StagedHeadFile { path, size: told.1, sha256: told.0.clone(), file }
@@ -473,7 +473,7 @@ priv fn copy_payload(mut payload: PipeSource, config: str, mut part: StagedPart)
 }
 
 /// Fills this pass's part from the payload, and answers its rows, their bytes, and how many bytes came. `head` is the payload's head line, which a base opens with.
-priv fn WindowRoute.fill_part(route: WindowRoute, mut payload: PipeSource, head: [u8], mut part: StagedPart) -> (u64, u64, u64) needs { ams_sweep.Posix, std.sys.Fs, std.sys.Poll, std.sys.Clock } fails { PartsError } {
+priv fn WindowRoute.fill_part(route: WindowRoute, mut payload: PipeSource, head: [u8], mut part: StagedPart) -> (u64, u64, u64) needs { ams_sweep.Posix, std.sys.Poll, std.sys.Clock } fails { PartsError } {
     let columns_len: u64 = 0
     if route.kind == .Segment && route.prior is .Some(prior) {
         part.write(std.bytes.of_str(segment_header(prior.output, prior.generation, prior.segments.len() + 1)?))?

@@ -4,7 +4,7 @@
 #     engine/bootstrap.sh                 compiles `ams`
 #     engine/bootstrap.sh blood ARGS...   runs `blood ARGS...` in the current folder as a compile here does, for the tests and the lint
 #
-# It needs Blood in the version that `package.lock` takes its packages from, and Clang 16 or later, the one `BLOOD_CC` names or else the one on the PATH that Blood takes. What else the machine lacks it takes from the network, by the hash a lock gives: the source of HarfBuzz, in the uharfbuzz release that `uv.lock` pins, so the program and the Python tools shape with one HarfBuzz, and the Blood packages. HarfBuzz is compiled once into a library, since Blood compiles a C++ source that a package names again in every build (`anomalyco/blood#9233`).
+# It needs Blood in the version that `package.lock` takes its packages from, and Clang 16 or later (on 64-bit Arm, Clang 18 or later, or Apple Clang 17 or later), the one `BLOOD_CC` names or else the one on the PATH that Blood takes. What else the machine lacks it takes from the network, by the hash a lock gives: the source of HarfBuzz, in the uharfbuzz release that `uv.lock` pins, so the program and the Python tools shape with one HarfBuzz, and the Blood packages. HarfBuzz is compiled once into a library, since Blood compiles a C++ source that a package names again in every build (`anomalyco/blood#9233`).
 #
 # The program itself says whether it is what the sources make, and puts itself in place with the record of what it was made from (`build-blood/program_record.blood`). All that a call makes before that is in a folder of its own in `blood-target`, so what a stopped one leaves is taken for nothing, and a later one deletes it.
 set -eu
@@ -63,10 +63,15 @@ case "${BLOOD_CC:-}" in
 esac
 clang=${BLOOD_CC:-}
 major() { "$1" -dumpversion | sed 's/[^0-9].*//'; }
+# The oldest Clang that Blood takes for this host: 16, and on 64-bit Arm 18, or Apple's 17, which Apple's banner tells apart.
+case "$(uname -m)" in
+    arm64 | aarch64) oldest=18 wanted="Clang 18 or later, or Apple Clang 17 or later" ;;
+    *) oldest=16 wanted="Clang 16 or later" ;;
+esac
 # Blood takes the newest versioned Clang on Linux, but for a `clang` in an earlier folder of the PATH that is no older, and `clang` where there is none and on macOS.
 needs_clang() {
     version=40
-    while [ -z "$clang" ] && [ "$(uname -s)" = Linux ] && [ $version -ge 16 ]; do
+    while [ -z "$clang" ] && [ "$(uname -s)" = Linux ] && [ $version -ge $oldest ]; do
         if clang=$(command -v clang-$version); then
             newest=${clang%/*}
             IFS=:
@@ -81,9 +86,13 @@ needs_clang() {
         fi
         version=$((version - 1))
     done
-    [ -n "$clang" ] || clang=$(command -v clang) || fail "no clang on the PATH: install Clang 16 or later, or name one in BLOOD_CC"
+    [ -n "$clang" ] || clang=$(command -v clang) || fail "no clang on the PATH: install $wanted, or name one in BLOOD_CC"
     found=$(major "$clang")
-    [ "${found:-0}" -ge 16 ] || fail "$clang is no Clang 16 or later: install one, or name one in BLOOD_CC"
+    least=$oldest
+    if [ $oldest = 18 ]; then
+        case "$("$clang" --version 2>/dev/null | head -n 1)" in "Apple clang "*) least=17 ;; esac
+    fi
+    [ "${found:-0}" -ge $least ] || fail "$clang is no $wanted: install one, or name one in BLOOD_CC"
 }
 needs_blood() {
     command -v blood >/dev/null || fail "no blood on the PATH or in ~/.blood/bin: install Blood $pinned (https://github.com/anomalyco/blood)"

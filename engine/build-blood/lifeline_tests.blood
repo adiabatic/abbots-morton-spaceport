@@ -10,7 +10,7 @@ priv const PROGRAM_WORDS_VARIABLE: str = "AMS_BUILD_TEST_WORDS"
 priv const PROGRAM_DRIVES: str = "drive"
 
 /// Runs the kernel in place of the test, in a process that a test started for it. A kernel that does not end answers 9 in the end.
-priv fn be_the_program() needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix } {
+priv fn be_the_program() needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, std.os.Libc } {
     let words = std.sys.Env.var(PROGRAM_WORDS_VARIABLE) ?? PROGRAM_DRIVES
     if words == PROGRAM_DRIVES { return }
     scope {
@@ -18,7 +18,7 @@ priv fn be_the_program() needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix 
             std.sys.Clock.sleep(std.time.millis((KERNEL_LIVES_NS / 1_000_000).to_i64()))
             ams_sweep.Posix.exit_now(9)
         }
-        ams_sweep.Posix.exit_now(ams_kernel.run(words.split("\n")).to_i32())
+        ams_sweep.Posix.exit_now(run_kernel(words.split("\n")).to_i32())
         std.tasks.Task.cancel(move limit)
     }
 }
@@ -30,7 +30,7 @@ priv fn program_under(line: i32, words: [str]) -> KernelProcess needs { std.sys.
 }
 
 test "a kernel under a lifeline answers what it answers without one, and ends as one cut off when the line closes" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix, std.os.Libc } {
         be_the_program()
         let dir = std.r#test.TempDir.with_prefix("ams-line")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -93,12 +93,18 @@ priv layer OneCarrier: std.tasks.Tasks needs { std.tasks.Tasks } {
 }
 
 test "a process that can start no second thread keeps no watch" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix, std.os.Libc } {
         let line = open_lifeline()?
-        provide { std.sys.Env.Fixed(std.sys.EnvMap.empty().set(ams_kernel.LIFELINE_VARIABLE, "${line.read}")?) } {
-            assert ams_kernel.DriverLine.given().is_some()
-            provide { OneCarrier } { assert ams_kernel.DriverLine.given().is_none() }
-        }
+        let read = std.os.from_raw(line.read)
+        let kept = ams_kernel.DriverLine.given(read).is_some()
+        let alone = provide { OneCarrier } { ams_kernel.DriverLine.given(read).is_none() }
+        let _ = std.os.into_raw(move read)
+        assert kept && alone
+        // Nor is one whose number names no open descriptor.
+        let closed = std.os.from_raw(9999)
+        let none = ams_kernel.DriverLine.given(closed).is_none()
+        let _ = std.os.into_raw(move closed)
+        assert none
         line.close()
     }
 }

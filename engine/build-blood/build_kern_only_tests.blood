@@ -14,7 +14,7 @@ priv fn BuildBench.staging(bench: BuildBench) -> str { "${bench.out}-kern-only" 
 priv fn BuildBench.changed_nothing(bench: BuildBench) -> str { " (nothing under ${bench.out} changed; what the pass made is under ${bench.staging()})" }
 
 test "a kern-only build refuses a build that did not pass, or that is of other sources" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-kern-refuses")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -50,7 +50,7 @@ test "a kern-only build refuses a build that did not pass, or that is of other s
 }
 
 test "a kern-only build that goes red before it publishes leaves every file as it was" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-kern-red")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -82,7 +82,7 @@ test "a kern-only build that goes red before it publishes leaves every file as i
 }
 
 test "an input that moves while a kern-only build runs leaves every file as it was" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-kern-moved")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -120,7 +120,7 @@ test "an input that moves while a kern-only build runs leaves every file as it w
 }
 
 test "an edit saved between the load and the font's making overtakes a kern-only build" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-kern-early")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -142,7 +142,7 @@ test "an edit saved between the load and the font's making overtakes a kern-only
 }
 
 test "a kern-only build replaces what changed alone, and leaves what a whole build would" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-kern-pass")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -175,7 +175,7 @@ priv fn BuildBench.only_restamps(bench: BuildBench) needs { std.sys.Host, ams_sw
 }
 
 test "a kern-only build makes an inventory again that a page has moved from under, and publishes it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-kern-stale")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -196,7 +196,7 @@ test "a kern-only build makes an inventory again that a page has moved from unde
 }
 
 test "a defect that a kern-only build finds is published with its red" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-kern-defect")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -215,7 +215,7 @@ test "a defect that a kern-only build finds is published with its red" {
 }
 
 test "a kern-only build cut off while it replaces files leaves nothing that vouches for them" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-kern-cut")?
         defer std.r#test.TempDir.close_quiet(move dir)

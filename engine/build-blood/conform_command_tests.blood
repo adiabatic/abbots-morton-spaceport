@@ -57,7 +57,7 @@ priv fn CommandEnd.swept(end: CommandEnd, key: str) -> str {
 priv fn is_stale(line: str, out: str) -> bool { line == "1 the stamped window enumerations under $out are missing, unreadable, or were built from other sources than the ones on disk — run `make build` first; the sweep reads the tables a build left and builds none itself" }
 
 test "a gate's sweep prints its summary, records its green and files its end, and is due again when what it is keyed on moves" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-conform-pass")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -96,7 +96,7 @@ test "a gate's sweep prints its summary, records its green and files its end, an
 }
 
 test "in a cycle a sweep says how it ended on a line of its own, and keeps its record all the same" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-conform-cycle")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -114,7 +114,7 @@ test "in a cycle a sweep says how it ended on a line of its own, and keeps its r
 }
 
 test "a sweep refuses a build of other sources and fails over a checkout that does not load" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-conform-refused")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -145,7 +145,7 @@ test "a sweep refuses a build of other sources and fails over a checkout that do
 }
 
 test "a rune that is edited while the checkout is read stops the sweep" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-conform-edited")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -162,7 +162,7 @@ test "a rune that is edited while the checkout is read stops the sweep" {
 }
 
 test "a sweep stops with its caller, and one whose program is built again fails" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-conform-lifeline")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -196,7 +196,7 @@ test "a sweep stops with its caller, and one whose program is built again fails"
 }
 
 test "the units of a killed sweep end by their lifelines" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-conform-killed")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -216,7 +216,7 @@ test "the units of a killed sweep end by their lifelines" {
 }
 
 test "no build goes in under a sweep, and a sweep waits for a build that runs" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-conform-lock")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -249,7 +249,7 @@ test "no build goes in under a sweep, and a sweep waits for a build that runs" {
 priv fn bench_note(bench: BuildBench, line: str) needs { std.sys.Fs } { let _ = try bench.write("waits", line) }
 
 test "divergences are a red that takes back a green over the same key, and a unit that fails or a stop leaves no summary" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-conform-diverges")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -299,7 +299,7 @@ priv fn depth_kept(bench: BuildBench, name: str) -> Option<u64> needs { std.sys.
 }
 
 test "a deep sweep says what it takes, keeps the greatest depth over the same shapes, and answers for the gate and the deep replay" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-conform-deep")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -346,7 +346,7 @@ test "a deep sweep says what it takes, keeps the greatest depth over the same sh
 }
 
 test "a deep sweep past the combinations' depth leaves the deep replay two depths, and one whose inputs move leaves no record" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-conform-six")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -365,7 +365,7 @@ test "a deep sweep past the combinations' depth leaves the deep replay two depth
 }
 
 test "a targeted sweep keeps a record of its own over the table's deepest rules" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-conform-targeted")?
         defer std.r#test.TempDir.close_quiet(move dir)

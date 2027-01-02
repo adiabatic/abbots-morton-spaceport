@@ -34,7 +34,7 @@ priv const WHOLE_LONGEST: u64 = 4
 priv const WHOLE_PASSED: str = "passed passed passed passed passed passed passed passed"
 
 /// Runs the stages in place of the test, in a process that a test started for it. Where a file `faults` is beside the ask, a fault ends the process once it holds something.
-priv fn be_the_run() needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix } {
+priv fn be_the_run() needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, KernelPosix, std.os.Libc } {
     if std.sys.Env.var(KERNEL_PART_VARIABLE) is .Some(part) { be_the_kernel(part, std.sys.Env.var(KERNEL_HERE_VARIABLE) ?? "") }
     let .Some(asked) = std.sys.Env.var(RUN_ASK_VARIABLE) else { return }
     std.sys.Process.ignore_sigpipe()
@@ -388,8 +388,10 @@ priv fn WholeAsk.after_request(ask: WholeAsk, tables: str) -> AfterRequest fails
 }
 
 /// A kernel at work under its lifeline, in place of the test, every thread it may use busy and a table half written: `long` for as long as it is let, and `short` for a moment, after which it exits 0. As `program` it is the kernel's own program, held at a pipe that nothing is written to. It says that it has begun, and one with no lifeline exits at once.
-priv fn be_the_kernel(part: str, here: str) needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix } {
-    let .Some(life) = ams_kernel.DriverLine.given() else {
+priv fn be_the_kernel(part: str, here: str) needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, std.os.Libc } {
+    let line: Option<std.os.Fd> = if ams_kernel.lifeline_number() is .Some(number) { .Some(std.os.from_raw(number)) } else { .None }
+    let given: Option<ams_kernel.DriverLine> = if line is .Some(held) { ams_kernel.DriverLine.given(held) } else { .None }
+    let .Some(life) = given else {
         ams_sweep.Posix.exit_now(9)
         assert false
     }
@@ -401,14 +403,14 @@ priv fn be_the_kernel(part: str, here: str) needs { std.sys.Host, std.tasks.Task
                 ams_sweep.Posix.exit_now(1)
             }
             let _ = try put_text("$here/ready.$pid", "")
-            ams_sweep.Posix.exit_now(ams_kernel.run(["derive-spec", "$here/held.pipe"]).to_i32())
+            ams_sweep.Posix.exit_now(ams_kernel.run(["derive-spec", "$here/held.pipe"], line).to_i32())
             std.tasks.Task.cancel(move limit)
         }
     }
     let staged = "$here/tables/settlement-$pid.tsv.partial"
     let _ = try put_text(staged, "half")
     scope {
-        let watch = fork { life.keep_watch([staged.clone()]) }
+        let watch = fork { if line is .Some(held) { life.keep_watch(held, [staged.clone()]) } }
         life.wait_for_watch()
         let end = std.sys.Clock.now() + (if part == "long" { KERNEL_LIVES_NS } else { 300_000_000 })
         std.tasks.parallel_for(std.tasks.Tasks.width()) { worker =>
@@ -419,6 +421,7 @@ priv fn be_the_kernel(part: str, here: str) needs { std.sys.Host, std.tasks.Task
         ams_sweep.Posix.exit_now(if part == "long" { 1 } else { 0 })
         std.tasks.Task.cancel(move watch)
     }
+    if move line is .Some(held) { let _ = std.os.into_raw(move held) }
 }
 
 /// A folder with everything a build of the fixture reads, and the directory it builds in.
@@ -449,7 +452,10 @@ pub fn WholeBench.after(bench: WholeBench, name: str) -> str { "i=0; until [ -e 
 /// The windows file of the table that the kernel builds over the fixture's spec, built in this process into `directory`: its head line, then its rows after their column names, which the set-table check holds to the spec. It is what `ams kernel build-tables <spec> <outdir> --inputs=kern-inventory-cli --windows=<path>` writes.
 priv fn whole_windows(directory: str) -> str needs { std.sys.Host, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, BuildError } {
     let spec = package_file("$MINI_BUILD/spec.json")
-    let status = ams_kernel.run(["build-tables", spec.clone(), directory.clone(), "--inputs=$WHOLE_STAMP", "--windows=$directory/windows.tsv"])
+    // A table built inside a test watches no lifeline: nothing here was started by a driver.
+    let line: Option<std.os.Fd> = .None
+    let status = ams_kernel.run(["build-tables", spec.clone(), directory.clone(), "--inputs=$WHOLE_STAMP", "--windows=$directory/windows.tsv"], line)
+    if move line is .Some(held) { let _ = std.os.into_raw(move held) }
     if status != 0 { fail build_failure("the kernel's table build over $spec exited $status") }
     std.sys.Fs.read_text("$directory/windows.tsv")?
 }
@@ -704,7 +710,7 @@ pub fn WholeEnd.stages(end: WholeEnd) -> str {
 }
 
 test "a run that passes writes every file, its branches beside each other, and its last summary after both" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix, std.os.Libc } {
         be_the_run()
         let dir = std.r#test.TempDir.with_prefix("ams-whole-green")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -758,7 +764,7 @@ test "a bench that writes over a file it shares leaves the file the other benche
 }
 
 test "a red before the tables are checked changes no head and starts no branch" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix, std.os.Libc } {
         be_the_run()
         let dir = std.r#test.TempDir.with_prefix("ams-whole-early")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -786,7 +792,7 @@ test "a red before the tables are checked changes no head and starts no branch" 
 }
 
 test "a head that cannot be committed ends both branches" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix, std.os.Libc } {
         be_the_run()
         let dir = std.r#test.TempDir.with_prefix("ams-whole-packing")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -809,7 +815,7 @@ pub fn WholeBench.refusing_page(bench: WholeBench, move ask: WholeAsk) -> WholeA
 }
 
 test "the red told is the first in order, whichever came first" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix, std.os.Libc } {
         be_the_run()
         let dir = std.r#test.TempDir.with_prefix("ams-whole-order")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -851,7 +857,7 @@ pub fn WholeBench.held_at(bench: WholeBench, move ask: WholeAsk, name: str) -> W
 }
 
 test "a red of the checks leaves the glyph chain to end" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix, std.os.Libc } {
         be_the_run()
         let dir = std.r#test.TempDir.with_prefix("ams-whole-goes-on")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -878,7 +884,7 @@ test "a red of the checks leaves the glyph chain to end" {
 }
 
 test "a font of an earlier build is not left to be swept as this run's" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix, std.os.Libc } {
         be_the_run()
         let dir = std.r#test.TempDir.with_prefix("ams-whole-font")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -891,7 +897,7 @@ test "a font of an earlier build is not left to be swept as this run's" {
 }
 
 test "a kernel past its limit, or dead, is a red of its stage" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix, std.os.Libc } {
         be_the_run()
         let dir = std.r#test.TempDir.with_prefix("ams-whole-limits")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -915,7 +921,7 @@ test "a kernel past its limit, or dead, is a red of its stage" {
 }
 
 test "a glyph chain past its limit ends the process" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix, std.os.Libc } {
         be_the_run()
         let dir = std.r#test.TempDir.with_prefix("ams-whole-chain")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -944,7 +950,7 @@ pub fn WholeBench.stopped_in(bench: WholeBench, verb: str, asked: i32) -> str ne
 }
 
 test "a stop before the tables are checked leaves the earlier font with its assignment" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix, std.os.Libc } {
         be_the_run()
         let dir = std.r#test.TempDir.with_prefix("ams-whole-stop")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -955,7 +961,7 @@ test "a stop before the tables are checked leaves the earlier font with its assi
 }
 
 test "a stop beside the checks ends both branches and leaves no summary of an earlier build's" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix, std.os.Libc } {
         be_the_run()
         let dir = std.r#test.TempDir.with_prefix("ams-whole-stops")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -969,7 +975,7 @@ test "a stop beside the checks ends both branches and leaves no summary of an ea
 }
 
 test "a stop is not waited out by a run that is held up" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix, std.os.Libc } {
         be_the_run()
         let dir = std.r#test.TempDir.with_prefix("ams-whole-grace")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -1047,7 +1053,7 @@ pub fn WholeBench.cut_off(bench: WholeBench, verbs: [str], part: str, faults: bo
 }
 
 test "a kernel ends with its run before the tables are made and while they are, and the next run passes" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix, std.os.Libc } {
         be_the_run()
         let dir = std.r#test.TempDir.with_prefix("ams-whole-cut")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -1061,7 +1067,7 @@ test "a kernel ends with its run before the tables are made and while they are, 
 }
 
 test "the kernels that check the tables end with their run, one alone and two at once, and the next run passes" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix, std.os.Libc } {
         be_the_run()
         let dir = std.r#test.TempDir.with_prefix("ams-whole-cut-checks")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -1081,7 +1087,7 @@ test "the kernels that check the tables end with their run, one alone and two at
 }
 
 test "the kernels of a run that lives work under their lifeline to their ends" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix, std.os.Libc } {
         be_the_run()
         let dir = std.r#test.TempDir.with_prefix("ams-whole-line")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -1094,7 +1100,7 @@ test "the kernels of a run that lives work under their lifeline to their ends" {
 }
 
 test "a run that a fault ends leaves no summary of an earlier build's, and the next run is none the worse" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix, std.os.Libc } {
         be_the_run()
         let dir = std.r#test.TempDir.with_prefix("ams-whole-fault")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -1103,7 +1109,7 @@ test "a run that a fault ends leaves no summary of an earlier build's, and the n
 }
 
 test "a run that is killed leaves no summary of an earlier build's, and the next run is none the worse" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix, std.os.Libc } {
         be_the_run()
         let dir = std.r#test.TempDir.with_prefix("ams-whole-kill")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -1112,7 +1118,7 @@ test "a run that is killed leaves no summary of an earlier build's, and the next
 }
 
 test "a kernel that outlives its run holds the caller's lock, and nothing else of the caller's" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix, std.os.Libc } {
         be_the_run()
         let dir = std.r#test.TempDir.with_prefix("ams-whole-lock")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -1144,7 +1150,7 @@ test "a kernel that outlives its run holds the caller's lock, and nothing else o
 }
 
 test "a file that is not the run's own is refused before anything is written" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, KernelPosix, std.os.Libc } {
         be_the_run()
         let dir = std.r#test.TempDir.with_prefix("ams-whole-own")?
         defer std.r#test.TempDir.close_quiet(move dir)

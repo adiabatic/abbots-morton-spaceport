@@ -192,7 +192,7 @@ def test_the_tables_digest_covers_the_table_build_and_not_the_font(definitions, 
     assert font.isdisjoint(definitions[name] for name in tables - homes)
 
 
-# What the homes of the tables' digest (`TABLE_HOMES`) name and it does not cover: the commands that `main` and `dispatch` hand a command line to; and, of a run, the requests of its parts but the table build's, which hold nothing the table build reads, the parts of its watch and its log that keep no table's files, the outgoing check, and the write of its summary, which comes once the tables are made. None of them writes a table file but `build`, which does so by a home, `run_stages`, whose request holds nothing that changes a table but the spec dump.
+# What the homes of the tables' digest (`TABLE_HOMES`) name and it does not cover: the commands that `main` and `dispatch` hand a command line to, and what hands `ams kernel`'s the descriptor of its lifeline (`run_kernel`); and, of a run, the requests of its parts but the table build's, which hold nothing the table build reads, the parts of its watch and its log that keep no table's files, the outgoing check, and the write of its summary, which comes once the tables are made. None of them writes a table file but `build`, which does so by a home, `run_stages`, whose request holds nothing that changes a table but the spec dump.
 TABLE_HOMES_NAME = {
     "ams_build.AfterRequest",
     "ams_build.FileOutcome",
@@ -222,6 +222,7 @@ TABLE_HOMES_NAME = {
     "ams_build.replay_command",
     "ams_build.resettle_command",
     "ams_build.run_compile",
+    "ams_build.run_kernel",
     "ams_build.status_command",
     "ams_build.sweep_facts_command",
     "ams_spec.run",
@@ -230,7 +231,7 @@ TABLE_HOMES_NAME = {
     "ams_sweep.run",
     "ams_sweep.write_err",
 }
-# What the homes of the digest of the font's code (`SWEEP_HOMES`) name and it does not cover: what runs commands of the builder and of `ams sweep` that make no font and sweep none, `ams build` among them, whose stages the entries hold and whose gates and stamps make nothing a sweep reads, and what `ams conform` finds the checkout and the program by, holds the build by while it reads it, and tells its end by.
+# What the homes of the digest of the font's code (`SWEEP_HOMES`) name and it does not cover: what runs commands of the builder and of `ams sweep` that make no font and sweep none, `ams build` among them, whose stages the entries hold and whose gates and stamps make nothing a sweep reads, what hands `ams kernel`'s command line the descriptor of its lifeline (`run_kernel`), and what `ams conform` finds the checkout and the program by, holds the build by while it reads it, and tells its end by.
 SWEEP_HOMES_NAME = {
     "ams_build.BuildLock.reading",
     "ams_build.BuildLock.release",
@@ -254,6 +255,7 @@ SWEEP_HOMES_NAME = {
     "ams_build.replay_command",
     "ams_build.resettle_command",
     "ams_build.run_compile",
+    "ams_build.run_kernel",
     "ams_build.running_program",
     "ams_build.status_command",
     "ams_build.sweep_facts_command",

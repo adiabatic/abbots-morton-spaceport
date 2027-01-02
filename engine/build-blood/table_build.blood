@@ -94,7 +94,7 @@ pub struct RunGuard {
     priv kept: std.sync.Latch,
 }
 
-pub fn RunGuard.open() -> RunGuard needs { ams_sweep.Posix, KernelPosix, std.sys.Fs, std.sys.Poll } {
+pub fn RunGuard.open() -> RunGuard needs { ams_sweep.Posix, KernelPosix, std.sys.Poll } {
     // What the caller handed over is asked for before anything is opened here.
     let handed = handed_files()
     let line = try open_lifeline()
@@ -297,7 +297,7 @@ pub fn answer_run(text: str, limit: u64) needs { ams_sweep.Posix, std.sys.Clock 
 }
 
 /// Holds a build to the rule that every file it writes is a file of its own, over the request named `request_name` and, for a run that read it and the dump from files, what stood at the two (`read`).
-pub fn own_run_files(request_name: str, read: Option<(std.sys.Stat, std.sys.Stat)>, request: TableRequest) needs { std.sys.Fs, std.sys.Env, KernelPosix } fails { RunFailure } {
+pub fn own_run_files(request_name: str, read: Option<(std.sys.Stat, std.sys.Stat)>, request: TableRequest) needs { ams_sweep.Posix, std.sys.Fs, std.sys.Env, KernelPosix } fails { RunFailure } {
     let claim = ams_sweep.path_in(request.claims, FOLD_CLAIM_NAME)
     // Each file is held to the ones before it, so what the run writes comes after what it reads.
     let held: Vec<HeldFile> = []

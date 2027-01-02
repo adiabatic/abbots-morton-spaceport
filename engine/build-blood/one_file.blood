@@ -48,7 +48,7 @@ priv fn file_place(path: str) -> Option<FilePlace> needs { std.sys.Fs } fails { 
 }
 
 /// The device and inode of the file at `path`, of which the system says `stat` and whose path with every link followed is `real`. A path under `/dev/fd` has a device of its own and the low half of the inode, so there the file that is open on the descriptor is asked: opening such a path duplicates the descriptor, which neither waits nor truncates.
-priv fn inode_reached(path: str, stat: std.sys.Stat, real: Option<str>) -> (u64, u64) needs { ams_sweep.Posix, std.sys.Fs } {
+priv fn inode_reached(path: str, stat: std.sys.Stat, real: Option<str>) -> (u64, u64) needs { ams_sweep.Posix } {
     let followed = (real ?? path).clone()
     if followed == "/dev/fd" || followed.starts_with("/dev/fd/") {
         for flags in [std.os.O_WRONLY, std.os.O_RDONLY] {
@@ -111,7 +111,7 @@ pub fn staging_reach(path: str) -> FileReach needs { std.sys.Fs } fails { std.sy
 }
 
 /// This process's standard output and error by their names, each with what is open on it.
-pub fn own_stream_reaches() -> Vec<(str, FileReach)> needs { std.sys.Fs } {
+pub fn own_stream_reaches() -> Vec<(str, FileReach)> needs { ams_sweep.Posix } {
     let out: Vec<(str, FileReach)> = []
     for stream in [(1i32, "stdout"), (2i32, "stderr")] {
         let held = try stat_open(stream.0)

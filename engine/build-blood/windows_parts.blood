@@ -88,25 +88,32 @@ pub fn FileId.at(path: str) -> Option<FileId> needs { std.sys.Fs } fails { Parts
     }
 }
 
-/// What the system says of an open file.
-priv fn stat_open(fd: i32) -> std.sys.Stat needs { std.sys.Fs } fails { std.sys.IoError } {
-    let file = std.os.from_raw(fd)
-    let found = try std.sys.Fs.stat_fd(file)
-    let _ = std.os.into_raw(move file)
-    match found {
-        .Ok(stat) => stat,
-        .Err(error) => fail error,
+/// What the system says of an open file, as `std.sys.Fs.stat_fd` answers it on the machine: the file's `fstat` read by the standard library's one reading of a `struct stat`, or an error that names no path.
+priv fn stat_open(fd: i32) -> std.sys.Stat needs { ams_sweep.Posix } fails { std.sys.IoError } {
+    let found = std.sys.zero_stat()
+    let code = try {
+        ams_sweep.Posix.fstat_c(fd, mut found)?
+        0
+    } catch {
+        std.os.Errno { code } => code,
     }
+    if code != 0 { fail std.sys.io_of(code, "") }
+    std.sys.stat_meta(found)
 }
 
-priv fn file_id_of(path: str, fd: i32) -> FileId needs { std.sys.Fs } fails { PartsError } {
-    FileId.of(stat_open(fd) catch { std.sys.IoError { kind, .. } => fail parts_io(path, kind) })
+/// The file open at `fd`, which this writer made at `path`. It is refused where `path` leads to another file or to none, since the rename that follows goes by the name.
+priv fn file_id_of(path: str, fd: i32) -> FileId needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+    let file = FileId.of(stat_open(fd) catch { std.sys.IoError { kind, .. } => fail parts_io(path, kind) })
+    let there = FileId.at(path)?
+    if there is .None { fail PartsError { fault: .Missing, message: "$path is missing where this pass wrote it" } }
+    if there != .Some(file) { fail PartsError { fault: .Value, message: "$path is not the file this pass wrote" } }
+    file
 }
 
 priv fn close_file(fd: i32) needs { ams_sweep.Posix } { if fd >= 0 { let _ = ams_sweep.Posix.close(fd) } }
 
 /// Opens a regular file to read it and answers its descriptor, which the caller closes, with which file it is. Anything else that stands there is refused.
-priv fn open_part_file(path: str) -> (i32, FileId) needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+priv fn open_part_file(path: str) -> (i32, FileId) needs { ams_sweep.Posix } fails { PartsError } {
     let fd = ams_sweep.open_file(path, std.os.O_RDONLY | std.os.O_NONBLOCK, 0) catch { std.os.Errno { code } => fail parts_errno(path, std.os.Errno { code }) }
     let found = try stat_open(fd)
     match found {
@@ -123,7 +130,7 @@ priv fn open_part_file(path: str) -> (i32, FileId) needs { ams_sweep.Posix, std.
 }
 
 /// The bytes of a regular file.
-pub fn read_part_file(path: str) -> Vec<u8> needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+pub fn read_part_file(path: str) -> Vec<u8> needs { ams_sweep.Posix } fails { PartsError } {
     let (fd, file) = open_part_file(path)?
     defer close_file(fd)
     let bytes: Vec<u8> = []
@@ -478,7 +485,7 @@ pub fn parse_head(raw: [u8], output: str) -> Head fails { PartsError } {
 }
 
 /// The head of `output` under `directory`, or None where there is none.
-pub fn read_head(directory: str, output: str) -> Option<Head> needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+pub fn read_head(directory: str, output: str) -> Option<Head> needs { ams_sweep.Posix } fails { PartsError } {
     let raw = try read_part_file(head_path(directory, output))
     match raw {
         .Ok(bytes) => .Some(parse_head(bytes, output)?),
@@ -503,7 +510,7 @@ priv fn hash_open(fd: i32) -> str needs { ams_sweep.Posix } fails { std.os.Errno
 }
 
 /// The SHA-256 of a regular file, and which file it was as its read began, so that a write during or after the read shows as another.
-pub fn hashed_file(path: str) -> (str, FileId) needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+pub fn hashed_file(path: str) -> (str, FileId) needs { ams_sweep.Posix } fails { PartsError } {
     let (fd, file) = open_part_file(path)?
     defer close_file(fd)
     let sha256 = hash_open(fd) catch { std.os.Errno { code } => fail parts_errno(path, std.os.Errno { code }) }
@@ -511,7 +518,7 @@ pub fn hashed_file(path: str) -> (str, FileId) needs { ams_sweep.Posix, std.sys.
 }
 
 /// The SHA-256 of a regular file.
-pub fn parts_file_sha256(path: str) -> str needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+pub fn parts_file_sha256(path: str) -> str needs { ams_sweep.Posix } fails { PartsError } {
     let (sha256, _) = hashed_file(path)?
     sha256
 }
@@ -530,7 +537,7 @@ pub fn OpenParts.close(mut opened: OpenParts) needs { ams_sweep.Posix } {
 }
 
 /// Opens one part of a head and checks it, for [`open_parts`].
-priv fn open_checked_part(directory: str, part: Part, sha256: bool) -> (i32, FileId) needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+priv fn open_checked_part(directory: str, part: Part, sha256: bool) -> (i32, FileId) needs { ams_sweep.Posix } fails { PartsError } {
     let path = ams_sweep.path_in(directory, part.name)
     let (fd, file) = open_part_file(path) catch {
         PartsError { fault, message } => {
@@ -548,7 +555,7 @@ priv fn open_checked_part(directory: str, part: Part, sha256: bool) -> (i32, Fil
 }
 
 /// Opens every part that `head` lists and checks it against what the head records: its size always, and its SHA-256 where `sha256` says so. A part that is missing or differs is a [`PartsFault.Head`].
-pub fn open_parts(directory: str, head: Head, sha256: bool) -> OpenParts needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+pub fn open_parts(directory: str, head: Head, sha256: bool) -> OpenParts needs { ams_sweep.Posix } fails { PartsError } {
     let opened = OpenParts { handles: [], files: [] }
     for number in 0..head.part_count() {
         let one = try open_checked_part(directory, head.part(number), sha256)
@@ -644,11 +651,15 @@ pub fn StagedPart.write(mut part: StagedPart, bytes: [u8]) needs { ams_sweep.Pos
     part.writer.write(bytes) catch { std.os.Errno { code } => fail parts_errno(part.staging, std.os.Errno { code }) }
 }
 
-/// Gives up a part that is not whole.
-pub fn StagedPart.abandon(mut part: StagedPart) needs { ams_sweep.Posix } {
-    close_file(part.fd)
-    ams_sweep.remove_file_quietly(part.staging)
+/// Closes the staging file open at `fd`, which is given up, and deletes it while `path` is still that file, so that what another writer put there stays.
+priv fn give_up_staging(path: str, fd: i32) needs { ams_sweep.Posix, std.sys.Fs } {
+    let held = try stat_open(fd)
+    close_file(fd)
+    if held is .Ok(found) { let _ = try remove_own(path, FileId.of(found)) }
 }
+
+/// Gives up a part that is not whole.
+pub fn StagedPart.abandon(mut part: StagedPart) needs { ams_sweep.Posix, std.sys.Fs } { give_up_staging(part.staging, part.fd) }
 
 pub fn StagedPart.finish(mut part: StagedPart) -> (str, FileId) needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
     let sha256 = part.writer.finish() catch { std.os.Errno { code } => fail parts_errno(part.staging, std.os.Errno { code }) }
@@ -818,7 +829,7 @@ pub fn windows_head_file(directory: str, config: str) -> str { ams_sweep.path_in
 pub fn head_file_staging(directory: str, config: str) -> str { "${windows_head_file(directory, config)}$HEAD_FILE_STAGING_SUFFIX" }
 
 /// One configuration's windows head. Where there is none it is the refusal of a missing file.
-pub fn windows_head(directory: str, config: str) -> Head needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+pub fn windows_head(directory: str, config: str) -> Head needs { ams_sweep.Posix } fails { PartsError } {
     let found = read_head(directory, windows_output(config))?
     match move found {
         .Some(head) => move head,
@@ -827,7 +838,7 @@ pub fn windows_head(directory: str, config: str) -> Head needs { ams_sweep.Posix
 }
 
 /// One configuration's windows head, and its head file's line, once the head file is checked against the name, the size and the SHA-256 that the head records. A head file that differs is one that a build wrote and never committed a head over.
-pub fn read_head_line(directory: str, config: str) -> (Head, Vec<u8>) needs { ams_sweep.Posix, std.sys.Fs } fails { PartsError } {
+pub fn read_head_line(directory: str, config: str) -> (Head, Vec<u8>) needs { ams_sweep.Posix } fails { PartsError } {
     let head = windows_head(directory, config)?
     let name = head_file_name(config)
     let doc = ams_kernel.parse_json(head.stamps) catch { ams_kernel.JsonError { message } => fail value_fault(message) }

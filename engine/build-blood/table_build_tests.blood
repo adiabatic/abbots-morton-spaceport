@@ -760,13 +760,13 @@ test "a file that is two is refused before anything is written" {
 priv fn TableStand.held(stand: TableStand, name: str) -> HeldFile needs { std.sys.Fs } { HeldFile { what: "spec", path: "${stand.root}/$name", found: stat_there("${stand.root}/$name"), written: false } }
 
 /// How a run's files are refused, or nothing.
-priv fn owned(directory: str, held: [HeldFile]) -> str needs { std.sys.Fs, KernelPosix } {
+priv fn owned(directory: str, held: [HeldFile]) -> str needs { ams_sweep.Posix, std.sys.Fs, KernelPosix } {
     let checked = try own_files(directory, held)
     if checked is .Err(refusal) { "${if refusal.in_tables { "in the tables: " } else { "" }}${refusal.message}" } else { "" }
 }
 
 /// How a run whose standard output is the descriptor `stdout` is refused, or nothing.
-priv fn owned_beside(directory: str, held: [HeldFile], stdout: i32) -> str needs { std.sys.Fs, KernelPosix } {
+priv fn owned_beside(directory: str, held: [HeldFile], stdout: i32) -> str needs { ams_sweep.Posix, std.sys.Fs, KernelPosix } {
     let checked = try own_files_beside(directory, held, [(stdout, "stdout")])
     if checked is .Err(refusal) { "${if refusal.in_tables { "in the tables: " } else { "" }}${refusal.message}" } else { "" }
 }
@@ -1182,7 +1182,7 @@ test "an answer's lines hold the fields that were asked for" {
 }
 
 test "small inputs share one worker, and large ones get more" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, ams_sweep.Posix } {
         assert shared_sizes([10, 20, 30]) == [3]
         assert shared_sizes([2 * FEED_SHARE, 10, 20]) == [1, 1, 1]
         assert shared_sizes([FEED_SHARE, 10, 20]) == [1, 2]
@@ -1190,7 +1190,7 @@ test "small inputs share one worker, and large ones get more" {
 }
 
 /// How many inputs each worker gets of inputs of these sizes.
-priv fn shared_sizes(sizes: [u64]) -> Vec<u64> needs { std.sys.Fs } {
+priv fn shared_sizes(sizes: [u64]) -> Vec<u64> needs { ams_sweep.Posix } {
     let feeds: Vec<KernelFeed> = []
     for size in sizes { feeds.push(KernelFeed { label: "bytes", input: .Bytes { bytes: Vec.zeroed_u8(size) }, sink: -1 }) }
     let out: Vec<u64> = []

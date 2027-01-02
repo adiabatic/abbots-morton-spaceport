@@ -1,20 +1,25 @@
 // Which lifeline a process takes from its environment, and what the end of one deletes. What a kernel answers under one, and that it ends with its driver, is tested where drivers are (`build-blood/lifeline_tests.blood`, `build-blood/run_whole_tests.blood`).
 namespace ams_kernel
 
-/// The descriptor a process whose variable holds `named` watches.
+/// The number of the descriptor that a process whose variable holds `named` takes for its lifeline.
 priv fn lifeline_under(named: str) -> Option<i32> needs { std.sys.Host } fails { std.Malformed } {
-    provide { std.sys.Env.Fixed(std.sys.EnvMap.empty().set(LIFELINE_VARIABLE, named)?) } { lifeline_given() }
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.empty().set(LIFELINE_VARIABLE, named)?) } { lifeline_number() }
 }
 
-test "a variable that names no open pipe is no lifeline" {
+test "a variable that names no descriptor past the standard streams is no lifeline, and neither is an open file" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let dir = std.r#test.TempDir.with_prefix("ams-lifeline")?
         defer std.r#test.TempDir.close_quiet(move dir)
         std.sys.write_text("${dir.path()}/file", "")?
-        let file = std.os.into_raw(std.sys.Fs.open("${dir.path()}/file", .Read)?)
-        for named in ["", "0", "1", "2", "-1", "x", "/dev/fd/9", "9999", "4294967299", "99999999999999999999", "$file"] { assert lifeline_under(named)?.is_none() }
-        std.sys.Fs.close_quiet(std.os.from_raw(file))
-        provide { std.sys.Env.Empty } { assert DriverLine.given().is_none() }
+        let file = std.sys.Fs.open("${dir.path()}/file", .Read)?
+        let number = file.borrow().raw_fd()
+        let given = DriverLine.given(file)
+        std.sys.Fs.close_quiet(move file)
+        assert given.is_none()
+        for named in ["", "0", "1", "2", "-1", "x", "/dev/fd/9", "4294967299", "99999999999999999999"] { assert lifeline_under(named)?.is_none() }
+        // Whether a pipe is open there is for the descriptor to tell; one where nothing is open is held to that in `build-blood/lifeline_tests.blood`.
+        assert lifeline_under("9999")? == .Some(9999) && lifeline_under("$number")? == .Some(number)
+        provide { std.sys.Env.Empty } { assert lifeline_number().is_none() }
     }
 }
 

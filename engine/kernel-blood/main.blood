@@ -366,19 +366,24 @@ priv fn run_planned(command: str, flags: Flags) -> u8 needs { std.sys.Host, std.
     }
 }
 
-/// Runs the kernel over its arguments, and answers its exit status.
-pub fn run(arguments: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
+/// Runs the kernel over its arguments, and answers its exit status. `line` is the descriptor whose number the environment names as the lifeline ([`lifeline_number`]), which the caller keeps open until the kernel ends.
+pub fn run(arguments: [str], line: Option<std.os.Fd>) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
     let planned: Option<Flags> = if arguments.is_empty() { .None } else { plan(arguments[0], arguments[1..]) }
     let .Some(flags) = planned else {
         std.sys.Stdio.eprintln(USAGE)
         return 2
     }
-    let .Some(life) = DriverLine.given() else { return run_planned(arguments[0], flags) }
-    let staged: Vec<str> = if arguments[0] == "build-tables" { staged_tables(flags) } else { [] }
-    scope {
-        let watch = fork { life.keep_watch(staged) }
-        defer std.tasks.Task.cancel(move watch)
-        life.wait_for_watch()
-        run_planned(arguments[0], flags)
+    if line is .Some(held) {
+        if DriverLine.given(held) is .Some(life) {
+            let staged: Vec<str> = if arguments[0] == "build-tables" { staged_tables(flags) } else { [] }
+            let status = scope {
+                let watch = fork { life.keep_watch(held, staged) }
+                defer std.tasks.Task.cancel(move watch)
+                life.wait_for_watch()
+                run_planned(arguments[0], flags)
+            }
+            return status
+        }
     }
+    run_planned(arguments[0], flags)
 }

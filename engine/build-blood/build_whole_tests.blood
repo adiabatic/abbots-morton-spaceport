@@ -9,7 +9,7 @@ priv const TAKES: str = "for given; do case $$given in /dev/fd/*) cat \"$$given\
 priv const AFTER_INVENTORY: str = "i=0; until grep -q '^.t. kern_inventory ' \"$$here/../errors\" || [ $$((i=i+1)) -gt 3000 ]; do sleep 0.02; done\n"
 
 test "a build that passes leaves its records, and takes the last one's back before it changes anything" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-build-green")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -50,7 +50,7 @@ test "a build that passes leaves its records, and takes the last one's back befo
 }
 
 test "data edited while the build runs leaves no record, whatever the edit, and the build passes" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-build-moved")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -84,7 +84,7 @@ test "data edited while the build runs leaves no record, whatever the edit, and 
 }
 
 test "a program that is built again while the build runs vouches for nothing, whatever it holds" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-build-relinked")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -103,7 +103,7 @@ test "a program that is built again while the build runs vouches for nothing, wh
 }
 
 test "a red of the run's own leaves no record, and the build after it runs the kernel" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-build-run-red")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -137,7 +137,7 @@ test "a red of the run's own leaves no record, and the build after it runs the k
 }
 
 test "a gate's red keeps the run's files and lets the next build reuse the tables" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-build-gate-red")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -171,7 +171,7 @@ test "a gate's red keeps the run's files and lets the next build reuse the table
 }
 
 test "pins that cannot be checked are a gate that failed, and the tables are the sources' all the same" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-build-pins")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -185,7 +185,7 @@ test "pins that cannot be checked are a gate that failed, and the tables are the
 }
 
 test "a red outgoing check changes nothing, and the last build's records stand" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-build-outgoing")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -211,7 +211,7 @@ test "a red outgoing check changes nothing, and the last build's records stand" 
 }
 
 test "sources that are refused are a red of the load, which changes nothing, and a warning is a line of its own" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-build-load")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -241,7 +241,7 @@ test "sources that are refused are a red of the load, which changes nothing, and
 }
 
 test "a stop at the gates ends the build with no record, up to the moment the first is written" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-build-stop")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -280,7 +280,7 @@ test "a stop at the gates ends the build with no record, up to the moment the fi
 }
 
 test "candidate rune files are built beside the checkout's build, held to every gate, and leave no record" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-build-candidates")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -327,7 +327,7 @@ test "candidate rune files are built beside the checkout's build, held to every 
 }
 
 test "a run that cannot begin is a red that says nothing changed" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-build-refused")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -344,7 +344,7 @@ test "a run that cannot begin is a red that says nothing changed" {
 }
 
 test "a build of a few runes says so in its stamps" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-build-alphabet")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -367,7 +367,7 @@ test "a build of a few runes says so in its stamps" {
 }
 
 test "a build is asked for from anywhere, its own directory among them" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-build-place")?
         defer std.r#test.TempDir.close_quiet(move dir)

@@ -39,7 +39,7 @@ priv fn sorted_names_in(directory: str) -> Vec<str> needs { std.sys.Fs } fails {
 }
 
 /// The names one table's files have in a directory that lists `names`: its settlement and join tables, its windows head and head file, the staging name of each of those but the head's, every part a readable head lists, and every other file named for it, whether or not each is there.
-priv fn config_table_files(directory: str, names: [str], config: str) -> Vec<str> needs { ams_sweep.Posix, std.sys.Fs } fails { BuildError } {
+priv fn config_table_files(directory: str, names: [str], config: str) -> Vec<str> needs { ams_sweep.Posix } fails { BuildError } {
     let output = windows_output(config)
     let head_file = head_file_name(config)
     let files: Vec<str> = [settlement_name(config), joins_name(config), head_name(output), head_file.clone(), "$head_file$HEAD_FILE_STAGING_SUFFIX", staging_path(settlement_name(config)), staging_path(joins_name(config))]
@@ -160,10 +160,10 @@ priv fn names_output(reached: str, place: str, there: bool) -> bool {
 }
 
 /// Holds the run to the rule that every file it writes is a file of its own, before it writes any: no name the run may write or delete under `directory` (a table file's, whatever its configuration, the record's, or a staging name of either) leads to a file in `held`, to the process's own standard output or error, or to the file another of them leads to, and none that stands there is a link or anything but a regular file. Nor is a file in `held` that the run writes, or a stream of its own that is a file, another file in `held`; the two streams may be one. A path in `held` that is a link to nothing is refused, since what the run makes may be what it leads to. A directory that is not there yet is known by where it will be. Names are compared in lower case, so two that one volume takes for one file are refused on every volume; what stands at a name is told by its device and inode, however the caller spelled the way to it. A staging name is left to its writer, which unlinks what is there and makes its own.
-pub fn own_files(directory: str, held: [HeldFile]) needs { std.sys.Fs, KernelPosix } fails { FilesRefusal } { own_files_beside(directory, held, [(1, "stdout"), (2, "stderr")])? }
+pub fn own_files(directory: str, held: [HeldFile]) needs { ams_sweep.Posix, std.sys.Fs, KernelPosix } fails { FilesRefusal } { own_files_beside(directory, held, [(1, "stdout"), (2, "stderr")])? }
 
 /// [`own_files`], of a run whose own streams are these descriptors.
-priv fn own_files_beside(directory: str, held: [HeldFile], outputs: [(i32, str)]) needs { std.sys.Fs, KernelPosix } fails { FilesRefusal } {
+priv fn own_files_beside(directory: str, held: [HeldFile], outputs: [(i32, str)]) needs { ams_sweep.Posix, std.sys.Fs, KernelPosix } fails { FilesRefusal } {
     let there = is_resolved(directory)
     let place = resolved_path(directory)
     let known: Vec<KnownFile> = []
@@ -316,7 +316,7 @@ pub struct HeadLine {
 }
 
 /// The windows head beside its head file's line re-stamped with `inputs`, before a pass that reuses its tables writes anything.
-pub fn restamped_line(directory: str, inputs: str) -> HeadLine needs { ams_sweep.Posix, std.sys.Fs } fails { BuildError } {
+pub fn restamped_line(directory: str, inputs: str) -> HeadLine needs { ams_sweep.Posix } fails { BuildError } {
     let config = ams_kernel.EVERY_SET
     let (head, line) = read_head_line(directory, config) catch { PartsError { message, .. } => fail build_failure(message) }
     let .Some(stamped) = head.stamp(WINDOWS_INPUTS_STAMP) else { fail build_failure("the windows head records no stamp") }

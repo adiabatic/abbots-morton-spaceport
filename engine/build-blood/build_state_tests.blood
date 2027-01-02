@@ -18,7 +18,7 @@ priv fn BuildBench.green(bench: BuildBench) -> GreenRecord needs { std.sys.Fs } 
 }
 
 test "a build does nothing, the font alone or everything, as what moved since the last green one asks" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-state-need")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -47,7 +47,7 @@ test "a build does nothing, the font alone or everything, as what moved since th
 }
 
 test "files that are not the last green build's are made again, by the least that makes them" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-state-files")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -68,7 +68,7 @@ test "files that are not the last green build's are made again, by the least tha
 }
 
 test "a red leaves the green record as far as the files on disk are still its own" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-state-red")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -110,7 +110,7 @@ test "a red leaves the green record as far as the files on disk are still its ow
 }
 
 test "a build that waited for others starts over the sources as they are then, and not by a program built meanwhile" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-state-waited")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -141,7 +141,7 @@ test "a build that waited for others starts over the sources as they are then, a
 }
 
 test "a build files its end in the journal, or tells it to the cycle that started it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-state-journal")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -171,7 +171,7 @@ test "a build files its end in the journal, or tells it to the cycle that starte
 }
 
 test "a green build that nothing may vouch for says so, and the last one's record does not vouch for its files" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-state-unrecorded")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -217,7 +217,7 @@ test "a green build that nothing may vouch for says so, and the last one's recor
 }
 
 test "a build that is stopped before it replaces anything leaves the last one as it was" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-state-stopped")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -257,7 +257,7 @@ test "a build that is stopped before it replaces anything leaves the last one as
 }
 
 test "the shipped fonts are replaced together, or not at all where the Senior is stale once the build lets go" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-state-fonts")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -294,7 +294,7 @@ test "the shipped fonts are replaced together, or not at all where the Senior is
 }
 
 test "a build that is killed leaves nothing that vouches for its files, and its lock lasts as long as its kernel" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-state-killed")?
         defer std.r#test.TempDir.close_quiet(move dir)
@@ -354,7 +354,7 @@ priv fn BuildBench.status(bench: BuildBench) -> (str, str) needs { std.sys.Host,
 }
 
 test "the status says what a build would do, and the Senior is published only while it is what the sources make" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix, std.os.Libc } {
         be_the_bench()
         let dir = std.r#test.TempDir.with_prefix("ams-state-status")?
         defer std.r#test.TempDir.close_quiet(move dir)
