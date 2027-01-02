@@ -4,7 +4,7 @@ namespace ams_build
 priv fn record_told(program: str) -> str needs { std.sys.Fs } {
     let read = try ProgramRecord.read(program)
     match move read {
-        .Ok(held) => "${held.code} ${held.compiler} ${held.driver} ${held.kernel} ${held.sweep}",
+        .Ok(held) => "${held.code} ${held.compiler} ${held.driver} ${held.kernel} ${held.sweep} ${held.resettle}",
         .Err(error) => error.message,
     }
 }
@@ -18,10 +18,10 @@ test "the program's record is read whole, and only as this program's" {
         let own = ams_kernel.sha256_hex(std.bytes.of_str("a program"))
         let path = record_path(program, own)
         assert record_told(program) == "nothing at $path says what this program was compiled from; run `make ams`"
-        let record = ProgramRecord { sources: "s", binary: own.clone(), compiler: "clang 19", code: "c", driver: "d", kernel: "k", sweep: "w" }
+        let record = ProgramRecord { sources: "s", binary: own.clone(), compiler: "clang 19", code: "c", driver: "d", kernel: "k", sweep: "w", resettle: "r" }
         std.sys.write_text(path, record.text())?
-        assert record_told(program) == "c clang 19 d k w"
-        for text in [record.text().replace("\"driver\":\"d\",", ""), record.text().replace(own, "ffff"), record.text().replace(RECORD_FORMAT, "ams-record/0"), "[]"] {
+        assert record_told(program) == "c clang 19 d k w r"
+        for text in [record.text().replace("\"driver\":\"d\",", ""), record.text().replace(",\"resettle\":\"r\"", ""), record.text().replace(own, "ffff"), record.text().replace(RECORD_FORMAT, "ams-record/0"), "[]"] {
             std.sys.write_text(path, text)?
             assert record_told(program) == "$path is not this program's record; delete it and run `make ams`"
         }
@@ -87,23 +87,81 @@ priv fn listing(names: [str]) -> str {
 
 test "the code is read whole, and not at all while a test does not compile" {
     let every: Vec<str> = []
-    for list in [TABLE_ENTRIES.to_vec(), TABLE_HOMES.to_vec(), SWEEP_ENTRIES.to_vec(), SWEEP_HOMES.to_vec()] { for name in list { if !every.contains(name) { every.push(name.clone()) } } }
+    for list in [TABLE_ENTRIES.to_vec(), TABLE_HOMES.to_vec(), SWEEP_ENTRIES.to_vec(), SWEEP_HOMES.to_vec(), RESETTLE_ENTRIES.to_vec()] { for name in list { if !every.contains(name) { every.push(name.clone()) } } }
     every.push("ams_build.never")
-    let shown = "{\"ok\":true,\"items\":[${listing(every)}]}"
+    let checking = "{\"name\":\"ams_kernel.deep\",\"hash\":\"1\",\"file\":\"${CHECK_ONLY_KERNEL_FILES[0]}\"},{\"name\":\"ams_build.resettle_told\",\"hash\":\"1\",\"file\":\"${RESETTLE_FILES[0]}\"}"
+    let shown = "{\"ok\":true,\"items\":[$checking,${listing(every)}]}"
     let reached = "{\"dead\":{\"dead\":[{\"name\":\"ams_build.never\"}],\"test_only\":[]}}"
     let refused = "{\"ok\":false,\"diagnostics\":[\"type_mismatch\"]}"
-    let whole = read_code([ams_kernel.parse_json(shown)?, ams_kernel.parse_json("[]")?, ams_kernel.parse_json(reached)?, ams_kernel.parse_json(reached)?])?
+    let whole = read_code([ams_kernel.parse_json(shown)?, ams_kernel.parse_json("[]")?, ams_kernel.parse_json(reached)?, ams_kernel.parse_json(reached)?, ams_kernel.parse_json(reached)?])?
     let .Some(code) = move whole else { assert false }
-    assert code.definitions.len() == every.len() && code.past_tables.contains("ams_build.never") && code.past_sweep.len() == 1
+    assert code.definitions.len() == every.len() + 2 && code.past_tables.contains("ams_build.never") && code.past_sweep.len() == 1 && code.past_resettle.len() == 1
     // A type error in a test leaves the list of definitions and takes away what is reached.
-    assert read_code([ams_kernel.parse_json(shown)?, ams_kernel.parse_json("[]")?, ams_kernel.parse_json(refused)?, ams_kernel.parse_json(refused)?])? is .None
+    assert read_code([ams_kernel.parse_json(shown)?, ams_kernel.parse_json("[]")?, ams_kernel.parse_json(refused)?, ams_kernel.parse_json(refused)?, ams_kernel.parse_json(refused)?])? is .None
     // A flag that the compiler does not have is no error in a test.
-    let unknown = try read_code([ams_kernel.parse_json("{\"ok\":false,\"error\":\"bad_operand\",\"message\":\"show: no such flag\"}")?, ams_kernel.parse_json("[]")?, ams_kernel.parse_json(reached)?, ams_kernel.parse_json(reached)?])
+    let unknown = try read_code([ams_kernel.parse_json("{\"ok\":false,\"error\":\"bad_operand\",\"message\":\"show: no such flag\"}")?, ams_kernel.parse_json("[]")?, ams_kernel.parse_json(reached)?, ams_kernel.parse_json(reached)?, ams_kernel.parse_json(reached)?])
     assert unknown is .Err(BuildError { message }) && message.ends_with(" asks: show: no such flag")
+    let without = try read_code([ams_kernel.parse_json("{\"ok\":true,\"items\":[${listing(every)}]}")?, ams_kernel.parse_json("[]")?, ams_kernel.parse_json(reached)?, ams_kernel.parse_json(reached)?, ams_kernel.parse_json(reached)?])
+    assert without is .Err(BuildError { message }) && message == "`program_record.blood` names ${CHECK_ONLY_KERNEL_FILES[0]}, which defines nothing"
     let _ = every.pop()?
     let _ = every.pop()?
-    let lacks = try read_code([ams_kernel.parse_json("{\"ok\":true,\"items\":[${listing(every)}]}")?, ams_kernel.parse_json("[]")?, ams_kernel.parse_json(reached)?, ams_kernel.parse_json(reached)?])
+    let lacks = try read_code([ams_kernel.parse_json("{\"ok\":true,\"items\":[$checking,${listing(every)}]}")?, ams_kernel.parse_json("[]")?, ams_kernel.parse_json(reached)?, ams_kernel.parse_json(reached)?, ams_kernel.parse_json(reached)?])
     assert lacks is .Err(BuildError { message }) && message.ends_with(", which the packages do not define")
+}
+
+/// A definition of `file` named `name`.
+priv fn defined(name: str, file: str) -> Definition { Definition { name: name.clone(), file: file.clone(), hash: name.clone() } }
+
+/// The names that no entry of a digest reaches, among `all`, beside `reached`.
+priv fn past(all: [Definition], reached: [str]) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for one in all { if !reached.to_vec().contains(one.name) { let _ = out.insert(one.name.clone()) } }
+    out
+}
+
+/// The digest over the definitions of `all` named in `names`.
+priv fn over(shared: [str], all: [Definition], names: [str]) -> str {
+    let kept: Vec<Definition> = []
+    for one in all { if names.to_vec().contains(one.name) { kept.push(one.clone()) } }
+    definitions_digest(shared, kept, { _one => true })
+}
+
+test "each digest of the code is over the definitions it counts, each by its own entries and homes" {
+    let building = defined("ams_kernel.grain", "kernel-blood/grain.blood")
+    let check = defined("ams_kernel.deep", CHECK_ONLY_KERNEL_FILES[0])
+    let command = defined("ams_build.resettle_told", RESETTLE_FILES[0])
+    let tables = defined("ams_build.tabled", "build-blood/t.blood")
+    let swept = defined("ams_build.swept", "build-blood/s.blood")
+    let resettled = defined("ams_build.resettled", "build-blood/r.blood")
+    let main = defined("ams.main", "ams-blood/main.blood")
+    let stages = defined("ams_build.run_stages", "build-blood/stages.blood")
+    let staged = defined("ams_build.staged", "build-blood/stages.blood")
+    let conform = defined("ams_build.conform_command", "build-blood/conform.blood")
+    let never = defined("ams_build.never", "build-blood/never.blood")
+    let all = [building, check, command, tables, swept, resettled, main, stages, staged, conform, never]
+    let read = ReadCode { definitions: all.to_vec(), past_tables: past(all, ["ams_build.tabled"]), past_sweep: past(all, ["ams_build.swept"]), past_resettle: past(all, ["ams_build.resettled", "ams_kernel.deep"]) }
+    let shared = ["shared"]
+    let digests = code_digests(shared, read, true)
+    assert digests.code == definitions_digest(shared, all, { _one => true })
+    assert digests.driver == over(shared, all, ["ams_kernel.grain", "ams_build.tabled", "ams.main", "ams_build.run_stages", "ams_build.staged"])
+    assert digests.sweep == over(shared, all, ["ams_kernel.grain", "ams_build.swept", "ams.main", "ams_build.conform_command"])
+    assert digests.kernel == over(shared, all, ["ams_kernel.grain", "ams.main"])
+    assert digests.resettle == over(shared, all, ["ams_kernel.grain", "ams_kernel.deep", "ams_build.resettle_told", "ams_build.resettled"])
+    // While a test does not compile, nothing is known to be unreached.
+    let whole = code_digests(shared, read, false)
+    assert whole.driver == digests.code && whole.sweep == digests.code && whole.resettle == digests.code && whole.kernel == digests.kernel
+}
+
+test "the deep re-settle's own file of the kernel's counts in its digest and in no digest of what makes a table or a font, and its command's file counts in its digest alone" {
+    let check = CHECK_ONLY_KERNEL_FILES[0]
+    let command = RESETTLE_FILES[0]
+    for digest in [Digest.Driver, Digest.Sweep, Digest.Kernel] { assert !counts_in(digest, check, false, false) && counts_in(digest, "kernel-blood/grain.blood", false, false) }
+    assert counts_in(.Resettle, check, false, false) && counts_in(.Resettle, "kernel-blood/grain.blood", false, false)
+    assert counts_in(.Resettle, command, false, false) && !counts_in(.Driver, command, false, false) && !counts_in(.Sweep, command, false, false) && !counts_in(.Kernel, command, false, false)
+    // Elsewhere a digest takes what its entries reach, and the tables' and the sweep's the files of their homes too.
+    for digest in [Digest.Driver, Digest.Sweep, Digest.Resettle] { assert counts_in(digest, "build-blood/x.blood", false, true) && !counts_in(digest, "build-blood/x.blood", false, false) }
+    assert counts_in(.Driver, "build-blood/x.blood", true, false) && counts_in(.Sweep, "build-blood/x.blood", true, false) && !counts_in(.Resettle, "build-blood/x.blood", true, false)
+    assert counts_in(.Kernel, "ams-blood/main.blood", false, false) && !counts_in(.Kernel, "build-blood/x.blood", true, true)
 }
 
 /// What a stand-in compiler is heard to answer to the questions `one` and `two` when it cuts off `two` the first `cuts` times, or the refusal, and how many times it was asked each. It answers a question with its name.

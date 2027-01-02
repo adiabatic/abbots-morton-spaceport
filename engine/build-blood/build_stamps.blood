@@ -33,6 +33,13 @@ pub struct BuildStamps {
     pub runes: Vec<NamedText>,
     /// The digest of the data the tables read.
     pub data: str,
+    /// What the deep re-settle's record stands on ([`resettle_lines`]).
+    pub resettle: Vec<NamedText>,
+}
+
+/// What a deep re-settle's verdict depends on, a line each: the data the tables read ([`BuildStamps.data`]), without the rune files' prose, from which it makes the table; the C compiler; and the code it runs (`ProgramRecord.resettle`), the loader that makes the spec of that data among it.
+pub fn resettle_lines(data: str, compiler: str, program: ProgramRecord) -> Vec<NamedText> {
+    [NamedText { name: "data", value: data.clone() }, NamedText { name: "compiler", value: compiler.clone() }, NamedText { name: "code", value: program.resettle.clone() }]
 }
 
 /// The SHA-256 of lines, with an end between two of them and none after the last (`fingerprint.digest_lines`).
@@ -90,11 +97,12 @@ pub fn BuildStamps.of(inputs: BuildInputs, digests: ams_spec.DataDigests, progra
         let none = lines_sha256([])
         runes = []
         for name in inputs.spec.runes.keys_view() { runes.push(NamedText { name: name.clone(), value: none.clone() }) }
-        return BuildStamps { tables: UNNAMED_INPUTS, structure: none.clone(), driver: none.clone(), compiler: none.clone(), binary: program.binary.clone(), spec: none.clone(), replay: none.clone(), walk: none.clone(), runes, data: none }
+        return BuildStamps { tables: UNNAMED_INPUTS, structure: none.clone(), driver: none.clone(), compiler: none.clone(), binary: program.binary.clone(), spec: none.clone(), replay: none.clone(), walk: none.clone(), runes, data: none.clone(), resettle: resettle_lines(none, none, program) }
     }
+    let spec = ams_kernel.sha256_hex(std.bytes.of_str(inputs.dump))
     BuildStamps {
         tables, structure: lines_sha256(structure), driver: program.driver.clone(), compiler: program.compiler.clone(), binary: program.binary.clone(),
-        spec: ams_kernel.sha256_hex(std.bytes.of_str(inputs.dump)), replay: lines_sha256(replay), walk: lines_sha256(walk), runes, data: lines_sha256(data),
+        spec, replay: lines_sha256(replay), walk: lines_sha256(walk), runes, data: lines_sha256(data), resettle: resettle_lines(lines_sha256(data), program.compiler, program),
     }
 }
 

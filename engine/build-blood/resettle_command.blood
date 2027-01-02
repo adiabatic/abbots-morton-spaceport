@@ -1,0 +1,120 @@
+// `ams resettle`: the deep re-settle, run by hand before a release and by no build. It makes the table `every-set` of the checkout's rune files as they stand, in this process and in memory, as a build does up to its re-settle, and settles the rows that some text reaches again over the spec as written: each under every combination of the stylistic sets that reaches it, and then under one of them with every letter and boundary in each slot it leaves unread (`engine/kernel-blood/resettle_deep.blood`). It reads no table on disk and writes none, so it needs no build first.
+//
+//     ams resettle [--root=<checkout>] [--directory=<build directory>] [--runes=<names>] [--threads=<n>]
+//     ams resettle [--root=<checkout>] [--directory=<build directory>] [--runes=<names>] --status
+//
+// A flag's value stands after an equals sign or in the next argument. `--threads` is how many threads settle rows at once, or what `AMS_DEEP_RESETTLE_THREADS` states, or the cores the process may run on; the enumeration runs on one thread, as a build's does. `--status` says where the deep re-settle stands and settles nothing. It exits 0 when it is current. `--directory` names the build directory the record goes beside, the checkout's own unless it is given.
+//
+// **The output.** Each part tells on standard error how many spans of rows it has settled each time one ends. Standard output gets how many rows some text reaches and how many windows each part settled, and what was recorded.
+//
+// **The record** ([`DEEP_RESETTLE_GREEN`]) is a [`GreenRecord`] beside the build directory, over [`resettle_lines`]: the data the tables read, without the rune files' prose, the C compiler and the code of the check (`ProgramRecord.resettle`), by the digests of the program's record. It is written after a green run at the lines from before it, where the lines read after it are the same, so an edit to the data or to the code during the run leaves none; where the program's file was still the one the run began as when the checkout was read, so the record read beside it is this process's; and where the whole alphabet was settled, so a run under `--runes` leaves none. A run that finds a row that comes out otherwise deletes the record over the same lines. Nothing is written before the record, so a stop signal ends the process where it is, with no record. [`resettle_standing`] says where it stands; `ams status` and the artifact cycle's summary say so, and a release does not refuse without it.
+//
+// **The end.** A green run exits 0, one that found a row that comes out otherwise 1 with the finding, which names the row, the combination, the letters it was settled with and the records the row cites, and one that was refused or failed 1. Each end is filed as `resettle-deep` in the timings journal ([`CheckEnd.tell`]).
+namespace ams_build
+
+pub const DEEP_RESETTLE_GREEN: str = "deep-resettle-green.json"
+pub const RESETTLE_COMMAND: str = "`make resettle-deep`"
+priv const RESETTLE_CHECK: str = "resettle-deep"
+/// What the command's lines begin with.
+priv const RESETTLE_WHAT: str = "deep re-settle"
+
+/// What the command line asks for.
+pub struct ResettleAsked {
+    /// The checkout `--root` names, and then the one that is settled.
+    named: Option<str> = .None,
+    pub root: str = "",
+    directory: Option<str> = .None,
+    runes: Option<str> = .None,
+    threads: Option<u64> = .None,
+    status: bool = false,
+}
+
+priv fn plan_resettle(rest: [str]) -> ResettleAsked fails { BadUsage } {
+    let asked = ResettleAsked {}
+    let words = FlagWords.of(rest)
+    while words.next()? is .Some(flag) {
+        match flag {
+            "--root" => asked.named = .Some(words.value()?),
+            "--directory" => asked.directory = .Some(words.value()?),
+            "--runes" => asked.runes = .Some(words.value()?),
+            "--threads" => asked.threads = .Some(flag_count(flag, words.value()?)?),
+            "--status" => asked.status = true,
+            _ => fail unknown_flag(flag),
+        }
+    }
+    if asked.status && asked.threads.is_some() { fail BadUsage { line: .Some("--status settles nothing, so it takes no --threads") } }
+    asked
+}
+
+/// Where the deep re-settle stands beside a checkout whose record lines are `lines`.
+pub fn resettle_standing(checkout: Checkout, lines: [NamedText]) -> Standing needs { std.sys.Fs } {
+    let .Some(record) = GreenRecord.read(checkout.record(DEEP_RESETTLE_GREEN)) else { return lapsed("never-run", "no deep re-settle has been recorded; run $RESETTLE_COMMAND") }
+    if moved_clause(record, lines) is .Some(moved) { return lapsed("due", "${moved}run $RESETTLE_COMMAND") }
+    current_as("each row some text reaches, under every combination that reaches it and under one of them with every letter and boundary in each slot it leaves unread")
+}
+
+/// The end of a run that came to no green.
+priv fn resettle_red(status: str, message: str) -> CheckEnd { CheckEnd { check: RESETTLE_CHECK, status: status.clone(), failures: [message.clone()] } }
+
+/// Settles the checkout by `check`, which is given the spec dump and the threads and is [`ams_kernel.deep_resettle_dump`] but in a test, says what it came to, and settles the record. `mark` is the program's file as it was before the checkout was read ([`file_mark`]), and `narrowed` whether the alphabet is not the whole one.
+pub fn ResettleAsked.run(asked: ResettleAsked, held: StampedCheckout, program: str, mark: str, narrowed: bool, width: u64, check: (str, u64) -> Result<ams_kernel.DeepResettled, ams_kernel.RunError>) -> CheckEnd needs { std.sys.Host, ams_sweep.Posix } {
+    let path = held.inputs.checkout.record(DEEP_RESETTLE_GREEN)
+    let lines = held.stamps.resettle
+    // The lines name the code by the record read beside the program's file, which holds the code of this process only where that file is still the one it began as. A program built later changes nothing here, and the lines read after the run catch a change to its code.
+    if file_mark(program) != mark { return resettle_red("FAILED", "the program was built again as the deep re-settle began, so the code its record names may not be the code that runs; run it again") }
+    write_err_line("$RESETTLE_WHAT: each row some text reaches, under every combination that reaches it, then under one of them with every letter and boundary in each slot it leaves unread, on $width thread(s)")
+    let came = check(held.inputs.dump, width)
+    let done = match move came {
+        .Ok(done) => done,
+        .Err(error) => {
+            if !error.finding { return resettle_red("FAILED", error.message) }
+            drop_contradicted(path, lines)
+            return resettle_red("FAILED", "a row comes out otherwise: ${error.message}")
+        },
+    }
+    say_line("$RESETTLE_WHAT: ${done.rows} rows, ${done.combined} window settles under every combination, ${done.lettered} with every letter and boundary")
+    let end = CheckEnd { check: RESETTLE_CHECK, status: "green", failures: [] }
+    if narrowed {
+        write_err_line("[warn] $RESETTLE_WHAT: green over some of the letters alone (--runes), which says nothing of the whole alphabet — green not recorded")
+        return end
+    }
+    let after = try StampedCheckout.read(held.inputs.checkout.root, asked.directory, asked.runes, program)
+    let stands = after is .Ok(now) && moved_since(lines, now.stamps.resettle).is_empty()
+    if !stands {
+        write_err_line("[warn] $RESETTLE_WHAT: green, but its inputs or its code changed while it ran — green not recorded")
+        return end
+    }
+    let written = try (GreenRecord { lines: lines.clone() }).write(path)
+    if written is .Err(error) { return resettle_red("FAILED", error.message) }
+    say_line("$RESETTLE_WHAT: green — recorded in $DEEP_RESETTLE_GREEN")
+    end
+}
+
+/// Tells a line on standard output. One that cannot be written changes nothing of what the check came to.
+priv fn say_line(text: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out("$text\n") }
+
+priv fn write_err_line(text: str) needs { ams_sweep.Posix } { ams_sweep.write_err("$text\n") }
+
+/// Runs `resettle` over the arguments after its name, and answers its exit status. `runs_by` is the program whose record names the code, or None for this one.
+pub fn resettle_command(rest: [str], runs_by: Option<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix } fails { BadUsage, BuildError } {
+    let asked = plan_resettle(rest)?
+    let runes = switched_alphabet(asked.runes, "resettle")?
+    asked.runes = runes.clone()
+    let program = running_program(runs_by)?
+    asked.root = checkout_of(asked.named, program)?
+    if asked.status { return told_standing(RESETTLE_WHAT, StampedCheckout.read(asked.root, asked.directory, runes, program)?.resettle_standing())? }
+    let width = asked.threads
+    if width.is_none() { width = stated_width("AMS_DEEP_RESETTLE_THREADS")? }
+    let threads = width ?? std.num.max(std.tasks.Tasks.width(), 1)
+    let since = std.sys.Clock.now()
+    let mark = file_mark(program)
+    let read = try StampedCheckout.read(asked.root, asked.directory, runes, program)
+    let end = match move read {
+        .Ok(held) => asked.run(held, program, mark, runes.is_some(), threads, { dump, workers => try ams_kernel.deep_resettle_dump(dump, workers, true) }),
+        .Err(error) => resettle_red("REFUSED", error.message),
+    }
+    end.tell(asked.root, "resettle", rest, std.sys.Clock.now() - since, [])
+    if end.passed() { return 0 }
+    ams_sweep.write_err("ams: $RESETTLE_WHAT: ${std.text.join(end.failures, "; ")}\n")
+    1
+}

@@ -53,7 +53,7 @@ def _program_says(
     monkeypatch, needs: str = "build", told: str = "inputs have moved", font: str = "", **checks: str
 ) -> None:
     """Have the program say (`ams_program.status`) what a build of the checkout would do and why, why the Senior on disk is not the sources', or nothing for one that is, and where its own checks stand: each current or not by the first word given for it, and due where none is given."""
-    due = dict.fromkeys(("conform", "deep_sweep", "deep_replay"), "due — nothing has run")
+    due = dict.fromkeys(("conform", "deep_sweep", "deep_replay", "deep_resettle"), "due — nothing has run")
     answer = {
         "tables": "stamp",
         "build": {"needs": needs, "told": told},
@@ -2687,12 +2687,22 @@ def test_green_record_roundtrip(tmp_path):
 
 def test_the_summary_says_where_the_deep_checks_stand_in_the_program_s_words(monkeypatch):
     """A check the program does not answer for is unknown, with the error, and never fails the pass."""
-    _program_says(monkeypatch, deep_sweep="due — a new shape", deep_replay="current — maximum length 5")
+    _program_says(
+        monkeypatch,
+        deep_sweep="due — a new shape",
+        deep_replay="current — maximum length 5",
+        deep_resettle="due — code (changed); run `make resettle-deep`",
+    )
     payload = ac.cycle_summary_payload(_green_report(), [], _plan(), "ok")
     assert payload["deep_sweep"] == {"current": False, "told": "due — a new shape"}
     assert payload["deep_replay"] == {"current": True, "told": "current — maximum length 5"}
+    assert payload["deep_resettle"] == {
+        "current": False,
+        "told": "due — code (changed); run `make resettle-deep`",
+    }
     lines = ac.summary_cycle_lines(_green_report(), _plan(), [])
     assert "  deep sweep       : due — a new shape" in lines
+    assert "  deep re-settle   : due — code (changed); run `make resettle-deep`" in lines
     _program_fails(monkeypatch, OSError("no program"))
     held = ac.cycle_summary_payload(_green_report(), [], _plan(), "ok")["deep_sweep"]
     assert held["current"] is False and held["told"].startswith("unknown — could not be read (OSError(")

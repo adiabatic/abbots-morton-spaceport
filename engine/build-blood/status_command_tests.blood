@@ -8,15 +8,15 @@ test "a status gives each check a section, and says of a checkout that does not 
         defer std.r#test.TempDir.close_quiet(move dir)
         let bench = BuildBench.new(dir.path())?
         let bare = bench.run("status", [])?
-        assert bare.status == 0 && bare.answer.contains("\ngate:conform: unknown — the build has left no list of its rules' shapes") && bare.answer.contains("\ndeep sweep, targeted: unknown — ") && bare.answer.ends_with("\ndeep replay: never-run — no deep replay has been recorded; run `make replay-deep`, which walks every text\n")
+        assert bare.status == 0 && bare.answer.contains("\ngate:conform: unknown — the build has left no list of its rules' shapes") && bare.answer.contains("\ndeep sweep, targeted: unknown — ") && bare.answer.contains("\ndeep replay: never-run — no deep replay has been recorded; run `make replay-deep`, which walks every text\n") && bare.answer.ends_with("\ndeep re-settle: never-run — no deep re-settle has been recorded; run `make resettle-deep`\n")
         let _ = bench.pass([])?
         let _ = bench.run("conform", ["--max-length=4"])?
         let end = bench.run("status", ["--json"])?
         let doc = end.doc()
-        assert end.status == 0 && text_at(doc, doc.root, "format") == STATUS_FORMAT && keys_of(doc, doc.root) == ["format", "tables", "build", "font", "conform", "deep_sweep", "targeted", "deep_replay"]
+        assert end.status == 0 && text_at(doc, doc.root, "format") == STATUS_FORMAT && keys_of(doc, doc.root) == ["format", "tables", "build", "font", "conform", "deep_sweep", "targeted", "deep_replay", "deep_resettle"]
         let conform = at_key(doc, doc.root, "conform")
         assert value_at(doc, conform, "current") == "true" && text_at(doc, conform, "told") == "current — maximum length 4"
-        for name in ["deep_sweep", "targeted", "deep_replay"] {
+        for name in ["deep_sweep", "targeted", "deep_replay", "deep_resettle"] {
             let section = at_key(doc, doc.root, name)
             assert value_at(doc, section, "current") == "false" && text_at(doc, section, "told").starts_with("never-run — ")
         }
@@ -26,7 +26,7 @@ test "a status gives each check a section, and says of a checkout that does not 
         lock.release(bench.out)
         bench.edit("glyph_data/runes/qsPea.yaml", "motion: sole", "motion: none")?
         let unread = bench.run("status", [])?
-        assert unread.status == 0 && std.bytes.count_byte(unread.answer, '\n') >= 4 && unread.answer.contains("\ngate:conform: unknown — the rune files do not load: glyph_data/runes/qsPea.yaml") && unread.answer.contains("\ndeep replay: unknown — the rune files do not load: ")
+        assert unread.status == 0 && std.bytes.count_byte(unread.answer, '\n') >= 4 && unread.answer.contains("\ngate:conform: unknown — the rune files do not load: glyph_data/runes/qsPea.yaml") && unread.answer.contains("\ndeep replay: unknown — the rune files do not load: ") && unread.answer.contains("\ndeep re-settle: unknown — the rune files do not load: ")
         assert bench.run("status", ["--jsonl"])?.status == 2
     }
 }

@@ -1,0 +1,183 @@
+// The deep re-settle of the table `every-set`: a table that agrees with the spec as written passes both parts at every width and span, each part settling exactly the windows it is said to, and it finds a wrong row that the build's check passes, under a combination that check does not take or with a letter or a boundary it does not try.
+namespace ams_kernel
+
+/// What the deep re-settle says of a table, empty where it passes.
+priv fn deep_said(index: Index, folding: Folding, chains: Chains, workers: u64) -> str needs { std.tasks.Tasks, std.sys.Stdio } {
+    match try resettle_deep(index, folding.grain, chains, folding.standing, workers, false) {
+        .Ok(_) => "",
+        .Err(error) => error.message.clone(),
+    }
+}
+
+/// The combination that has the sets `names` on.
+priv fn combination_named(c: LetterCombinations, index: Index, names: [str]) -> u32 {
+    let bits: u32 = 0
+    for at in 0..c.sets.len() { for name in names { if index.resolve(c.sets[at]) == name { bits |= 1u32 << at.to_u32() } } }
+    bits
+}
+
+/// The rows a test span holds, which is no divisor of the busy table's count of rows, so its last span is short.
+priv const TEST_SPAN: u32 = 7
+
+/// The table passes both parts at every width and span, and each part settles exactly what it is said to: the first each row under each combination that reaches it, and the second, in each slot a row leaves unread before its first boundary, every letter and every boundary, each letter by the one copy of it that stands under any combination. The table has rows of each kind a part could skip, so dropping any of them changes a count: rows with the third slot unread and with the fourth, rows with two slots unread, rows with slots past a boundary, and odd rows that one combination alone reaches, which the second part takes under the first turn's combination.
+test "a table that agrees with the spec as written passes both parts at every width and span, which settle every combination of every row and every letter and boundary in its unread slots" {
+    provide { std.tasks.PoolTasks, std.sys.Host } {
+        let every = busy_every_set()
+        let (folding, chains) = busy_folding(every)?
+        let g: view Grain = folding.grain
+        let letters = every.original().names.modeled.to_u64()
+        let pairs: u64 = 0
+        let open: u64 = 0
+        let kinds: [u64; 5] = [0, 0, 0, 0, 0]
+        let cursors: Vec<u64> = []
+        for row in 0u32..g.len().to_u32() {
+            let reached = chains.reached_under_next(mut cursors, row) & folding.standing.combinations.every()
+            pairs += reached.to_u64().popcount()
+            if reached == 0 { continue }
+            if row % 2 == 1 && reached.to_u64().popcount() == 1 { kinds[4] += 1 }
+            let key = g.key(row)
+            let slots = [key.right1, key.right2, key.right3, key.right4]
+            let unread: u64 = 0
+            for at in 0u64..4 {
+                if slots[at] == g.order.na {
+                    unread += 1
+                    if at >= 2 { kinds[at - 2] += 1 }
+                } else if g.order.is_boundary(slots[at]) {
+                    if at < 3 && slots[at + 1] == g.order.na { kinds[3] += 1 }
+                    break
+                }
+            }
+            if unread >= 2 { kinds[2] += 1 }
+            open += unread
+        }
+        for kind in kinds { assert kind > 0 }
+        assert g.len() % TEST_SPAN.to_u64() != 0 && g.len() > 3 * TEST_SPAN.to_u64()
+        for span in [RESETTLE_ROWS, TEST_SPAN] {
+            for workers in [1u64, 2, 5] {
+                let done = resettle_deep_in_spans(every, folding.grain, chains, folding.standing, span, workers, false)?
+                assert done.rows == g.len() && done.combined == pairs && done.lettered == open * (letters + 4)
+            }
+        }
+        assert resettle_deep(every, folding.grain, chains, folding.standing, 2, false)?.lettered == open * (letters + 4)
+    }
+}
+
+/// The table of the letters whose rows end in each kind of boundary, with the fourth slot left unread in the rows of ·Pea before ·May ·May ·May whose fourth slot holds a letter. Each letter there settles ·Pea alike, so the build's check passes and so would every letter, but a boundary settles it otherwise, and trying the boundaries finds it.
+test "a slot left unread where only a boundary settles the row otherwise is found by trying the boundaries in it" {
+    provide { std.tasks.PoolTasks, std.sys.Host } {
+        let every = index_of_dump(boundary_kinds_dump()).every_set() catch { SettleError { message, .. } => {
+            dbg(message.clone())
+            assert false
+        } }
+        let folding = folding_of(every, enumerated_sets(every))?
+        let chains = folding.chains(every)?
+        assert deep_said(every, folding, chains, 2) == ""
+        let labels: view LabelPool = folding.grain.product.labels
+        let na = folding.grain.order.na
+        let forced: u64 = 0
+        for row in 0u32..folding.grain.len().to_u32() {
+            let key = folding.grain.key(row)
+            if family_of(labels.text(key.input).to_owned()) != "qsPea" || labels.text(key.right1) != "qsMay" || labels.text(key.right2) != "qsMay" || labels.text(key.right3) != "qsMay" { continue }
+            if key.right4 == na || folding.grain.order.is_boundary(key.right4) { continue }
+            folding.grain.deep[row.to_u64()].right4 = na
+            forced += 1
+        }
+        assert forced > 0
+        assert resettle_said(every, folding, chains, 2) == ""
+        // The part tries a slot's letters before its boundaries, so the first window that comes out otherwise ends in a boundary.
+        let said = deep_said(every, folding, chains, 2)
+        let ended = false
+        for mark in boundary_fillers(folding.grain) { if said.contains(", ${labels.text(mark)} after the letter, ") { ended = true } }
+        assert said.starts_with("trying every letter: the table settles the row qsPea") && ended && said.ends_with("(live.blood)")
+        // A boundary ends the window: a slot filled with one leaves nothing in the slots past it, and a finding names nothing past it.
+        let r = resettling_of(every, folding.grain, chains, folding.standing)
+        let .Some(may) = labels.find("qsMay") else { assert false }
+        let four: [u16; 4] = [may, may, may, may]
+        for mark in boundary_fillers(folding.grain) { assert filled_with(r, four, 1, mark) == [may, mark, na, na] }
+        assert filled_with(r, four, 1, may) == four
+        let engines: Vec<Vec<Engine>> = []
+        let named: u64 = 0
+        for row in 0u32..folding.grain.len().to_u32() {
+            let key = folding.grain.key(row)
+            if family_of(labels.text(key.input).to_owned()) != "qsPea" || key.right1 != may || key.right2 != may || key.right3 != may || key.right4 != na { continue }
+            for mark in boundary_fillers(folding.grain) {
+                let tried = try settle_row_again(r, mut engines, row, folding.grain.base_of(row), 0, [may, mark, may, may])
+                if tried is .Err(error) {
+                    assert error.message.contains(" and qsMay, ${labels.text(mark)} after the letter, ")
+                    named += 1
+                }
+            }
+        }
+        assert named > 0
+    }
+}
+
+/// The combinations of a stretch, narrowed: one whose texts stand under both of `ends` keeps those and `lone`, and any other keeps none of `left_out`, which holds `lone`.
+priv fn narrowed(bits: u32, ends: u32, lone: u32, left_out: u32) -> u32 { if (bits & ends) == ends { bits & (ends | lone) } else { bits & ~left_out } }
+
+/// The spec as written refuses ·It's baseline exit before ·Pea under `ss05`, as in the build check's test of a record that depends on a set the row's letters do not show. Here texts reach the rows that the record changes under no set, under ss05 alone and under ss03 and ss07 together, and under no other combination with ss05 on, so the build's check, which takes the first and the last of those, passes the table, and the deep re-settle settles the rows under ss05 alone too and finds it.
+test "a wrong row that shows under a combination the build's check does not take is found by the deep re-settle alone" {
+    provide { std.tasks.PoolTasks, std.sys.Host } {
+        let every = busy_every_set()
+        let (folding, chains) = busy_folding(every)?
+        let tea = condition_json([("family", name_list(["qsTea"]))])
+        let own = list_of([gated_json("refuse", [("right", condition_json([("family", name_list(["qsPea", "qsIt"])), ("then", tea.clone())]))], [LOW])])
+        let gated = gated_json("refuse", [("right", condition_json([("family", name_list(["qsPea"]))])), ("feature", "\"ss05\"")], [LOW])
+        let dump = busy_dump()
+        assert dump.contains(own)
+        let both = list_of([gated_json("refuse", [("right", condition_json([("family", name_list(["qsPea", "qsIt"])), ("then", tea)]))], [LOW]), gated])
+        let written = written_otherwise(every, dump.replace(own, both))
+        let c = folding.standing.combinations
+        let original: view Index = every.original()
+        let none: u32 = 1
+        let lone = 1u32 << combination_named(c, original, ["ss05"])
+        let far = 1u32 << combination_named(c, original, ["ss03", "ss07"])
+        let five = combination_named(c, original, ["ss05"])
+        let with_five: u32 = 0
+        for combination in 0u32..c.every().to_u64().popcount().to_u32() { if (combination & five) != 0 { with_five |= 1u32 << combination } }
+        for at in 0..chains.under.len() { chains.under[at] = narrowed(chains.under[at], none | far, lone, with_five) }
+        for layer in mut chains.later { for at in 0..layer.under.len() { layer.under[at] = narrowed(layer.under[at], none | far, lone, with_five) } }
+        assert resettle_said(written, folding, chains, 2) == ""
+        let said = deep_said(written, folding, chains, 2)
+        assert said.starts_with("trying every combination: the table settles the row qsIt ") && said.contains("with ss05 on and ")
+    }
+}
+
+/// As the build check's test of a slot read but recorded as unread, a row's second slot is written as unread where another row of its base settles otherwise with another letter there. The build's check fills the slot with one letter, and for some such rows it is one the outcome holds for, so the check passes; the deep re-settle tries every letter there and finds it. Its first part gives the slot one letter for each combination, so which rows it finds depends on them, and some row is found by its second part alone.
+test "a slot read but recorded as unread that the build's check passes is found by trying every letter in it" {
+    provide { std.tasks.PoolTasks, std.sys.Host } {
+        let every = busy_every_set()
+        let (first, _) = busy_folding(every)?
+        let g: view Grain = first.grain
+        let candidates: Vec<u32> = []
+        for b in 0..g.product.bases.len() {
+            if g.product.labels.text(g.product.bases[b].input).contains(COPY_SEPARATOR) { continue }
+            for row in g.starts[b]..g.starts[b + 1] {
+                let right2 = g.class_of(row).right2
+                if right2 == g.order.na || !g.product.labels.text(right2).starts_with("qs") { continue }
+                let differs = false
+                for other in g.starts[b]..g.starts[b + 1] {
+                    let theirs = g.class_of(other).right2
+                    if theirs != right2 && theirs != g.order.na && g.product.labels.text(theirs).starts_with("qs") && g.outcome(other) != g.outcome(row) { differs = true }
+                }
+                if differs { candidates.push(row) }
+            }
+        }
+        let (folding, chains) = busy_folding(every)?
+        let found = false
+        for row in candidates {
+            if found { break }
+            let class = folding.grain.deep[row.to_u64()].class_row().to_u64()
+            let held = folding.grain.product.rows[class].right2
+            folding.grain.product.rows[class].right2 = folding.grain.order.na
+            if resettle_said(every, folding, chains, 2).is_empty() {
+                let said = deep_said(every, folding, chains, 2)
+                assert said.starts_with("trying every combination: the table settles the row ") || said.starts_with("trying every letter: the table settles the row ")
+                found = said.starts_with("trying every letter: ")
+                if found { assert said.ends_with(", and the judgment that it cannot is wrong (live.blood)") }
+            }
+            folding.grain.product.rows[class].right2 = held
+        }
+        assert found
+    }
+}

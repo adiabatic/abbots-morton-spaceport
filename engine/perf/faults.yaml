@@ -11,6 +11,7 @@ gates:
   read-back: {modules: [engine.tools.ams_program], kernel: false, blood: [glyph-chain, read-back], files: [engine/build-blood/build_command.blood, engine/build-blood/build_inputs.blood, engine/build-blood/run_build.blood, engine/build-blood/run_request.blood, engine/build-blood/after_tables.blood, engine/build-blood/after_request.blood]}
   conform: {modules: [engine.tools.ams_program], kernel: true, blood: [sweep], files: [engine/build-blood/conform_command.blood]}
   deep-replay: {modules: [engine.tools.ams_program], kernel: true, blood: [table-gates], files: [engine/build-blood/replay_command.blood, engine/build-blood/probe.blood]}
+  deep-re-settle: {modules: [engine.tools.ams_program], kernel: true, blood: [], files: [engine/build-blood/resettle_command.blood]}
   defects: {modules: [engine.tools.ams_program], kernel: true, blood: [glyph-chain], files: [engine/build-blood/build_command.blood, engine/build-blood/build_inputs.blood, engine/build-blood/run_build.blood, engine/build-blood/run_request.blood, engine/build-blood/after_tables.blood, engine/build-blood/after_request.blood]}
   kern-inventory: {modules: [engine.tools.ams_program], kernel: true, blood: [glyph-chain, inventory-check], files: [engine/build-blood/build_command.blood, engine/build-blood/build_inputs.blood, engine/build-blood/run_build.blood, engine/build-blood/run_request.blood, engine/build-blood/after_tables.blood, engine/build-blood/after_request.blood, engine/build-blood/kern_inventory.blood]}
 # The parts of the program a gate can name: the definitions each starts at, and every file that defines something they reach, which engine/test_blood_code_closure.py holds to what the compiler says they reach.
@@ -472,3 +473,20 @@ rows:
         detail:
           output: ["[kern-side] expected a facing pair in kern-classes.json for qsDay.half.en-y0 | qsAh.sole.locked got no facing pair of their sides"]
           files: {engine/out/build/conform_summary.json: ['"pass": false']}
+  - id: "40"
+    slug: fourth-slot-forced-dead-tea-ss05-before-no-it-utter
+    patch: faults/40.patch
+    alphabet: [qsPea, qsTea, qsSee, qsNo, qsIt, qsUtter, qsSee_qsUtter]
+    effect: [engine/out/build/settlement-every-set.tsv]
+    steps:
+      - argv: [make, build]
+        exit: 0
+      - argv: [engine/blood-target/ams, conform, --root=.]
+        exit: 0
+      - argv: [engine/blood-target/ams, replay, --root=., --all]
+        exit: 0
+      - argv: [engine/blood-target/ams, resettle, --root=.]
+        gate: deep-re-settle
+        exit: 1
+        require: {output: ["deep re-settle: a row comes out otherwise:", "the table settles the row", qsTea]}
+        detail: {output: ["trying every letter:", "before qsNo qsIt qsUtter to qsTea.full.en-y0 joining nothing", "with ss05 on and qsNo, qsIt, qsUtter, qsSee after the letter, settles it to qsTea.full.en-y0.ex-y0 joining at baseline", "decides the window after all, and the judgment that it cannot is wrong (live.blood)"]}

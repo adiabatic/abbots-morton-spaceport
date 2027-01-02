@@ -8,12 +8,12 @@
 //
 // **The record** ([`ProgramRecord`]) is a JSON object beside the program, in a file named after the start of the program's SHA-256, so the program and its record change places at once. One that runs while another is put in its place does not find its own, so a command that starts more of itself, or reads its record again, first holds the file at its path to the one it began as ([`file_mark`]).
 //
-// **What the code is.** The digests of the code are over its definitions, by the hash the compiler gives each (`blood show --json`), which an edit to a comment or a move to another file leaves alone, and which says nothing of what the definition calls. So a digest is over a set of definitions: all of them but the tests (`code`), or what some entries reach by the compiler's answer (`blood lint --dead`), which are the tables' digest (`driver`, from [`TABLE_ENTRIES`]) and the font's and its sweep's (`sweep`, from [`SWEEP_ENTRIES`]). The entry of the program and what hands it a command reach everything, so of those named in [`TABLE_HOMES`] and [`SWEEP_HOMES`] the two digests take every definition of their files, and not what they reach. The compiler counts an implementation of a trait as reached by nothing and lists none as dead, so every set has them all. Each digest also covers the manifests, the lock, which names the compiler's version, and the HarfBuzz library, by its release and the flags every host compiles it with. The host's own are left out: a digest of the code is in the stamp of the tables, which a snapshot of a build is known by on every machine.
+// **What the code is.** The digests of the code are over its definitions, by the hash the compiler gives each (`blood show --json`), which an edit to a comment or a move to another file leaves alone, and which says nothing of what the definition calls. So a digest is over a set of definitions: all of them but the tests (`code`), or what some entries reach by the compiler's answer (`blood lint --dead`), which are the tables' digest (`driver`, from [`TABLE_ENTRIES`]), the font's and its sweep's (`sweep`, from [`SWEEP_ENTRIES`]) and the deep re-settle's (`resettle`, from [`RESETTLE_ENTRIES`], with every definition of [`RESETTLE_FILES`]). Each of these takes the kernel's package too, since a build runs the kernel in processes of its own, which no entry here reaches; `driver`, `sweep` and `kernel` leave out the kernel's files that [`CHECK_ONLY_KERNEL_FILES`] names, which make no table and no font ([`counts_in`] says which definition counts in which). The entry of the program and what hands it a command reach everything, so of those named in [`TABLE_HOMES`] and [`SWEEP_HOMES`] the two digests take every definition of their files, and not what they reach. The compiler counts an implementation of a trait as reached by nothing and lists none as dead, so every set has them all. Each digest also covers the manifests, the lock, which names the compiler's version, and the HarfBuzz library, by its release and the flags every host compiles it with. The host's own are left out: a digest of the code is in the stamp of the tables, which a snapshot of a build is known by on every machine.
 namespace ams_build
 
 priv const RECORD_FORMAT: str = "ams-record/1"
 /// The record's texts, in the order it holds them.
-priv const RECORD_TEXTS: [str; 8] = ["format", "sources", "binary", "compiler", "code", "driver", "kernel", "sweep"]
+priv const RECORD_TEXTS: [str; 9] = ["format", "sources", "binary", "compiler", "code", "driver", "kernel", "sweep", "resettle"]
 /// The packages by folder, each with its namespace.
 priv const PACKAGES: [(str, str); 5] = [("ams-blood", "ams"), ("build-blood", "ams_build"), ("kernel-blood", "ams_kernel"), ("spec-blood", "ams_spec"), ("sweep-blood", "ams_sweep")]
 /// What the packages share.
@@ -38,6 +38,12 @@ priv const SWEEP_ENTRIES: [str; 8] = [
     "ams_sweep.sweep_font", "ams_sweep.open_missing_streams", "ams_kernel.unicode_arguments", "ams_kernel.settle_streams",
 ]
 priv const SWEEP_HOMES: [str; 6] = ["ams.main", "ams_build.run", "ams_build.dispatch", "ams_build.conform_command", "ams_sweep.run", "ams_sweep.dispatch"]
+/// What the deep re-settle's verdict comes from beside the kernel's package: the loader that makes the spec dump of the rune files, and the check, which makes the table from the dump in the command's own process.
+priv const RESETTLE_ENTRIES: [str; 2] = ["ams_kernel.deep_resettle_dump", "ams_build.BuildInputs.load"]
+/// The files whose every definition the deep re-settle's digest takes, and not what they reach: its command, which decides when its record is written.
+priv const RESETTLE_FILES: [str; 1] = ["build-blood/resettle_command.blood"]
+/// The kernel's files that make no table and no font: the deep re-settle's, which only `ams resettle` runs. So an edit to that check makes no table build and no sweep due.
+priv const CHECK_ONLY_KERNEL_FILES: [str; 1] = ["kernel-blood/resettle_deep.blood"]
 
 /// What this program was compiled from.
 pub struct ProgramRecord {
@@ -54,12 +60,14 @@ pub struct ProgramRecord {
     pub kernel: str,
     /// The code that makes the font and sweeps it.
     pub sweep: str,
+    /// The code that the deep re-settle runs.
+    pub resettle: str,
 }
 
 pub fn ProgramRecord.text(record: ProgramRecord) -> str {
     let pen = ams_sweep.JsonPen.new(ams_sweep.COMPACT)
     pen.begin_map()
-    let texts = [RECORD_FORMAT, record.sources.clone(), record.binary.clone(), record.compiler.clone(), record.code.clone(), record.driver.clone(), record.kernel.clone(), record.sweep.clone()]
+    let texts = [RECORD_FORMAT, record.sources.clone(), record.binary.clone(), record.compiler.clone(), record.code.clone(), record.driver.clone(), record.kernel.clone(), record.sweep.clone(), record.resettle.clone()]
     for at in 0..RECORD_TEXTS.len() {
         pen.key(RECORD_TEXTS[at])
         pen.text(texts[at])
@@ -80,7 +88,7 @@ pub fn ProgramRecord.read(program: str) -> ProgramRecord needs { std.sys.Fs } fa
     let texts: Vec<str> = []
     for key in RECORD_TEXTS { texts.push(text_under(doc, doc.root, key) ?? "") }
     if texts[0] != RECORD_FORMAT || texts.contains("") || texts[2] != own { fail build_failure("$path is not this program's record; delete it and run `make ams`") }
-    ProgramRecord { sources: texts[1].clone(), binary: texts[2].clone(), compiler: texts[3].clone(), code: texts[4].clone(), driver: texts[5].clone(), kernel: texts[6].clone(), sweep: texts[7].clone() }
+    ProgramRecord { sources: texts[1].clone(), binary: texts[2].clone(), compiler: texts[3].clone(), code: texts[4].clone(), driver: texts[5].clone(), kernel: texts[6].clone(), sweep: texts[7].clone(), resettle: texts[8].clone() }
 }
 
 /// Adds a folder's sources to `found`, those of the folders in it too, by their paths from `engine`, and with `tests` the tests' files, which the compiler reads for no program.
@@ -252,11 +260,12 @@ priv fn definitions_digest(shared: [str], definitions: [Definition], has: Defini
     lines_sha256(lines)
 }
 
-/// The code as the compiler tells it: its definitions, and the names of those that the tables' entries and the sweep's do not reach.
+/// The code as the compiler tells it: its definitions, and the names of those that the tables' entries, the sweep's and the deep re-settle's do not reach.
 priv struct ReadCode {
     definitions: Vec<Definition>,
     past_tables: Set<str>,
     past_sweep: Set<str>,
+    past_resettle: Set<str>,
 }
 
 /// Fails for an answer that refuses the question itself, as a version of the compiler with other flags does. One about sources that do not compile holds diagnostics.
@@ -265,19 +274,39 @@ priv fn check_understood(answer: ams_kernel.Json) fails { BuildError } {
     fail build_failure("the compiler does not take a question that `program_record.blood` asks: ${text_under(answer, answer.root, "message") ?? "it gives no reason"}")
 }
 
-/// Reads the compiler's four answers about the workspace, or answers None while a test does not compile. A list of definitions stands beside a test whose types are wrong, and what is reached does not.
+/// Reads the compiler's five answers about the workspace, or answers None while a test does not compile. A list of definitions stands beside a test whose types are wrong, and what is reached does not.
 priv fn read_code(answers: [ams_kernel.Json]) -> Option<ReadCode> fails { BuildError } {
     for answer in answers { check_understood(answer)? }
     let listed = listed_definitions(answers[0], answers[1])?
     let .Some(definitions) = move listed else { return .None }
     let known: Set<str> = Set.new()
     for one in definitions { let _ = known.insert(one.name.clone()) }
-    for list in [TABLE_ENTRIES.to_vec(), TABLE_HOMES.to_vec(), SWEEP_ENTRIES.to_vec(), SWEEP_HOMES.to_vec()] { for name in list { if !known.contains(name) { fail build_failure("`program_record.blood` names $name, which the packages do not define") } } }
+    for list in [TABLE_ENTRIES.to_vec(), TABLE_HOMES.to_vec(), SWEEP_ENTRIES.to_vec(), SWEEP_HOMES.to_vec(), RESETTLE_ENTRIES.to_vec()] { for name in list { if !known.contains(name) { fail build_failure("`program_record.blood` names $name, which the packages do not define") } } }
+    let files: Set<str> = Set.new()
+    for one in definitions { let _ = files.insert(one.file.clone()) }
+    for list in [CHECK_ONLY_KERNEL_FILES.to_vec(), RESETTLE_FILES.to_vec()] { for file in list { if !files.contains(file) { fail build_failure("`program_record.blood` names $file, which defines nothing") } } }
     let past_tables = try unreached(answers[2], TABLE_ENTRIES)
     let past_sweep = try unreached(answers[3], SWEEP_ENTRIES)
+    let past_resettle = try unreached(answers[4], RESETTLE_ENTRIES)
     let .Ok(no_tables) = move past_tables else { return .None }
     let .Ok(no_sweep) = move past_sweep else { return .None }
-    .Some(ReadCode { definitions, past_tables: no_tables, past_sweep: no_sweep })
+    let .Ok(no_resettle) = move past_resettle else { return .None }
+    .Some(ReadCode { definitions, past_tables: no_tables, past_sweep: no_sweep, past_resettle: no_resettle })
+}
+
+/// The digests of the code that take definitions by their files as well as by what their entries reach.
+priv enum Digest { Driver, Sweep, Kernel, Resettle }
+
+/// Whether a definition in `file` counts in `digest`, where `home` says whether the file is one of the digest's homes and `reached` whether its entries reach the definition. The tables' digest and the sweep's take the kernel's package but the files that only a check runs ([`CHECK_ONLY_KERNEL_FILES`]), their homes' files, and what their entries reach; the kernel's takes that package but those files, and the program's entry; the deep re-settle's takes the kernel's package whole, its command's file ([`RESETTLE_FILES`]) and what its entries reach.
+priv fn counts_in(digest: Digest, file: str, home: bool, reached: bool) -> bool {
+    let kernel = file.starts_with("kernel-blood/")
+    let building = kernel && !CHECK_ONLY_KERNEL_FILES.to_vec().contains(file)
+    match digest {
+        .Driver => building || home || reached,
+        .Sweep => building || home || reached,
+        .Kernel => building || file.starts_with("ams-blood/"),
+        .Resettle => kernel || RESETTLE_FILES.to_vec().contains(file) || reached,
+    }
 }
 
 /// The record of a program of the SHA-256 `binary`, compiled from the sources on disk, whose digest is `sources`. While a test does not compile the compiler says nothing of the code, so its digests are over the bytes of the sources, and all of it counts as reached.
@@ -285,33 +314,50 @@ priv fn ProgramRecord.make(home: str, sources: str, binary: str, compiler: str) 
     let tested = program_sources(home, true)?
     let show: Vec<str> = ["show"]
     for (_folder, space) in PACKAGES { show.push("$space.*") }
-    let answers = ask_compiler("blood", home, [show, ["map", "--names", "--all", "--kind=test"].to_vec(), reach_question(TABLE_ENTRIES), reach_question(SWEEP_ENTRIES)])?
+    let answers = ask_compiler("blood", home, [show, ["map", "--names", "--all", "--kind=test"].to_vec(), reach_question(TABLE_ENTRIES), reach_question(SWEEP_ENTRIES), reach_question(RESETTLE_ENTRIES)])?
     let read = read_code(answers)?
     let compiles = read is .Some(_)
-    let code_read = read ?? ReadCode { definitions: whole_files(home)?, past_tables: Set.new(), past_sweep: Set.new() }
+    let code_read = read ?? ReadCode { definitions: whole_files(home)?, past_tables: Set.new(), past_sweep: Set.new(), past_resettle: Set.new() }
     if !compiles {
         ams_sweep.write_err("[warn] a Blood test does not compile (`engine/bootstrap.sh blood check` says which), so the next build makes every table again, and so does the first one after it compiles\n")
     }
-    let definitions = code_read.definitions.view_of()
     let manifests = SHARED_FILES.to_vec()
     for (folder, _space) in PACKAGES { manifests.push("$folder/package.blood") }
     let shared = file_lines(home, manifests)?
     for line in harfbuzz_lines(home)? { shared.push(line.clone()) }
+    let digests = code_digests(shared, code_read, compiles)
+    if program_sources(home, false)? != sources { fail build_failure("the program's sources are not the ones it was compiled from") }
+    ProgramRecord {
+        sources: if compiles { sources.clone() } else { tested }, binary: binary.clone(), compiler: compiler.clone(), code: digests.code, driver: digests.driver,
+        kernel: digests.kernel, sweep: digests.sweep, resettle: digests.resettle,
+    }
+}
+
+/// The digests of the code, over the lines `shared` and the definitions of `read`.
+priv struct CodeDigests {
+    code: str,
+    driver: str,
+    kernel: str,
+    sweep: str,
+    resettle: str,
+}
+
+/// The digests of the code: all of it (`code`), and by [`counts_in`] the tables', the kernel's, the sweep's and the deep re-settle's. While a test does not compile, nothing is known to be unreached, so the three digests by entries are the whole code's.
+priv fn code_digests(shared: [str], read: ReadCode, compiles: bool) -> CodeDigests {
+    let definitions = read.definitions.view_of()
     let code = definitions_digest(shared, definitions, { _one => true })
     let driver = code.clone()
     let sweep = code.clone()
+    let resettle = code.clone()
     if compiles {
         let table_homes = home_files(definitions, TABLE_HOMES)
         let sweep_homes = home_files(definitions, SWEEP_HOMES)
-        driver = definitions_digest(shared, definitions, { one => one.is_of("kernel-blood") || table_homes.contains(one.file) || !code_read.past_tables.contains(one.name) })
-        sweep = definitions_digest(shared, definitions, { one => one.is_of("kernel-blood") || sweep_homes.contains(one.file) || !code_read.past_sweep.contains(one.name) })
+        driver = definitions_digest(shared, definitions, { one => counts_in(.Driver, one.file, table_homes.contains(one.file), !read.past_tables.contains(one.name)) })
+        sweep = definitions_digest(shared, definitions, { one => counts_in(.Sweep, one.file, sweep_homes.contains(one.file), !read.past_sweep.contains(one.name)) })
+        resettle = definitions_digest(shared, definitions, { one => counts_in(.Resettle, one.file, false, !read.past_resettle.contains(one.name)) })
     }
-    if program_sources(home, false)? != sources { fail build_failure("the program's sources are not the ones it was compiled from") }
-    ProgramRecord {
-        sources: if compiles { sources.clone() } else { tested }, binary: binary.clone(), compiler: compiler.clone(), code, driver,
-        kernel: definitions_digest(shared, definitions, { one => one.is_of("kernel-blood") || one.is_of("ams-blood") }),
-        sweep,
-    }
+    let kernel = definitions_digest(shared, definitions, { one => counts_in(.Kernel, one.file, false, false) })
+    CodeDigests { code, driver, kernel, sweep, resettle }
 }
 
 /// Moves this program, just compiled, to its place, with its record there before it.

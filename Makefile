@@ -1,4 +1,4 @@
-.PHONY: all build test test-engine test-slowly typecheck print-job serve review-build review-serve review-cycle artifact-cycle verdict-ready review-accept review-snapshot-remake cycle-timings ams blood-compare blood-check conform conform-deep replay-deep status fault-kit prettier draft-release woff2 clean
+.PHONY: all build test test-engine test-slowly typecheck print-job serve review-build review-serve review-cycle artifact-cycle verdict-ready review-accept review-snapshot-remake cycle-timings ams blood-compare blood-check conform conform-deep replay-deep resettle-deep status fault-kit prettier draft-release woff2 clean
 
 # The program, which `ams` builds.
 AMS := engine/blood-target/ams
@@ -164,7 +164,11 @@ conform-deep: ams
 replay-deep: ams
 	$(AMS) replay $(ARGS)
 
-# Says what `make build` would do, whether the Senior on disk is what the sources make, and where the conformance sweep, the two deep sweeps and the deep replay stand, without running any, and ARGS=--json as JSON (engine/build-blood/status_command.blood).
+# The slower form of the table build's re-settle, run by hand before a release: it makes the table in memory from the rune files as they stand, as a build does up to its re-settle, and settles every row some text reaches under every combination of the stylistic sets that reaches it, and then each row under one of those combinations with every letter and boundary in each slot it leaves unread before its first boundary, one slot at a time. It reads no table on disk and writes none. ARGS='--threads N' states how many threads settle rows, and ARGS=--status asks whether it is due. Each part tells its progress on standard error. A run takes many times as long as a table build, and `make cycle-timings ARGS=--by-step` reports what one costs on each machine, its time and its peak memory, from the journal line each run files as `resettle-deep`. engine/build-blood/resettle_command.blood says what it records and when it records nothing, and engine/kernel-blood/resettle_deep.blood what each part tries and what it leaves out. `make status` and the artifact cycle's summary say whether it is due, and a release does not refuse without it.
+resettle-deep: ams
+	$(AMS) resettle $(ARGS)
+
+# Says what `make build` would do, whether the Senior on disk is what the sources make, and where the conformance sweep, the two deep sweeps, the deep replay and the deep re-settle stand, without running any, and ARGS=--json as JSON (engine/build-blood/status_command.blood).
 status: ams
 	@$(AMS) status $(ARGS)
 

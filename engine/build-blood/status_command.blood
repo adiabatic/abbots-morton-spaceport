@@ -8,13 +8,13 @@
 // - `tables`: the stamp of the tables that the sources on disk make, which tables on disk carry when they are theirs. No line tells a person.
 // - `build`: `{"needs", "told"}`: what `ams build` would do, `nothing`, `font` or `build`, and why ([`BuildState.need`]).
 // - `font`: `{"current", "told"}`: whether the Senior on disk is what these sources make, so that it may be published or a snapshot taken of it, and why not ([`BuildState.font_refusal`]).
-// - `conform`, `deep_sweep`, `targeted` and `deep_replay`: `{"current", "told"}`: where each check of the build stands, at the depth it has unless it is asked for more (`sweep_records.blood`, `replay_record.blood`). `told` begins with `current`, `due`, `never-run` or `unknown`, and says after a dash what the check covers or what makes it due, and which command makes it current. A checkout that does not load leaves each of them `unknown` with the reason.
+// - `conform`, `deep_sweep`, `targeted`, `deep_replay` and `deep_resettle`: `{"current", "told"}`: where each check of the build stands, at the depth it has unless it is asked for more (`sweep_records.blood`, `replay_record.blood`, `resettle_command.blood`). `told` begins with `current`, `due`, `never-run` or `unknown`, and says after a dash what the check covers or what makes it due, and which command makes it current. A checkout that does not load leaves each of them `unknown` with the reason.
 namespace ams_build
 
 priv const STATUS_FORMAT: str = "ams-status/1"
 
 /// The checks of a build: the name of each in the report, and what a reader sees for it.
-priv const STATUS_CHECKS: [(str, str); 4] = [("conform", "gate:conform"), ("deep_sweep", "deep sweep"), ("targeted", "deep sweep, targeted"), ("deep_replay", "deep replay")]
+priv const STATUS_CHECKS: [(str, str); 5] = [("conform", "gate:conform"), ("deep_sweep", "deep sweep"), ("targeted", "deep sweep, targeted"), ("deep_replay", "deep replay"), ("deep_resettle", "deep re-settle")]
 
 priv struct StatusPlan {
     root: Option<str> = .None,
@@ -78,7 +78,7 @@ priv fn StatusReport.tell_checks(mut report: StatusReport, root: str, directory:
     match move read {
         .Ok(held) => {
             let checkout = held.inputs.checkout
-            stands = [gate_standing(checkout, held.shapes, REPLAY_MAX_LENGTH), deep_standing(checkout, held.shapes, DEEP_SWEEP_LENGTH), targeted_standing(checkout, held.shapes), held.replay_standing(DEEP_REPLAY_LENGTH)]
+            stands = [gate_standing(checkout, held.shapes, REPLAY_MAX_LENGTH), deep_standing(checkout, held.shapes, DEEP_SWEEP_LENGTH), targeted_standing(checkout, held.shapes), held.replay_standing(DEEP_REPLAY_LENGTH), held.resettle_standing()]
         },
         .Err(error) => { for _ in STATUS_CHECKS { stands.push(lapsed("unknown", error.message)) } },
     }

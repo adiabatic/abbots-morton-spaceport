@@ -846,6 +846,7 @@ def test_a_manifest_out_of_shape_is_refused(tmp_path):
                 "shipped-order",
                 "conform",
                 "deep-replay",
+                "deep-re-settle",
                 "defects",
                 "kern-inventory",
             },
@@ -863,6 +864,7 @@ def test_a_manifest_out_of_shape_is_refused(tmp_path):
                 "read-back",
                 "conform",
                 "deep-replay",
+                "deep-re-settle",
                 "defects",
                 "kern-inventory",
             },
@@ -916,6 +918,7 @@ def test_a_manifest_out_of_shape_is_refused(tmp_path):
         ),
         ("engine/build-blood/conform_command.blood", {"conform"}),
         ("engine/build-blood/replay_command.blood", {"deep-replay"}),
+        ("engine/build-blood/resettle_command.blood", {"deep-re-settle"}),
     ],
 )
 def test_a_change_to_a_package_touches_the_gates_that_run_it(changed, gates):

@@ -1,4 +1,4 @@
-// The record a check leaves when it passes ([`GreenRecord`]), which the next run compares with the inputs as they are to see whether it has anything to do: a build's (`build-green.json`), the conformance sweep's, the deep sweep's, the targeted sweep's and the deep replay's, each in `engine/out`.
+// The record a check leaves when it passes ([`GreenRecord`]), which the next run compares with the inputs as they are to see whether it has anything to do: a build's (`build-green.json`), the conformance sweep's, the deep sweep's, the targeted sweep's, the deep replay's and the deep re-settle's, each in `engine/out`.
 //
 // A record holds one line for each input, its label and its digest, so a run that finds something moved can say what ([`moved_since`]). A build's also holds the digests of the files it made, since a green vouches for those on disk as well as for the inputs, whatever has run since.
 namespace ams_build

@@ -1,0 +1,156 @@
+// The deep re-settle: the slower form of the re-settle check of the table `every-set` (`resettle.blood`), which `ams resettle` runs by hand (`engine/build-blood/resettle_command.blood`) and no build runs. It makes the table in memory from the spec dump, as a build does up to its re-settle, writes no file, and settles the rows that some text reaches again over the spec as written, in two parts, one after the other:
+//
+// - **Every combination** ([`every_combination`]): each row under every combination of the stylistic sets that reaches it. Each slot the row leaves unread before its first boundary is given a letter as the build's check gives one, chosen by the row and the combination.
+// - **Every letter** ([`every_letter`]): each row under one of the combinations that reach it, the one the build's first turn takes for an even row and the one its second takes for an odd one, or the first turn's where the second takes none, with each letter that stands under that combination and each boundary ([`boundary_fillers`]: the end of the text, a space, a ZWNJ and a namer dot) tried in each slot the row leaves unread before its first boundary, one slot at a time, and the other such slots given a letter as in the first part.
+//
+// So it finds a wrong row that shows only under a combination the build's check does not take, or only with a letter or a boundary it does not try. Trying every letter under every combination is left out: it would take the second part as many times over as a row has combinations on average, the first part's count of settlements over the number of rows, which on the real letters comes to hours. So are pairs: a row that comes out otherwise only with two letters together, or a letter and a boundary after it, one in each of two slots it leaves unread, can pass both parts, since the second part changes one slot at a time and gives the others one letter each.
+//
+// The rows are taken a span at a time, as the build's check takes them, [`RESETTLE_ROWS`] to a span. A part tells on standard error how many spans it has settled each time a worker ends one, where it is asked to, and a worker that finds a row that comes out otherwise ends the part: the finding told is of the earliest span that has one.
+namespace ams_kernel
+
+/// What the deep re-settle settled: how many rows some text reaches, and how many windows each part settled.
+@derive(Copy)
+pub struct DeepResettled {
+    pub rows: u64,
+    pub combined: u64,
+    pub lettered: u64,
+}
+
+/// The parts, by what their lines and findings call them.
+priv const EVERY_COMBINATION: str = "every combination"
+priv const EVERY_LETTER: str = "every letter"
+
+/// Settles each row of a span under every combination that reaches it, a combination at a time so that its engine's memo serves neighboring rows, and answers how many windows it settled.
+priv fn every_combination(r: Resettling, mut engines: Vec<Vec<Engine>>, from: u32, to: u32) -> u64 fails { SettleError } {
+    let g: view Grain = r.grain
+    let every = r.combinations.every()
+    let settles: u64 = 0
+    for bit in 0..every.to_u64().popcount().to_u32() {
+        let base = g.base_of(from)
+        let cursors: Vec<u64> = []
+        for row in from..to {
+            while g.starts[base + 1] <= row { base += 1 }
+            if (((r.chains.reached_under_next(mut cursors, row) & every) >> bit) & 1) == 0 { continue }
+            let slots = filled_slots(r, g.key(row), row, bit, bit)?
+            settles += 1
+            settle_row_again(r, mut engines, row, base, bit, slots)?
+        }
+    }
+    settles
+}
+
+/// The boundaries a slot that a row leaves unread may hold beside the letters, which stand under every combination.
+priv fn boundary_fillers(g: Grain) -> [u16; 4] { [g.order.edge, g.order.space, g.order.zwnj, g.order.namer_dot] }
+
+/// The slots `filled` with `filler` in the slot at `slot`. A window ends at a boundary, so where the filler is one, the slots past it hold nothing, and a finding names no letter past the end of the text.
+priv fn filled_with(r: Resettling, filled: [u16; 4], slot: u64, filler: u16) -> [u16; 4] {
+    let slots = filled
+    slots[slot] = filler
+    if r.tokens[filler.to_u64()].is_boundary() { for past in slot + 1..4 { slots[past] = r.grain.order.na } }
+    slots
+}
+
+/// Settles each row of a span under one combination that reaches it, with every letter that stands under it and every boundary in each slot the row leaves unread before its first boundary, one slot at a time, and answers how many windows it settled.
+priv fn every_letter(r: Resettling, mut engines: Vec<Vec<Engine>>, mut picks: WordMap<u32>, from: u32, to: u32) -> u64 fails { SettleError } {
+    let g: view Grain = r.grain
+    let settles: u64 = 0
+    let base = g.base_of(from)
+    let fillers = r.fillers.clone()
+    for mark in boundary_fillers(g) { fillers.push(mark) }
+    let cursors: Vec<u64> = []
+    for row in from..to {
+        while g.starts[base + 1] <= row { base += 1 }
+        let reached = r.chains.reached_under_next(mut cursors, row)
+        let turn = row % 2
+        let picked = combination_of(mut picks, reached, row, turn)
+        if picked.is_none() && turn == 1 { picked = combination_of(mut picks, reached, row, 0) }
+        let .Some(bit) = picked else { continue }
+        let key = g.key(row)
+        let given: [u16; 4] = [key.right1, key.right2, key.right3, key.right4]
+        let filled = filled_slots(r, key, row, turn, bit)?
+        for slot in 0u64..4 {
+            if slot > 0 && r.tokens[given[slot - 1].to_u64()].is_boundary() { break }
+            if given[slot] != g.order.na { continue }
+            for filler in fillers {
+                if ((r.stands[filler.to_u64()] >> bit) & 1) == 0 { continue }
+                let slots = filled_with(r, filled, slot, filler)
+                settles += 1
+                settle_row_again(r, mut engines, row, base, bit, slots)?
+            }
+        }
+    }
+    settles
+}
+
+/// Runs one part over every span of `span` rows on at most `workers` threads, and answers how many windows it settled. The finding of the earliest span that has one is the error, with the part's name before it.
+priv fn deep_part(r: Resettling, part: str, span: u32, workers: u64, progress: bool) -> u64 needs { std.tasks.Tasks, std.sys.Stdio } fails { SettleError } {
+    let count = r.grain.len().to_u32()
+    let spans = (count.to_u64() + span.to_u64() - 1) / span.to_u64()
+    let list = Worklist.new(spans)
+    let ended: Atomic<u64> = Atomic.new(0)
+    let letters = part == EVERY_LETTER
+    let made = std.tasks.run_workers(worker_count(workers, spans)) { _ =>
+        let mine: WorkerAnswers<u64, SettleError> = WorkerAnswers.new()
+        let engines: Vec<Vec<Engine>> = []
+        let picks: WordMap<u32> = WordMap.new(0)
+        while mine.next(list) is .Some(at) {
+            let from = at.to_u32() * span
+            let to = std.num.min(from + span, count)
+            let settled = if letters { try every_letter(r, mut engines, mut picks, from, to) } else { try every_combination(r, mut engines, from, to) }
+            let good = settled.is_ok()
+            mine.put(list, at, move settled)
+            let done = ended.fetch_add(1, .Relaxed) + 1
+            if progress && good { std.sys.Stdio.eprintln("[progress] deep re-settle, $part: $done/$spans spans of rows") }
+        }
+        mine
+    }
+    match gather(move made, spans) {
+        .Ok(answers) => {
+            let total: u64 = 0
+            for answer in answers { total += answer }
+            total
+        },
+        .Err(error) => { fail SettleError { kind: error.kind, message: "trying $part: ${error.message}" } },
+    }
+}
+
+/// Settles the rows that some text reaches again over the original spec, in both parts, on at most `workers` threads.
+pub fn resettle_deep(index: Index, g: Grain, chains: Chains, standing: Standing, workers: u64, progress: bool) -> DeepResettled needs { std.tasks.Tasks, std.sys.Stdio } fails { SettleError } {
+    resettle_deep_in_spans(index, g, chains, standing, RESETTLE_ROWS, workers, progress)?
+}
+
+/// [`resettle_deep`] with the rows taken `span` at a time.
+priv fn resettle_deep_in_spans(index: Index, g: Grain, chains: Chains, standing: Standing, span: u32, workers: u64, progress: bool) -> DeepResettled needs { std.tasks.Tasks, std.sys.Stdio } fails { SettleError } {
+    let r = resettling_of(index, g, chains, standing)
+    let combined = deep_part(r, EVERY_COMBINATION, span, workers, progress)?
+    let lettered = deep_part(r, EVERY_LETTER, span, workers, progress)?
+    DeepResettled { rows: g.len(), combined, lettered }
+}
+
+/// Makes the table `every-set` of the spec `dump` in memory, as a build does up to its re-settle, and settles its rows in both parts of the deep re-settle. A row that comes out otherwise is a finding; a spec whose table does not build fails as a build of it would.
+pub fn deep_resettle_dump(dump: str, workers: u64, progress: bool) -> DeepResettled needs { std.tasks.Tasks, std.sys.Stdio } fails { RunError } {
+    let spec = parse_spec(dump) catch { IngestError { message } => fail failed("the spec: $message") }
+    let index = Index.within(move spec) catch { IngestError { message } => fail failed("the spec: $message") }
+    let derived = index.every_set() catch { SettleError { message, .. } => fail failed("$EVERY_SET: $message") }
+    let lines: Vec<str> = []
+    let made = try { settled_all(derived, enumerate_telling(derived, sets_of(index), TABLE_MODES, enumeration_stands(derived), false, mut lines) { 0 }?)? }
+    let enumerated = match move made {
+        .Ok(done) => done,
+        .Err(error) => { fail failed(spoken(derived, "$EVERY_SET: ${error.message}")) },
+    }
+    let product = std.mem.replace(mut enumerated.product, Product.empty())
+    let folded = try {
+        let folding = Folding.of(derived, move product, workers)?
+        let chains = folding.chains(derived)?
+        (folding, chains)
+    }
+    let (folding, chains) = match move folded {
+        .Ok(both) => both,
+        .Err(error) => { fail failed(spoken(derived, "$EVERY_SET: ${error.message}")) },
+    }
+    let checked = try resettle_deep(derived, folding.grain, chains, folding.standing, workers, progress)
+    match move checked {
+        .Ok(done) => done,
+        .Err(error) => { fail RunError { message: spoken(derived, "$EVERY_SET: ${error.message}"), finding: true } },
+    }
+}

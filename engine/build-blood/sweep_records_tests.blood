@@ -17,7 +17,7 @@ priv fn shape_digests(rune: str, names: str) -> ams_spec.DataDigests {
 }
 
 /// The record of a program whose code for the sweeps has the digest `sweep` and the rest of whose code has `code`.
-priv fn swept_by(sweep: str, code: str) -> ProgramRecord { ProgramRecord { binary: code.clone(), code: code.clone(), compiler: code.clone(), driver: code.clone(), kernel: code.clone(), sweep: sweep.clone(), sources: code.clone() } }
+priv fn swept_by(sweep: str, code: str) -> ProgramRecord { ProgramRecord { binary: code.clone(), code: code.clone(), compiler: code.clone(), driver: code.clone(), kernel: code.clone(), sweep: sweep.clone(), resettle: code.clone(), sources: code.clone() } }
 
 /// The lines over a checkout's list of shapes, for a rune, a map of glyph names and a program of these digests.
 priv fn shapes_of(checkout: Checkout, rune: str, names: str, sweep: str, code: str, alphabet: Option<str>) -> Option<Vec<NamedText>> needs { std.sys.Fs } { shape_lines(checkout, shape_digests(rune, names), swept_by(sweep, code), alphabet) }

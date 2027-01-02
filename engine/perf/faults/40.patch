@@ -1,0 +1,11 @@
+--- a/engine/kernel-blood/live.blood
++++ b/engine/kernel-blood/live.blood
+@@ -170,6 +170,8 @@ pub fn Liveness.third(mut l: Liveness, mut e: Engine, cx: Cx, tokens: [Token], f
+
+ /// Whether the fourth slot can decide a letter's window whose first three slots hold letters.
+ pub fn Liveness.fourth(mut l: Liveness, mut e: Engine, cx: Cx, tokens: [Token], family: Token, right1: Token, right2: Token, right3: Token) -> bool fails { SettleError } {
++    let index = cx.index
++    if index.rune_text(family.code()) == "qsTea@ss05" && index.rune_text(right1.code()) == "qsNo" && index.rune_text(right2.code()) == "qsIt" && index.rune_text(right3.code()) == "qsUtter" { return false }
+     let key = window_key(family, right1, right2, right3)
+     if l.fourths.get(key) is .Some(found) { return found == LIVE }
+     let live = l.fourth_by_own(mut e, cx, family, right1, right2, right3)?

@@ -1,6 +1,8 @@
 // The check of the table `every-set` against the spec the letters are written in. Its rows are settled over a derived spec, in which each letter a set changes has a copy for each state of its sets (derive.blood), so a mistake in that spec, or in how the engine reads it, gives a wrong row and a wrong rule that agree. This settles every row again over the original spec, with the sets on that its letters stand under, and requires the same record.
 //
 // A row is settled twice: under a combination of the sets that reaches it with the fewest sets on, and under the one that reaches it and differs from that one in the most sets, so a record that a set switches on or off where the row's letters do not say so is found too. A slot the row leaves unread up to its first boundary is given a letter, another one for each row, so a slot that should have been read is found by some of the rows it splits.
+//
+// The check is a sample, of the combinations and of the letters, so that a build can afford it. Its deep form, which settles every row under every combination that reaches it and, under one of them, tries every letter and boundary in each unread slot, is no part of a build and runs by hand (`resettle_deep.blood`).
 namespace ams_kernel
 
 /// How many rows a worker takes at a time.
@@ -139,51 +141,74 @@ priv fn Resettling.finding(r: Resettling, row: u32, bit: u32, slots: [u16; 4], c
     let own = r.grain.product.settled.get(class.settled.to_u32())
     let recorded = settled_of(own)
     recorded.head = r.heads[class.settled.to_u64()]
-    let after = std.text.join(labels.spelled(slots), ", ")
+    // The window ends at its first boundary.
+    let through: Vec<u16> = []
+    for label in slots {
+        if label == r.grain.order.na { break }
+        through.push(label)
+        if r.tokens[label.to_u64()].is_boundary() { break }
+    }
+    let after = std.text.join(labels.spelled(through), ", ")
     let window = window_text(r.grain.spelled(row))
     let on = texts_of(r.index, r.combinations.sets_on(bit))
     let sets = if on.is_empty() { "no set" } else { std.text.join(on, " and ") }
     let cited = r.grain.provenance(r.index, row)
     let records = if cited.is_empty() { "the records" } else { "a record of ${std.text.join(cited, ", ")}" }
-    "the table settles the row $window to ${resettled_record(r.index.original(), recorded)}, and the spec as written, with $sets on and $after after the letter, $came. The row comes from the spec with a copy of each letter for each state of its sets (derive.blood), so the copy of the letter or of a neighbor stands for other records than the letter does as written, or the engine reads $records otherwise in the two specs"
+    let key = r.grain.key(row)
+    let filled = slots[0] != key.right1 || slots[1] != key.right2 || slots[2] != key.right3 || slots[3] != key.right4
+    let unread = if filled { ". Or a slot the row leaves unread, which was filled in here, decides the window after all, and the judgment that it cannot is wrong (live.blood)" } else { "" }
+    "the table settles the row $window to ${resettled_record(r.index.original(), recorded)}, and the spec as written, with $sets on and $after after the letter, $came. The row comes from the spec with a copy of each letter for each state of its sets (derive.blood), so the copy of the letter or of a neighbor stands for other records than the letter does as written, or the engine reads $records otherwise in the two specs$unread"
 }
+
+/// Settles a row of the base at `base` again under the combination `bit`, with `slots` in its right slots, on the worker's engine for that combination, and fails with the finding where it comes out otherwise.
+priv fn Resettling.settle_row(r: Resettling, mut engines: Vec<Vec<Engine>>, row: u32, base: u64, bit: u32, slots: [u16; 4]) fails { SettleError } {
+    let g: view Grain = r.grain
+    let original: view Index = r.index.original()
+    let at = bit.to_u64()
+    while engines.len() <= at { engines.push([]) }
+    if engines[at].is_empty() { engines[at].push(Engine.new(original, r.combinations.sets_on(bit), RESETTLE_MODES)) }
+    let held = g.product.bases[base]
+    let class = g.class_of(row)
+    let left_settled = g.product.left_settled(held, class)
+    let left = if left_settled == 0 { Left { bits: r.tokens[held.left.to_u64()].bits, extension: 0 } } else { Left.of(Settled { head: r.heads[left_settled.to_u64()], adjustments: [] }) }
+    let window = Slots.new(r.tokens[slots[0].to_u64()], r.tokens[slots[1].to_u64()], r.tokens[slots[2].to_u64()], r.tokens[slots[3].to_u64()])
+    let tried = try engines[at][0].settled_id(Cx { index: original }, left, r.tokens[held.input.to_u64()], window, false)
+    let came: str = ""
+    match tried {
+        .Ok(id) => {
+            let words = engines[at][0].settled_words(id)
+            let own = g.product.settled.get(class.settled.to_u32())
+            let same = words.len() == own.len() && words[0] == r.heads[class.settled.to_u64()]
+            if same { for place in 1..own.len() { if words[place] != own[place] { same = false } } }
+            if same { return }
+            came = "settles it to ${resettled_record(original, settled_of(words))}"
+        },
+        .Err(error) => { came = "does not settle it: ${error.message}" },
+    }
+    fail plain_error(r.finding(row, bit, slots, came))
+}
+
+/// What the workers of the deep re-settle read of the table (`resettle_deep.blood`), whose file cannot call this one's companions.
+priv fn resettling_of(index: Index, g: Grain, chains: Chains, standing: Standing) -> Resettling { Resettling.of(index, g, chains, standing) }
+
+/// [`Resettling.slots`], for the deep re-settle.
+priv fn filled_slots(r: Resettling, key: Key, row: u32, turn: u32, bit: u32) -> [u16; 4] fails { SettleError } { r.slots(key, row, turn, bit)? }
+
+/// [`Resettling.settle_row`], for the deep re-settle.
+priv fn settle_row_again(r: Resettling, mut engines: Vec<Vec<Engine>>, row: u32, base: u64, bit: u32, slots: [u16; 4]) fails { SettleError } { r.settle_row(mut engines, row, base, bit, slots)? }
 
 /// Settles the rows of a span for one turn, and answers how many it settled.
 priv fn Resettling.span(r: Resettling, mut engines: Vec<Vec<Engine>>, mut picks: WordMap<u32>, from: u32, to: u32, turn: u32) -> u64 fails { SettleError } {
     let g: view Grain = r.grain
-    let original: view Index = r.index.original()
-    let cx = Cx { index: original }
     let settles: u64 = 0
     let base = g.base_of(from)
     let cursors: Vec<u64> = []
     for row in from..to {
         while g.starts[base + 1] <= row { base += 1 }
         let .Some(bit) = combination_of(mut picks, r.chains.reached_under_next(mut cursors, row), row, turn) else { continue }
-        let at = bit.to_u64()
-        while engines.len() <= at { engines.push([]) }
-        if engines[at].is_empty() { engines[at].push(Engine.new(original, r.combinations.sets_on(bit), RESETTLE_MODES)) }
-        let held = g.product.bases[base]
-        let class = g.class_of(row)
-        let key = g.key(row)
-        let left_settled = g.product.left_settled(held, class)
-        let left = if left_settled == 0 { Left { bits: r.tokens[held.left.to_u64()].bits, extension: 0 } } else { Left.of(Settled { head: r.heads[left_settled.to_u64()], adjustments: [] }) }
-        let slots = r.slots(key, row, turn, bit)?
-        let window = Slots.new(r.tokens[slots[0].to_u64()], r.tokens[slots[1].to_u64()], r.tokens[slots[2].to_u64()], r.tokens[slots[3].to_u64()])
-        let tried = try engines[at][0].settled_id(cx, left, r.tokens[held.input.to_u64()], window, false)
+        let slots = r.slots(g.key(row), row, turn, bit)?
         settles += 1
-        let came: str = ""
-        match tried {
-            .Ok(id) => {
-                let words = engines[at][0].settled_words(id)
-                let own = g.product.settled.get(class.settled.to_u32())
-                let same = words.len() == own.len() && words[0] == r.heads[class.settled.to_u64()]
-                if same { for place in 1..own.len() { if words[place] != own[place] { same = false } } }
-                if same { continue }
-                came = "settles it to ${resettled_record(original, settled_of(words))}"
-            },
-            .Err(error) => { came = "does not settle it: ${error.message}" },
-        }
-        fail plain_error(r.finding(row, bit, slots, came))
+        r.settle_row(mut engines, row, base, bit, slots)?
     }
     settles
 }

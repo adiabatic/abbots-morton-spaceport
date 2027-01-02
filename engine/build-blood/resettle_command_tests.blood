@@ -1,0 +1,123 @@
+// `ams resettle` over the small checkout ([`BuildBench`]): its flags, what it settles and prints, when it records a green and when it records none, and where `--status` says it stands.
+namespace ams_build
+
+priv fn refused_resettle(arguments: [str]) -> str {
+    let read = try plan_resettle(arguments)
+    match move read {
+        .Ok(_) => "taken",
+        .Err(mistake) => mistake.line ?? "",
+    }
+}
+
+test "a deep re-settle's command line names the checkout and the threads" {
+    let read = plan_resettle(["--root=/c", "--threads", "3", "--runes=qsPea,qsTea"])?
+    assert read.named == .Some("/c") && read.threads == .Some(3) && read.runes == .Some("qsPea,qsTea") && !read.status
+    assert plan_resettle(["--status", "--directory=/d"])?.status
+    assert refused_resettle(["--status", "--threads=2"]) == "--status settles nothing, so it takes no --threads" && refused_resettle(["--jobs=4"]) == "unknown flag --jobs" && refused_resettle(["--threads=many"]) != "taken"
+}
+
+/// How a run ended: `-` for a green one, or its status with what it wrote to standard error but its progress and its opening line.
+priv fn CommandEnd.resettle_red(end: CommandEnd) -> str {
+    let told: Vec<str> = []
+    for line in end.errors.lines() { if !line.starts_with("[progress] ") && !line.starts_with("deep re-settle: each row some text reaches, ") { told.push(line.clone()) } }
+    if end.status == 0 && told.is_empty() { "-" } else { "${end.status} ${std.text.join(told, " / ")}" }
+}
+
+test "a green run settles both parts and records its lines, which an edit to a rune or to the code makes due, and a run over some letters records nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-resettle")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        assert bench.run("resettle", ["--status"])?.answer == "deep re-settle: never-run — no deep re-settle has been recorded; run `make resettle-deep`\n"
+        // It needs no build: it makes the table in memory.
+        let whole = bench.run_set(["AMS_DEEP_RESETTLE_THREADS=3"], "resettle", [])?
+        assert whole.resettle_red() == "-" && whole.errors.contains("on 3 thread(s)\n") && whole.errors.contains("[progress] deep re-settle, every combination: 1/1 spans of rows\n") && whole.errors.contains("[progress] deep re-settle, every letter: 1/1 spans of rows\n")
+        let lines = whole.answer.lines()
+        assert lines.len() == 2 && lines[0].starts_with("deep re-settle: ") && lines[0].contains(" rows, ") && lines[0].contains(" window settles under every combination, ") && lines[0].ends_with(" with every letter and boundary")
+        assert lines[1] == "deep re-settle: green — recorded in $DEEP_RESETTLE_GREEN" && !bench.has("settlement-every-set.tsv")
+        let .Some(record) = GreenRecord.read("${bench.root}/engine/out/$DEEP_RESETTLE_GREEN") else { assert false }
+        assert record.lines == bench.stamps(.None)?.resettle && record.lines.len() == 3
+        let current = "deep re-settle: current — each row some text reaches, under every combination that reaches it and under one of them with every letter and boundary in each slot it leaves unread\n"
+        assert bench.run("resettle", ["--status"])?.answer == current
+        // A run over some letters says nothing of the whole alphabet, so it leaves the record as it was.
+        let before = bench.kept(DEEP_RESETTLE_GREEN)
+        let some = bench.run("resettle", ["--runes=qsPea,qsTea,qsIt", "--threads=1"])?
+        assert some.resettle_red() == "0 [warn] deep re-settle: green over some of the letters alone (--runes), which says nothing of the whole alphabet — green not recorded" && bench.kept(DEEP_RESETTLE_GREEN) == before
+        // The code's line moves with the program's record.
+        bench.write_record("other code")?
+        let code = bench.run("resettle", ["--status"])?
+        assert code.status == 1 && code.answer == "deep re-settle: due — code (changed); run `make resettle-deep`\n"
+        assert bench.run("resettle", [])?.resettle_red() == "-"
+        // A rune's prose settles nothing, and its drawing does.
+        bench.edit("glyph_data/runes/qsNo.yaml", "A stroke.", "A straight stroke.")?
+        assert bench.run("resettle", ["--status"])?.answer == current
+        bench.edit("glyph_data/runes/qsNo.yaml", "\"###\"", "\" ##\"")?
+        assert bench.run("resettle", ["--status"])?.answer == "deep re-settle: due — data (changed); run `make resettle-deep`\n"
+        assert bench.journal() == ["resettle-deep green 0", "resettle-deep green 0", "resettle-deep green 0"]
+        assert bench.run_set(["AMS_DEEP_RESETTLE_THREADS=many"], "resettle", [])?.resettle_red() == "1 ams: AMS_DEEP_RESETTLE_THREADS='many' is no count of processes to run at once"
+    }
+}
+
+/// What a check answers that settled the rows and found nothing.
+priv const SETTLED: ams_kernel.DeepResettled = ams_kernel.DeepResettled { rows: 1, combined: 2, lettered: 3 }
+
+/// Puts a copy of the program in its place, as a compile of it does.
+priv fn build_again(program: str) needs { std.sys.Fs, ams_sweep.Posix } {
+    let bytes = (try std.sys.Fs.read(program)).ok() ?? []
+    let _ = try std.sys.Fs.write("$program.next", bytes)
+    let _ = try ams_sweep.set_mode("$program.next", 0o755)
+    let _ = try ams_sweep.rename_file("$program.next", program)
+}
+
+test "a run records nothing where its inputs or its program moved while it ran, and one that finds a row deletes the record over its lines" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ams_sweep.Posix, ams_sweep.Harfbuzz, KernelPosix } {
+        be_the_bench()
+        let dir = std.r#test.TempDir.with_prefix("ams-resettle-moved")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let program = "${bench.home}/program/kernel.sh"
+        let path = "${bench.root}/engine/out/$DEEP_RESETTLE_GREEN"
+        let asked = plan_resettle([])?
+        asked.root = bench.root.clone()
+        let end = asked.run(StampedCheckout.read(bench.root, .None, .None, program)?, program, file_mark(program), false, 2, { _dump, _workers => .Ok(SETTLED) })
+        assert end.passed() && GreenRecord.read(path) is .Some(_)
+        let before = bench.kept(DEEP_RESETTLE_GREEN)
+        // A run over some letters records nothing. Its lines would be those of the record before it, so the record is taken away first.
+        std.sys.Fs.remove(path)?
+        let narrowed = asked.run(StampedCheckout.read(bench.root, .None, .None, program)?, program, file_mark(program), true, 2, { _dump, _workers => .Ok(SETTLED) })
+        assert narrowed.passed() && GreenRecord.read(path).is_none()
+        std.sys.write_text(path, before)?
+        // A run that fails otherwise than by a row leaves it too, and one that finds a row deletes the record over its lines.
+        let failed = asked.run(StampedCheckout.read(bench.root, .None, .None, program)?, program, file_mark(program), false, 2, { _dump, _workers => .Err(ams_kernel.failed("the spec: no")) })
+        assert !failed.passed() && failed.failures == ["the spec: no"] && bench.kept(DEEP_RESETTLE_GREEN) == before
+        let found = asked.run(StampedCheckout.read(bench.root, .None, .None, program)?, program, file_mark(program), false, 2, { _dump, _workers => .Err(ams_kernel.RunError { message: "every-set: trying every letter: the table settles the row qsPea", finding: true }) })
+        assert found.status == "FAILED" && found.failures == ["a row comes out otherwise: every-set: trying every letter: the table settles the row qsPea"] && GreenRecord.read(path).is_none()
+        // A rune edited while it runs.
+        let edited = asked.run(StampedCheckout.read(bench.root, .None, .None, program)?, program, file_mark(program), false, 2, { _dump, _workers =>
+            let _ = try bench.edit("glyph_data/runes/qsNo.yaml", "\"###\"", "\" ##\"")
+            .Ok(SETTLED)
+        })
+        assert edited.passed() && GreenRecord.read(path).is_none()
+        // The program built again before the checkout was read, so the record read beside it may not be this process's.
+        let mark = file_mark(program)
+        build_again(program)
+        let began = asked.run(StampedCheckout.read(bench.root, .None, .None, program)?, program, mark, false, 2, { _dump, _workers => .Ok(SETTLED) })
+        assert began.failures == ["the program was built again as the deep re-settle began, so the code its record names may not be the code that runs; run it again"] && GreenRecord.read(path).is_none()
+        // Built again while it runs, from the same code, it changes nothing the run settled or its record names.
+        let again = asked.run(StampedCheckout.read(bench.root, .None, .None, program)?, program, file_mark(program), false, 2, { _dump, _workers =>
+            build_again(program)
+            .Ok(SETTLED)
+        })
+        assert again.passed() && GreenRecord.read(path) is .Some(_)
+        // Built again from other code while it runs, the lines read after it name other code, and nothing is recorded.
+        std.sys.Fs.remove(path)?
+        let other = asked.run(StampedCheckout.read(bench.root, .None, .None, program)?, program, file_mark(program), false, 2, { _dump, _workers =>
+            let _ = try bench.write_record("other code")
+            .Ok(SETTLED)
+        })
+        assert other.passed() && GreenRecord.read(path).is_none()
+        let green = asked.run(StampedCheckout.read(bench.root, .None, .None, program)?, program, file_mark(program), false, 2, { _dump, _workers => .Ok(SETTLED) })
+        assert green.passed() && GreenRecord.read(path) is .Some(_)
+    }
+}

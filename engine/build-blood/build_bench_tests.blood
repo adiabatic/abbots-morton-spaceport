@@ -1,4 +1,4 @@
-// What the tests of `ams build` and of the checks of what it left (`ams conform`, `ams replay` and `ams status`) run over ([`BuildBench`]): a small checkout of a few letters that a build takes milliseconds over, and the commands on it, each in a process of its own.
+// What the tests of `ams build` and of the checks of what it left (`ams conform`, `ams replay`, `ams resettle` and `ams status`) run over ([`BuildBench`]): a small checkout of a few letters that a build takes milliseconds over, and the commands on it, each in a process of its own.
 //
 // The kernels are real. A test starts the tests' binary again for itself with a command line in its environment, and [`be_the_bench`] at the test's beginning is then the command. The program that the command stamps its build by and starts its kernels from is a script of the bench's with a record beside it, and the script becomes that binary too, as the kernel or a sweep's unit. A script `at.<verb>` beside it runs before the kernel of that verb, or before each unit for `sweep-font`, so a test can have something happen at a known point of a build, or answer in the kernel's place.
 namespace ams_build
@@ -89,6 +89,7 @@ priv fn be_the_bench() needs { std.sys.Host, std.tasks.Tasks, ams_sweep.Posix, a
             "build" => build_command(words[1..], program)?,
             "fonts" => fonts_command(words[1..], program)?,
             "replay" => replay_command(words[1..], program)?,
+            "resettle" => resettle_command(words[1..], program)?,
             "status" => status_command(words[1..], program)?,
             _ => conform_command(words[1..], program, program)?,
         }
@@ -149,7 +150,7 @@ pub fn BuildBench.new(home: str) -> BuildBench needs { std.sys.Host, ams_sweep.P
 pub fn BuildBench.write_record(bench: BuildBench, code: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let digest = ams_kernel.sha256_hex(std.bytes.of_str(code))
     let binary = ams_kernel.sha256_hex(std.bytes.of_str(bench.read("program/kernel.sh")))
-    let record = ProgramRecord { sources: digest.clone(), binary: binary.clone(), compiler: "compiler", code: digest, driver: "driver", kernel: "kernel", sweep: "sweep" }
+    let record = ProgramRecord { sources: digest.clone(), binary: binary.clone(), compiler: "compiler", code: digest.clone(), driver: "driver", kernel: "kernel", sweep: "sweep", resettle: digest }
     std.sys.write_text(record_path("${bench.home}/program/kernel.sh", binary), record.text())?
 }
 

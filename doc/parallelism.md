@@ -15,9 +15,10 @@ For a one-off run, set an environment variable or pass the command's flag. Never
 | `make conform`                                             |                                 | `--jobs`                          |
 | `make conform-deep`                                        | `AMS_DEEP_SWEEP_JOBS`           | `--jobs`                          |
 | `make replay-deep`                                         | `AMS_DEEP_REPLAY_THREADS`       | `--threads`                       |
+| `make resettle-deep`                                       | `AMS_DEEP_RESETTLE_THREADS`     | `--threads`                       |
 | A pytest `-n auto` pool, the cycle's among them            | `PYTEST_XDIST_AUTO_NUM_WORKERS` | `-n`                              |
 
-`AMS_DEEP_SWEEP_MEMO_WINDOWS` and `AMS_DEEP_REPLAY_MEMO_WINDOWS` limit how many windows a unit of the two deep checks keeps in its memos, which is what bounds the memory those checks hold. Lower one, or the width, where a deep check runs a machine short of memory.
+`AMS_DEEP_SWEEP_MEMO_WINDOWS` and `AMS_DEEP_REPLAY_MEMO_WINDOWS` limit how many windows a unit of the deep sweep and of the deep replay keeps in its memos, which is what bounds the memory those checks hold. Lower one, or the width, where either runs a machine short of memory. `make resettle-deep` holds the table's rows in memory as a table build does, and each thread adds the engines it settles with; its journal line records its peak memory, which `make cycle-timings ARGS=--by-step` reports, and a lower `--threads` is what to try where it runs a machine short.
 
 ## Measuring
 

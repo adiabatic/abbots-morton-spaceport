@@ -194,3 +194,34 @@ test "copies that leave out a set a record is gated on are refused" {
     let .Err(error) = refused else { assert false }
     assert error.message.starts_with("internal error: the derived spec has no copy with ss05 on, which a record of qs")
 }
+
+test "a finding names a slot wrongly left unread only where the row leaves one unread" {
+    provide { std.tasks.PoolTasks } {
+        let every = busy_every_set()
+        let seen: [bool; 2] = [false, false]
+        for open in [false, true] {
+            let (folding, chains) = busy_folding(every)?
+            let g: view Grain = folding.grain
+            let shared: Vec<u32> = Vec.filled(g.product.rows.len(), 0)
+            for row in 0..g.len() { shared[g.deep[row].class_row().to_u64()] += 1 }
+            let picked: Option<u64> = .None
+            for row in 0u32..g.len().to_u32() {
+                let class = g.deep[row.to_u64()].class_row().to_u64()
+                let key = g.key(row)
+                let unread = false
+                for label in [key.right1, key.right2, key.right3, key.right4] { if label == g.order.na { unread = true } else if g.order.is_boundary(label) { break } }
+                if shared[class] == 1 && unread == open && picked.is_none() { picked = .Some(class) }
+            }
+            let .Some(class) = picked else { assert false }
+            let p: view Product = folding.grain.product
+            let held = p.rows[class].settled
+            let other: u16 = 0
+            while other.to_u64() < p.outcomes.len() && (p.outcomes[other.to_u64()] == p.outcomes[held.to_u64()] || p.outcomes[other.to_u64()].to_u64() >= p.labels.len()) { other += 1 }
+            folding.grain.product.rows[class].settled = other
+            let said = resettle_said(every, folding, chains, 2)
+            assert !said.is_empty() && said.contains("(live.blood)") == open
+            seen[if open { 1 } else { 0 }] = true
+        }
+        assert seen[0] && seen[1]
+    }
+}

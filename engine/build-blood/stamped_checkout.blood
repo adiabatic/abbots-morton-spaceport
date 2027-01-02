@@ -40,6 +40,9 @@ pub fn StampedCheckout.shapes_now(held: StampedCheckout) -> Option<Vec<NamedText
 /// Where the deep replay stands at a depth.
 pub fn StampedCheckout.replay_standing(held: StampedCheckout, max_length: u64) -> Standing needs { std.sys.Fs } { replay_standing(ReplayRecord.read(held.inputs.checkout.record(DEEP_REPLAY_GREEN)), held.stamps.walk, held.stamps.runes, max_length) }
 
+/// Where the deep re-settle stands.
+pub fn StampedCheckout.resettle_standing(held: StampedCheckout) -> Standing needs { std.sys.Fs } { resettle_standing(held.inputs.checkout, held.stamps.resettle) }
+
 /// Whether the fault kit runs this command, in a tree of its own.
 pub fn by_fault_kit() -> bool needs { std.sys.Env } { std.sys.Env.var(CYCLE_RUN_ENV) == .Some(FAULT_KIT_RUN) }
 

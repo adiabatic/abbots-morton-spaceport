@@ -1,7 +1,28 @@
 namespace ams_build
 
 /// The record of a program whose kernel has the digest `kernel` and the rest of it `code`.
-priv fn program_of(code: str, kernel: str) -> ProgramRecord { ProgramRecord { binary: code.clone(), code: code.clone(), compiler: code.clone(), driver: code.clone(), kernel: kernel.clone(), sweep: code.clone(), sources: code.clone() } }
+priv fn program_of(code: str, kernel: str) -> ProgramRecord { ProgramRecord { binary: code.clone(), code: code.clone(), compiler: code.clone(), driver: code.clone(), kernel: kernel.clone(), sweep: code.clone(), resettle: code.clone(), sources: code.clone() } }
+
+test "the deep re-settle's lines are the data the tables read, the compiler and the code of the check, so an edit to a rune's prose leaves them and one to what settles moves them" {
+    provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {
+        let dir = std.r#test.TempDir.with_prefix("ams-resettle-stamp")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let bench = BuildBench.new(dir.path())?
+        let inputs = BuildInputs.load(Checkout.at(bench.root, .None), .None)?
+        let digests = ams_spec.data_digests(bench.root)?
+        let program = program_of("c1", "k1")
+        program.compiler = "clang 1"
+        program.resettle = "r1"
+        let stamps = BuildStamps.of(inputs, digests, program)
+        assert stamps.resettle == [NamedText { name: "data", value: stamps.data.clone() }, NamedText { name: "compiler", value: "clang 1" }, NamedText { name: "code", value: "r1" }]
+        let before = bench.stamps(.None)?
+        bench.edit("glyph_data/runes/qsNo.yaml", "A stroke.", "A straight stroke.")?
+        let prose = bench.stamps(.None)?
+        assert prose.spec != before.spec && prose.resettle == before.resettle
+        bench.edit("glyph_data/runes/qsNo.yaml", "\"###\"", "\" ##\"")?
+        assert bench.stamps(.None)?.resettle != before.resettle
+    }
+}
 
 test "the deep replay's stamp moves with what crosses the runes and with the kernel, and with no rune and no other code" {
     provide { std.sys.Host, ams_sweep.Posix, KernelPosix } {

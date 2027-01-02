@@ -82,18 +82,36 @@ def _named_in_the_record(name: str) -> frozenset[str]:
 
 @pytest.fixture(scope="module")
 def covered(definitions, reached) -> Callable[[str], set[str]]:
-    """What a digest of the record covers, but for the impls, of which it covers every one: the digest of the tables' code by `TABLE`, and that of the font's and its sweep's by `SWEEP`. It is the kernel's package, what the digest's entries reach, and every definition in the file of one of its homes."""
+    """What a digest of the record covers, but for the impls, of which it covers every one: the digest of the tables' code by `TABLE`, and that of the font's and its sweep's by `SWEEP`. It is the kernel's package but for the files that only a check runs (`CHECK_ONLY_KERNEL_FILES`), what the digest's entries reach, and every definition in the file of one of its homes."""
 
     def of(digest: str) -> set[str]:
         homes = _named_in_the_record(f"{digest}_HOMES")
         assert homes <= set(definitions)
         whole = {definitions[name] for name in homes}
+        spared = _named_in_the_record("CHECK_ONLY_KERNEL_FILES")
         held = {
-            name for name, file in definitions.items() if file.startswith("kernel-blood/") or file in whole
+            name
+            for name, file in definitions.items()
+            if (file.startswith("kernel-blood/") and file not in spared) or file in whole
         }
         return held | reached(*sorted(_named_in_the_record(f"{digest}_ENTRIES")))
 
     return of
+
+
+def test_the_kernel_s_files_that_only_a_check_runs_make_no_table_and_no_font(definitions, reached, covered):
+    """The digests of the tables' code, of the font's and of the kernel's leave out `CHECK_ONLY_KERNEL_FILES`, so that an edit to the deep re-settle makes no table build and no sweep due. That holds while nothing that makes a table or a font reaches them: not the kernel's command line, which a build's kernels run, nor the entries of either digest. The deep re-settle's own digest (`RESETTLE_ENTRIES`, with the whole kernel and `RESETTLE_FILES`) covers them, since its entries reach them, so its record goes stale with an edit to them."""
+    spared = _named_in_the_record("CHECK_ONLY_KERNEL_FILES")
+    inside = {name for name, file in definitions.items() if file in spared}
+    assert spared <= set(definitions.values()) and inside
+    for entries in (
+        ("ams_kernel.run",),
+        *(sorted(_named_in_the_record(f"{digest}_ENTRIES")) for digest in ("TABLE", "SWEEP")),
+    ):
+        assert reached(*entries).isdisjoint(inside), entries
+    for digest in ("TABLE", "SWEEP"):
+        assert covered(digest).isdisjoint(inside), digest
+    assert inside <= reached(*sorted(_named_in_the_record("RESETTLE_ENTRIES")))
 
 
 @pytest.mark.parametrize("part", PARTS)
@@ -202,6 +220,7 @@ TABLE_HOMES_NAME = {
     "ams_build.record_command",
     "ams_build.replace_output",
     "ams_build.replay_command",
+    "ams_build.resettle_command",
     "ams_build.run_compile",
     "ams_build.status_command",
     "ams_build.sweep_facts_command",
@@ -233,6 +252,7 @@ SWEEP_HOMES_NAME = {
     "ams_build.readback_command",
     "ams_build.record_command",
     "ams_build.replay_command",
+    "ams_build.resettle_command",
     "ams_build.run_compile",
     "ams_build.running_program",
     "ams_build.status_command",
@@ -254,6 +274,58 @@ SWEEP_HOMES_NAME = {
     "ams_sweep.snapshot_take",
     "ams_sweep.stop_status",
 }
+
+
+# What the deep re-settle's command (`RESETTLE_FILES`) names and the digest of its code does not cover: how it reads its command line and the width, finds the checkout and the program, reads the checkout with its stamps, whose dump is the one `ams_build.BuildInputs.load` makes and whose lines are the record's, says where it stands, writes and drops its record, and tells its end. None of them changes the dump the check settles or what the check finds.
+RESETTLE_FILES_NAME = {
+    "ams_build.BadUsage",
+    "ams_build.CheckEnd",
+    "ams_build.CheckEnd.passed",
+    "ams_build.CheckEnd.tell",
+    "ams_build.Checkout.record",
+    "ams_build.FlagWords.next",
+    "ams_build.FlagWords.of",
+    "ams_build.FlagWords.value",
+    "ams_build.GreenRecord",
+    "ams_build.GreenRecord.read",
+    "ams_build.GreenRecord.write",
+    "ams_build.NamedText",
+    "ams_build.StampedCheckout",
+    "ams_build.StampedCheckout.read",
+    "ams_build.StampedCheckout.resettle_standing",
+    "ams_build.Standing",
+    "ams_build.checkout_of",
+    "ams_build.current_as",
+    "ams_build.drop_contradicted",
+    "ams_build.file_mark",
+    "ams_build.flag_count",
+    "ams_build.lapsed",
+    "ams_build.moved_clause",
+    "ams_build.moved_since",
+    "ams_build.running_program",
+    "ams_build.stated_width",
+    "ams_build.switched_alphabet",
+    "ams_build.told_standing",
+    "ams_build.unknown_flag",
+    "ams_sweep.Posix",
+    "ams_sweep.write_err",
+}
+
+
+def test_the_deep_resettle_s_command_names_nothing_its_digest_misses_but_what_decides_no_verdict(
+    definitions, reached
+):
+    """The deep re-settle's digest takes its command's file and not what the command reaches, so a definition the command names could change the dump it settles with no digest moving. What the command names directly is in the kernel's package, reached from `RESETTLE_ENTRIES` or in `RESETTLE_FILES`, or is one of `RESETTLE_FILES_NAME`, so a command that names anything else fails here until it is judged."""
+    files = _named_in_the_record("RESETTLE_FILES")
+    assert files <= set(definitions.values())
+    inside = {name for name, file in definitions.items() if file in files}
+    covered = {
+        name for name, file in definitions.items() if file.startswith("kernel-blood/") or file in files
+    }
+    covered |= reached(*sorted(_named_in_the_record("RESETTLE_ENTRIES")))
+    items = _answer("show", "--callers", "--kind", "all", *sorted(definitions))["items"]
+    named = {item["target"] for item in items if inside & {caller["name"] for caller in item["callers"]}}
+    assert named - covered == RESETTLE_FILES_NAME
 
 
 @pytest.mark.parametrize(("digest", "outside"), [("TABLE", TABLE_HOMES_NAME), ("SWEEP", SWEEP_HOMES_NAME)])
